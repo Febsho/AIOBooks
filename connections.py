@@ -1,0 +1,163 @@
+import os,json,ipaddress,socket,ssl,secrets,re,threading,urllib3,requests
+from pathlib import Path
+from urllib.parse import urlsplit,urljoin,urlencode
+import xml.etree.ElementTree as ET
+from flask import request,jsonify
+
+cfg=Path('/settings/connections.json')
+lock=threading.Lock()
+presets={'SceneNZBs':'treasure-maps.com','NZBgeek':'api.nzbgeek.info','altHUB':'api.althub.co.za','NinjaCentral':'ninjacentral.co.za','DrunkenSlug':'drunkenslug.com','NZBFinder':'nzbfinder.ws','NzbPlanet':'api.nzbplanet.net','DOGnzb':'api.dognzb.cr','abNZB':'abnzb.com','Tabula Rasa':'www.tabula-rasa.pw/api/v1'}
+presets={k:'https://'+v+'/api' for k,v in presets.items()}
+servers={'Easynews':'news.easynews.com','Newshosting':'news.newshosting.com','Eweka':'news.eweka.nl','UsenetServer':'news.usenetserver.com','Frugal Usenet':'news.frugalusenet.com','NewsDemon':'news.newsdemon.com'}
+def read():
+    return json.loads(cfg.read_text()) if cfg.exists() else {'sources':[]}
+def token():return read().get('torbox') or os.environ['TORBOX_API_KEY']
+def public(host,port):
+    ips=[i[4][0] for i in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)]
+    if not ips or not all(ipaddress.ip_address(i).is_global and not ipaddress.ip_address(i).is_multicast for i in ips):raise ValueError()
+    return sorted(ips,key=lambda i:':' in i)[0]
+def fetch(url,limit,depth=0):
+    u=urlsplit(url)
+    if depth>4 or u.scheme!='https' or not u.hostname or u.username or u.password or u.fragment or '\\' in url:raise ValueError()
+    host=u.hostname;port=u.port or 443
+    ip=public(host,port)
+    with urllib3.HTTPSConnectionPool(ip,port,server_hostname=host,assert_hostname=host,cert_reqs='CERT_REQUIRED',timeout=urllib3.Timeout(connect=5,read=20)) as pool:
+        r=pool.urlopen('GET',(u.path or '/')+('?'+u.query if u.query else ''),headers={'Host':u.netloc,'User-Agent':'AIOBooks/1.1'},redirect=False,retries=False,preload_content=False)
+        if r.status in (301,302,303,307,308):return fetch(urljoin(url,r.headers['Location']),limit,depth+1)
+        if r.status!=200:raise RuntimeError('Indexer antwortet mit HTTP '+str(r.status)+{401:' · API-Key prüfen',403:' · Zugriff verweigert',429:' · Anfragelimit erreicht',404:' · Datei nicht gefunden'}.get(r.status,''))
+        raw=r.read(limit+1)
+        if len(raw)>limit:raise RuntimeError('Indexer-Antwort zu groß')
+        return raw
+def query(src,q,cat):
+    url=src['url']+'?'+urlencode(dict(t='search',apikey=src['key'],cat=cat,q=q,limit=60))
+    raw=fetch(url,8<<20)
+    if b'<!ENTITY' in raw:raise ValueError()
+    root=ET.fromstring(raw)
+    if root.tag.endswith('error'):raise RuntimeError('Newznab-Fehler '+str(root.get('code',''))+' · API-Key und Kontolimit prüfen')
+    if not root.tag.endswith('rss'):raise ValueError()
+    return root.findall('.//item')
+def direct(src,q,kind,broad=False):
+    import providers as p
+    for i in query(src,q,({'audio':3000,'ebook':7000,'comic':7000} if broad else {'audio':3030,'ebook':7020,'comic':7030})[kind]):
+        enc=i.find('enclosure')
+        link=(enc.get('url') if enc is not None else None) or i.findtext('link')
+        if not link:continue
+        size=enc.get('length','0') if enc is not None else '0'
+        declared=' '.join(a.get('value','') for a in i.findall('{*}attr') if a.get('name','').lower() in ('language','languages'))
+        attrs={a.get('name','').lower():a.get('value','') for a in i.findall('{*}attr')}
+        yield dict(declared=declared,sourceAuthor=attrs.get('author',''),sourceYear=attrs.get('year',''),**p._result(i.findtext('title') or 'Ohne Titel',int(size or 0),'Usenet · '+src['name'],('direct',urljoin(src['url'],link)),kind))
+def nntp(host,port,user,password):
+    with socket.create_connection((public(host,port),port),timeout=10) as raw,ssl.create_default_context().wrap_socket(raw,server_hostname=host) as sock:
+        f=sock.makefile('rb')
+        if f.readline(1024)[:3] not in [b'200',b'201']:raise ValueError()
+        for k,v in [('USER',user),('PASS',password)]:
+            if not v or '\r' in v or '\n' in v:raise ValueError()
+            sock.sendall(('AUTHINFO '+k+' '+v+'\r\n').encode())
+            code=f.readline(1024)[:3]
+            if code==b'281':return
+            if code!=b'381':break
+        raise RuntimeError('Usenet-Anmeldung abgelehnt')
+def sabservers():
+    import providers as p
+    return sorted(p.sab('get_config',section='servers')['config']['servers'],key=lambda x:x['priority'])
+def sabpost(**kw):
+    r=requests.post('http://aiobooks-sab:8080/api',data=dict(output='json',apikey=os.environ['SAB_KEY'],**kw),timeout=25)
+    r.raise_for_status()
+    return r.json()
+def server_action(d,editing,action,key):
+    entries=sabservers()
+    old=next((x for x in entries if x['name']==editing),None)
+    if editing and not old:raise ValueError()
+    host=d.get('host','').strip().lower();port=int(d.get('port',563));user=d.get('username','').strip()
+    if not re.fullmatch('[a-z0-9.-]+',host) or not 1<=port<=65535:raise ValueError()
+    if not key and (not old or old['host']!=host or int(old['port'])!=port):
+        raise RuntimeError('Für eine neue Adresse bitte das Passwort eingeben.')
+    priority=int(d.get('priority',len(entries)))
+    count=int(d.get('connections',4))
+    if not 1<=count<=100 or not 0<=priority<=len(entries):raise ValueError()
+    if not user:raise RuntimeError('Benutzername fehlt')
+    if key:nntp(host,port,user,key)
+    else:
+        tested=sabpost(mode='config',name='test_server',server=editing,host=host,port=port,ssl=1,ssl_verify=2,username=user,password='********')['value']
+        if not tested['result']:raise RuntimeError('SABnzbd konnte sich nicht anmelden.')
+    if action=='test':return
+    if any(x['host']==host and x['name']!=editing for x in entries):raise RuntimeError('Server bereits eingerichtet')
+    name=editing or host
+    order=[x['name'] for x in entries if x['name']!=editing]
+    order.insert(priority,name)
+    with lock:
+        options=dict(host=host,port=port,username=user,ssl=1,ssl_verify=2,connections=count,priority=order.index(name),enable=1,optional=1,required=0,timeout=20)
+        if key:options['password']=key
+        sabpost(mode='set_config',section='servers',keyword=name,**options)
+        for x in entries:
+            if x['name']!=name and order.index(x['name'])!=x['priority']:
+                sabpost(mode='set_config',section='servers',keyword=x['name'],priority=order.index(x['name']))
+        if [x['name'] for x in sabservers()]!=order:raise RuntimeError('Prioritäten nicht gespeichert')
+def install(app):
+    import providers as p
+    @app.post('/connections')
+    def connections():
+        d=request.json;action=d.get('action','list');kind=d.get('type')
+        try:
+            c=read()
+            if action=='list':
+                existing=[{k:x[k] for k in ('id','name','url')} for x in c['sources']]
+                names=[{k:x[k] for k in ('host','port','name','priority','username','connections')} for x in sabservers() if x['enable']]
+                return jsonify(presets=presets,servers=servers,active=names,sources=existing,custom=bool(c.get('torbox')),builtins=p.indexers())
+            if action in ('remove','reset'):
+                with lock:
+                    c=read()
+                    if action=='reset':c.pop('torbox',None)
+                    else:c['sources']=[x for x in c['sources'] if x['id']!=d['id']]
+                    save(c)
+                return jsonify(ok=True)
+            key=d.get('key','').strip()
+            editing=d.get('id','')
+            if action not in ('test','save') or len(key)>1024:raise ValueError()
+            if kind=='torbox':
+                if not key and action=='test':key=token()
+                if not key:raise RuntimeError('Bitte neuen TorBox-Key eingeben.')
+                r=requests.get('https://api.torbox.app/v1/api/user/me',headers={'Authorization':'Bearer '+key},timeout=10,allow_redirects=False)
+                if r.status_code!=200 or not r.json().get('success'):raise RuntimeError('TorBox-Key abgelehnt')
+            elif kind=='indexer':
+                url=d['url'].strip().rstrip('/')
+                u=urlsplit(url)
+                if u.query or not u.hostname:raise ValueError()
+                if not u.path:url+='/api'
+                old=next((x for x in c['sources'] if x['id']==editing),None)
+                if not key and old and old['url']==url:key=old['key']
+                if not key and editing.startswith('prowlarr-'):
+                    idx=int(editing.split('-')[1])
+                    if idx not in [x['id'] for x in p.indexers()]:raise ValueError()
+                    base=os.environ['NEWZNAB_URL']+'/api/v1/indexer'
+                    h={'X-Api-Key':os.environ['NEWZNAB_API_KEY']}
+                    record=requests.get(base+'/'+str(idx),headers=h,timeout=10).json()
+                    fields={x['name']:x.get('value') for x in record['fields']}
+                    if fields['baseUrl'].rstrip('/')+(fields.get('apiPath') or '/api')!=url:
+                        raise RuntimeError('Für eine neue Adresse ist ein neuer API-Key nötig.')
+                    r=requests.post(base+'/test',headers=h,json=record,timeout=30)
+                    if not r.ok:raise RuntimeError('Prowlarr-Verbindungstest fehlgeschlagen')
+                    if action=='save':
+                        with lock:
+                            c=read();c.setdefault('labels',{})[str(idx)]=d['name'][:60];save(c)
+                    return jsonify(ok=True)
+                if not key:raise RuntimeError('Bitte API-Key eingeben.')
+                src=dict(name=d['name'].strip()[:60] or u.hostname,url=url,key=key,id=old['id'] if old else secrets.token_hex(8))
+                query(src,'Odyssey',3030)
+            elif kind=='server':
+                server_action(d,editing,action,key)
+                return jsonify(ok=True)
+            else:raise ValueError()
+            if action=='save':
+                with lock:
+                    c=read()
+                    if kind=='torbox':c['torbox']=key
+                    else:c['sources']=[x for x in c['sources'] if x['url']!=url and x['id']!=editing]+[src]
+                    save(c)
+            return jsonify(ok=True)
+        except RuntimeError as e:return jsonify(error=str(e)),400
+        except Exception:return jsonify(error='Verbindung fehlgeschlagen. Adresse, TLS und Zugangsdaten prüfen.'),400
+def save(c):
+    tmp=cfg.with_suffix('.tmp')
+    with open(tmp,'w',opener=lambda path,flags:os.open(path,flags,0o600)) as f:json.dump(c,f)
+    tmp.replace(cfg)

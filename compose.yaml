@@ -1,0 +1,28 @@
+services:
+  aiobooks-sab:
+    image: lscr.io/linuxserver/sabnzbd:latest
+    restart: unless-stopped
+    environment: {PUID: "1001", PGID: "1001", TZ: Europe/Berlin}
+    volumes:
+      - ./data/sab:/config
+      - ./data/inbox:/downloads
+    networks: [aio]
+  aiobooks:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data/library:/local
+      - ./data/settings:/settings
+      - ./data/inbox:/downloads
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.aiobooks.rule=Host(`${AIOBOOKS_HOSTNAME}`)"
+      - "traefik.http.routers.aiobooks.entrypoints=websecure"
+      - "traefik.http.routers.aiobooks.tls.certresolver=letsencrypt"
+      - "traefik.http.services.aiobooks.loadbalancer.server.port=8000"
+    networks: [aio]
+networks:
+  aio:
+    external: true
+    name: aio_network

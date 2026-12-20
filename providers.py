@@ -1,0 +1,282 @@
+"""TorBox library and Newznab through a trusted, local NZBHydra2 instance."""
+import connections as conn
+import os
+from pathlib import Path
+import re
+import secrets
+from threading import Lock
+import time
+from functools import lru_cache
+from urllib.parse import urljoin, urlsplit
+import xml.etree.ElementTree as ET
+
+import requests
+
+_BASE = 'https://api.torbox.app/v1/api/'
+_TYPES = {'torrent': ('torrents', 'torrent_id'), 'usenet': ('usenet', 'usenet_id'),
+          'webdl': ('webdl', 'web_id')}
+_refs = {}
+_lock = Lock()
+
+
+def _tb(endpoint, upload=None, **params):
+    key = conn.token()
+    with requests.request('POST' if upload else 'GET', _BASE + endpoint,
+                          headers={'Authorization': 'Bearer ' + key}, params=params,
+                          files=upload, timeout=(10, 90)) as response:
+        response.raise_for_status()
+        result = response.json()
+    if not result.get('success'):
+        raise RuntimeError('TorBox hat die Anfrage abgelehnt.')
+    return result['data']
+
+
+def _result(title, size, source, ref,kind='audio'):
+    token = secrets.token_urlsafe(24)
+    with _lock:
+        while _refs and (len(_refs) >= 5000 or next(iter(_refs.values()))[0] < time.monotonic()):
+            del _refs[next(iter(_refs))]
+        _refs[token] = time.monotonic() + 3600, ref
+    return dict(kind=kind,title=title, size=int(size or 0), source=source, id=token)
+
+
+def _cloud(q):
+    for item in _tb('downloads/search', query=q, cached='true', files='true', limit=100):
+        kind = item['download_type']
+        if kind in _TYPES:
+            yield from matches(item,'TorBox Cloud',kind,item['id'])
+
+EBOOK={'.epub','.pdf','.mobi','.azw3','.cbz','.cbr'}
+COMIC={'.cbz','.cbr'}
+def matches(item,source,typ,ref):
+    files=item.get('files') or []
+    for kind,ext in [('audio',AUDIO),('comic',COMIC),('ebook',EBOOK-COMIC)]:
+        if any(Path(x['name']).suffix.lower() in ext for x in files):
+            if kind=='ebook' and any(Path(x['name']).suffix.lower() in COMIC|AUDIO for x in files):continue
+            yield _result(item['name'],item['size'],source,(typ,ref),kind)
+
+def cached(q,kind):
+    cats={'audio':[1003000],'ebook':[9001000],'comic':[9002000],'':[1003000,9001000,9002000]}
+    r=requests.post('https://api.knaben.org/v1',json={'query':q,'categories':cats[kind],'size':100},timeout=14)
+    r.raise_for_status()
+    hashes={x['hash'].lower() for x in r.json()['hits'] if re.fullmatch('[a-fA-F0-9]{40}',x.get('hash') or '')}
+    if not hashes:return
+    for item in _tb('torrents/checkcached',hash=','.join(hashes),format='list',list_files='true'):
+        if item['hash'].lower() in hashes:
+            yield from matches(item,'TorBox Cache','cache',item['hash'])
+
+def gutenberg(q,lang):
+    from html import unescape
+    r=requests.get('https://www.gutenberg.org/ebooks/search/',params={'query':q+(' l:'+lang if lang else '')},timeout=12)
+    r.raise_for_status()
+    for block in r.content.decode().split('class="booklink">')[1:13]:
+        id=re.search(r'href="/ebooks/([0-9]+)"',block)
+        def field(name):
+            m=re.search('class="'+name+'">([^<]+)',block)
+            return unescape(m[1]).strip() if m else ''
+        if id and field('title'):
+            yield _result(field('subtitle')+' - '+field('title'),0,'Gutenberg',('pg',id[1]),'ebook')
+
+def _fetch(url, limit, params=None):
+    data = bytearray()
+    with requests.get(url, params=params, timeout=(5, 40), stream=True,
+                      allow_redirects=False) as response:
+        if response.is_redirect:
+            target=urljoin(url,response.headers['Location'])
+            if url.startswith(os.environ['NEWZNAB_URL']+'/'):
+                return conn.fetch(target,limit)
+        if response.status_code != 200:
+            raise RuntimeError('Prowlarr HTTP '+str(response.status_code)+' · Indexer oder Downloadlimit prüfen')
+        for part in response.iter_content(65536):
+            data.extend(part)
+            if len(data) > limit:
+                raise RuntimeError('Indexer-Antwort zu groß.')
+    return bytes(data)
+
+
+AUDIO={'.mp3','.m4b','.m4a','.opus','.ogg','.flac','.aac','.wav'}
+def indexers():
+    return _indexers(int(time.monotonic()//20))
+
+@lru_cache(maxsize=4)
+def _indexers(bucket):
+    r=requests.get(os.environ['NEWZNAB_URL']+'/api/v1/indexer',headers={'X-Api-Key':os.environ['NEWZNAB_API_KEY']},timeout=8)
+    r.raise_for_status()
+    labels=conn.read().get('labels',{})
+    result=[]
+    for x in r.json():
+        if x['protocol']!='usenet' or not x['enable'] or x['id']==5:continue
+        fields={i['name']:i.get('value') for i in x['fields']}
+        url=fields['baseUrl'].rstrip('/')+(fields.get('apiPath') or '/api')
+        result.append(dict(id=x['id'],name=labels.get(str(x['id'])) or x['name'],url=url,host=urlsplit(url).hostname))
+    return result
+
+def _newznab(q,kind='audio',broad=False):
+    api=os.environ['NEWZNAB_URL']
+    custom={urlsplit(x['url']).hostname for x in conn.read()['sources']}
+    names={x['id']:x['name'] for x in indexers() if x['host'] not in custom}
+    ids=list(names)
+    if not ids:return
+    q=q.replace('ä','ae').replace('ö','oe').replace('ü','ue').replace('ß','ss').replace('Ü','Ue').replace('Ä','Ae').replace('Ö','Oe')
+    r=requests.get(api+'/api/v1/search',params=dict(query=q,categories=({'audio':3000,'ebook':7000,'comic':7000} if broad else {'audio':3030,'ebook':7020,'comic':7030})[kind],type='search',indexerIds=ids),headers={'X-Api-Key':os.environ['NEWZNAB_API_KEY']},timeout=55)
+    r.raise_for_status()
+    for x in r.json():
+        url=x.get('downloadUrl') or ''
+        if url.startswith(api+'/'):
+            is_comic=bool(re.search(r'\b(comics?|graphic[ ._-]*novels?|cbz|cbr|manga)\b',x['title'],re.I))
+            if kind=='ebook' and is_comic:continue
+            yield _result(x['title'],x['size'],'Usenet · '+names.get(x['indexerId'],x['indexer']),('nzb',url),kind)
+
+def sab(mode,files=None,**params):
+    r=requests.post('http://aiobooks-sab:8080/api',params=dict(mode=mode,output='json',apikey=os.environ['SAB_KEY'],**params),files=files,timeout=40)
+    r.raise_for_status()
+    return r.json()
+
+class Cancelled(RuntimeError):pass
+class UsenetFailed(RuntimeError):pass
+
+def usenet(url,folder,ext,update,direct=False):
+    import shutil
+    update(None,'NZB wird abgerufen')
+    try:data=conn.fetch(url,64<<20) if direct else _fetch(url,64<<20)
+    except Exception:raise UsenetFailed('NZB-Abruf fehlgeschlagen · Indexer oder TLS prüfen') from None
+    if b'<nzb' not in data[:65536]:raise UsenetFailed('Ungültige NZB-Datei')
+    update(None,'Übergabe an SABnzbd')
+    response=sab('addfile',{'name':('book.nzb',data)},nzbname='book-'+secrets.token_hex(8))
+    if not response.get('nzo_ids'):raise UsenetFailed('SABnzbd hat die NZB abgelehnt')
+    jid=response['nzo_ids'][0]
+    try:
+        receive(jid,folder,ext,update)
+    except Cancelled:
+        sab('queue',name='delete',value=jid,del_files=1)
+        sab('history',name='delete',value=jid,del_files=1)
+        raise
+
+def receive(jid,folder,ext,update):
+    import shutil
+    for _ in range(1440):
+        update.check()
+        time.sleep(2)
+        for queued in sab('queue')['queue']['slots']:
+            if queued['nzo_id']==jid:
+                update(min(89,int(float(queued.get('percentage') or 0)*.89)),queued.get('sizeleft','')+' verbleibend · '+queued.get('timeleft',''))
+            if queued['nzo_id']==jid and queued['status']=='Paused':
+                sab('queue',name='delete',value=jid,del_files=1)
+                raise RuntimeError('Download pausiert oder Archiv geschützt. Andere Quelle wählen.')
+        for job in sab('history',nzo_ids=jid)['history']['slots']:
+            if job['nzo_id']!=jid:continue
+            if job['status'] not in ('Completed','Failed','Deleted'):
+                update(90,'Archiv wird geprüft und entpackt');continue
+            update.check()
+            if job['status']!='Completed':
+                actions=' '.join(str(v) for stage in job.get('stage_log',[]) for v in stage.get('actions',[]))
+                missing=re.search(r'(\d+) articles? (?:was|were) missing',actions,re.I)
+                reason=(missing[1]+' Artikel fehlen auf den Usenet-Servern' if missing else 'SABnzbd konnte die NZB nicht abschließen')
+                raise UsenetFailed(reason)
+            root=Path(job['storage']).resolve()
+            if not root.is_relative_to('/downloads/complete') or root==Path('/downloads/complete'):raise RuntimeError('Speicherpfad ungültig')
+            for i,f in enumerate(sorted(root.rglob('*') if root.is_dir() else [root])):
+                if f.is_file() and f.resolve().is_relative_to(root) and f.suffix.lower() in ext:
+                    update.check()
+                    shutil.copyfile(f,folder/(f'{i:05d} '+f.name))
+            if any(folder.iterdir()):
+                if root.is_dir():shutil.rmtree(root)
+                else:root.unlink()
+                return
+            raise UsenetFailed('NZB abgeschlossen, aber keine unterstützte Buchdatei enthalten')
+    raise RuntimeError('Usenet-Zeitlimit erreicht')
+
+def _stage(kind, ident, folder, ext, update):
+    if kind=='pg':
+        import zipfile
+        r=requests.get('https://www.gutenberg.org/cache/epub/'+ident+'/pg'+ident+'-images.epub',timeout=40)
+        r.raise_for_status()
+        dest=folder/'book.epub'
+        dest.write_bytes(r.content)
+        if not zipfile.is_zipfile(dest):raise RuntimeError('EPUB nicht verfügbar')
+        update(90,'EPUB geladen')
+        return
+    if kind=='cache':
+        update(None,'TorBox prüft die Verfügbarkeit')
+        job=_tb('torrents/createtorrent',{'magnet':(None,'magnet:?xt=urn:btih:'+ident),'add_only_if_cached':(None,'true'),'seed':(None,'3')})
+        kind,ident='torrent',job['torrent_id']
+    if kind=='lv':return archive(ident,folder,update)
+    if kind in ('nzb','direct'):return usenet(ident,folder,ext,update,kind=='direct')
+    endpoint, key = _TYPES[kind]
+    deadline = time.monotonic() + 3600
+    while True:
+        update.check()
+        job = _tb(endpoint + '/myitem', id=ident, files='true')
+        if job.get('cached') or job.get('download_finished'):
+            break
+        if job.get('download_state') in ('error', 'failed', 'dead') or time.monotonic() >= deadline:
+            raise RuntimeError('TorBox-Download fehlgeschlagen oder Zeitlimit erreicht.')
+        time.sleep(10)
+    if not job.get('files'):
+        raise RuntimeError('TorBox meldet keine Dateien.')
+    total=sum(int(f['size']) for f in job['files'] if Path(f['name']).suffix.lower() in ext)
+    done=0
+    for file in job['files']:
+        parts = file['name'].replace('\\', '/').split('/')
+        if file.get('infected') or any(p in ('', '.', '..') for p in parts):
+            raise RuntimeError('Unsicherer Dateieintrag.')
+        if Path(parts[-1]).suffix.lower() not in ext:continue
+        dest = folder / (str(file['id']).zfill(5)+' '+parts[-1])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        url = _tb(endpoint + '/requestdl', token=conn.token(),
+                  **{key: ident}, file_id=file['id'])
+        if urlsplit(url).scheme != 'https':
+            raise RuntimeError('Ungültiger Download-Link.')
+        with requests.get(url, stream=True, timeout=(10, 120)) as response:
+            response.raise_for_status()
+            with dest.open('xb') as out:
+                for block in response.iter_content(1024 * 1024):
+                    out.write(block)
+                    done+=len(block);update(int(90*done/max(total,1)),str(done//1048576)+" MiB geladen")
+                if file.get('size') and out.tell() != int(file['size']):
+                    raise RuntimeError('Dateigröße stimmt nicht überein.')
+
+
+def download(id, folder,kind,update):
+    with _lock:
+        expiry, ref = _refs.get(id, (0, None))
+    if expiry <= time.monotonic():
+        raise RuntimeError('Suchergebnis abgelaufen. Bitte erneut suchen.')
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.is_symlink() or any(folder.iterdir()):
+        raise RuntimeError('Zielverzeichnis muss leer sein.')
+    try:
+        _stage(*ref, folder,AUDIO if kind=='audio' else COMIC|{'.pdf'} if kind=='comic' else EBOOK-COMIC,update)
+    except RuntimeError:
+        raise
+    except Exception:
+        raise RuntimeError('Download fehlgeschlagen. Anbieter und Speicherplatz prüfen.') from None
+
+def librivox(q,lang):
+    term=re.sub(r'[^\w -]',' ',q).strip()
+    if not term:return
+    query='collection:librivoxaudio AND (title:("'+term+'") OR creator:("'+term+'"))'
+    query+=dict(de=' AND language:(ger OR deu)',en=' AND language:eng').get(lang,'')
+    r=requests.get('https://archive.org/advancedsearch.php',params={'q':query,'fl[]':['identifier','creator','title','language'],'rows':16,'output':'json'},timeout=12)
+    for x in r.json()['response']['docs']:
+        if re.fullmatch('[a-zA-Z0-9._-]+',x['identifier']):
+            yield _result(str(x.get('creator',''))+' - '+x['title'],0,'LibriVox · '+str(x.get('language','')),('lv',x['identifier']))
+
+def archive(ident,folder,update):
+    from urllib.parse import quote
+    r=requests.get('https://archive.org/metadata/'+ident,timeout=30)
+    files=[f for f in r.json()['files'] if f['name'].lower().endswith('.mp3') and f.get('source')=='original']
+    if sum(int(f['size']) for f in files)>6*1024**3:raise RuntimeError('Aufnahme zu groß')
+    def transfer(pair):
+        i,f=pair
+        with requests.get('https://archive.org/download/'+ident+'/'+quote(f['name']),stream=True,timeout=90) as r:
+            r.raise_for_status()
+            with (folder/('%04d.mp3'%i)).open('wb') as out:
+                for block in r.iter_content(262144):
+                    update.check();out.write(block)
+                if out.tell()!=int(f['size']):raise RuntimeError('Unvollständige Aufnahme')
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(3) as pool:
+        for i,_ in enumerate(pool.map(transfer,enumerate(files)),1):
+            update(int(90*i/len(files)),f'{i} von {len(files)} Dateien')

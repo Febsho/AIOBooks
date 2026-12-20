@@ -1,0 +1,77 @@
+import re,subprocess,tempfile,zipfile
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+# ISO 639-1, common ISO 639-2 aliases, and names found in release titles.
+SUPPORTED={
+ 'de':('deu','ger','german','deutsch(?:e|er|es)?'),
+ 'en':('eng','english','englisch'),
+ 'fr':('fra','fre','french','français','französisch','franzoesisch'),
+ 'es':('spa','spanish','español','spanisch'),
+ 'it':('ita','italian','italiano','italienisch'),
+ 'pt':('por','portuguese','português','portugiesisch'),
+ 'nl':('nld','dut','dutch','nederlands','niederländisch'),
+ 'pl':('pol','polish','polski','polnisch'),
+ 'ru':('rus','russian','russisch','русский'),
+ 'uk':('ukr','ukrainian','ukrainisch','українська'),
+ 'ja':('jpn','japanese','japanisch','日本語'),
+ 'ko':('kor','korean','koreanisch','한국어'),
+ 'zh':('zho','chi','chinese','chinesisch','中文'),
+ 'ar':('ara','arabic','arabisch','العربية'),
+ 'hi':('hin','hindi'),
+ 'sv':('swe','swedish','schwedisch','svenska'),
+ 'da':('dan','danish','dänisch','dansk'),
+ 'no':('nor','norwegian','norwegisch','norsk'),
+ 'fi':('fin','finnish','finnisch','suomi'),
+ 'tr':('tur','turkish','türkisch','türkçe'),
+}
+def identify(item):
+    title=item['title']
+    if item['source'].startswith('LibriVox'):title=item['source']
+    declared=item.get('declared','') or ''
+    combined=title+' '+declared
+    if re.search(r'\b(multi(?:lingual)?|bilingual|dual)\b',combined,re.I):return ''
+    marks=set()
+    for lang,names in SUPPORTED.items():
+        pattern='|'.join(names)
+        if re.search(r'(?<![^\W_])(?:'+pattern+r')(?![^\W_])',combined,re.I):marks.add(lang)
+        # Two-letter codes are only accepted when explicitly separated as a release tag.
+        if declared.lower().strip()==lang or re.search(r'(?:^|[.\[(_-])'+lang+r'(?:$|[.\])_-])',title,re.I) or re.search(r'\b'+lang.upper()+r'\b',title):
+            marks.add(lang)
+    return marks.pop() if len(marks)==1 else ''
+
+def audio_sample(file,fraction):
+    duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(file)],timeout=15))
+    with tempfile.TemporaryDirectory() as td:
+        wav=td+'/sample.wav'
+        subprocess.run(['ffmpeg','-nostdin','-v','error','-ss',str(max(0,(duration-29)*fraction)),'-i',str(file),'-map','0:a:0','-t','29','-ac','1','-ar','16000',wav],timeout=30,check=True)
+        result=subprocess.run(['whisper-cli','-t','2','-m','/settings/tiny.bin','-dl','-f',wav],capture_output=True,timeout=60,text=True)
+        m=re.search(r'auto-detected language:\s*(\w+)\s*\(p\s*=\s*([0-9.]+)',result.stderr+result.stdout)
+        if m:return m[1],float(m[2])
+    return '',0
+
+def verify(files,kind,lang,update):
+    if not lang:return
+    update(93,'Sprache wird geprüft')
+    if kind in ('ebook','comic'):
+        for f in files:
+            if f.suffix.lower()!='.epub':continue
+            with zipfile.ZipFile(f) as z:
+                for name in z.namelist():
+                    if name.lower().endswith('.opf') and z.getinfo(name).file_size<2**20:
+                        flags={i.text.lower().split('-')[0] for i in ET.fromstring(z.read(name)).findall('.//{*}language') if i.text}
+                        allowed={lang,*SUPPORTED.get(lang,())[:2]}
+                        if flags and not flags.issubset(allowed):raise RuntimeError('Abweichende E-Book-Sprache · Import gestoppt')
+        return
+    good=0
+    tracks=sorted((f for f in files if f.is_file()),key=lambda f:f.name)
+    tracks=[f for f in tracks if f.stat().st_size>500000] or tracks
+    for i,frac in enumerate((.26,.69,.49)):
+        update(93+i/2,f'Sprachprüfung · Hörprobe {i+1}')
+        try:detected,confidence=audio_sample(tracks[int(len(tracks)*frac)],frac)
+        except (OSError,ValueError,subprocess.SubprocessError):continue
+        if confidence<.8:continue
+        if detected!=lang:raise RuntimeError('Falsche Sprache erkannt ('+detected.upper()+') · Import gestoppt')
+        good+=1
+        if good==2:return
+    raise RuntimeError('Sprache nicht sicher erkennbar · Kein Import')
