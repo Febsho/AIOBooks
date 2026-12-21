@@ -653,5 +653,7 @@ def status():
 connections.install(app)
 import library
 library.install(app,sessions)
+import trackers
+trackers.install(app)
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
     threading.Thread(target=catalog.daily_refresh,daemon=True).start()

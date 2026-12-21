@@ -22,7 +22,7 @@ function icon(el,id){
  if(id==='rewind'||id==='forward'){
    path.setAttribute('stroke-width','1.4');
    const label=document.createElementNS(svg.namespaceURI,'text');
-   label.textContent='15';label.setAttribute('x','12');label.setAttribute('y','15.6');
+   label.textContent=window.prefs?.skip||'15';label.setAttribute('x','12');label.setAttribute('y','15.6');
    label.setAttribute('style','fill:currentColor;stroke:none;text-anchor:middle;font:bold 8px system-ui');svg.append(label)
  }
  el.replaceChildren(svg)
@@ -108,6 +108,7 @@ function saved(item){
 function save(item,file,value,extra){
  if(!item||!Number.isFinite(value))return;
  try{localStorage.setItem(progressKey(item),JSON.stringify({file,value,at:Date.now(),...extra}))}catch{}
+ window.trackProgress?.(item,file,extra)
 }
 function slider(el,value,max){
  el.max=Math.max(1,max||1);el.value=value||0;
@@ -356,7 +357,22 @@ if(audio.volume===.5){
 }else for(const el of document.querySelectorAll('.volume'))el.hidden=true;
 by('previousTrack').onclick=by('miniPrevious').onclick=()=>changeChapter(+by('trackSelect').value-1);
 by('nextTrack').onclick=by('miniNext').onclick=()=>changeChapter(+by('trackSelect').value+1);
-by('back15').onclick=by('miniBack').onclick=()=>seek(-15);by('forward15').onclick=by('miniForward').onclick=()=>seek(15);
+const skip=()=>Number(window.prefs?.skip)||15;
+by('back15').onclick=by('miniBack').onclick=()=>seek(-skip());by('forward15').onclick=by('miniForward').onclick=()=>seek(skip());
+let speedPref='',pausedAt=0;
+window.applyPlayerPrefs=()=>{
+ for(const [id,symbol,label] of [['back15','rewind','Back '],['miniBack','rewind','Back '],['forward15','forward','Forward '],['miniForward','forward','Forward ']]){
+   icon(by(id),symbol);by(id).setAttribute('aria-label',label+skip()+' seconds')
+ }
+ // Only a changed preference replaces the speed picked in the player.
+ if(window.prefs.speed!==speedPref){speedPref=window.prefs.speed;by('listenRate').value=by('miniRate').value=speedPref;audio.playbackRate=Number(speedPref)}
+};
+audio.addEventListener('pause',()=>pausedAt=Date.now());
+audio.addEventListener('play',()=>{
+ const back=Number(window.prefs?.rewind)||0;
+ if(back&&pausedAt&&Date.now()-pausedAt>=30000)seek(-back);
+ pausedAt=0
+});
 function miniPanel(open){
  by('miniPanel').hidden=!open;by('miniMore').setAttribute('aria-expanded',String(open))
 }
@@ -375,7 +391,7 @@ player.onclose=()=>{
 };
 if('mediaSession' in navigator){
  for(const [key,fn] of Object.entries({play,pause:()=>audio.pause(),nexttrack:by('nextTrack').onclick,
-   previoustrack:by('previousTrack').onclick,seekbackward:()=>seek(-15),seekforward:()=>seek(15),
+   previoustrack:by('previousTrack').onclick,seekbackward:()=>seek(-skip()),seekforward:()=>seek(skip()),
    seekto:e=>{if(active&&Number.isFinite(e.seekTime))audio.currentTime=e.seekTime}})){
    try{navigator.mediaSession.setActionHandler(key,fn)}catch{}
  }
@@ -405,6 +421,7 @@ function openReader(item,index,n){
  by('readDirection').value=item.kind==='manga'?'rtl':'ltr';
   by('readZoom').value=paper.dataset.zoom='fit';
  by('readSettings').hidden=true;by('readOptions').setAttribute('aria-expanded','false');
+ by('turn').value=window.prefs?.turn||'flip';
  for(const el of by('readSettings').querySelectorAll('select:not(#readFiles)')){
    const key=accountKey('reader.'+item.kind+'.'+el.id),value=localStorage.getItem(key);
    if(value)el.value=value;
@@ -513,7 +530,7 @@ async function loadPage(n,turned=false){
    const fresh=data?.file!==part;
    paper.querySelector('.turnStage')?.remove();
    const viewed=spread.filter(p=>!samePage||!data.spread.some(old=>old.n===p.n));
-   total=count;page=n;data={spread,file:part};controls();save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length});
+   total=count;page=n;data={spread,file:part};controls();save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length,fileDone:page+spread.length>=total});
    lastRead=Date.now();record(reading,0,viewed.length);
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
@@ -774,13 +791,19 @@ function navigate(name){
  if(name==='Discovery')loadShelves();else dashboard()
 }
 for(const btn of by('sections').children)btn.onclick=()=>navigate(btn.dataset.view);
+window.refreshDashboard=()=>dashboard();
+let started=false;
 window.mediaHome=async()=>{
  try{stats=JSON.parse(localStorage.getItem(accountKey('history')))||{}}catch{stats={}}
  setView('Overview');dashboard();
+ const first=!started;started=true;
  const id=++loadId;
  try{
    const result=await api('/library');
-   if(loadId===id){collection=result.items;dashboard()}
+   if(loadId===id){
+     collection=result.items;dashboard();
+     if(first&&window.prefs?.start&&window.prefs.start!=='Overview')navigate(window.prefs.start)
+   }
  }catch(e){if(id===loadId)by('dashboard').append(text('p',e.message))}
 };
 function dashboard(){
@@ -795,12 +818,12 @@ function dashboard(){
  if(view==='Statistics')statisticsView(root);else overviewView(root);
  // Animate on entering a view, not on the silent refreshes that follow.
  const key=view+range+Boolean(collection.length);
- if(key!==shown&&!matchMedia('(prefers-reduced-motion:reduce)').matches)reveal(root);
+ if(key!==shown&&motionOK())reveal(root);
  shown=key
 }
 let shown='',watcher;
 window.spawn=function(elements){
- if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+ if(!motionOK())return;
  const seen=new IntersectionObserver(entries=>entries.filter(e=>e.isIntersecting).forEach((e,i)=>{
    const el=e.target;seen.unobserve(el);el.style.setProperty('--wait',Math.min(i*45,600)+'ms');el.classList.add('in');
    // Clean up afterwards: Discovery reuses its shelves.

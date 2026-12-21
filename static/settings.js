@@ -1,0 +1,206 @@
+// Preferences of this device, and the reading trackers of the signed-in account.
+(()=>{
+const by=id=>document.getElementById(id);
+const DEFAULTS={accent:'',theme:'graphite',motion:'full',start:'Overview',skip:'15',speed:'1',rewind:'0',turn:'flip'};
+let stored={};try{stored=JSON.parse(localStorage.getItem('aio.prefs'))||{}}catch{}
+const prefs=window.prefs={...DEFAULTS,...stored};
+const THEMES={graphite:['Graphite','#0e0e11'],black:['Black','#000000'],midnight:['Midnight','#0a0f1f'],forest:['Forest','#0a1411'],plum:['Plum','#150d18']};
+const ACCENTS={'':'Automatic',"#f7bd83":'Peach','#ffd365':'Gold','#94dfce':'Mint','#8ab8ff':'Blue','#c6a4ff':'Lilac','#ff9bb3':'Rose','#ff8f70':'Coral','#a8e06c':'Lime'};
+function apply(){
+ const root=document.documentElement,theme=THEMES[prefs.theme]||THEMES.graphite;
+ root.style.setProperty('--bg',theme[1]);document.body.style.background=theme[1];
+ // Inline on body, so that it wins over the colour of the open category.
+ if(/^#[0-9a-f]{6}$/i.test(prefs.accent))document.body.style.setProperty('--accent',prefs.accent);
+ else document.body.style.removeProperty('--accent');
+ root.classList.toggle('calm',prefs.motion==='reduced');
+ window.applyPlayerPrefs?.()
+}
+function set(key,value){
+ prefs[key]=value;
+ try{localStorage.setItem('aio.prefs',JSON.stringify(prefs))}catch{}
+ apply()
+}
+apply();
+
+const dialog=text('dialog','','prefs');dialog.id='prefsDialog';dialog.setAttribute('aria-label','Settings');document.body.append(dialog);
+function group(title,...rows){const box=text('section','','prefGroup');box.append(text('h3',title),...rows);return box}
+function row(label,control,hint){
+ const line=text('label','','prefRow'),name=text('span',label);
+ if(hint)name.append(text('small',hint));
+ line.append(name,control);return line
+}
+function choose(options,value,change){
+ const select=text('select');
+ for(const [key,label] of options)select.add(new Option(label,key));
+ select.value=value;select.onchange=()=>change(select.value);return select
+}
+const pref=(label,key,options,hint)=>row(label,choose(options,prefs[key],v=>set(key,v)),hint);
+function button(label,action,cls=''){const b=text('button',label,cls);b.type='button';b.onclick=action;return b}
+
+function appearance(){
+ const themes=text('div','','swatches');
+ for(const [key,[name,color]] of Object.entries(THEMES)){
+   const b=button('',()=>{set('theme',key);draw()},'theme');b.style.background=color;b.append(text('span',name));
+   b.setAttribute('aria-pressed',String(prefs.theme===key));themes.append(b)
+ }
+ const accents=text('div','','swatches');
+ for(const [color,name] of Object.entries(ACCENTS)){
+   const b=button('',()=>{set('accent',color);draw()},'accent'+(color?'':' auto'));b.title=name;b.setAttribute('aria-label',name);
+   if(color)b.style.background=color;b.setAttribute('aria-pressed',String(prefs.accent===color));accents.append(b)
+ }
+ const custom=text('input','','custom');custom.type='color';custom.title='Own colour';custom.setAttribute('aria-label','Own colour');
+ custom.value=prefs.accent||'#f7bd83';custom.oninput=()=>set('accent',custom.value);custom.onchange=draw;
+ custom.classList.toggle('chosen',!!prefs.accent&&!(prefs.accent in ACCENTS));accents.append(custom);
+ return group('Appearance',text('p','Background','prefLabel'),themes,text('p','Accent colour','prefLabel'),accents,
+   pref('Animations','motion',[['full','Full'],['reduced','Reduced']]))
+}
+function general(){
+ const language=by('sourceLang');
+ const goal=choose([15,30,45,60,90,120].map(n=>[String(n),n+' min']),localStorage.getItem('aio.goal.'+by('user').textContent)||'30',
+   v=>{localStorage.setItem('aio.goal.'+by('user').textContent,v);window.refreshDashboard?.()});
+ return group('General',pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']]),
+   row('Source language',choose([...language.options].map(o=>[o.value,o.textContent]),localStorage.getItem('sourceLanguage')??language.value,v=>setSourceLanguage(v))),
+   row('Daily goal',goal))
+}
+const playback=()=>group('Listening and reading',
+ pref('Skip buttons','skip',[['10','10 sec'],['15','15 sec'],['30','30 sec'],['45','45 sec']]),
+ pref('Playback speed','speed',[.8,1,1.15,1.25,1.5,1.75,2].map(n=>[String(n),n+'×'])),
+ pref('Rewind after a pause','rewind',[['0','Off'],['5','5 sec'],['10','10 sec'],['30','30 sec']],'When you resume after 30 seconds or more'),
+ pref('Page turn','turn',[['flip','Curl'],['fade','Fade'],['none','Instant']],'For titles you have not set yourself'));
+
+function backup(){
+ const keys=()=>Object.keys(localStorage).filter(k=>k.startsWith('aio.')||k==='sourceLanguage');
+ const save=button('Export',()=>{
+   const link=text('a'),data=Object.fromEntries(keys().map(k=>[k,localStorage.getItem(k)]));
+   link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));link.download='aiobooks-backup.json';link.click();
+   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+ });
+ const file=text('input');file.type='file';file.accept='application/json,.json';file.hidden=true;
+ file.onchange=async()=>{
+   try{
+     const data=Object.entries(JSON.parse(await file.files[0].text())).filter(([k,v])=>(k.startsWith('aio.')||k==='sourceLanguage')&&typeof v==='string');
+     if(!data.length)throw Error();
+     if(!await ask('Import backup?','Progress, history and settings on this device are overwritten by the file.','Import'))return;
+     for(const [k,v] of data)localStorage.setItem(k,v);location.reload()
+   }catch{notify('This is not an AIOBooks backup.')}
+ };
+ const clear=button('Clear',async()=>{
+   if(!await ask('Clear history?','Statistics and history on this device are deleted. Your reading positions stay.','Clear'))return;
+   localStorage.removeItem('aio.history.'+by('user').textContent);location.reload()
+ },'danger');
+ return group('Data on this device',row('Backup',save,'Progress, history and settings'),row('Restore',button('Import',()=>file.click())),file,row('History and statistics',clear))
+}
+
+// Trackers
+let tracking=null,trackingUser='';
+async function call(data){
+ const user=by('user').textContent,result=await api('/tracking',data);
+ if(result.accounts){tracking=result;trackingUser=user}
+ return result
+}
+const SERVICES={
+ anilist:{name:'AniList',what:'Manga and light novels'},
+ hardcover:{name:'Hardcover',what:'Books, audiobooks and comics'}
+};
+function link(label,href){const a=text('a',label);a.href=href;a.target='_blank';a.rel='noopener';return a}
+function account(service){
+ const {name,what}=SERVICES[service],card=text('div','','tracker '+service),head=text('div','','trackerHead');
+ const who=tracking.accounts[service],title=text('span');title.append(text('strong',name),text('small',who!==undefined?'Connected as '+who:what));
+ head.append(text('span',name[0],'avatar'),title);card.append(head);
+ if(who!==undefined){
+   head.append(button('Disconnect',async()=>{
+     if(await ask('Disconnect '+name+'?','Progress is no longer sent. Your list on '+name+' stays as it is.','Disconnect')){await call({action:'disconnect',service});draw()}
+   }));return card
+ }
+ const steps=text('ol'),form=text('form'),input=text('input'),message=text('p','','prefLabel');
+ input.type='password';input.autocomplete='off';input.required=true;input.placeholder='Paste token';input.setAttribute('aria-label',name+' token');
+ const step=(...parts)=>{const li=text('li');li.append(...parts);steps.append(li)};
+ if(service==='anilist'){
+   const id=text('input');id.inputMode='numeric';id.placeholder='Client ID';id.setAttribute('aria-label','AniList client ID');
+   const get=link('Get your token ↗','#');get.onclick=e=>{
+     if(!/^\d+$/.test(id.value.trim())){e.preventDefault();message.textContent='Enter the client ID first.';return}
+     get.href='https://anilist.co/api/v2/oauth/authorize?client_id='+id.value.trim()+'&response_type=token'
+   };
+   step(link('Create an API client ↗','https://anilist.co/settings/developer'),' with the redirect URL https://anilist.co/api/v2/oauth/pin');
+   step('Enter its ID: ',id);step(get,' and paste it below.')
+ }else{
+   step(link('Create an API key ↗','https://hardcover.app/account/api/key/new?scope=read:me+read:me:content+read:catalog+read:library+write:library'),' with the preselected permissions.');
+   step('Copy it and paste it below.')
+ }
+ const submit=text('button','Connect','primary');form.append(input,submit);
+ form.onsubmit=async e=>{
+   e.preventDefault();submit.disabled=true;message.textContent='Checking …';
+   const token=input.value;
+   try{await call({action:'connect',service,token});draw()}
+   catch(err){message.textContent=err.message;submit.disabled=false}
+ };
+ card.append(steps,form,message);return card
+}
+// Choose the right entry by hand when the automatic match found none, or the wrong one.
+function rematch(entry,service,holder){
+ const form=text('form','','rematch'),input=text('input'),list=text('div');
+ input.value=entry.title;input.setAttribute('aria-label','Search '+SERVICES[service].name);
+ form.append(input,text('button','Search','primary'));holder.replaceChildren(form,list);
+ form.onsubmit=async e=>{
+   e.preventDefault();list.replaceChildren(text('p','Searching …','prefLabel'));
+   try{
+     const {found}=await call({action:'search',service,query:input.value});
+     list.replaceChildren(...found.map(f=>{
+       const b=button('',async()=>{await call({action:'link',service,item:entry.id,id:f.id,title:f.title});
+         holder.replaceChildren(text('p','Saved. It applies the next time you read or listen.','prefLabel'))},'candidate');
+       b.append(text('strong',f.title),text('small',f.detail));return b
+     }));
+     if(!found.length)list.append(text('p','Nothing found.','prefLabel'))
+   }catch(err){list.replaceChildren(text('p',err.message,'prefLabel'))}
+ };
+ input.focus()
+}
+function trackedList(){
+ const box=text('div','','tracked');
+ for(const entry of tracking.log.slice(0,8)){
+   for(const [service,result] of Object.entries(entry.services)){
+     const item=text('div','','trackedItem'+(result.ok?'':' failed')),info=text('span'),holder=text('div');
+     info.append(text('strong',entry.title),text('small',SERVICES[service].name+' · '+result.state+(result.match&&result.match!==entry.title?' · '+result.match:'')));
+     item.append(info,button(result.ok?'Change':'Match',()=>rematch(entry,service,holder)),holder);box.append(item)
+   }
+ }
+ return box
+}
+function trackers(){
+ const box=group('Tracking',text('p','Your progress is sent while you read or listen. The token is stored on your server, for your account only.','prefLabel'));
+ const content=text('div');box.append(content);
+ const fill=()=>{content.replaceChildren(account('anilist'),account('hardcover'));
+   if(tracking.log.length)content.append(text('p','Recently tracked','prefLabel'),trackedList())};
+ if(tracking&&trackingUser===by('user').textContent)fill();
+ else content.append(text('p','Loading …','prefLabel'));
+ return {box,load:()=>call({action:'status'}).then(fill).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
+}
+function draw(){
+ const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers();
+ const close=button('×',()=>dialog.close());close.setAttribute('data-close','');close.setAttribute('aria-label','Close');
+ head.append(text('h2','Settings'),close);
+ dialog.replaceChildren(head,appearance(),general(),playback(),track.box,backup());
+ dialog.scrollTop=top;return track
+}
+by('prefsBtn').onclick=()=>{const track=draw();dialog.showModal();dialog.scrollTop=0;track.load()};
+
+// Send progress a few seconds after it changes; a title is not sent again until it moves on.
+const sent=new Map(),timers=new Map();
+window.trackProgress=(item,file,extra)=>{
+ const user=by('user').textContent;
+ if(!user||!item?.id)return;
+ const done=Math.min(1,extra?.done||0),fileDone=!!extra?.fileDone;
+ const state=user+':'+Math.floor(done*50)+':'+(fileDone?file:-1)+':'+(done>=.98);
+ if(sent.get(item.id)===state)return;
+ sent.set(item.id,state);clearTimeout(timers.get(item.id));
+ timers.set(item.id,setTimeout(async()=>{
+   try{
+     if(!tracking||trackingUser!==user)await call({action:'status'});
+     if(!Object.keys(tracking.accounts).length)return;
+     await call({action:'sync',item:{id:item.id,title:item.title,author:item.author,kind:item.kind,file:item.files[file]?.name,files:item.files.length,done,fileDone}})
+   }catch{setTimeout(()=>sent.delete(item.id),120000)}
+ },6000))
+};
+window.forgetTracking=()=>{tracking=null;sent.clear()};
+window.addEventListener('mediaLogout',()=>{timers.forEach(clearTimeout);window.forgetTracking()})
+})();

@@ -503,3 +503,44 @@ dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhe
 .flyInside{position:absolute;inset:0;border-radius:inherit;transform:rotateY(180deg);backface-visibility:hidden;background:linear-gradient(90deg,#d8ceb9,#fbf6ea 12%,#fffdf8 80%,#e9e1d0)}
 .flyLeaf.sheet{box-shadow:0 4px 14px #0004}
 .flyLeaf.sheet>.flyInside:first-child{transform:none}
+/* Settings */
+html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important}
+#prefsDialog{width:min(560px,calc(100% - 24px));max-height:92dvh;padding:0 20px 24px;border-radius:28px;background:#131317;overscroll-behavior:contain}
+#prefsDialog[open]{animation:dRise .4s cubic-bezier(.2,.8,.2,1)}
+.prefHead{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;margin:0 -20px;padding:18px 20px 12px;background:#131317e6;backdrop-filter:blur(20px)}
+.prefHead h2{margin:0;font-size:28px;letter-spacing:-.04em}
+.prefGroup{margin-top:14px;padding:16px;border-radius:22px;background:#ffffff09}
+#prefsDialog .prefGroup h3{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:#ffffff80}
+.prefLabel{margin:10px 0 8px;font-size:13px;color:#ffffffa6}
+.prefRow{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:11px 0;border-top:1px solid #ffffff0f;margin:0}
+.prefRow>span{display:grid;gap:2px}
+.prefRow small{font-size:12px;color:#ffffff80}
+#prefsDialog :is(select,input:not([type=color],[type=file])){background:#00000055;color:#fff;border:0;border-radius:12px;padding:9px 12px;font:inherit;min-width:0}
+#prefsDialog :is(button){border:0;border-radius:30px;background:#ffffff17;color:#fff;padding:8px 15px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;flex:none}
+#prefsDialog button.primary{background:var(--accent,#a7eddb);color:#141418}
+#prefsDialog button.danger{background:#e5484d33;color:#ff9a9d}
+#prefsDialog .prefHead button{width:36px;height:36px;padding:0;border-radius:50%;font-size:20px}
+.swatches{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:6px}
+#prefsDialog .swatches .accent{width:34px;height:34px;padding:0;border-radius:50%}
+#prefsDialog .swatches .auto{background:conic-gradient(#f7bd83,#ffd365,#94dfce,#8ab8ff,#c6a4ff,#ff9bb3,#f7bd83)}
+#prefsDialog .swatches .theme{width:86px;height:58px;padding:0 0 6px;border-radius:14px;display:flex;align-items:flex-end;justify-content:center;box-shadow:inset 0 0 0 1px #ffffff26}
+#prefsDialog .swatches [aria-pressed=true],.swatches input.chosen{outline:2px solid #fff;outline-offset:2px}
+.swatches input[type=color]{width:34px;height:34px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.swatches input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.swatches input[type=color]::-webkit-color-swatch{border:2px dashed #fff8;border-radius:50%}
+.tracker{padding:14px;border-radius:18px;background:#ffffff0a;margin-top:10px}
+.trackerHead{display:flex;align-items:center;gap:12px}
+.trackerHead>span:nth-child(2){flex:1;display:grid;min-width:0}
+.trackerHead small,.trackedItem small,.candidate small{font-size:12px;color:#ffffff8c}
+.tracker .avatar{width:38px;height:38px;flex:none;border-radius:12px;display:grid;place-items:center;font-weight:800;background:linear-gradient(140deg,#02a9ff,#2b2d42)}
+.tracker.hardcover .avatar{background:linear-gradient(140deg,#6366f1,#312e81)}
+.tracker ol{padding-left:20px;font-size:13px;line-height:2;color:#ffffffb8}
+.tracker a{color:var(--accent,#a7eddb)}
+.tracker ol input{width:130px;padding:5px 10px!important}
+.tracker form,.rematch{display:flex;gap:8px}
+.tracker form input,.rematch input{flex:1}
+.trackedItem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 0;border-top:1px solid #ffffff0f}
+.trackedItem>span{display:grid;min-width:0}
+.trackedItem.failed small{color:#ff9a9d}
+.trackedItem>div{grid-column:1/-1}
+#prefsDialog .candidate{display:grid;width:100%;text-align:left;border-radius:12px;margin-top:6px}

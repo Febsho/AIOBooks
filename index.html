@@ -363,7 +363,7 @@ header{background:#0e0e11e8}
 </style><link rel="stylesheet" href="/static/media.css"></head><body>
 <header><div class="shell nav"><a class="brand" href="#" id="home"><b>AIO</b>Books</a>
 
-<div class="tools"><button class="plain" id="openSearch" title="Search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button><button class="plain" id="activityBtn" title="Activity" aria-label="Activity"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></button><button class="plain" id="settings" title="Connections" aria-label="Connections"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="m9 3 6 0 1 4 4 2v6l-4 2-1 4H9l-1-4-4-2V9l4-2z"/></svg></button><span class="username small" id="user"></span><button class="plain" id="logout" title="Sign out" aria-label="Sign out">⎋</button></div></div><nav id="sections" class="shell" aria-label="Main">
+<div class="tools"><button class="plain" id="openSearch" title="Search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button><button class="plain" id="activityBtn" title="Activity" aria-label="Activity"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></button><button class="plain" id="prefsBtn" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6"/></svg></button><button class="plain" id="settings" title="Connections" aria-label="Connections"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="m9 3 6 0 1 4 4 2v6l-4 2-1 4H9l-1-4-4-2V9l4-2z"/></svg></button><span class="username small" id="user"></span><button class="plain" id="logout" title="Sign out" aria-label="Sign out">⎋</button></div></div><nav id="sections" class="shell" aria-label="Main">
 <button data-view="Overview">Overview</button><button data-view="My Library" id="myLibrary">My Library</button>
 <button data-view="Discovery">Discovery</button><button data-view="Statistics">Statistics</button><button data-view="History">History</button></nav></header>
 <section class="shell" id="dashboard"></section>
@@ -556,7 +556,7 @@ function cachedShelves(category){
  }).catch(e=>{shelvesCache.delete(category);throw e});
  shelvesCache.set(category,{day:today,promise,expires:Date.now()+1800000});return promise
 }
-const motionOK=()=>!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const motionOK=()=>!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&!document.documentElement.classList.contains('calm');
 let collectionBooks=[],collectionRanked=false;
 function drawCollection(){
  const term=$('within').value.trim().toLocaleLowerCase(),sort=$('sortBooks').value;
@@ -770,7 +770,7 @@ function ask(title,message,ok,cancel='Cancel'){
 }
 const notify=message=>ask('Something went wrong',message,'OK','');
 {
- const closable=['detailDialog','editBook','searchDialog','collection','activityDialog','drawer'];
+ const closable=['detailDialog','editBook','searchDialog','collection','activityDialog','drawer','prefsDialog'];
  const beside=e=>{
    if(!closable.includes(e.target.id))return false;
    const r=(e.target.id==='detailDialog'?$('detailPanel'):e.target).getBoundingClientRect();
@@ -1560,5 +1560,5 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 </aside>
 </dialog>
 <script src="/static/pageturn.js"></script>
-<script src="/static/media.js"></script>
+<script src="/static/media.js"></script><script src="/static/settings.js"></script>
 </body></html>
