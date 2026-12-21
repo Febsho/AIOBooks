@@ -105,10 +105,71 @@ function progressKey(item){return 'aio.media.'+by('user').textContent+'.'+(item.
 function saved(item){
  try{return JSON.parse(localStorage.getItem(progressKey(item)))||{}}catch{return {}}
 }
+function store(item,record){
+ try{localStorage.setItem(progressKey(item),JSON.stringify(record))}catch{}
+}
+// While the server is asked for a newer position, the old one must not be written back.
+let holding='';
 function save(item,file,value,extra){
- if(!item||!Number.isFinite(value))return;
- try{localStorage.setItem(progressKey(item),JSON.stringify({file,value,at:Date.now(),...extra}))}catch{}
- window.trackProgress?.(item,file,extra)
+ if(!item||!Number.isFinite(value)||holding===item.id)return;
+ const old=saved(item);
+ // Opening or pausing without moving is no news for the other devices.
+ const unmoved=old.at&&old.file===file&&Math.abs((extra?.done??0)-(old.done??0))<.001&&
+   (item.kind==='audio'?Math.abs(old.value-value)<1:old.value===value);
+ const relaid=old.at&&extra?.count&&old.count&&extra.count!==old.count&&Math.abs(extra.done-old.done)<1/extra.count+.001;
+ if(unmoved||relaid)return;
+ const record={file,value,at:Date.now(),...extra};
+ store(item,record);
+ window.trackProgress?.(item,file,extra);
+ send(item.id,record)
+}
+const outbox=new Map();let sendTimer=0;
+function send(id,record){
+ if(!/^[0-9a-f]{32}$/.test(id))return;
+ outbox.set(id,record);
+ if(!sendTimer)sendTimer=setTimeout(flush,2000)
+}
+function flush(){
+ clearTimeout(sendTimer);sendTimer=0;
+ if(!by('user').textContent)return outbox.clear();
+ for(const [id,record] of outbox){
+   outbox.delete(id);
+   fetch('/progress',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
+     body:JSON.stringify(record.reset?{action:'reset',item:id,at:record.at}:{action:'save',item:id,record})})
+     // Offline: kept and retried with the next pull.
+     .then(r=>{if(!r.ok&&r.status>=500&&!outbox.has(id))outbox.set(id,record)}).catch(()=>{if(!outbox.has(id))outbox.set(id,record)})
+ }
+}
+// Takes over every position that is newer than the one on this device, and returns their ids.
+async function pull(item=''){
+ if(!by('user').textContent)return new Set();
+ flush();
+ const user=by('user').textContent,{items}=await api('/progress',{action:'pull',item}),changed=new Set();
+ if(by('user').textContent!==user)return changed;
+ for(const [id,record] of Object.entries(items)){
+   const local=saved({id});
+   if(record.at<=(local.at||0))continue;
+   changed.add(id);
+   if(record.reset){try{localStorage.removeItem(progressKey({id}))}catch{}}
+   else store({id},record)
+ }
+ // Positions this device had before syncing existed, or made while offline.
+ for(const entry of item?[]:collection){
+   const local=saved(entry);
+   if(local.at&&local.at>(items[entry.id]?.at||0))send(entry.id,local)
+ }
+ return changed
+}
+const within=(promise,ms)=>Promise.race([promise,new Promise(resolve=>setTimeout(resolve,ms,new Set()))]).catch(()=>new Set());
+// Where to continue in a file of `count` pages: other layouts and other apps only know the fraction.
+function resumePage(item,mark,file,count){
+ if(Number.isFinite(mark.value)&&(!mark.count||mark.count===count))return Math.min(count-1,mark.value);
+ const inside=Math.max(0,Math.min(1,(mark.done||0)*item.files.length-file));
+ return Math.max(0,Math.min(count-1,Math.round(inside*count)-1))
+}
+function resumeFile(item,mark){
+ if(Number.isFinite(mark.value))return item.files[mark.file]?mark.file:0;
+ return Math.max(0,Math.min(item.files.length-1,Math.ceil((mark.done||0)*item.files.length)-1))
 }
 function slider(el,value,max){
  el.max=Math.max(1,max||1);el.value=value||0;
@@ -132,7 +193,8 @@ function drawLibrary(){
  const ordered=items.map(b=>[b,saved(b)]).sort((a,b)=>sort?(groups(a[0])[0]||'').localeCompare(groups(b[0])[0]||'')||a[0].title.localeCompare(b[0].title,undefined,{numeric:true}):(b[1].at||0)-(a[1].at||0));
  for(const [item,mark] of ordered){
    const card=text('button');paint(card,item);
-   const detail=mark.at?(mark.done>=FINISHED?'✓ Finished':item.kind==='audio'?clock(mark.value):'Page '+(mark.value+1)):'';
+   const detail=mark.at?(mark.done>=FINISHED?'✓ Finished':item.kind==='audio'?clock(mark.value):
+     Number.isFinite(mark.value)?'Page '+(mark.value+1):Math.round((mark.done||0)*100)+'%'):'';
    card.append(art(item),text('strong',item.title),text('small',(sort&&groups(item)[0])||item.author||'Unknown author'),
       text('span',[kinds[item.kind],detail].filter(Boolean).join(' · '),'mKicker'));
    card.onclick=()=>flyOpen(item,card.querySelector('.libArt'));
@@ -169,7 +231,8 @@ window.openLibrary=async function(folder){
      if(item){drawLibrary();openItem(item);return}
    }
    drawLibrary();window.spawn([...by('libResume').children,...by('libGrid').children]);
-   window.refreshTrackerTabs?.()
+   window.refreshTrackerTabs?.();
+   refresh()
  }catch(e){if(id===loadId)by('libStatus').textContent=e.message}
 };
 by('libSort').onchange=by('facet').onchange=drawLibrary;
@@ -180,12 +243,54 @@ function openItem(item){
  const mark=saved(item),part=item.files[mark.file]?mark.file:0;
  if(item.kind==='audio'){
    show(player);mini.hidden=true;
-   if(active?.id!==item.id)startTrack(item,part,mark.value||0);
-   else play()
+   // Playback starts at once, within the click; a newer position from elsewhere is taken over right after.
+   if(active?.id!==item.id){startTrack(item,part,mark.value||0);catchUp()}
+   else{catchUp();play()}
  }else{
-   audio.pause();openReader(item,part,mark.value||0)
+   audio.pause();openReader(item)
  }
 }
+async function catchUp(){
+ const item=active;if(!item||holding===item.id)return;
+ holding=item.id;
+ const changed=await within(pull(item.id),5000);
+ if(holding===item.id)holding='';
+ if(active===item&&changed.has(item.id))await applyRemote(item)
+}
+// Move what is open to the position that another device or app reached.
+async function applyRemote(item){
+ const mark=saved(item);if(!mark.at)return;
+ if(item===active){
+   const file=item.files[mark.file]?mark.file:0;
+   // Switching tracks must not write the old place over the one just received.
+   holding=item.id;
+   try{
+     if(file===track&&audio.readyState)audio.currentTime=mark.value||0;
+     else startTrack(item,file,mark.value||0,!audio.paused)
+   }finally{holding=''}
+ }
+ if(item.id===reading?.id&&data){
+   const file=resumeFile(item,mark);
+   if(file!==part){part=file;by('readFiles').value=String(file);paper.replaceChildren()}
+   data=null;
+   const count=(await prepare(0)).result.count;
+   loadPage(resumePage(item,mark,file,count))
+ }
+}
+let refreshing=false;
+async function refresh(){
+ if(refreshing||document.hidden||!by('user').textContent)return;
+ refreshing=true;
+ try{
+   const changed=await pull();
+   const busy=active&&!audio.paused?active.id:'';
+   for(const item of [active,reading])if(item&&item.id!==busy&&changed.has(item.id))await applyRemote(item);
+   if(changed.size){if(!library.hidden)drawLibrary();dashboard()}
+ }catch{}finally{refreshing=false}
+}
+setInterval(refresh,60000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();else refresh()});
+addEventListener('online',refresh);
 function rates(el){
  for(const n of [.65,.8,1,1.15,1.25,1.5,1.75,2,2.5])el.add(new Option(n+'×',n));
  el.value='1'
@@ -374,6 +479,7 @@ window.applyPlayerPrefs=()=>{
 };
 audio.addEventListener('pause',()=>pausedAt=Date.now());
 audio.addEventListener('play',()=>{
+ if(pausedAt&&Date.now()-pausedAt>=10000)catchUp();
  const back=Number(window.prefs?.rewind)||0;
  if(back&&pausedAt&&Date.now()-pausedAt>=30000)seek(-back);
  pausedAt=0
@@ -417,7 +523,9 @@ function controls(){
  slider(position,page+1,total);position.style.setProperty('--played',(total>1?100*page/(total-1):0)+'%');
  by('pageCount').textContent=data?(page+1)+(data.spread.length>1?'–'+(page+2):'')+' / '+total:'—'
 }
-function openReader(item,index,n){
+async function openReader(item){
+ const start=saved(item),index=resumeFile(item,start);
+ const opening=++revision;
  reader.classList.remove('focusMode');
  by('miniReader').hidden=true;cancelTurn();cache.clear();raw.clear();rawBytes=0;reading=item;part=index;page=total=0;data=null;controls();
  by('readTitle').textContent=item.title;tintFrom(reader,item.cover);
@@ -427,16 +535,58 @@ function openReader(item,index,n){
   by('readZoom').value=paper.dataset.zoom='fit';
  by('readSettings').hidden=true;by('readOptions').setAttribute('aria-expanded','false');
  by('turn').value=window.prefs?.turn||'flip';
+ by('textSize').value='17';
  for(const el of by('readSettings').querySelectorAll('select:not(#readFiles)')){
    const key=accountKey('reader.'+item.kind+'.'+el.id),value=localStorage.getItem(key);
    if(value)el.value=value;
    el.oninput=()=>localStorage.setItem(key,el.value)
  }
  paper.dataset.zoom=by('readZoom').value;paper.dataset.tone=by('paperTone').value;
+ // On a phone a book fills the screen with its paper colour; art keeps the dark frame.
+ reader.dataset.look=item.kind==='ebook'?by('paperTone').value:'art';
  syncSettings();
- paper.replaceChildren();show(reader);loadPage(n)
+ paper.replaceChildren();resetZoom();show(reader);
+ status.textContent='Loading …';
+ by('textSizeRow').hidden=!reflowable();measure();
+ // Ask for the latest position before showing a page, so an old one is never written back.
+ await within(pull(item.id),2500);
+ if(opening!==revision||reading!==item)return;
+ const mark=saved(item),file=resumeFile(item,mark);
+ if(file!==part){part=file;by('readFiles').value=String(file);measure()}
+ try{
+   const count=(await prepare(0)).result.count;
+   if(reading===item&&opening===revision)loadPage(resumePage(item,mark,file,count))
+ }catch{if(reading===item&&opening===revision)loadPage(0)}
 }
-const pageUrl=n=>'/reader/'+reading.id+'/'+part+'/'+n;
+const reflowable=()=>['epub','mobi','fb2'].includes(reading?.files[part]?.ext);
+const coarse=matchMedia('(pointer:coarse)').matches;
+let screenFit={w:0,layout:''};
+// Ask the server for pages that match this screen's pixels, so that text stays sharp.
+function measure(){
+ const box=by('paperView'),columns=by('spread').value==='1'?1:2,dpr=Math.min(3,window.devicePixelRatio||1);
+ const width=(box.clientWidth||innerWidth)/columns,height=box.clientHeight||innerHeight-130;
+ const text=reflowable(),page=Math.round(Math.max(280,Math.min(width,Math.max(340,height*.7))));
+ const shown=text?page:by('readZoom').value==='fit'?Math.min(width,height*.8):width*(by('readZoom').value==='large'?1.65:1);
+ screenFit={w:Math.round(Math.min(2800,Math.max(800,shown*dpr))),
+   layout:text?page+'x'+Math.round(Math.max(400,Math.min(1400,height)))+'x'+by('textSize').value:''}
+}
+// A new layout changes the page numbers, so the place is kept as a fraction of the file.
+async function relayout(){
+ if(!reading)return;
+ const before=screenFit.w+screenFit.layout;measure();
+ if(before===screenFit.w+screenFit.layout)return;
+ const inside=data&&total?page/total:0,item=reading,file=part;
+ cancelTurn();cache.clear();raw.clear();rawBytes=0;++prerendering;
+ try{
+   const count=(await prepare(0)).result.count;
+   if(reading===item&&part===file){data=null;paper.replaceChildren();loadPage(Math.min(count-1,Math.round(inside*count)))}
+ }catch{status.textContent='Page unavailable.'}
+}
+function pageUrl(n,width=screenFit.w){
+ const query=new URLSearchParams({inline:'1',w:width});
+ if(screenFit.layout)query.set('layout',screenFit.layout);
+ return '/reader/'+reading.id+'/'+part+'/'+n+'?'+query
+}
 async function getPage(url){
  const response=await fetch(url);
  if(!response.ok)throw Error(response.status===401?'Sign in again.':'Unable to read this page.');
@@ -444,11 +594,12 @@ async function getPage(url){
 }
 const cache=new Map(),raw=new Map();
 let rawBytes=0,prerendering=0;
-const RAW_LIMIT=350e6;
+// Phones run out of memory long before a desktop does.
+const RAW_LIMIT=coarse?90e6:350e6;
 function fetchPage(n){
  const url=pageUrl(n);
  if(raw.has(url))return raw.get(url);
- const task=getPage(url+'?inline=1').then(result=>{rawBytes+=(result.image||'').length;return result})
+ const task=getPage(url).then(result=>{rawBytes+=(result.image||'').length;return result})
    .catch(e=>{raw.delete(url);throw e});
  raw.set(url,task);return task
 }
@@ -535,13 +686,14 @@ async function loadPage(n,turned=false){
    const fresh=data?.file!==part;
    paper.querySelector('.turnStage')?.remove();
    const viewed=spread.filter(p=>!samePage||!data.spread.some(old=>old.n===p.n));
-   total=count;page=n;data={spread,file:part};controls();save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length,fileDone:page+spread.length>=total*FINISHED});
+   total=count;page=n;data={spread,file:part};controls();// Showing where one left off is not progress; only moving on from there is.
+   if(!fresh||!saved(reading).at)save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length,fileDone:page+spread.length>=total*FINISHED,count:total});
    lastRead=Date.now();record(reading,0,viewed.length);
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
    for(const node of nodes)node.style.visibility='';
    const ghost=!turned&&!fresh&&!samePage&&by('turn').value==='fade'&&motionOK()?PageTurn.ghost(paper):null;
-   paper.replaceChildren(...nodes);by('paperView').scrollTo(0,0);
+   resetZoom();paper.replaceChildren(...nodes);by('paperView').scrollTo(0,0);
    if(ghost){
      paper.append(ghost);
      const fade=animate(ghost,[{opacity:1},{opacity:0}],260);
@@ -550,7 +702,8 @@ async function loadPage(n,turned=false){
    status.textContent='';
    // Keep the neighbouring spreads decoded so a turn starts without delay.
    const nearby=[];
-   for(let i=n-4;i<n+spread.length+4;i++)if(i>=0&&i<count)nearby.push(i);
+   const reach=coarse?2:4;
+   for(let i=n-reach;i<n+spread.length+reach;i++)if(i>=0&&i<count)nearby.push(i);
    const keep=new Set(nearby.map(pageUrl));
    for(const key of cache.keys())if(!keep.has(key))cache.delete(key);
    if(by('preload').value==='on')for(const i of nearby.sort((a,b)=>Math.abs(a-n-(forward?1:-1))-Math.abs(b-n-(forward?1:-1))))prepare(i).catch(()=>{});
@@ -562,10 +715,12 @@ async function loadPage(n,turned=false){
    const link=text('a','Download file');link.href=reading.files[part].url;link.download=reading.files[part].name;status.append(link)
  }finally{clearTimeout(loading)}
 }
-by('spread').onchange=by('readDirection').onchange=()=>loadPage(page);
+by('spread').onchange=()=>{const old=screenFit.w+screenFit.layout;measure();if(old===screenFit.w+screenFit.layout)loadPage(page);else{screenFit={w:0,layout:''};relayout()}};
+by('readDirection').onchange=()=>loadPage(page);
+by('textSize').addEventListener('change',relayout);
 by('preload').addEventListener('change',prerender);
-by('paperTone').onchange=e=>paper.dataset.tone=e.target.value;
-by('readZoom').onchange=e=>paper.dataset.zoom=e.target.value;
+by('paperTone').onchange=e=>{paper.dataset.tone=e.target.value;if(reading?.kind==='ebook')reader.dataset.look=e.target.value};
+by('readZoom').onchange=e=>{paper.dataset.zoom=e.target.value;resetZoom();relayout()};
 // The sidebar shows the hidden selects as segmented controls and switches.
 const settings=by('readSettings');
 function setSettings(open){
@@ -602,11 +757,12 @@ by('readOptions').onclick=()=>setSettings(settings.hidden);
 by('readSettingsClose').onclick=()=>setSettings(false);
 paper.parentElement.addEventListener('pointerdown',e=>{if(!settings.hidden){setSettings(false);e.stopImmediatePropagation()}},true);
 reader.oncancel=e=>{e.preventDefault();if(!settings.hidden)setSettings(false);else dismiss(reader)};
-by('readFiles').onchange=e=>{cancelTurn();part=Number(e.target.value);paper.replaceChildren();data=null;controls();loadPage(0)};
+by('readFiles').onchange=e=>{cancelTurn();part=Number(e.target.value);paper.replaceChildren();data=null;controls();by('textSizeRow').hidden=!reflowable();measure();loadPage(0)};
 position.oninput=()=>{slider(position,position.value,total);position.style.setProperty('--played',(total>1?100*(position.value-1)/(total-1):0)+'%');by('pageCount').textContent=position.value+' / '+total};
 position.onchange=()=>loadPage(Number(position.value)-1);
 reader.onkeydown=e=>{
  if(e.target.matches('select,input'))return;
+ if(!e.ctrlKey&&!e.metaKey&&['+','=','-','0'].includes(e.key)){e.preventDefault();e.key==='0'?resetZoom():zoomBy(e.key==='-'?1/1.4:1.4);return}
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();by('page'+e.key.slice(5)).click()}
 };
 const stageView=by('paperView');
@@ -648,15 +804,125 @@ stageView.onpointerup=stageView.onpointercancel=async e=>{
    return
  }
  if(cancelled||Math.hypot(dx,e.clientY-d.y)>8)return;
- if(reader.classList.contains('focusMode')){reader.classList.remove('focusMode');return}
- if(by('tapEdges').value==='no'||paper.dataset.zoom!=='fit'||window.getSelection()?.toString())return;
+ if(window.getSelection()?.toString())return;
  const x=e.clientX/window.innerWidth;
- if(x<.3||x>.7)turnPage((x>.5)!==rtl()?1:-1,e.clientY);
- else reader.classList.toggle('focusMode')
+ if(by('tapEdges').value==='yes'&&paper.dataset.zoom==='fit'&&!reader.classList.contains('focusMode')&&(x<.25||x>.75))
+   return turnPage((x>.5)!==rtl()?1:-1,e.clientY);
+ tap(e.clientX,e.clientY)
 };
-window.addEventListener('resize',()=>{if(turn)cancelTurn()});
+let lastTap=null,tapTimer=0;
+function tap(x,y){
+ const now=performance.now(),double=lastTap&&now-lastTap.at<300&&Math.hypot(x-lastTap.x,y-lastTap.y)<40;
+ clearTimeout(tapTimer);
+ if(double&&canZoom()){lastTap=null;zoom.s>1?resetZoom():zoomTo(2.5,x,y);return}
+ lastTap={at:now,x,y};
+ tapTimer=setTimeout(()=>{if(reader.open)reader.classList.toggle('focusMode')},canZoom()?300:0)
+}
+
+// Zoom: pinch or double tap on a phone; wheel with Ctrl, trackpad, buttons or +/- on a computer.
+const zoom={s:1,x:0,y:0},fingers=new Map(),MAX_ZOOM=6;
+let pinch=null,pan=null,sharpenTimer=0;
+const canZoom=()=>paper.dataset.zoom==='fit'&&!!data&&!paper.querySelector('article');
+function applyZoom(){
+ zoom.x=Math.max(paper.clientWidth*(1-zoom.s),Math.min(0,zoom.x));
+ zoom.y=Math.max(paper.clientHeight*(1-zoom.s),Math.min(0,zoom.y));
+ paper.style.transform=zoom.s>1?'translate('+zoom.x+'px,'+zoom.y+'px) scale('+zoom.s+')':'';
+ reader.classList.toggle('zoomed',zoom.s>1);
+ by('zoomOut').disabled=zoom.s<=1
+}
+function resetZoom(){
+ zoom.s=1;zoom.x=zoom.y=0;pinch=pan=null;clearTimeout(sharpenTimer);applyZoom()
+}
+// Keep the point under the fingers or the mouse where it is.
+function zoomTo(scale,cx,cy){
+ if(!canZoom())return;
+ cancelTurn();
+ const box=paper.getBoundingClientRect(),next=Math.max(1,Math.min(MAX_ZOOM,scale));
+ const px=cx-(box.left-zoom.x),py=cy-(box.top-zoom.y);
+ zoom.x=px-(px-zoom.x)*next/zoom.s;zoom.y=py-(py-zoom.y)*next/zoom.s;zoom.s=next<1.02?1:next;
+ applyZoom();
+ clearTimeout(sharpenTimer);sharpenTimer=setTimeout(sharpen,250)
+}
+function zoomBy(factor){
+ const box=by('paperView').getBoundingClientRect();
+ zoomTo(zoom.s*factor,box.left+box.width/2,box.top+box.height/2)
+}
+// Rendered pages are fetched again at the zoomed size; comic images already are the originals.
+async function sharpen(){
+ if(zoom.s<1.25||!data||reading.files[part].ext==='cbz')return;
+ const width=Math.min(3200,Math.round(screenFit.w*zoom.s)),item=reading,file=part,shown=data;
+ for(const {n,node} of shown.spread){
+   if(node.tagName!=='IMG'||node.sharp>=width)continue;
+   try{
+     const image=new Image();image.src=(await getPage(pageUrl(n,width))).image;await image.decode();
+     if(reading!==item||part!==file||data!==shown)return;
+     node.src=image.src;node.sharp=width
+   }catch{}
+ }
+}
+const spreadOf=()=>{const [a,b]=[...fingers.values()];return {d:Math.hypot(a.x-b.x,a.y-b.y)||1,x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
+stageView.addEventListener('pointerdown',e=>{
+ if(e.button||!canZoom()||e.target.closest('a'))return;
+ if(e.isPrimary)fingers.clear();
+ fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(fingers.size===2){
+   // The second finger turns a swipe into a pinch.
+   drag=null;cancelTurn();clearTimeout(tapTimer);lastTap=null;pan=null;
+   pinch={...spreadOf(),s:zoom.s};
+ }else if(zoom.s>1&&fingers.size===1){
+   pan={x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,moved:false}
+ }else return;
+ try{stageView.setPointerCapture(e.pointerId)}catch{}
+ e.stopImmediatePropagation()
+},true);
+stageView.addEventListener('pointermove',e=>{
+ if(!fingers.has(e.pointerId))return;
+ fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pinch&&fingers.size>=2){
+   const now=spreadOf();
+   zoom.x+=now.x-pinch.x;zoom.y+=now.y-pinch.y;pinch.x=now.x;pinch.y=now.y;
+   zoomTo(pinch.s*now.d/pinch.d,now.x,now.y)
+ }else if(pan){
+   zoom.x+=e.clientX-pan.x;zoom.y+=e.clientY-pan.y;pan.x=e.clientX;pan.y=e.clientY;
+   if(Math.hypot(e.clientX-pan.startX,e.clientY-pan.startY)>8)pan.moved=true;
+   applyZoom()
+ }else return;
+ e.stopImmediatePropagation()
+},true);
+for(const name of ['pointerup','pointercancel'])stageView.addEventListener(name,e=>{
+ if(!fingers.delete(e.pointerId)||!(pinch||pan))return;
+ e.stopImmediatePropagation();
+ if(pinch){
+   pinch=null;
+   // The remaining finger keeps panning without a jump.
+   const [rest]=fingers.values();
+   pan=rest?{x:rest.x,y:rest.y,startX:rest.x,startY:rest.y,moved:true}:null;
+   return
+ }
+ if(!pan.moved&&name==='pointerup')tap(e.clientX,e.clientY);
+ pan=null
+},true);
+stageView.addEventListener('wheel',e=>{
+ if(!canZoom()||!(e.ctrlKey||zoom.s>1))return;
+ e.preventDefault();
+ if(e.ctrlKey)zoomTo(zoom.s*Math.exp(-Math.max(-50,Math.min(50,e.deltaY))*.01),e.clientX,e.clientY);
+ else{zoom.x-=e.deltaX;zoom.y-=e.deltaY;applyZoom()}
+},{passive:false});
+// Safari would zoom the whole page instead.
+for(const name of ['gesturestart','gesturechange'])reader.addEventListener(name,e=>e.preventDefault());
+by('zoomIn').onclick=()=>zoomBy(1.4);by('zoomOut').onclick=()=>zoomBy(1/1.4);
+new ResizeObserver(()=>{if(reader.open&&zoom.s>1)applyZoom()}).observe(stageView);
+let resizeTimer=0;
+window.addEventListener('resize',()=>{
+ if(turn)cancelTurn();
+ resetZoom();clearTimeout(resizeTimer);
+ // Turning the phone needs a new layout; a collapsing address bar does not.
+ const width=innerWidth;
+ if(reader.open&&width!==measuredWidth){measuredWidth=width;resizeTimer=setTimeout(relayout,300)}
+});
+let measuredWidth=innerWidth;
 reader.onclose=()=>{
- tick();
+ tick();flush();clearTimeout(tapTimer);fingers.clear();resetZoom();
  revision++;++prerendering;cancelTurn();cache.clear();raw.clear();rawBytes=0;paper.replaceChildren();reader.classList.remove('focusMode');
  if(reading&&collection.length){
    const item=reading,b=by('backReader');
@@ -666,9 +932,9 @@ reader.onclose=()=>{
  reading=data=null;if(!library.hidden)drawLibrary();dashboard()
 };
 by('dropReader').onclick=()=>by('miniReader').hidden=true;
-window.addEventListener('pagehide',()=>{tick();rememberAudio();stopSpeech()});
+window.addEventListener('pagehide',()=>{tick();rememberAudio();flush();window.stopSpeech?.()});
 window.addEventListener('mediaLogout',()=>{
- ++loadId;++revision;++editId;stop();reading=null;stats={};by('miniReader').hidden=true;by('dashboard').replaceChildren();collection=[];
+ ++loadId;++revision;++editId;stop();outbox.clear();reading=null;stats={};by('miniReader').hidden=true;by('dashboard').replaceChildren();collection=[];
  for(const sheet of [reader,player,editor])if(sheet.open)sheet.close();
  by('libSearch').value='';by('libFilters').firstChild.click()
 });
@@ -806,7 +1072,7 @@ window.mediaHome=async()=>{
  try{
    const result=await api('/library');
    if(loadId===id){
-     collection=result.items;dashboard();
+     collection=result.items;dashboard();refresh();
      if(first&&window.prefs?.start&&window.prefs.start!=='Overview')navigate(window.prefs.start)
    }
  }catch(e){if(id===loadId)by('dashboard').append(text('p',e.message))}
@@ -1290,6 +1556,7 @@ const closeMenu=()=>menu.hidden=true;
 function forget(item){
  if(active?.id===item.id)by('playerStop').click();
  try{localStorage.removeItem(progressKey(item))}catch{}
+ send(item.id,{reset:true,at:Date.now()})
 }
 function redraw(){if(!by('mediaLibrary').hidden)drawLibrary();window.refreshDashboard?.()}
 async function removeTitle(item){

@@ -175,12 +175,76 @@ function trackers(){
  else content.append(text('p','Loading …','prefLabel'));
  return {box,load:()=>call({action:'status'}).then(fill).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
 }
+// Audiobookshelf and BookOrbit share their positions with this app.
+let syncing=null;
+const SERVERS={
+ audiobookshelf:{name:'Audiobookshelf',url:'http://audiobookshelf'},
+ bookorbit:{name:'BookOrbit',url:'http://bookorbit-app:3000'}
+};
+function field(label,type,value=''){
+ const input=text('input');input.type=type;input.value=value;input.placeholder=label;input.autocomplete=type==='password'?'new-password':'off';
+ input.setAttribute('aria-label',label);return input
+}
+function server(service,redraw){
+ const {name}=SERVERS[service],state=syncing.services[service],card=text('div','','tracker '+service);
+ const head=text('div','','trackerHead'),title=text('span'),message=text('p','','prefLabel');
+ let detail='Not connected';
+ if(state.connected){
+   const status=state.status;
+   detail=state.signin?'Connected through your sign-in':'Connected'+(state.name?' as '+state.name:'');
+   if(status&&!status.ok)message.textContent=status.error;
+   else if(status)message.textContent=(status.matched===undefined?'':status.matched+' title'+(status.matched===1?'':'s')+' matched · ')+
+     'last synced '+new Date(status.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})
+ }
+ title.append(text('strong',name),text('small',detail));head.append(text('span',name[0],'avatar'),title);card.append(head);
+ if(state.connected){
+   head.append(button('Disconnect',async()=>{
+     if(await ask('Disconnect '+name+'?','Positions are no longer exchanged. Nothing is deleted on either side.','Disconnect')){
+       syncing=await api('/progress',{action:'disconnect',service});redraw()
+     }
+   }));card.append(message);return card
+ }
+ const form=text('form','','serverForm'),url=field('Server address','url',state.url),key=field('API key','password');
+ form.append(url,key);
+ let user,pass;
+ if(service==='audiobookshelf'){
+   user=field('or username','text');pass=field('and password','password');form.append(user,pass)
+ }else if(syncing.serverKey){
+   key.placeholder='API key (empty: use the server\'s key)'
+ }
+ const submit=text('button','Connect','primary');form.append(submit);
+ form.onsubmit=async e=>{
+   e.preventDefault();submit.disabled=true;message.textContent='Connecting and matching your library …';
+   try{
+     syncing=await api('/progress',{action:'connect',service,url:url.value,token:key.value,username:user?.value,password:pass?.value});redraw()
+   }catch(err){message.textContent=err.message;submit.disabled=false}
+ };
+ card.append(form,message);return card
+}
+function servers(){
+ const box=group('Sync',text('p','Reading and listening positions are the same on all your devices. Connect your servers to share them both ways; the newest position wins.','prefLabel'));
+ const content=text('div');box.append(content);
+ const fill=()=>{
+   content.replaceChildren(...Object.keys(SERVERS).map(s=>server(s,fill)));
+   if(Object.values(syncing.services).some(s=>s.connected)){
+     const now=button('Sync now',async()=>{
+       now.disabled=true;now.textContent='Syncing …';
+       try{syncing=await api('/progress',{action:'syncnow'});fill()}catch(err){notify(err.message);fill()}
+     });
+     content.append(now)
+   }
+ };
+ content.append(text('p','Loading …','prefLabel'));
+ return {box,load:()=>api('/progress',{action:'status'}).then(result=>{syncing=result;fill()}).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
+}
 function draw(){
- const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers();
+ const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers(),sync=servers();
  const close=button('×',()=>dialog.close());close.setAttribute('data-close','');close.setAttribute('aria-label','Close');
  head.append(text('h2','Settings'),close);
- dialog.replaceChildren(head,appearance(),general(),playback(),track.box,backup());
- dialog.scrollTop=top;return track
+ dialog.replaceChildren(head,appearance(),general(),playback(),sync.box,track.box,backup());
+ dialog.scrollTop=top;
+ // Redrawn after a change of appearance, so both lists load again.
+ sync.load();return track
 }
 by('prefsBtn').onclick=()=>{const track=draw();dialog.showModal();dialog.scrollTop=0;track.load()};
 

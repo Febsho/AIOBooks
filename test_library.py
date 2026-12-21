@@ -100,7 +100,7 @@ class LocalLibraryTests(unittest.TestCase):
         result = self.client.get('/reader/'+item['id']+'/0/0').json
         self.assertEqual(result['count'], 1)
         inline=self.client.get('/reader/'+item['id']+'/0/0?inline=1').json
-        self.assertTrue(inline['image'].startswith('data:image/jpeg;base64,/9j/'))
+        self.assertTrue(inline['image'].startswith('data:image/png;base64,'))
         self.assertIn('Readable book page', result['text'])
         self.assertTrue(result['image'].endswith('/image'))
         self.assertEqual(self.client.get(result['image']).mimetype, 'image/png')

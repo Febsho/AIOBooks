@@ -61,10 +61,20 @@ Books, audiobooks and comics include daily Apple Books chart feeds from the US, 
 
 ### My Library
 
-Open **My Library** to browse the shared library under `/local` (one folder per title, with optional `metadata.json` and `cover.jpg`). All signed-in users can access these files. Progress is stored per account in this browser.
+Open **My Library** to browse the shared library under `/local` (one folder per title, with optional `metadata.json` and `cover.jpg`). All signed-in users can access these files. Reading and listening positions are stored per account on the server, so every device continues at the same place.
 
 - Play browser-compatible audio with speed controls, a sleep timer and a mini-player. Multiple tracks are sorted by filename.
 - Read DRM-free EPUB, PDF, CBZ, TXT and compatible MOBI/FB2 files. Manga starts right-to-left. CBR and AZW files require an external reader.
+
+### Sync with Audiobookshelf and BookOrbit
+
+Positions are exchanged in both directions and the newest one wins. Open **Settings → Sync**. Audiobookshelf works through your sign-in; to keep syncing after a server restart, connect it with an API key or your username and password. BookOrbit needs an API key with read and write access (left empty, `/settings/orbit.key` is used). Titles are matched by folder name, otherwise by exact title and author. A background pass runs about every 90 seconds while the server is up, and opening a title fetches its latest position first. Keys are stored in `/settings/progress.json`.
+
+Comics, manga and PDFs sync by page, audiobooks by second. EPUB page numbers differ between readers, so those sync as a percentage. The Audiobookshelf EPUB reader keeps its own location and may not jump to that percentage.
+
+### Reading
+
+Book pages are rendered for the pixels of your screen, and EPUB, MOBI and FB2 text is laid out for its shape; choose the size under **Text size**. Zoom with two fingers or a double tap on a phone, and with Ctrl + wheel, the trackpad, a double click, the buttons or +/- on a computer.
 
 ### Overview, reader and activity
 

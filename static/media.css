@@ -127,7 +127,9 @@ body:has(#miniAudio:not([hidden])) #miniReader{bottom:calc(var(--mini,76px) + 24
 #paper.paired img:first-child{object-position:right}
 #paper.paired img:nth-child(2){object-position:left}
 #paper.paired:after{content:'';position:absolute;top:0;bottom:0;left:48%;width:4%;background:linear-gradient(90deg,transparent,#0003 48%,#0005 50%,transparent);pointer-events:none}
-#paper[data-tone=warm]{filter:sepia(.38)}
+#paper[data-tone=warm]{background:#f4ead5}
+#paper[data-tone=warm] img{mix-blend-mode:multiply}
+#paper[data-tone=warm] article{background:#f4ead5;color:#2b2418}
 #paper[data-tone=night]{filter:invert(.91) hue-rotate(180deg)}
 #paper .turnLeaf{position:absolute;top:0;height:100%;width:100%;backface-visibility:hidden;z-index:1;pointer-events:none}
 #paper.paired .turnLeaf{width:50%}
@@ -166,7 +168,7 @@ header .nav{grid-template-columns:1fr auto}
 .turnStage .turnFlap{inset:0}
 .turnStage .turnFlap .turnPage{left:0;top:0}
 #paper img{-webkit-user-drag:none}
-#paperView:has(#paper[data-zoom=fit]){touch-action:pinch-zoom;user-select:none;-webkit-user-select:none;overflow:hidden}
+#paperView:has(#paper[data-zoom=fit]){touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
 #paperView:has(#paper[data-zoom=fit] article){touch-action:pan-y pinch-zoom;overflow:auto}
 /* Player: chapter scrubber, chapter list and poster colours */
 .mediaSheet input#trackPosition{height:30px;background:linear-gradient(to right,#fff var(--played,0%),#ffffff38 var(--played,0%)) center/100% 7px no-repeat;border-radius:8px;transition:background-size .18s;touch-action:none}
@@ -554,3 +556,39 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
 .itemMenu button.danger{color:#ff8a8e}
 [data-item]{-webkit-touch-callout:none}
 @keyframes menuIn{from{opacity:0;transform:scale(.94)}}
+/* Zoom */
+#paper{transform-origin:0 0}
+.mediaSheet .zoomBtn{font-size:22px;line-height:1}
+#readSheet.zoomed #paperView{cursor:grab}
+@media(pointer:coarse){.mediaSheet .zoomBtn{display:none}}
+/* Phone: the page gets the whole screen, the controls stay slim. */
+@media(max-width:640px){
+ #readSheet .readHead{padding:max(6px,env(safe-area-inset-top)) 10px 6px;min-height:0}
+ #readSheet .readerDock{padding:4px 10px max(8px,env(safe-area-inset-bottom))}
+ #readSheet .mIcon{width:38px;height:38px}
+ #readSheet #paper img{box-shadow:none}
+ #readSheet:is([data-look=original],[data-look=warm],[data-look=night]){background:var(--page);color:var(--ink)}
+ #readSheet[data-look=original]{--page:#fff;--ink:#1d1d22}
+ #readSheet[data-look=warm]{--page:#f4ead5;--ink:#3a3022}
+ #readSheet[data-look=night]{--page:#171717;--ink:#c9c9cc}
+ #readSheet:not([data-look=art]) .readHead #readTitle{font-size:12px;font-weight:600;opacity:.55}
+ #readSheet:not([data-look=art]) :is(.readHead .mIcon,.dockBar,.dockBar .mIcon){background:none;border-color:transparent;box-shadow:none;backdrop-filter:none;color:var(--ink)}
+ #readSheet:not([data-look=art]) input#pageSlider{background:linear-gradient(to right,var(--ink) var(--played,0%),#8884 var(--played,0%)) center/100% 4px no-repeat}
+ #readSheet:not([data-look=art]) input#pageSlider::-webkit-slider-thumb{background:var(--ink)}
+ #readSheet:not([data-look=art]) #pageCount{color:var(--ink)}
+ #readSheet:not([data-look=art]) #readSettings{color:#fff}
+ /* Player: a larger cover, centred titles and a slim scrubber. */
+ #listenSheet #albumArt{width:min(100%,100cqh)}
+ #listenSheet #albumArt{transform:scale(.9)}
+ #listenSheet.playing #albumArt{transform:none}
+ #listenSheet #playerInfo{text-align:center}
+ #listenSheet #playerTitle{font-size:clamp(22px,6.4vw,28px)}
+ #listenSheet input#trackPosition{background-size:100% 6px}
+ #listenSheet .transport{margin:14px 0 20px}
+ #listenSheet .transport #toggleAudio{width:76px;height:76px}
+ #listenSheet .mOptions select{min-height:44px;font-size:14px;padding-inline:16px}
+}
+/* Server connections */
+.tracker form.serverForm{display:grid;gap:8px;margin-top:10px}
+.serverForm input{width:100%;min-width:0;border:1px solid #ffffff19;background:#ffffff10;color:#fff;border-radius:12px;padding:10px 12px;font:inherit}
+.tracker.audiobookshelf .avatar{background:linear-gradient(140deg,#b7791f,#5a3b0c)}.tracker.bookorbit .avatar{background:linear-gradient(140deg,#0f9d8a,#12343a)}

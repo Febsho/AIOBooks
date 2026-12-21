@@ -30,6 +30,11 @@ _MAX_RENDER = 16 << 20
 _PAGE_CACHE = OrderedDict()
 _PAGE_CACHE_LIMIT = 128 << 20
 _CACHE_LOCK = threading.Lock()
+# Reflowable books are laid out again for every screen shape, so keep a few open.
+_DOCUMENTS = OrderedDict()
+_REFLOW = {'epub', 'mobi', 'fb2'}
+# MuPDF's own margins waste a fifth of a phone screen.
+_PAGE_CSS = '@page{margin:1em 1.15em !important} body{margin:0 !important;padding:0 !important}'
 
 
 def _mime(image):
@@ -251,9 +256,49 @@ def _fitz():
         abort(503, description='Reading support is unavailable in this image.')
 
 
-def _page_data(path, suffix, page_number, render=True, compact=False):
+def _view(args, suffix):
+    """Screen-dependent rendering: target pixel width, and the page layout of reflowable books."""
+    try:
+        width = int(args.get('w', 0))
+    except ValueError:
+        width = 0
+    width = min(3200, max(600, -(-width // 200) * 200)) if width > 0 else 0
+    layout = None
+    match = re.fullmatch(r'(\d{3,4})x(\d{3,4})x(\d{2})', args.get('layout', ''))
+    if match and suffix in _REFLOW:
+        page_width, page_height, size = map(int, match.groups())
+        layout = (min(900, max(280, page_width)), min(1400, max(360, page_height)), min(30, max(10, size)))
+    return width, layout
+
+
+def _open(path, stat, layout):
+    """Call with _LOCK held."""
+    key = (str(path), stat.st_mtime_ns, stat.st_size, layout)
+    document = _DOCUMENTS.pop(key, None)
+    if document is None:
+        fitz = _fitz()
+        styled = layout and getattr(fitz, 'mupdf', None)
+        try:
+            # The stylesheet is global in MuPDF, so it is only set while this book is laid out.
+            if styled:
+                fitz.mupdf.fz_set_user_css(_PAGE_CSS)
+            document = fitz.open(path)
+            if layout and document.is_reflowable:
+                document.layout(width=layout[0], height=layout[1], fontsize=layout[2])
+        except Exception:
+            abort(415, description='This file cannot be opened in the reader.')
+        finally:
+            if styled:
+                fitz.mupdf.fz_set_user_css('')
+    _DOCUMENTS[key] = document
+    while len(_DOCUMENTS) > 3:
+        _DOCUMENTS.popitem(last=False)[1].close()
+    return document
+
+
+def _page_data(path, suffix, page_number, render=True, width=0, layout=None):
     stat = path.stat()
-    key = (str(path), stat.st_mtime_ns, stat.st_size, page_number, render, compact)
+    key = (str(path), stat.st_mtime_ns, stat.st_size, page_number, render, width, layout)
     with _CACHE_LOCK:
         if key in _PAGE_CACHE:
             _PAGE_CACHE.move_to_end(key)
@@ -262,7 +307,7 @@ def _page_data(path, suffix, page_number, render=True, compact=False):
     if result is None:
         # MuPDF's document API must not be used concurrently by Gunicorn threads.
         with _LOCK:
-            result = _read_page(path, suffix, page_number, render, compact)
+            result = _read_page(path, suffix, page_number, render, width, layout)
     with _CACHE_LOCK:
         _PAGE_CACHE[key] = result
         total = sum(len(v[1] or b'') for v in _PAGE_CACHE.values())
@@ -271,7 +316,7 @@ def _page_data(path, suffix, page_number, render=True, compact=False):
     return result
 
 
-def _read_page(path, suffix, page_number, render, compact):
+def _read_page(path, suffix, page_number, render, width, layout):
     if suffix == 'txt':
         raw = path.read_text(encoding='utf-8', errors='replace')
         lines = raw.splitlines() or ['']
@@ -282,10 +327,7 @@ def _read_page(path, suffix, page_number, render, compact):
         content = '\n'.join(lines[page_number*page_size:(page_number+1)*page_size])
         return count, b'', content
     fitz = _fitz()
-    try:
-        document = fitz.open(path)
-    except Exception:
-        abort(415, description='This file cannot be opened in the reader.')
+    document = _open(path, path.stat(), layout)
     try:
         count = len(document)
         if count < 1 or count > _MAX_PAGES or not 0 <= page_number < count:
@@ -296,20 +338,25 @@ def _read_page(path, suffix, page_number, render, compact):
             return count, None, content
         rect = page.rect
         area = max(1.0, float(rect.width)*float(rect.height))
-        scale = min(1.35, (8_000_000/area)**0.5)
+        # Render for the screen that asks; without a width, double the nominal size.
+        scale = width/max(1.0, float(rect.width)) if width else 2.0
+        scale = min(scale, (14_000_000/area)**0.5)
         scale = min(scale, 8192/max(1, rect.width, rect.height))
-        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-        image = pix.tobytes('jpeg',jpg_quality=89) if compact else pix.tobytes('png')
+
+        def encode(factor):
+            pix = page.get_pixmap(matrix=fitz.Matrix(factor, factor), alpha=False)
+            # PNG keeps text edges clean; photographic pages are far smaller as JPEG.
+            data = pix.tobytes('png')
+            return data if len(data) <= 2 << 20 else pix.tobytes('jpeg', jpg_quality=92)
+
+        image = encode(scale)
         if len(image) > _MAX_RENDER:
-            pix = page.get_pixmap(matrix=fitz.Matrix(scale*.65, scale*.65), alpha=False)
-            image = pix.tobytes('jpeg',jpg_quality=89) if compact else pix.tobytes('png')
+            image = encode(scale*.65)
         if len(image) > _MAX_RENDER:
             abort(413, description='This page is too large to display.')
         return count, image, content
     except (ValueError, RuntimeError):
         abort(415, description='This file cannot be opened in the reader.')
-    finally:
-        document.close()
 
 
 def _ocr(image, language):
@@ -381,7 +428,8 @@ def install(app, sessions):
         if suffix not in _READER:
             abort(415, description='This file is not a readable book.')
         inline=request.args.get('inline')=='1'
-        count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1' or inline, inline)
+        width, layout = _view(request.args, suffix)
+        count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1' or inline, width, layout)
         language = request.args.get('lang', '')
         if request.args.get('ocr') == '1' and image:
             metadata = _metadata(directory)
@@ -402,7 +450,7 @@ def install(app, sessions):
         path, suffix = _file(directory, files, file_index)
         if suffix not in _READER or suffix == 'txt':
             abort(415)
-        _, image, _ = _page_data(path, suffix, page_number)
+        _, image, _ = _page_data(path, suffix, page_number, True, *_view(request.args, suffix))
         response = app.response_class(image, mimetype=_mime(image))
         response.headers['Cache-Control'] = 'private, no-store'
         return response

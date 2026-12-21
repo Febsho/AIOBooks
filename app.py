@@ -1,7 +1,7 @@
 from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
-import connections,languages,orbit,catalog,matching,ratings,library_tools
+import connections,languages,orbit,catalog,matching,ratings,library_tools,sync
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -102,6 +102,7 @@ def login():
     if u.get('type') not in ('root','admin'):return jsonify(error='Administrator sign-in failed'),401
     sid=secrets.token_urlsafe(32)
     sessions[sid]=dict(username=u['username'],token=u.get('token') or u.get('accessToken'),until=time.time()+43200,books=[],results={})
+    sync.signed_in(u['username'],sessions[sid]['token'])
     res=jsonify(username=u['username'])
     res.set_cookie('sid',sid,secure=True,httponly=True,samesite='Strict',max_age=43200)
     return res
@@ -676,6 +677,7 @@ def status():
 connections.install(app)
 import library
 library.install(app,sessions)
+sync.install(app)
 import trackers
 trackers.install(app)
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
