@@ -1,4 +1,5 @@
 from flask import Flask,request,send_file,jsonify,abort
+import chapters
 import connections,languages,orbit,catalog,matching,ratings
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html
 from pathlib import Path
@@ -104,7 +105,13 @@ def catalog_api():
             for b in rows:
                 b['catalogLang']=lang
                 u['catalog'][b['id']]=b
-    return jsonify(groups=[dict(title=t,items=r) for t,r in groups])
+    response=jsonify(groups=[dict(title=t,items=r) for t,r in groups])
+    if request.accept_encodings['gzip'] and response.content_length>4096:
+        import gzip
+        response.set_data(gzip.compress(response.get_data(),compresslevel=2))
+        response.headers['Content-Encoding']='gzip'
+        response.vary.add('Accept-Encoding')
+    return response
 
 @app.post('/ratings')
 def ratings_api():
@@ -247,7 +254,7 @@ def run(x,b,j,token,alternatives=()):
             languages.verify(files,x['kind'],x['requested'],update)
             if b or x['requested']:
                 update(94,'Titel und Metadaten abgleichen')
-                meta=import_metadata(b,x['requested'])
+                meta=import_metadata(b,x.get('chapterLang') or x['requested'])
                 Path(tmp,'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
             if b:
                 if len(files)==1 and files[0].is_file():
@@ -318,17 +325,74 @@ def job_action():
         persist()
         return jsonify(ok=True)
 
+@app.post('/aidoku')
+def aidoku():
+    d=request.json
+    try:
+        if d['action']=='index':
+            return jsonify(sources=chapters.index(d.get('index') or chapters.INDEX))
+        if d['action']=='connect':
+            entry=chapters.configure(d)
+            with connections.lock:
+                cfg=connections.read()
+                entries=cfg.setdefault('aidoku',[])
+                cfg['aidoku']=[e for e in entries if (e['adapter'],e.get('series'))!=(entry['adapter'],entry.get('series'))]
+                cfg['aidoku'].append(dict(entry,id=secrets.token_hex(8)))
+                connections.save(cfg)
+        elif d['action']=='remove':
+            with connections.lock:
+                cfg=connections.read()
+                cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if e['id']!=d['id']]
+                connections.save(cfg)
+        elif d['action']!='list':abort(400)
+        return jsonify(entries=connections.read().get('aidoku',[]),index=chapters.INDEX)
+    except Exception:return jsonify(error='AIDoku-Index oder Quelle nicht erreichbar. HTTPS-Adresse und Format prüfen.'),400
+
+
+@app.post('/chapters')
+def chapter_list():
+    d=request.json
+    u=request.user
+    book=u.get('catalog',{}).get(d.get('id'))
+    offset=d.get('offset',0)
+    lang=d.get('lang') or 'de'
+    if not book or book['kind']!='manga' or lang not in languages.SUPPORTED or type(offset)!=int or not 0<=offset<10000:abort(400)
+    entries=connections.read().get('aidoku',[])
+    rows=[];warnings=[];more=False
+    for entry in entries:
+        try:items,has_more=chapters.feed(entry,book,lang,offset)
+        except Exception:
+            warnings.append(entry['name']+' nicht erreichbar')
+            continue
+        more|=has_more
+        for number,label,group,count,ref in items:
+            title='Kapitel '+str(number)
+            row=p._result(title,0,entry['name'],('chapter',ref),'comic')
+            language=lang if ref[0]=='dex' else ''
+            with gate:
+                tickets=u.setdefault('chapters',{})
+                if len(tickets)>=1200:tickets.pop(next(iter(tickets)))
+                tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language)
+            rows.append(dict(row,label=label,group=group,pages=count))
+    return jsonify(rows=rows,more=more,warnings=warnings,configured=bool(entries))
+
+
 @app.post('/download')
 def download():
     u=request.user;x=u['results'].get(request.json['id']);b=request.json.get('book')
+    if not x:x=u.get('chapters',{}).get(request.json['id'])
     if not x:return jsonify(error='Bitte erneut suchen'),400
+    if x.get('chapterBook') and x['chapterBook']!=request.json.get('catalogId'):abort(409)
     if x.get('match') and request.json.get('catalogId')!=u.get('matchedCatalog'):
         return jsonify(error='Titel erneut suchen'),409
     if request.json.get('catalogId'):
         b=u.get('catalog',{}).get(request.json['catalogId'])
         if not b or source_kind(b)!=x['kind']:return jsonify(error='Titel erneut öffnen'),400
         b=catalog.detail(b)
-        if b['kind']=='manga':b=manga_edition(b,x['title'])
+        if x.get('chapterBook'):
+            suffix=' ['+x['chapterLang'].upper()+']' if x['chapterLang'] else ''
+            b=dict(b,title=b['title']+' · '+x['title']+suffix)
+        elif b['kind']=='manga':b=manga_edition(b,x['title'])
     elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Bitte erneut suchen'),400
     if x['requested'] and (x['requested']!=languages.identify(x) or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Sprachauswahl geändert. Bitte erneut suchen.'),409
     title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')

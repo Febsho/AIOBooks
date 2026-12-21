@@ -121,3 +121,57 @@ class Manga(unittest.TestCase):
         release='Naruto Manga Vol. 02.cbz'
         self.assertEqual(matching.match({'title':release},book)['status'],'edition')
         self.assertEqual(app.manga_edition(book,release)['title'],'Naruto · Band 2')
+
+
+class Chapters(unittest.TestCase):
+    def test_comic_filter(self):
+        for subjects in (['Fiction'],['Graphic novels','Literary criticism'],['Manga','Comics']):
+            self.assertFalse(catalog.comic_subject(dict(subject=subjects)))
+        self.assertTrue(catalog.comic_subject(dict(subject=['Comic books, strips, etc.'])))
+        self.assertFalse(catalog.comic_subject(dict(title='How to draw Batman',subject=['Graphic novels'])))
+
+    def test_aidoku_index(self):
+        import chapters
+        raw=b'{"sources":[{"id":"multi.mangadex"},{"id":"unknown"},{"id":"multi.cubari"}]}'
+        with patch.object(chapters,'_cache',{}), patch('chapters.public_bytes',return_value=raw):
+            self.assertEqual(chapters.index('https://example.org/index.json'),chapters.SUPPORTED)
+
+    def test_cubari_archive(self):
+        import chapters,zipfile
+        data=dict(title='Naruto',chapters={'10':dict(groups={'A':['https://x/1']}),
+            '2':dict(groups={'A':['https://x/2','https://x/3']})})
+        with patch('chapters.cubari',return_value=data):
+            rows,more=chapters.feed(dict(adapter='multi.cubari',series='https://x'),dict(title='Naruto'),'de',0)
+            self.assertFalse(more)
+            self.assertEqual(rows[0][0],'2')
+        with tempfile.TemporaryDirectory() as folder,patch('chapters.public_bytes',side_effect=[b'\xff\xd8\xff1',b'\xff\xd8\xff2']):
+            chapters.download(rows[0][-1],Path(folder),lambda *args:None)
+            with zipfile.ZipFile(Path(folder)/'chapter.cbz') as z:
+                self.assertEqual(z.namelist(),['0001.jpg','0002.jpg'])
+                self.assertTrue(z.read('0002.jpg').endswith(b'2'))
+
+    def test_cancel_before_page(self):
+        import chapters,providers
+        def cancel(*args):raise providers.Cancelled()
+        with tempfile.TemporaryDirectory() as folder,patch('chapters.public_bytes') as fetch:
+            with self.assertRaises(providers.Cancelled):
+                chapters.download(('cubari',['https://x/1']),Path(folder),cancel)
+            fetch.assert_not_called()
+
+    def test_chapter_ticket(self):
+        import app,time
+        from types import SimpleNamespace
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        book=dict(id='AniList:1',kind='manga',title='Monster',author='Naoki Urasawa')
+        user=dict(catalog={book['id']:book},results={},until=time.time()+50,token='demo')
+        cfg=dict(aidoku=[dict(name='MangaDex',adapter='multi.mangadex')])
+        with patch.dict(app.sessions,demo=user),patch('connections.read',return_value=cfg), \
+                patch('chapters.feed',return_value=([('3.5','Test','de',20,('dex','abc'))],False)), \
+                patch('app.worker.submit') as submit,patch('shutil.disk_usage',return_value=SimpleNamespace(free=2**40)), \
+                patch.object(app,'jobs',{}):
+            row=client.post('/chapters',json=dict(id=book['id'],lang='de')).json['rows'][0]
+            self.assertEqual(client.post('/download',json=dict(id=row['id'],catalogId='other')).status_code,409)
+            result=client.post('/download',json=dict(id=row['id'],catalogId=book['id']))
+            self.assertEqual(result.status_code,200)
+            self.assertIn('Kapitel 3.5 [DE]',submit.call_args.args[3]['title'])

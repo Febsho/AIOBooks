@@ -6,6 +6,12 @@ import time
 import requests
 
 SHELVES = [
+    ('Unter der Oberfläche','SCORE_DESC','Mystery'),
+    ('Die letzte Mission','POPULARITY_DESC','Action'),
+    ('Dämonen im Alltag','SCORE_DESC','Supernatural'),
+    ('Lachen bis zum letzten Panel','SCORE_DESC','Comedy'),
+    ('Reise ohne Rückfahrkarte','POPULARITY_DESC','Adventure'),
+    ('Schatten im Flur','SCORE_DESC','Horror'),
     ('Gerade im Gespräch', 'TRENDING_DESC', None),
     ('Meisterwerke', 'SCORE_DESC', None),
     ('Schwerter & Magie', 'POPULARITY_DESC', 'Fantasy'),
@@ -15,7 +21,7 @@ SHELVES = [
     ('Jenseits der Erde', 'POPULARITY_DESC', 'Sci-Fi'),
     ('Auf dem Spielfeld', 'POPULARITY_DESC', 'Sports'),
 ]
-GENRES = {'Fantasy':10, 'Romance':22, 'Psychological':40, 'Slice of Life':36, 'Sci-Fi':24, 'Sports':30}
+GENRES = {'Mystery':7,'Action':1,'Supernatural':37,'Comedy':4,'Adventure':2,'Horror':14,'Fantasy':10, 'Romance':22, 'Psychological':40, 'Slice of Life':36, 'Sci-Fi':24, 'Sports':30}
 QUERY = """
 query ($search:String, $sort:[MediaSort], $genre:String) {
   Page(perPage:20) {

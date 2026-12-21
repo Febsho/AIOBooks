@@ -189,6 +189,9 @@ def receive(jid,folder,ext,update):
     raise RuntimeError('Usenet-Zeitlimit erreicht')
 
 def _stage(kind, ident, folder, ext, update):
+    if kind=='chapter':
+        import chapters
+        return chapters.download(ident,folder,update)
     if kind=='pg':
         import zipfile
         r=requests.get('https://www.gutenberg.org/cache/epub/'+ident+'/pg'+ident+'-images.epub',timeout=40)

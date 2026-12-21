@@ -30,3 +30,11 @@ Under **Verbindungen**, choose Prowlarr or NZBHydra2, enter the service base URL
 For private services set INDEXER_ORIGINS in .env to a comma-separated list of exact trusted origins, for example `http://prowlarr:9696,http://nzbhydra2:5076`. Use reachable Docker hostnames on the shared network. HTTP carries keys in clear text, so use HTTPS outside an isolated network. Recreate the application container after environment changes. Configure each service to generate download links using its reachable address.
 
 Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
+
+## Manga chapters and Aidoku
+
+Open **Verbindungen → AIDoku → Liste laden**. The default list is the Aidoku Community index. Custom HTTPS index JSON files with a sources array are supported. Select MangaDex and click **Verbinden**, or choose Cubari and enter an HTTPS series JSON URL. Multiple Cubari series may be connected. The series title must match a catalog title or alias. Cubari groups must contain ordered arrays of public HTTPS image URLs. Language selection applies to MangaDex.
+
+The server recognizes multi.mangadex and multi.cubari through native adapters. It does not execute .aix bundles, synchronize app accounts or read the phone's library. MangaDex lookup uses catalog identifiers when available and excludes external-reader chapters. Availability varies by language. The chapter panel lists up to 100 entries per source and page. Downloads create one CBZ per chapter, limited to 600 images, 24 MiB per image and 1 GiB total. Ensure the container can reach the source and image hosts via HTTPS.
+
+The four catalogs warm concurrently. Daily snapshots use /settings/daily-v3-*.json. The first run rebuilds the comic catalog to discard old misclassified entries. The browser reuses category results and their rendered shelves for up to 30 minutes or until the UTC date changes.

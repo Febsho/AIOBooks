@@ -85,10 +85,9 @@ def unique(rows):
 
 def comic_subject(d):
     subjects=[str(x).lower().strip() for x in d.get('subject',[])]
-    return any(re.search(r'(^|[, &])(?:comic books|comics|graphic novels|superhero comic books)(?:$|[, &])',x)
-               or x.startswith('comics & graphic novels,') for x in subjects) and not any(
-                   x in ('literary criticism','literary criticism, comics & graphic novels','comics & graphic novels, history & criticism')
-                   for x in subjects)
+    if any(re.search(r'criticism|history and criticism|study and teaching|bibliograph|reference works|coloring books|how to draw|juvenile prose|novelizations|\bmanga\b',x) for x in subjects):return False
+    if re.search(r'\b(companion|encyclopedia|guidebook|coloring book|art of|how to draw|novelization)\b',d.get('title',''),re.I):return False
+    return any(re.match(r'^(?:superhero |adult |juvenile )?(?:comic books(?:, strips, etc[.]?)?|comics(?: & graphic novels)?|graphic novels?|comic strips|bandes dessinées)(?:$|[ ,:/-])',x) for x in subjects)
 
 def comic_search(q):
     params=dict(q=q,limit=60,fields=_fields)
@@ -98,8 +97,8 @@ def comic_search(q):
 _COMIC_SEEDS={
     'Zwischen den Panels · Gelebte Geschichte':[('Maus','Art Spiegelman'),('Persepolis','Marjane Satrapi'),('March','John Lewis'),('Fun Home','Alison Bechdel')],
     'Europa in Farbe':[('Asterix','René Goscinny'),('Tintin','Hergé'),('Blacksad','Juan Díaz Canales'),('Valerian','Pierre Christin')],
-    'Unter fremden Sternen':[('Saga','Brian K Vaughan'),('Descender','Jeff Lemire'),('Akira','Katsuhiro Otomo'),('The Incal','Alejandro Jodorowsky')],
-    'Nach Mitternacht':[('Hellboy','Mike Mignola'),('Uzumaki','Junji Ito'),('Locke & Key','Joe Hill'),('The Walking Dead','Robert Kirkman')],
+    'Unter fremden Sternen':[('Saga','Brian K Vaughan'),('Descender','Jeff Lemire'),('Paper Girls','Brian K Vaughan'),('The Incal','Alejandro Jodorowsky')],
+    'Nach Mitternacht':[('Hellboy','Mike Mignola'),('Harrow County','Cullen Bunn'),('Locke & Key','Joe Hill'),('The Walking Dead','Robert Kirkman')],
     'Marvel': [('Amazing Spider-Man','Stan Lee'),('X-Men','Chris Claremont'),
                ('Daredevil','Frank Miller'),('Fantastic Four','Stan Lee'),
                ('Avengers','Brian Michael Bendis'),('Black Panther','Ta-Nehisi Coates'),
@@ -108,9 +107,11 @@ _COMIC_SEEDS={
            ('Batman The Long Halloween','Jeph Loeb'),('All-Star Superman','Grant Morrison'),
            ('Wonder Woman','George Perez'),('The Sandman','Neil Gaiman'),
            ('Green Lantern Rebirth','Geoff Johns'),('Kingdom Come','Mark Waid')],
-    'Manga': [('Naruto','Masashi Kishimoto'),('One Piece','Eiichiro Oda'),
-              ('Dragon Ball','Akira Toriyama'),('Attack on Titan','Hajime Isayama'),
-              ('Death Note','Tsugumi Ohba'),('Demon Slayer','Koyoharu Gotouge')]
+    'Tatort im Regen':[('Sin City','Frank Miller'),('Criminal','Ed Brubaker'),('Gotham Central','Greg Rucka'),('100 Bullets','Brian Azzarello')],
+    'Wenn Tiere reden':[('Calvin and Hobbes','Bill Watterson'),('Garfield','Jim Davis'),('Bone','Jeff Smith'),('Peanuts','Charles Schulz')],
+    'Städte nach dem Ende':[('Y the Last Man','Brian K Vaughan'),('Sweet Tooth','Jeff Lemire'),('East of West','Jonathan Hickman')],
+    'Magie zwischen den Zeilen':[('Fables','Bill Willingham'),('Monstress','Marjorie Liu'),('The Books of Magic','Neil Gaiman')],
+    'Rebellion in Farbe':[('V for Vendetta','Alan Moore'),('Transmetropolitan','Warren Ellis'),('The Invisibles','Grant Morrison')],
 }
 
 def comic_shelves(lang):
@@ -120,8 +121,10 @@ def comic_shelves(lang):
             docs=get('https://openlibrary.org/search.json',dict(title=title,author=author,limit=8,fields=_fields)).get('docs',[])
             surname=author.casefold().split()[-1]
             for d in docs:
-                if d.get('cover_i') and any(surname in a.casefold() for a in d.get('author_name',[])) and (comic_subject(d) or
-                    re.sub(r'[^a-z0-9]','',title.casefold()) in re.sub(r'[^a-z0-9]','',d.get('title','').casefold())):
+                title_words=set(matching.tokens(title))
+                if (d.get('cover_i') and comic_subject(d)
+                    and title_words.issubset(matching.tokens(d.get('title')))
+                    and any(surname in a.casefold() for a in d.get('author_name',[]))):
                     return ol_doc(d,'comic')
         except Exception:pass
         return None
@@ -129,8 +132,8 @@ def comic_shelves(lang):
     for name,seeds in _COMIC_SEEDS.items():
         groups.append((name,unique([x for x in _pool.map(lookup,seeds) if x])))
     picks=unique([x for _,rows in groups for x in rows])
-    month,annual=charts('comic-v2',lang,picks)
-    return [('Comic-Auswahl',picks),('Top 10 · Dieser Monat',month),
+    month,annual=charts('comic-v3',lang,picks)
+    return [('Geschichten in Bildern',picks),('Top 10 · Dieser Monat',month),
             ('Top 10 · Dieses Jahr',annual)]+groups
 
 def olsearch(q,kind,sort=None,year=None):
@@ -201,9 +204,17 @@ def charts(kind,lang,rows):
 
 _directory=Path('/settings')
 _daily={}
-_refresh=ThreadPoolExecutor(3)
+_refresh=ThreadPoolExecutor(4)
 _pending={}
 _themes=[
+    ('Zeitschleifen & zweite Chancen','Zeitreise','time travel'),
+    ('Nur noch eine Nacht','Psychothriller','psychological thrillers'),
+    ('Tatort Polarkreis','Nordic Noir','scandinavian mysteries'),
+    ('Der Ozean unter uns','Tiefsee','oceans'),
+    ('Geheimnisse alter Häuser','Familiengeheimnis','family secrets'),
+    ('Auf den Spuren der Götter','Mythologie','mythology'),
+    ('Die Welt von morgen','Künstliche Intelligenz','artificial intelligence'),
+    ('Spuk nach Sonnenuntergang','Geistergeschichten','ghost stories'),
     ('Das letzte Raumschiff','Science Fiction','space opera'),
     ('Ein Fall für verregnete Sonntage','Cosy Crime','cozy mysteries'),
     ('Drachen & alte Magie','Drachen Fantasy','dragons'),
@@ -238,22 +249,27 @@ def _build(kind,lang,path,old):
 def daily_refresh():
     while True:
         for kind in ('audio','ebook','comic','manga'):
-            try:shelves(kind,'global')
+            try:shelves(kind,'global',wait=False)
             except Exception as error:print('catalog refresh',kind,type(error).__name__,flush=True)
         time.sleep(86400-time.time()%86400+1)
 
-def shelves(kind,lang):
-    path=_directory/f'daily-{kind}.json'
+def shelves(kind,lang,wait=True):
+    path=_directory/f'daily-v3-{kind}.json'
     with _lock:
         if kind not in _daily:
             try:_daily[kind]=json.loads(path.read_text())
-            except (OSError,ValueError):_daily[kind]=(-1,[])
+            except (OSError,ValueError):
+                _daily[kind]=(-1,[])
+                if kind!='comic':
+                    try:_daily[kind]=(-1,json.loads((_directory/f'daily-{kind}.json').read_text())[1])
+                    except (OSError,ValueError,IndexError):pass
         day,rows=_daily[kind]
         if day!=int(time.time()//86400):
             future,started=_pending.get(kind,(None,0))
             if future is None or (future.done() and (time.monotonic()-started>300 or future.exception() is None)):
                 future=_refresh.submit(_build,kind,lang,path,rows)
                 _pending[kind]=(future,time.monotonic())
+    if not wait:return
     try:return copy.deepcopy(rows or future.result())
     except RuntimeError:
         if kind=='manga':return [('Offline · Manga-Klassiker',manga.starter())]
@@ -277,8 +293,8 @@ def _shelves(kind,lang):
         groups=[unique(interleave(list(_pool.map(discover,[(r,g) for r in REGIONS])))) for g in range(3)]
         trend=groups[0][:30]
         month,annual=charts('audio-global-v1','global',trend)
-        return [('International entdecken',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),
-                ('Krimi & Spannung',groups[1][:40]),('Fantasy',groups[2][:40])]
+        return [('Stimmen aus aller Welt',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),
+                ('Falsche Fährten · Krimi',groups[1][:40]),('Hinter dem Portal · Fantasy',groups[2][:40])]
     def safe(fn):
         try:return fn()
         except Exception:return []
