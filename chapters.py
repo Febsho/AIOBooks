@@ -100,25 +100,78 @@ def dex_id(book):
     return None
 
 
-def feed(entry,book,lang,offset):
+def number(value):
+    raw=str(value)
+    if not re.fullmatch(r'\d{1,6}(?:\.\d{1,3})?',raw):return None
+    whole,_,fraction=raw.partition('.')
+    return (str(int(whole))+'.'+fraction.rstrip('0')).rstrip('.')
+
+
+def selection(value):
+    if not isinstance(value,str) or len(value)>600:raise ValueError()
+    if not value.strip():return ()
+    result={}
+    for part in value.replace('–','-').split(','):
+        bounds=[number(v.strip()) for v in part.split('-')]
+        if None in bounds:raise ValueError()
+        if len(bounds)==1:result[bounds[0]]=None
+        elif len(bounds)==2 and all(v.isdigit() for v in bounds):
+            first,last=map(int,bounds)
+            if not 0<=last-first<100:raise ValueError()
+            result.update((str(i),None) for i in range(first,last+1))
+        else:raise ValueError()
+        if len(result)>100:raise ValueError()
+    return tuple(result)
+
+
+CHAPTER=re.compile(r'(?<![^\W_])(?:chapters?|chap|ch|kapitel|kap|c)[\s._#-]*(\d{1,6}(?:\.\d{1,3})?)(?!\d)',re.I)
+
+
+def matching_rows(rows,book,selected):
+    if not selected:return matching.select(rows,book)
+    checked=[]
+    for row in rows:
+        title=row['title']
+        hits=list(CHAPTER.finditer(title))
+        if len(hits)!=1:continue
+        hit=hits[0]
+        if number(hit[1]) not in selected:continue
+        if re.match(r'\s*(?:[-–+&]|to\b)\s*\d',title[hit.end():],re.I):continue
+        stripped=title[:hit.start()]+' '+title[hit.end():]
+        result=matching.match(dict(row,title=stripped),book)
+        if result:
+            result['status']='edition'
+            result['issues'].insert(0,'Kapitel '+number(hit[1])+' laut Quellentitel')
+            checked.append(dict(row,match=result,chapterNumber=number(hit[1])))
+    unique={(x['source'],x['title'],x['size']):x for x in checked}
+    return sorted(unique.values(),key=lambda x:(float(x['chapterNumber']),-x['match']['score']))[:100]
+
+
+def feed(entry,book,lang,offset,selected=()):
     if entry['adapter']=='multi.cubari':
         data=cubari(entry['series'])
         if tuple(matching.tokens(data['title'])) not in titles(book):return [],False
         rows=[]
-        for number,chapter in data['chapters'].items():
+        for chapter_id,chapter in data['chapters'].items():
+            if selected and number(chapter_id) not in selected:continue
             for group,pages in chapter.get('groups',{}).items():
                 if isinstance(pages,list) and pages and all(isinstance(p,str) and p.startswith('https://') for p in pages):
-                    rows.append((number,chapter.get('title',''),group,len(pages),('cubari',pages)))
+                    rows.append((chapter_id,chapter.get('title',''),group,len(pages),('cubari',pages)))
         rows.sort(key=lambda r:float(r[0]) if re.fullmatch(r'\d+(?:\.\d+)?',r[0]) else float('inf'))
         return rows[offset:offset+100],len(rows)>offset+100
     series=cached(('id',book['id']),lambda:dex_id(book),86400)
     if not series:return [],False
     params={'translatedLanguage[]':lang,'limit':100,'offset':offset,'order[chapter]':'asc',
             'includeExternalUrl':0,'includeEmptyPages':0}
-    data=cached((series,lang,offset),lambda:dex('/manga/'+series+'/feed',**params))
+    path='/manga/'+series+'/feed'
+    if selected:
+        path='/chapter'
+        params.update({'manga':series,'chapter[]':list(selected)})
+    data=cached((series,lang,offset,selected),lambda:dex(path,**params))
     rows=[]
     for row in data['data']:
         a=row['attributes']
+        if selected and number(a.get('chapter')) not in selected:continue
         if a.get('externalUrl') or not a.get('pages') or a.get('translatedLanguage')!=lang:continue
         rows.append((a.get('chapter') or row['id'][:8],a.get('title') or '',lang,a['pages'],('dex',str(UUID(row['id'])))))
     return rows,offset+100<min(data['total'],10000)

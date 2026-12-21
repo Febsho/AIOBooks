@@ -281,3 +281,41 @@ class ComicPreviewFallback(unittest.TestCase):
             preview.assert_called_once()
             self.assertEqual(client.get('/cover/42').status_code,202)
             self.assertEqual(preview.call_args.args[0]['coverIsbns'],book['coverIsbns'])
+
+
+class ChapterSelection(unittest.TestCase):
+    def test_ranges_and_decimals(self):
+        import chapters
+        self.assertEqual(chapters.selection('01, 3–5, 4, 08.50'),('1','3','4','5','8.5'))
+        self.assertEqual(chapters.selection(''),())
+        for invalid in ('9-3','1-101','-1','1,','5.2-6','x'):
+            with self.assertRaises(ValueError):chapters.selection(invalid)
+
+    def test_dex_filter_before_pagination(self):
+        import chapters
+        def row(n):
+            return dict(id='00000000-0000-0000-0000-000000000001',
+                        attributes=dict(chapter=n,title='Story',translatedLanguage='en',pages=5))
+        with patch.object(chapters,'_cache',{}),patch('chapters.dex_id',return_value='series'), \
+                patch('chapters.dex',return_value=dict(data=[row('3'),row('100.5')],total=2)) as fetch:
+            rows,more=chapters.feed(dict(adapter='multi.mangadex'),dict(id='x'),'en',0,('100.5',))
+            self.assertEqual([r[0] for r in rows],['100.5'])
+            self.assertEqual(fetch.call_args.kwargs['chapter[]'],['100.5'])
+            self.assertEqual(fetch.call_args.kwargs['manga'],'series')
+            self.assertFalse(more)
+
+    def test_cubari_selection(self):
+        import chapters
+        data=dict(title='Naruto',chapters={str(n):dict(groups={'A':['https://x/1']}) for n in range(150)})
+        with patch('chapters.cubari',return_value=data):
+            rows,more=chapters.feed(dict(adapter='multi.cubari',series='https://x'),dict(title='Naruto'),'de',0,('125',))
+            self.assertEqual([r[0] for r in rows],['125'])
+            self.assertFalse(more)
+
+    def test_only_selected_chapters(self):
+        import chapters
+        titles=['Naruto c003.cbz','Naruto Chapter 5.5.cbz','Naruto Kapitel 7.cbz',
+                'Naruto c003-006.cbz','Naruto Band 3.cbz','Naruto vol. 5.cbz','Naruto c033.cbz','Bleach c003.cbz']
+        rows=[dict(title=t,source='Usenet',size=100) for t in titles]
+        hits=chapters.matching_rows(rows,dict(kind='manga',title='Naruto'),('3','5.5','7'))
+        self.assertEqual([r['title'] for r in hits],titles[:3])

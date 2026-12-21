@@ -170,6 +170,11 @@ def manga_edition(book,release):
     return dict(book,title=book['title']+' · Band '+str(int(volumes[0])))
 
 
+def requested_chapters():
+    try:return chapters.selection(request.json.get('chapters',''))
+    except ValueError:abort(400,description='Ungültige Kapitelauswahl')
+
+
 @app.post('/search')
 def search():
     q=request.json['q'].strip()[:130];lang=request.json.get('lang')
@@ -184,6 +189,8 @@ def search():
         if not target or source_kind(target)!=kind:return jsonify(error='Titel erneut öffnen'),400
         target=catalog.detail(target)
         q=target['title']
+    selected=requested_chapters()
+    if selected and (not target or target['kind']!='manga'):abort(400)
     local=pool.submit(orbit.search,q,kind,lang)
     tasks={}
     localized=[]
@@ -191,6 +198,10 @@ def search():
         localized.extend((target or {}).get('localizedTitles',{}).get(code,[]))
     variants=matching.queries(q,kind) if target else [q]
     terms=list(dict.fromkeys(variants[:1]+localized+variants[1:]+[a for a in (target or {}).get('aliases',[]) if a and a!=q]))[:3]
+    if selected:
+        # Bound external requests on large ranges and filter the full series results locally.
+        terms=[q+' c'+n.zfill(3) for n in selected[:3]]+[q]
+        if len(selected)==1:terms.insert(0,q+' Chapter '+selected[0])
     for term in terms:
         tasks[pool.submit(lambda t:list(p.cached(t,kind)),term)]='TorBox Cache'
         tasks[pool.submit(lambda t:list(p._cloud(t)),term)]='TorBox Cloud'
@@ -217,7 +228,7 @@ def search():
     collect(tasks)
     if target:
         eligible=[x for x in data if x['kind']==kind and (not lang or languages.identify(x)==lang)]
-        found=matching.select(eligible,target)
+        found=chapters.matching_rows(eligible,target,selected)
         if not any(x['match']['status'] in ('confirmed','plausible','title','edition') for x in found):
             # Some indexers file comics under general Books or use broader audio categories.
             # Repeat with parent categories before declaring that nothing was found.
@@ -229,7 +240,7 @@ def search():
             collect(fallback)
     for x in data:x['lang']=languages.identify(x)
     data=[x for x in data if (not kind or x['kind']==kind) and (not lang or x['lang']==lang)]
-    data=matching.select(data,target) if target else rank(data,books,q)
+    data=chapters.matching_rows(data,target,selected) if target else rank(data,books,q)
     if lang:warnings.append('Nur eindeutig gekennzeichnete Treffer. '+('Hörproben werden vor dem Import geprüft.' if kind=='audio' else ''))
     if request.user.get('searching')!=marker:return jsonify(error='Neue Suche gestartet'),409
     request.user.update(books=books,matchedCatalog=request.json.get('catalogId') if target else None,results={x['id']:dict(x,requested=lang) for x in data})
@@ -237,9 +248,9 @@ def search():
     except Exception:
         stored=[];warnings.append('BookOrbit ist vorübergehend nicht erreichbar.')
     if target:
-        checked=matching.select([dict(x,sourceAuthor=x.get('author','')) for x in stored if x['kind']==kind],target)
+        checked=chapters.matching_rows([dict(x,sourceAuthor=x.get('author','')) for x in stored if x['kind']==kind],target,selected)
         stored=[dict(x,match=dict(status='library',issues=[],sourceYears=[])) for x in checked
-                if x['match']['status'] in ('confirmed','plausible')]
+                if x['match']['status'] in ('confirmed','plausible') or x.get('chapterNumber')]
     return jsonify(results=stored+data,books=[],warnings=list(dict.fromkeys(warnings)),searched=len(terms))
 def download_sources(x,alternatives,tmp,update):
     errors=[]
@@ -389,10 +400,11 @@ def chapter_list():
     offset=d.get('offset',0)
     lang=d.get('lang') or 'de'
     if not book or book['kind']!='manga' or lang not in languages.SUPPORTED or type(offset)!=int or not 0<=offset<10000:abort(400)
+    selected=requested_chapters()
     entries=connections.read().get('aidoku',[])
     rows=[];warnings=[];more=False
     for entry in entries:
-        try:items,has_more=chapters.feed(entry,book,lang,offset)
+        try:items,has_more=chapters.feed(entry,book,lang,offset,selected)
         except Exception:
             warnings.append(entry['name']+' nicht erreichbar')
             continue
@@ -424,6 +436,7 @@ def download():
         if x.get('chapterBook'):
             suffix=' ['+x['chapterLang'].upper()+']' if x['chapterLang'] else ''
             b=dict(b,title=b['title']+' · '+x['title']+suffix)
+        elif x.get('chapterNumber'):b=dict(b,title=b['title']+' · Kapitel '+x['chapterNumber'])
         elif b['kind']=='manga':b=manga_edition(b,x['title'])
     elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Bitte erneut suchen'),400
     if x['requested'] and (x['requested']!=languages.identify(x) or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Sprachauswahl geändert. Bitte erneut suchen.'),409
