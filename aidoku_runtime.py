@@ -6,9 +6,11 @@ import re
 import secrets
 import subprocess
 import threading
+from urllib.parse import urlsplit, urlunsplit
 import time
 
 import requests
+import connections
 
 ROOT=Path('/settings/aidoku')
 BINARY='/usr/local/bin/sumidoku-server'
@@ -73,19 +75,25 @@ def source_id(key):
     return next((s['id'] for s in call('/sources') if s['key']==key and s['kind']=='aidoku'),None)
 
 
-def install(source):
+def install(source, index_url):
     key=source['id']
     package=source['downloadURL']
-    if not re.fullmatch(r'[A-Za-z0-9._-]+',key) or not re.fullmatch('sources/'+re.escape(key)+r'-v\d+\.aix',package):
+    if not re.fullmatch(r'[A-Za-z0-9._-]+',key) or not isinstance(package,str):
         raise ValueError('Invalid package')
+    parts=urlsplit(package)
+    if parts.scheme or parts.netloc or parts.query or parts.fragment or not re.fullmatch(r'[A-Za-z0-9._/-]{1,240}',package) or any(p in ('','.','..') for p in package.split('/')):
+        raise ValueError('Aidoku packages must use a safe relative path on the source list host.')
+    origin=urlsplit(index_url)
+    if origin.scheme!='https' or not origin.hostname or origin.username or origin.password or origin.fragment:
+        raise ValueError('Source lists must use a valid HTTPS URL.')
+    root=urlunsplit((origin.scheme,origin.netloc,origin.path.rsplit('/',1)[0]+'/','',''))
+    url=root+package
     with _guard:
         if source_id(key):return
-        url='https://aidoku-community.github.io/sources/'+package
-        with requests.get(url,timeout=18,allow_redirects=False,stream=True) as response:
-            response.raise_for_status()
-            data=response.raw.read((16<<20)+1,decode_content=True)
+        data=connections.fetch(url,16<<20,depth=1)
         if not data.startswith(b'PK') or len(data)>16<<20:raise ValueError('Invalid source archive')
         path=ROOT/'sources'/(key+'.aix')
+        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         temp=path.with_suffix('.tmp')
         temp.write_bytes(data)
         temp.replace(path)

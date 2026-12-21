@@ -1,0 +1,342 @@
+"""Authenticated, read-only media and page access to the local AIOBooks library."""
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+import unicodedata
+
+from flask import abort, jsonify, request, send_file, url_for
+
+ROOT = Path('/local')
+_AUDIO = {'aac', 'aif', 'aiff', 'alac', 'flac', 'm4a', 'm4b', 'mp3', 'oga', 'ogg', 'opus', 'wav', 'wma'}
+_READER = {'cbz', 'epub', 'pdf', 'txt', 'mobi', 'fb2'}
+_DOWNLOAD_ONLY = {'azw', 'azw3', 'cbr'}
+_IMAGE = {'avif', 'gif', 'jpeg', 'jpg', 'png', 'webp'}
+_LOCK = threading.RLock()
+_MAX_PAGES = 100_000
+_MAX_RENDER = 16 << 20
+
+
+def natural_key(value):
+    parts = re.split(r'(\d+)', unicodedata.normalize('NFKC', str(value)).casefold())
+    return tuple((0, int(x)) if x.isdigit() else (1, x) for x in parts)
+
+
+def _metadata(directory):
+    path = directory / 'metadata.json'
+    try:
+        if path.is_symlink() or path.stat().st_size > (1 << 20):
+            return {}
+        value = json.loads(path.read_text(encoding='utf-8'))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, UnicodeError):
+        return {}
+
+
+def _safe_entries(directory):
+    try:
+        if directory.is_symlink() or not directory.is_dir():
+            return []
+        with os.scandir(directory) as scan:
+            return [entry for entry in scan
+                    if not entry.is_symlink() and entry.is_file(follow_symlinks=False)]
+    except OSError:
+        return []
+
+
+def _find_files(directory):
+    entries = _safe_entries(directory)
+    cover = next((e for e in entries if e.name.casefold() in
+                  ('cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp')), None)
+    files = []
+    for entry in entries:
+        suffix = Path(entry.name).suffix.lower().lstrip('.')
+        if suffix not in _AUDIO | _READER | _DOWNLOAD_ONLY:
+            continue
+        try:
+            if entry.stat(follow_symlinks=False).st_size <= 0:
+                continue
+        except OSError:
+            continue
+        files.append((entry.name, suffix))
+    return files, cover
+
+
+def _title_from_folder(name):
+    value = re.sub(r'\s+\[(?:E-Book|Comic|Manga)\]$', '', name, flags=re.I)
+    if ' - ' in value:
+        author, title = value.split(' - ', 1)
+        if author.strip() and title.strip():
+            return title.strip(), author.strip()
+    return value, ''
+
+
+def _kind(name, files, metadata):
+    marker = name.casefold()
+    extensions = {suffix for _, suffix in files}
+    if '[manga]' in marker:
+        return 'manga'
+    if '[comic]' in marker or extensions & {'cbz', 'cbr'}:
+        return 'comic'
+    if extensions & _AUDIO:
+        return 'audio'
+    if '[e-book]' in marker or extensions & _READER:
+        return 'ebook'
+    return ''
+
+
+def _item_id(directory):
+    relative = directory.name.encode('utf-8', errors='surrogatepass')
+    return hashlib.sha256(relative).hexdigest()[:32]
+
+
+def _library_items(kind='', query=''):
+    try:
+        if ROOT.is_symlink() or not ROOT.is_dir():
+            return []
+        directories = list(os.scandir(ROOT))
+    except OSError:
+        return []
+    items = []
+    q = query.casefold().strip()
+    for entry in directories:
+        if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+            continue
+        directory = ROOT / entry.name
+        files, cover = _find_files(directory)
+        if not files:
+            continue
+        files.sort(key=lambda pair: natural_key(pair[0]))
+        metadata = _metadata(directory)
+        inferred_title, inferred_author = _title_from_folder(entry.name)
+        title = metadata.get('title') if isinstance(metadata.get('title'), str) else inferred_title
+        authors = metadata.get('authors') or metadata.get('author') or inferred_author
+        if isinstance(authors, (list, tuple)):
+            author = ', '.join(str(x) for x in authors if isinstance(x, str))
+        elif isinstance(authors, str):
+            author = authors
+        else:
+            author = ''
+        media_kind = _kind(entry.name, files, metadata)
+        if not media_kind or kind and media_kind != kind:
+            continue
+        if q and q not in (title+' '+author+' '+entry.name).casefold():
+            continue
+        item = {
+            'id': _item_id(directory),
+            'folder': entry.name,
+            'title': title,
+            'author': author,
+            'kind': media_kind,
+            'cover': url_for('aio_library_cover', item_id=_item_id(directory)) if cover else '',
+            'files': [{'name': name, 'url': url_for('aio_library_media', item_id=_item_id(directory), file_index=i),
+                       'ext': suffix}
+                      for i, (name, suffix) in enumerate(files)],
+        }
+        language = metadata.get('language')
+        if isinstance(language, str) and language.strip():
+            item['language'] = language.strip()[:32]
+        items.append(item)
+    items.sort(key=lambda x: natural_key(x['title']))
+    return items
+
+
+def _authenticated(sessions):
+    sid = request.cookies.get('sid', '')
+    user = sessions.get(sid) if sid else None
+    if not user or user.get('until', 0) < time.time():
+        abort(401)
+    return user
+
+
+def _locate(item_id):
+    if not re.fullmatch(r'[0-9a-f]{32}', item_id or ''):
+        abort(404)
+    try:
+        if ROOT.is_symlink() or not ROOT.is_dir():
+            abort(404)
+        with os.scandir(ROOT) as scan:
+            for entry in scan:
+                if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+                directory = ROOT / entry.name
+                if _item_id(directory) == item_id:
+                    files, cover = _find_files(directory)
+                    files.sort(key=lambda pair: natural_key(pair[0]))
+                    if files:
+                        return directory, files, cover
+    except OSError:
+        pass
+    abort(404)
+
+
+def _file(directory, files, file_index):
+    if not 0 <= file_index < len(files):
+        abort(404)
+    name, suffix = files[file_index]
+    path = directory / name
+    try:
+        if path.is_symlink() or not path.is_file():
+            abort(404)
+        root = directory.resolve(strict=True)
+        resolved = path.resolve(strict=True)
+        if resolved.parent != root:
+            abort(404)
+    except OSError:
+        abort(404)
+    return path, suffix
+
+
+def _fitz():
+    try:
+        import pymupdf
+        return pymupdf
+    except ImportError:
+        abort(503, description='Reading support is unavailable in this image.')
+
+
+def _page_data(path, suffix, page_number, render=True):
+    # MuPDF's document API must not be used concurrently by Gunicorn threads.
+    with _LOCK:
+        return _read_page(path, suffix, page_number, render)
+
+
+def _read_page(path, suffix, page_number, render):
+    if suffix == 'txt':
+        raw = path.read_text(encoding='utf-8', errors='replace')
+        lines = raw.splitlines() or ['']
+        page_size = 42
+        count = max(1, (len(lines) + page_size - 1) // page_size)
+        if count > _MAX_PAGES or not 0 <= page_number < count:
+            abort(404)
+        content = '\n'.join(lines[page_number*page_size:(page_number+1)*page_size])
+        return count, b'', content
+    fitz = _fitz()
+    try:
+        document = fitz.open(path)
+    except Exception:
+        abort(415, description='This file cannot be opened in the reader.')
+    try:
+        count = len(document)
+        if count < 1 or count > _MAX_PAGES or not 0 <= page_number < count:
+            abort(404)
+        page = document.load_page(page_number)
+        content = page.get_text('text').strip()
+        if not render:
+            return count, None, content
+        rect = page.rect
+        area = max(1.0, float(rect.width)*float(rect.height))
+        scale = min(1.35, (8_000_000/area)**0.5)
+        scale = min(scale, 8192/max(1, rect.width, rect.height))
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        image = pix.tobytes('png')
+        if len(image) > _MAX_RENDER:
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale*.65, scale*.65), alpha=False)
+            image = pix.tobytes('png')
+        if len(image) > _MAX_RENDER:
+            abort(413, description='This page is too large to display.')
+        return count, image, content
+    except (ValueError, RuntimeError):
+        abort(415, description='This file cannot be opened in the reader.')
+    finally:
+        document.close()
+
+
+def _ocr(image, language):
+    lang = str(language or 'eng').lower().split('-', 1)[0].split('_', 1)[0]
+    lang = {'en':'eng', 'de':'deu', 'ja':'jpn','es':'spa','fr':'fra','it':'ita'}.get(lang, lang)
+    if lang not in {'eng', 'deu', 'jpn', 'fra', 'spa', 'ita'}:
+        lang = 'eng'
+    try:
+        result = subprocess.run(
+            ['tesseract', 'stdin', 'stdout', '-l', lang, '--psm', '6'],
+            input=image, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=20, check=False,
+        )
+    except FileNotFoundError:
+        abort(503, description='Text recognition is unavailable in this image.')
+    except subprocess.TimeoutExpired:
+        abort(504, description='Text recognition timed out.')
+    if result.returncode:
+        abort(503, description='Text recognition could not read this page.')
+    return result.stdout.decode('utf-8', errors='replace').strip()
+
+
+def install(app, sessions):
+    """Attach authenticated local library routes to the main Flask app."""
+
+    @app.post('/library')
+    def aio_library_list():
+        _authenticated(sessions)
+        data = request.get_json(silent=True) or {}
+        kind = data.get('kind', '')
+        query = data.get('q', '')
+        if kind not in ('', 'audio', 'ebook', 'comic', 'manga') or not isinstance(query, str):
+            abort(400)
+        return jsonify(items=_library_items(kind, query[:120]))
+
+    @app.get('/media/<item_id>/cover')
+    def aio_library_cover(item_id):
+        _authenticated(sessions)
+        directory, _, cover = _locate(item_id)
+        if not cover:
+            abort(404)
+        path = directory / cover.name
+        mime = mimetypes.guess_type(cover.name)[0] or 'image/jpeg'
+        response = send_file(path, mimetype=mime, conditional=True, max_age=0)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/media/<item_id>/<int:file_index>')
+    def aio_library_media(item_id, file_index):
+        _authenticated(sessions)
+        directory, files, _ = _locate(item_id)
+        path, suffix = _file(directory, files, file_index)
+        mime = {'m4b': 'audio/mp4', 'm4a': 'audio/mp4', 'm4v': 'video/mp4',
+                'cbr': 'application/vnd.comicbook-rar',
+                'opus': 'audio/ogg', 'oga': 'audio/ogg'}.get(suffix)
+        mime = mime or mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
+        response = send_file(path, mimetype=mime, conditional=True, etag=True)
+        response.headers['Accept-Ranges'] = 'bytes'
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/reader/<item_id>/<int:file_index>/<int:page_number>')
+    def aio_library_page(item_id, file_index, page_number):
+        _authenticated(sessions)
+        directory, files, _ = _locate(item_id)
+        path, suffix = _file(directory, files, file_index)
+        if suffix not in _READER:
+            abort(415, description='This file is not a readable book.')
+        count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1')
+        language = request.args.get('lang', '')
+        if request.args.get('ocr') == '1' and image:
+            metadata = _metadata(directory)
+            language = language or metadata.get('language', '')
+            text = _ocr(image, language)
+        image_url = url_for('aio_library_page_image', item_id=item_id, file_index=file_index,
+                            page_number=page_number) if suffix != 'txt' else ''
+        response = jsonify(count=count, image=image_url, text=text)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/reader/<item_id>/<int:file_index>/<int:page_number>/image')
+    def aio_library_page_image(item_id, file_index, page_number):
+        _authenticated(sessions)
+        directory, files, _ = _locate(item_id)
+        path, suffix = _file(directory, files, file_index)
+        if suffix not in _READER or suffix == 'txt':
+            abort(415)
+        _, image, _ = _page_data(path, suffix, page_number)
+        response = app.response_class(image, mimetype='image/png')
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    return app

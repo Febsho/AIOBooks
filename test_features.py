@@ -134,9 +134,10 @@ class Chapters(unittest.TestCase):
 
     def test_aidoku_index(self):
         import chapters
-        raw=b'{"sources":[{"id":"multi.mangadex"},{"id":"unknown"},{"id":"multi.cubari"}]}'
+        raw=b'{"sources":[{"id":"multi.mangadex","name":"MangaDex","downloadURL":"sources/multi.mangadex-v1.aix"},{"id":"unknown","name":"Unknown","downloadURL":"sources/unknown-v1.aix"},{"id":"multi.cubari","name":"Cubari","downloadURL":"sources/multi.cubari-v1.aix"}]}'
         with patch.object(chapters,'_cache',{}), patch('chapters.public_bytes',return_value=raw):
-            self.assertEqual(chapters.index('https://example.org/index.json'),chapters.SUPPORTED)
+            self.assertEqual(set(chapters.SUPPORTED).issubset(chapters.index('https://example.org/index.json')),True)
+            self.assertIn('unknown',chapters.index('https://example.org/index.json'))
 
     def test_cubari_archive(self):
         import chapters,zipfile
@@ -465,10 +466,10 @@ class CommunitySources(unittest.TestCase):
         import chapters,json
         sample={'id':'en.demo','name':'Demo','downloadURL':'sources/en.demo-v3.aix','languages':['en']}
         with patch.object(chapters,'_cache',{}),patch('chapters.public_bytes',return_value=json.dumps({'sources':[sample]})),patch('aidoku_runtime.install') as install:
-            self.assertIn('en.demo',chapters.index('https://aidoku-community.github.io/sources/'))
-            self.assertNotIn('en.demo',chapters.index('https://example.org/list'))
-            self.assertEqual(chapters.configure(dict(adapter='en.demo'))['languages'],['en'])
-            install.assert_called_once_with(sample)
+            self.assertIn('en.demo',chapters.index('https://my-sources.example/index.json'))
+            with self.assertRaises(ValueError):chapters.index(None)
+            self.assertEqual(chapters.configure(dict(adapter='en.demo',index='https://my-sources.example/index.json'))['languages'],['en'])
+            install.assert_called_once_with(sample,'https://my-sources.example/index.json')
 
     def test_wasm_pages_and_decimal_selection(self):
         import chapters
@@ -492,3 +493,33 @@ class CommunitySources(unittest.TestCase):
             chapters.download(('wasm',(10,'en',None)),Path(folder),lambda *a:None)
             with zipfile.ZipFile(Path(folder)/'chapter.cbz') as archive:
                 self.assertEqual(archive.namelist(),['0001.jpg'])
+
+class ManualAidokuSources(unittest.TestCase):
+    def test_index_requires_a_user_url(self):
+        import chapters
+        with patch.object(chapters,'_cache',{}),patch('chapters.public_bytes') as fetch:
+            with self.assertRaises(ValueError):chapters.index(None)
+            with self.assertRaises(ValueError):chapters.configure({'adapter':'multi.mangadex'})
+            self.assertFalse(fetch.called)
+
+    def test_lists_accept_only_relative_same_origin_package_paths(self):
+        import chapters, json
+        rows=[
+            {'id':'en.good','name':'Good','downloadURL':'sources/en.good-v1.aix'},
+            {'id':'en.external','name':'External','downloadURL':'https://elsewhere.example/sources/en.external-v1.aix'},
+            {'id':'en.traversal','name':'Traversal','downloadURL':'sources/../evil.aix'},
+            {'id':'en.query','name':'Query','downloadURL':'sources/en.query-v1.aix?x=1'},
+        ]
+        with patch.object(chapters,'_cache',{}),patch('chapters.public_bytes',return_value=json.dumps({'sources':rows}).encode()):
+            self.assertEqual(list(chapters.index('https://my-sources.example/index.json')),['en.good'])
+
+    def test_runtime_keeps_manual_package_on_list_host(self):
+        import aidoku_runtime as runtime
+        source={'id':'en.good','downloadURL':'sources/en.good-v2.aix'}
+        with patch.object(runtime,'source_id',side_effect=[None,'runtime-id']),patch.object(runtime,'call'), \
+             patch.object(runtime.connections,'fetch',return_value=b'PK' + b'payload') as fetch, \
+             patch.object(runtime,'ROOT',Path(tempfile.mkdtemp())):
+            runtime.install(source,'https://my-sources.example/lists/index.json')
+            self.assertEqual(fetch.call_args.args[0],'https://my-sources.example/lists/sources/en.good-v2.aix')
+        for package in ('https://evil.example/x.aix','../x.aix','sources/%2e%2e/x.aix'):
+            with self.assertRaises(ValueError):runtime.install(dict(source,downloadURL=package),'https://my-sources.example/index.json')

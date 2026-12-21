@@ -11,7 +11,6 @@ import connections
 import matching
 import aidoku_runtime as runtime
 
-INDEX='https://aidoku-community.github.io/sources/index.min.json'
 API='https://api.mangadex.org'
 SUPPORTED={'multi.mangadex':'MangaDex','multi.cubari':'Cubari'}
 _cache={}
@@ -33,20 +32,31 @@ def public_bytes(url,limit):
     u=urlsplit(url)
     if u.scheme!='https' or not u.hostname or u.username is not None or u.password is not None:
         raise ValueError()
-    if url==INDEX:
-        r=requests.get(INDEX,timeout=12,allow_redirects=False)
-        r.raise_for_status()
-        if len(r.content)>limit:raise ValueError()
-        return r.content
     return connections.fetch(url,limit,depth=1)
 
 
 def repository(url):
-    if url.rstrip('/')==INDEX.rsplit('/',1)[0]:url=INDEX
+    if not isinstance(url,str) or not url.strip():raise ValueError('Enter your own HTTPS Aidoku source list URL.')
+    url=url.strip()
+    if url.endswith('/'):url+='index.min.json'
+    u=urlsplit(url)
+    if u.scheme!='https' or not u.hostname or u.username or u.password or u.fragment:raise ValueError('Source lists must use a valid HTTPS URL.')
     def load():
         data=json.loads(public_bytes(url,4<<20))
-        return {s['id']:s for s in data['sources'] if s.get('id') and
-                (s['id'] in SUPPORTED or (url==INDEX and s.get('downloadURL')))}
+        sources=data.get('sources') if isinstance(data,dict) else None
+        if not isinstance(sources,list):raise ValueError('The URL is not an Aidoku source list.')
+        rows={}
+        for source in sources:
+            if not isinstance(source,dict):continue
+            key=source.get('id')
+            if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9._-]{1,120}',key):continue
+            package=source.get('downloadURL')
+            if not isinstance(package,str):continue
+            path=urlsplit(package)
+            if path.scheme or path.netloc or path.query or path.fragment or not re.fullmatch(r'[A-Za-z0-9._/-]{1,240}',package):continue
+            if any(part in ('','.','..') for part in package.split('/')):continue
+            rows[key]=source
+        return rows
     return cached(('index',url),load,3600)
 
 
@@ -70,13 +80,14 @@ def dex(path,**params):
 
 
 def configure(d):
-    url=d.get('index') or INDEX
+    url=d.get('index')
+    if not url:raise ValueError('Enter the HTTPS source list URL you want to use.')
     adapter=d['adapter']
     if adapter not in index(url):raise ValueError()
     entry=dict(adapter=adapter,index=url,name=index(url)[adapter])
     if adapter not in SUPPORTED:
         source=repository(url)[adapter]
-        runtime.install(source)
+        runtime.install(source,url)
         entry['languages']=source.get('languages') or []
         return entry
     if adapter=='multi.cubari':

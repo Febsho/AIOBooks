@@ -15,10 +15,11 @@ RUN set -eu; case "$TARGETARCH" in \
 FROM python:3.13-slim-trixie
 COPY --from=aidoku --chmod=755 /sumidoku-server /usr/local/bin/sumidoku-server
 COPY LICENSE.sumidoku /usr/share/doc/sumidoku/LICENSE
-RUN pip install --no-cache-dir flask requests gunicorn langdetect
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 && rm -r /var/lib/apt/lists/*
+RUN pip install --no-cache-dir flask requests gunicorn langdetect PyMuPDF
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu tesseract-ocr-jpn tesseract-ocr-fra tesseract-ocr-spa tesseract-ocr-ita && rm -r /var/lib/apt/lists/*
 COPY --from=speech /src/build/bin/whisper-cli /usr/local/bin/whisper-cli
 WORKDIR /app
+COPY static/ ./static/
 COPY *.py comic-shelves.json index.html ./
 ENV HOME=/tmp
 USER 1001:1001

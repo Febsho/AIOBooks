@@ -33,9 +33,9 @@ Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at s
 
 ## Manga chapters and Aidoku
 
-In **Connections → Aidoku → Load list**, search by name or source ID and connect individual sources. The default [Aidoku Community repository](https://aidoku-community.github.io/sources/) accepts the directory URL or the index URL. Only explicitly connected sources run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
+In **Connections → Aidoku**, paste an HTTPS source-list URL that you chose, load it, search by name or source ID, then connect individual sources. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
 
-Community WASM packages are third-party extensions with network access, including the container's local network. Connect only sources you trust. Disconnecting stops future searches but leaves the package cached. Website changes, account requirements, locked chapters, source settings, unavailable translations and non-image formats can limit results. AIOBooks does not import cookies or credentials from the Aidoku app.
+Community WASM packages are third-party extensions with network access, including the container's local network. Connect only sources you trust. Disconnecting stops future searches but leaves the package cached. Website changes, account requirements, locked chapters, source settings, unavailable translations and non-image formats can limit results. AIOBooks does not import cookies or credentials from another app. Source package paths are restricted to relative paths on the host of the source list you entered.
 
 Open a manga and choose **Browse available chapters**. Search by number, title or source, then select chapters and press **Search chapters**. You can also enter up to 100 numbers or ranges, such as 2, 4–6, 8.5. **All** restores the series search. The menu fetches chapter lists in pages of 100 per connected source. Unnumbered specials can be reviewed directly. Indexer and Aidoku results share the Sources list. MangaDex defaults to English when All is selected. Downloads use CBZ for image chapters, limited to 600 pages, 24 MiB per image and 1 GiB total.
 
@@ -54,3 +54,11 @@ The image includes a starter catalog of bibliographic records from [Open Library
 ## International charts
 
 Books, audiobooks and comics include daily Apple Books chart feeds from the US, UK, Germany and France. Comics use the Graphic Novels feed. The combined selection alternates markets and limits repeated authors or publishers per market. Each market keeps its last successful results in `/settings/apple-charts-*.json`. No Apple account is required. The source link in title details opens the Apple Books listing. Chart presence does not indicate download availability.
+
+### My Library
+
+Open **My Library** to browse the shared library under `/local` (one folder per title, with optional `metadata.json` and `cover.jpg`). All signed-in users can access these files. Progress is stored per account in this browser.
+
+- Play browser-compatible audio with speed controls, a sleep timer and a mini-player. Multiple tracks are sorted by filename.
+- Read DRM-free EPUB, PDF, CBZ, TXT and compatible MOBI/FB2 files. Manga starts right-to-left. CBR and AZW files require an external reader.
+- **Read aloud** uses your browser’s speech service. Voice availability and whether speech uses a network service depend on your device. For pages without text, the server runs local OCR on demand in English, German, Japanese, French, Italian or Spanish. Recognition and panel order may vary. Select the language under Reader settings if needed.

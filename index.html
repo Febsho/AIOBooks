@@ -355,11 +355,11 @@ header{background:#0e0e11e8}
 .inspectFiles p,.saveName{margin-top:5px;font-size:13px;overflow-wrap:anywhere;color:#ccccd4}
 @media(prefers-reduced-motion:no-preference){.compareTable{animation:verdictIn .28s ease-out}}
 @media(max-width:420px){#compare .reviewActions button{padding:10px 8px;font-size:13px}}
-</style></head><body>
+</style><link rel="stylesheet" href="/static/media.css"></head><body>
 <header><div class="shell nav"><a class="brand" href="#" id="home"><b>AIO</b>Books</a>
 <nav class="tabs" aria-label="Categories"><button class="tab active" data-kind="audio">Audiobook</button><button class="tab" data-kind="ebook">Book</button><button class="tab" data-kind="comic">Comic</button><button class="tab" data-kind="manga">Manga</button></nav>
 <div class="tools"><button class="plain" id="openSearch" title="Search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button><button class="plain" id="activityBtn" title="Activity" aria-label="Activity"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></button><button class="plain" id="settings" title="Connections" aria-label="Connections"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="m9 3 6 0 1 4 4 2v6l-4 2-1 4H9l-1-4-4-2V9l4-2z"/></svg></button><span class="username small" id="user"></span><button class="plain" id="logout" title="Sign out" aria-label="Sign out">⎋</button></div></div></header>
-<main class="shell"><div class="intro"><div><div class="eyebrow">Discover</div><h1 id="heading">Audiobooks</h1><button class="btn" id="browse" hidden></button></div><div class="libraries"><a href="https://bookorbit.febsho.me/library/1" target="_blank" rel="noopener">BookOrbit ↗</a><a href="https://bookshelf.febsho.me" target="_blank" rel="noopener">Audiobookshelf ↗</a></div></div>
+<main class="shell"><div class="intro"><div><div class="eyebrow">Discover</div><h1 id="heading">Audiobooks</h1><button class="btn" id="browse" hidden></button></div><div class="libraries"><button id="myLibrary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 3v18m5-18v18m5-17 6 16"/></svg>My Library</button><a href="https://bookorbit.febsho.me/library/1" target="_blank" rel="noopener">BookOrbit ↗</a><a href="https://bookshelf.febsho.me" target="_blank" rel="noopener">Audiobookshelf ↗</a></div></div>
 
 <div id="shelves"></div><footer>Monthly and yearly rankings reflect catalog trends recorded since setup.</footer></main>
 <dialog id="collection" aria-labelledby="collectionTitle">
@@ -416,7 +416,7 @@ header{background:#0e0e11e8}
 <script>
 const $=id=>document.getElementById(id);
 function text(tag,s='',cls){let e=document.createElement(tag);e.textContent=s;if(cls)e.className=cls;return e}
-async function api(path,data={}){let r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let j=await r.json().catch(()=>({error:'Invalid server response'}));if(r.status===401){document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('overlay').classList.remove('hidden')}if(!r.ok||j.error)throw Error(j.error||'Request failed');return j}
+async function api(path,data={}){let r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let j=await r.json().catch(()=>({error:'Invalid server response'}));if(r.status===401){window.dispatchEvent(new Event('mediaLogout'));document.querySelectorAll('dialog[open]').forEach(d=>d.close());$('overlay').classList.remove('hidden')}if(!r.ok||j.error)throw Error(j.error||'Request failed');return j}
 let kind='audio',current=null,sourceRows=[],revision=0,searchRevision=0,sourceRevision=0,searchKind='';
 const languageNames={de:'German',en:'English',fr:'French',es:'Spanish',it:'Italian',pt:'Portuguese',nl:'Dutch',pl:'Polish',ru:'Russian',uk:'Ukrainian',ja:'Japanese',ko:'Korean',zh:'Chinese',ar:'Arabic',hi:'Hindi',sv:'Swedish',da:'Danish',no:'Norwegian',fi:'Finnish',tr:'Turkish'};
 for(const id of ['searchLang','sourceLang']){
@@ -1320,19 +1320,20 @@ let previous='',jobsRevision=0;async function refreshJobs(){let revision=++jobsR
 document.querySelectorAll('.transfer').forEach(paintDownload);
 if(sig===previous)return;previous=sig;let box=$('jobs'),widths=new Map([...box.children].map(r=>[r.dataset.job,r.querySelector('.progress span')?.style.width]));box.replaceChildren();for(let j of d.jobs||[]){let row=text('div','','job'),info=text('div','','info'),act=text('div','','actions');info.append(text('strong',j.title),text('div',[j.status,j.detail,j.progress!=null?Math.round(j.progress)+'%':''].filter(Boolean).join(' · '),'small'));row.dataset.job=j.id;if(j.active){let p=text('div','','progress'),s=text('span');p.classList.toggle('pending',j.progress==null);s.style.width=(j.progress||0)+'%';if(widths.get(j.id)&&j.progress!=null){s.style.width=widths.get(j.id);requestAnimationFrame(()=>requestAnimationFrame(()=>s.style.width=j.progress+'%'))}p.append(s);info.append(p)}
  function action(label,a){let b=text('button',label,'btn');b.onclick=async()=>{if(a==='delete'&&!confirm('Permanently delete these files?'))return;try{await api('/job',{id:j.id,action:a});await refreshJobs()}catch(e){alert(e.message)}};act.append(b)}
+ if(j.committed){let open=text('button','Open in Library','btn');open.onclick=()=>window.openLibrary?.(j.title);act.append(open)}
  if(j.active){if(!j.committed&&!j.cancel)action('Cancel','cancel')}else{action('Dismiss','dismiss');if(j.committed)action('Delete files','delete')}row.append(info,act);box.append(row)}if(!box.children.length)message(box,'No imports yet.')}catch(e){}}
 $('activityBtn').onclick=()=>{refreshJobs();$('activityDialog').showModal()};
 function signedIn(j){detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('overlay').classList.add('hidden');$('loginError').textContent='';loadShelves();refreshJobs();setTimeout(()=>{if($('overlay').classList.contains('hidden'))for(let category of searchKinds)cachedShelves(category).catch(()=>{})},1200)}
 $('loginForm').onsubmit=async e=>{e.preventDefault();try{signedIn(await api('/login',{username:$('username').value,password:$('password').value}));$('password').value=''}catch(e){$('loginError').textContent=e.message}};
-$('logout').onclick=async()=>{try{await api('/logout')}catch(e){}$('overlay').classList.remove('hidden');$('user').textContent=''};
+$('logout').onclick=async()=>{window.dispatchEvent(new Event('mediaLogout'));try{await api('/logout')}catch(e){}$('overlay').classList.remove('hidden');$('user').textContent=''};
 api('/session').then(signedIn).catch(()=>$('overlay').classList.remove('hidden'));setInterval(()=>{if($('overlay').classList.contains('hidden'))refreshJobs()},2000);
 </script>
 <dialog id="drawer"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small">Changes apply to all administrators on this server.</p>
 <details id="aidokuPanel"><summary>Aidoku · Manga sources</summary>
-<p class="small">Browse Aidoku Community packages. Only connect sources you trust. Installed extensions can make network requests. Some sites require sign-in or additional setup.</p>
+<p class="small">Paste an HTTPS source-list URL that you choose. Only sources you connect are searched. Extensions can make network requests and may require sign-in.</p>
 <div id="aidokuActive"></div>
-<label>Source list (HTTPS)<input id="aidokuIndex" type="url"></label>
+<label>Your source list URL (HTTPS)<input id="aidokuIndex" type="url" placeholder="https://your-host.example/sources/index.json" autocomplete="url"></label>
 <button class="btn" id="aidokuRead">Load list</button>
 <label>Find a source<input type="search" id="aidokuFilter" placeholder="Name, language or ID"></label><label>Source<select id="aidokuChoice"></select></label>
 <label id="cubariRow" hidden>Series JSON with direct image links<input id="cubariSeries" type="url" placeholder="https://…/series.json"></label>
@@ -1354,11 +1355,11 @@ let config;
 let aidokuOptions={};
 function filterAidoku(){
  const query=$('aidokuFilter').value.trim().toLowerCase(),select=$('aidokuChoice');
- select.replaceChildren();
+ select.replaceChildren(new Option('Choose a source',''));
  for(const [key,name] of Object.entries(aidokuOptions))if((key+' '+name).toLowerCase().includes(query))select.add(new Option(name,key));
- if(!query&&aidokuOptions['multi.mangadex'])select.value='multi.mangadex';
+ select.selectedIndex=0;
  select.onchange();$('aidokuSave').disabled=!select.value;
- $('aidokuMsg').textContent=select.length+' sources'
+ $('aidokuMsg').textContent=select.length+' sources found · Choose one to connect.'
 }
 $('aidokuFilter').oninput=filterAidoku;
 async function aidoku(action,params={}){
@@ -1368,7 +1369,6 @@ async function aidoku(action,params={}){
   if(action==='index'){
    aidokuOptions=d.sources;filterAidoku();return
   }
-  if(action==='list')$('aidokuIndex').value=d.index;
   $('aidokuActive').replaceChildren();
   for(let entry of d.entries){
    let row=text('div','','connectionRow'),remove=text('button','Disconnect','btn');
@@ -1441,4 +1441,62 @@ $('type').onchange=presets;$('preset').onchange=showFields;
 $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.value||'test';let form=e.target;let buttons=form.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);$('feedback').textContent='Testing connection …';
  try{await api('/connections',{...values(),action});if(action==='save'){await loadConfig();$('drawer').scrollTop=0;}$('feedback').textContent=action==='save'?'Verified and saved.':'Connection successful.'}catch(err){$('feedback').textContent=err.message}finally{$('feedback').scrollIntoView({block:'nearest'});buttons.forEach(b=>b.disabled=false)}};
 </script>
+<dialog id="mediaLibrary" class="mediaSheet" aria-label="My library">
+ <div class="libHead">
+  <div class="mRow"><div><div class="mKicker">AIOBooks</div><h2>My Library</h2></div>
+  <div class="mRow"><button class="mIcon" id="libReload" aria-label="Refresh library" data-symbol="refresh"></button><button class="mIcon" aria-label="Close library" data-dismiss data-symbol="close"></button></div></div>
+  <input id="libSearch" type="search" aria-label="Search library" placeholder="Find a title or author">
+  <div id="libFilters" aria-label="Media type"></div>
+ </div>
+ <div id="libBody"><div id="libStatus" role="status"></div><div id="libResume"></div><div id="libGrid"></div></div>
+</dialog>
+<dialog id="listenSheet" class="mediaSheet" aria-label="Audiobook player">
+ <div class="mRow"><button class="mIcon" aria-label="Minimize player" data-dismiss data-symbol="down"></button><span class="mKicker">Now playing</span><button class="mIcon" id="playerStop" aria-label="Stop and close" data-symbol="close"></button></div>
+ <div id="albumStage"><div id="albumArt"></div></div>
+ <div id="playerInfo"><h2 id="playerTitle"></h2><p id="playerAuthor"></p></div>
+ <select id="trackSelect" aria-label="Audio track"></select>
+ <input id="trackPosition" type="range" min="0" max="1" step=".1" value="0" aria-label="Playback position">
+ <div class="mRow mTime"><span id="trackTime">0:00</span><span id="trackLeft"></span></div>
+ <div class="transport">
+  <button class="mIcon" id="previousTrack" data-symbol="prev" aria-label="Previous track"></button>
+  <button class="mIcon jump" id="back15" aria-label="Back 15 seconds" data-symbol="rewind"></button>
+  <button class="mIcon" id="toggleAudio" aria-label="Play" data-symbol="play"></button>
+  <button class="mIcon jump" id="forward15" aria-label="Forward 15 seconds" data-symbol="forward"></button>
+  <button class="mIcon" id="nextTrack" aria-label="Next track" data-symbol="next"></button>
+ </div>
+ <div class="mRow mOptions"><select id="listenRate" aria-label="Playback speed"></select>
+ <div id="playerStatus" role="status"></div>
+ <select id="sleepTimer" aria-label="Sleep timer"><option value="0">Sleep timer</option><option value="10">10 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="60">60 min</option><option value="-1">End of track</option></select></div>
+</dialog>
+<div id="miniAudio" hidden>
+ <button id="expandAudio" aria-label="Expand player"><span id="miniArt"></span><span id="miniLabel"></span></button>
+ <button class="mIcon" id="miniToggle" data-symbol="play" aria-label="Play"></button>
+ <button class="mIcon" id="miniStop" data-symbol="close" aria-label="Stop and close"></button>
+</div>
+<audio id="localAudio" preload="metadata"></audio>
+<dialog id="readSheet" class="mediaSheet" aria-label="Reader">
+ <div class="mRow readHead">
+  <button class="mIcon" data-dismiss aria-label="Close reader" data-symbol="down"></button>
+  <div id="readTitle"></div>
+  <button class="mIcon" id="readOptions" aria-label="Reader settings" aria-expanded="false" data-symbol="settings"></button>
+ </div>
+ <div id="readSettings" hidden>
+  <label>File<select id="readFiles"></select></label>
+  <label>Voice language<select id="readLanguage"><option value="auto">Automatic</option><option value="en">English</option><option value="de">German</option><option value="ja">Japanese</option><option value="fr">French</option><option value="es">Spanish</option><option value="it">Italian</option></select></label>
+  <label>Speed<select id="readRate"></select></label>
+  <label>Direction<select id="readDirection"><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></label>
+  <label>Page size<select id="readZoom"><option value="fit">Fit page</option><option value="width">Fit width</option><option value="large">Enlarge</option></select></label>
+ </div>
+ <div id="paperView"><div id="paper"></div></div>
+ <div class="readerDock">
+  <div id="readerStatus" role="status"></div>
+  <input type="range" id="pageSlider" min="1" max="1" value="1" aria-label="Page">
+  <div class="mRow"><button class="mIcon" id="pageLeft" data-symbol="left" aria-label="Previous page"></button>
+   <span id="pageCount"></span>
+   <button id="speakPage"><span data-symbol="voice"></span><span>Read aloud</span></button>
+   <button class="mIcon" id="pageRight" data-symbol="right" aria-label="Next page"></button>
+  </div>
+ </div>
+</dialog>
+<script src="/static/media.js"></script>
 </body></html>

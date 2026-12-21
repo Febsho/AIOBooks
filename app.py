@@ -434,7 +434,7 @@ def aidoku():
     d=request.json
     try:
         if d['action']=='index':
-            return jsonify(sources=chapters.index(d.get('index') or chapters.INDEX))
+            return jsonify(sources=chapters.index(d.get('index')))
         if d['action']=='connect':
             entry=chapters.configure(d)
             with connections.lock:
@@ -449,7 +449,7 @@ def aidoku():
                 cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if e['id']!=d['id']]
                 connections.save(cfg)
         elif d['action']!='list':abort(400)
-        return jsonify(entries=connections.read().get('aidoku',[]),index=chapters.INDEX)
+        return jsonify(entries=connections.read().get('aidoku',[]))
     except Exception:return jsonify(error='Cannot reach the Aidoku index or source. Check the HTTPS address and format.'),400
 
 
@@ -590,5 +590,7 @@ def status():
     with gate:return jsonify(jobs=[dict(j) for j in reversed(jobs.values())])
 
 connections.install(app)
+import library
+library.install(app,sessions)
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
     threading.Thread(target=catalog.daily_refresh,daemon=True).start()
