@@ -1,6 +1,9 @@
-"""Authenticated, read-only media and page access to the local AIOBooks library."""
+"""Authenticated media and page access to the local AIOBooks library."""
 from __future__ import annotations
 
+import base64
+import sys
+import library_tools
 import hashlib
 import json
 import mimetypes
@@ -55,6 +58,11 @@ def _find_files(directory):
     entries = _safe_entries(directory)
     cover = next((e for e in entries if e.name.casefold() in
                   ('cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp')), None)
+    preferred = directory/'.aio-cover'
+    if preferred.is_file() and not preferred.is_symlink() and preferred.stat().st_size<20:
+        name = preferred.read_text(errors='ignore')
+        if name in ('cover.jpg','cover.png'):
+            cover = next((e for e in entries if e.name==name),cover)
     files = []
     for entry in entries:
         suffix = Path(entry.name).suffix.lower().lstrip('.')
@@ -135,11 +143,15 @@ def _library_items(kind='', query=''):
             'title': title,
             'author': author,
             'kind': media_kind,
+            'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series')},
             'cover': url_for('aio_library_cover', item_id=_item_id(directory)) if cover else '',
             'files': [{'name': name, 'url': url_for('aio_library_media', item_id=_item_id(directory), file_index=i),
                        'ext': suffix}
                       for i, (name, suffix) in enumerate(files)],
         }
+        if not item['facets'].get('series'):
+            prefix=re.split(r'(?i)\s*(?:[·—–:-]\s*)?(?:\b(?:chapter|volume|vol\.|book|band|kapitel|part)\s+|#)\d+',title,1)
+            if len(prefix)>1 and prefix[0].strip():item['facets']['series']=prefix[0].strip()
         language = metadata.get('language')
         if isinstance(language, str) and language.strip():
             item['language'] = language.strip()[:32]
@@ -202,13 +214,13 @@ def _fitz():
         abort(503, description='Reading support is unavailable in this image.')
 
 
-def _page_data(path, suffix, page_number, render=True):
+def _page_data(path, suffix, page_number, render=True, compact=False):
     # MuPDF's document API must not be used concurrently by Gunicorn threads.
     with _LOCK:
-        return _read_page(path, suffix, page_number, render)
+        return _read_page(path, suffix, page_number, render, compact)
 
 
-def _read_page(path, suffix, page_number, render):
+def _read_page(path, suffix, page_number, render, compact):
     if suffix == 'txt':
         raw = path.read_text(encoding='utf-8', errors='replace')
         lines = raw.splitlines() or ['']
@@ -236,10 +248,10 @@ def _read_page(path, suffix, page_number, render):
         scale = min(1.35, (8_000_000/area)**0.5)
         scale = min(scale, 8192/max(1, rect.width, rect.height))
         pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-        image = pix.tobytes('png')
+        image = pix.tobytes('jpeg',jpg_quality=89) if compact else pix.tobytes('png')
         if len(image) > _MAX_RENDER:
             pix = page.get_pixmap(matrix=fitz.Matrix(scale*.65, scale*.65), alpha=False)
-            image = pix.tobytes('png')
+            image = pix.tobytes('jpeg',jpg_quality=89) if compact else pix.tobytes('png')
         if len(image) > _MAX_RENDER:
             abort(413, description='This page is too large to display.')
         return count, image, content
@@ -271,6 +283,8 @@ def _ocr(image, language):
 
 def install(app, sessions):
     """Attach authenticated local library routes to the main Flask app."""
+
+    library_tools.install(app,sessions,sys.modules[__name__])
 
     @app.post('/library')
     def aio_library_list():
@@ -315,7 +329,8 @@ def install(app, sessions):
         path, suffix = _file(directory, files, file_index)
         if suffix not in _READER:
             abort(415, description='This file is not a readable book.')
-        count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1')
+        inline=request.args.get('inline')=='1'
+        count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1' or inline, inline)
         language = request.args.get('lang', '')
         if request.args.get('ocr') == '1' and image:
             metadata = _metadata(directory)
@@ -323,6 +338,8 @@ def install(app, sessions):
             text = _ocr(image, language)
         image_url = url_for('aio_library_page_image', item_id=item_id, file_index=file_index,
                             page_number=page_number) if suffix != 'txt' else ''
+        if image and inline:
+            image_url='data:image/jpeg;base64,'+base64.b64encode(image).decode()
         response = jsonify(count=count, image=image_url, text=text)
         response.headers['Cache-Control'] = 'private, no-store'
         return response

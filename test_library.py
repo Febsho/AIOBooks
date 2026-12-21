@@ -99,6 +99,8 @@ class LocalLibraryTests(unittest.TestCase):
         item = self.client.post('/library', json={}).json['items'][0]
         result = self.client.get('/reader/'+item['id']+'/0/0').json
         self.assertEqual(result['count'], 1)
+        inline=self.client.get('/reader/'+item['id']+'/0/0?inline=1').json
+        self.assertTrue(inline['image'].startswith('data:image/jpeg;base64,/9j/'))
         self.assertIn('Readable book page', result['text'])
         self.assertTrue(result['image'].endswith('/image'))
         self.assertEqual(self.client.get(result['image']).mimetype, 'image/png')
@@ -117,6 +119,52 @@ class LocalLibraryTests(unittest.TestCase):
         response = self.client.get(item['files'][0]['url'])
         self.assertEqual(response.data, b'2')
         response.close()
+
+
+    def test_metadata_patch_preserves_unedited_fields_and_rejects_unknowns(self):
+        folder=self._book()
+        self._login()
+        item=self.client.post('/library',json={}).json['items'][0]
+        path='/library/'+item['id']+'/metadata'
+        result=self.client.post(path,json={'action':'save','changes':{'genres':'Mystery, Fantasy','series':'Series A','pages':'116'}})
+        self.assertEqual(result.status_code,200)
+        saved=json.loads((folder/'metadata.json').read_text())
+        self.assertEqual(saved['authors'],['A Writer'])
+        self.assertEqual(saved['genres'],['Mystery','Fantasy'])
+        self.assertEqual(self.client.post('/library',json={}).json['items'][0]['facets']['series'],'Series A')
+        self.assertEqual(self.client.post(path,json={'action':'save','changes':{'path':'test'}}).status_code,400)
+        self.assertEqual(self.client.post(path,json={'action':'save','changes':{},'cover':'https://example.org/x'}).status_code,400)
+        self.sessions['ok']['until']=0
+        self.assertEqual(self.client.post(path,json={'action':'read'}).status_code,401)
+
+    def test_audible_metadata_and_cover(self):
+        folder=self._book()
+        self._login()
+        item=self.client.post('/library',json={}).json['items'][0]
+        path='/library/'+item['id']+'/metadata'
+        url='https://example.org/cover.jpg'
+        source={'title':'Story','authors':[{'name':'A Writer'}],'product_images':{'500':url},
+                'category_ladders':[{'ladder':[{'name':'Fantasy'},{'name':'Fantasy'},{'name':'Mystery'}]}]}
+        with patch('ratings.request_json',return_value={'products':[source]}):
+            match=self.client.post(path,json={'action':'lookup','provider':'Audible','query':'Story'}).json['rows'][0]
+            self.assertEqual(match['values']['genres'],'Fantasy, Mystery')
+        with patch('connections.fetch',return_value=b'\xff\xd8\xffnew'):
+            self.assertEqual(self.client.post(path,json={'action':'save','changes':{},'cover':match['cover']}).status_code,200)
+        self.assertEqual((folder/'cover.jpg').read_bytes(),b'\xff\xd8\xffnew')
+
+    def test_audio_timeline_embedded_chapters_and_cache(self):
+        self._book('A - Story','file.m4b',b'media')
+        self._login()
+        item=self.client.post('/library',json={}).json['items'][0]
+        path='/timeline/'+item['id']
+        with patch('subprocess.check_output',return_value=b'{"format":{"duration":"30"},"chapters":[{"start_time":"10","tags":{"title":"Two"}}]}') as probe:
+            track=self.client.get(path).json['tracks'][0]
+            self.assertEqual([x['start'] for x in track['chapters']],[0,10])
+            self.assertEqual(track['duration'],30)
+            self.client.get(path)
+            probe.assert_called_once()
+        self.sessions['ok']['until']=0
+        self.assertEqual(self.client.get(path).status_code,401)
 
 
 if __name__ == '__main__':

@@ -66,3 +66,15 @@ Open **My Library** to browse the shared library under `/local` (one folder per 
 - Play browser-compatible audio with speed controls, a sleep timer and a mini-player. Multiple tracks are sorted by filename.
 - Read DRM-free EPUB, PDF, CBZ, TXT and compatible MOBI/FB2 files. Manga starts right-to-left. CBR and AZW files require an external reader.
 - **Read aloud** uses your browser’s speech service. Voice availability and whether speech uses a network service depend on your device. For pages without text, the server runs local OCR on demand in English, German, Japanese, French, Italian or Spanish. Recognition and panel order may vary. Select the language under Reader settings if needed.
+
+### Overview, reader and activity
+
+**Overview** opens on sign-in. Use **Discovery** for the four catalogs. **History** groups activity by local day and title. **Statistics** includes a 52-week calendar, reading and listening time, streaks and page views. These estimates start with this version, live in browser storage per account and do not sync across devices. Revisited pages count again. Reading time pauses after five idle minutes or when the tab is hidden, except during read-aloud.
+
+In the reader, open settings to choose single pages, spreads, or a separate front cover followed by spreads. Instant turns are the default. Page curl, fade, tint, preloading, direction, edge taps and zoom are saved per format. Tap the middle to hide controls. Minimize to return from the bottom bar.
+
+The audio player probes file durations and embedded chapters with FFprobe. It starts playing while preparing the combined timeline. If duration information is missing, it falls back to individual tracks.
+
+### Editing shared metadata
+
+Right-click a library card or use **•••**. Compare individual editions from Audible, Open Library, Apple Books or AniList. **Match** sends the search text to the selected provider. Use individual fields, merge lists, keep your data or choose a cover from your device. Save writes the selected changes to the shared title folder under `/local`. All signed-in users can edit shared library metadata. Audio files and embedded tags are unchanged. Page count is descriptive and does not change reader pagination. Series grouping uses metadata and infers numbered chapters or volumes when possible.
