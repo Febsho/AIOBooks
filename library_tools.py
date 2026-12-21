@@ -161,7 +161,7 @@ def catalog_host(url):
     parts=urlsplit(url)
     host=parts.hostname or ''
     return (parts.scheme=='https' and parts.port in (443,None) and parts.username is None and
-            (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co')
+            (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co','assets.hardcover.app')
              or host.endswith(('.mzstatic.com','.archive.org'))))
 
 
@@ -172,7 +172,7 @@ def provider_image(url):
         if parts.scheme!='https' or parts.port not in (443,None) or parts.username is not None:
             raise ValueError()
         host=parts.hostname or ''
-        if not (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co')
+        if not (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co','assets.hardcover.app')
                 or host.endswith(('.mzstatic.com','.archive.org'))):
             return connections.fetch(url,5<<20,depth=1)
         with requests.get(url,timeout=(4,12),stream=True,allow_redirects=False) as response:

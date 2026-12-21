@@ -154,6 +154,64 @@ def hardcover(token,book_id,item):
         return f'Currently reading · {round(done*100)}%'
     return 'Currently reading'
 
+STATUS={'CURRENT':'reading','REPEATING':'reading','PLANNING':'planned','COMPLETED':'completed','PAUSED':'paused','DROPPED':'paused'}
+
+def anilist_list(token):
+    user=graphql('anilist',token,'query{Viewer{id}}')['Viewer']['id']
+    data=graphql('anilist',token,'''query($user:Int){MediaListCollection(userId:$user,type:MANGA,sort:UPDATED_TIME_DESC){lists{entries{
+      status progress progressVolumes media{id format chapters volumes synonyms title{romaji english native} coverImage{large} siteUrl}}}}}''',{'user':user})
+    entries={}
+    for group in data['MediaListCollection']['lists']:
+        for entry in group['entries']:
+            media=entry['media']
+            chapter,volume=entry.get('progress') or 0,entry.get('progressVolumes') or 0
+            unit,value,total=('Volume',volume,media.get('volumes')) if volume and not chapter else ('Chapter',chapter,media.get('chapters'))
+            title=media['title']
+            entries[media['id']]=dict(id=media['id'],title=title.get('english') or title.get('romaji'),
+                names=[n for n in [*title.values(),*(media.get('synonyms') or [])] if n],authors=[],
+                cover=(media.get('coverImage') or {}).get('large') or '',url=media.get('siteUrl') or 'https://anilist.co/manga/'+str(media['id']),
+                status=STATUS.get(entry['status'],'paused'),progress=f'{unit} {value}'+(f' of {total}' if total else ''),
+                percent=value/total if total else None,next=value+1 if value else None,
+                kinds=['ebook'] if media.get('format')=='NOVEL' else ['manga'])
+    return list(entries.values())
+
+def hardcover_list(token):
+    me=graphql('hardcover',token,'query{me{id}}')['me']
+    me=me[0] if isinstance(me,list) else me
+    data=graphql('hardcover',token,'''query($user:Int!){user_books(where:{user_id:{_eq:$user},status_id:{_in:[1,2,3,4,5]}},order_by:{id:desc},limit:200){
+      status_id user_book_reads(order_by:{id:desc},limit:1){progress_pages progress_seconds edition{pages audio_seconds}}
+      book{id slug title pages audio_seconds image{url} contributions{author{name}}}}}''',{'user':me['id']})
+    entries=[]
+    for row in data['user_books']:
+        book=row['book']
+        read=(row.get('user_book_reads') or [{}])[0]
+        edition=read.get('edition') or {}
+        status={1:'planned',2:'reading',3:'completed'}.get(row['status_id'],'paused')
+        percent,label=None,{'planned':'Want to read','reading':'Currently reading','completed':'Read','paused':'Paused'}[status]
+        if status=='reading':
+            seconds,pages=read.get('progress_seconds'),read.get('progress_pages')
+            total=edition.get('audio_seconds') or book.get('audio_seconds') if seconds else edition.get('pages') or book.get('pages')
+            position=seconds or pages
+            if position and total:
+                percent=min(1,position/total)
+                label=f'{round(percent*100)}% listened' if seconds else f'Page {pages} of {total}'
+        entries.append(dict(id=book['id'],title=book['title'],names=[book['title']],
+            authors=[c['author']['name'] for c in book.get('contributions') or [] if c.get('author')][:3],
+            cover=(book.get('image') or {}).get('url') or '',url='https://hardcover.app/books/'+str(book.get('slug') or ''),
+            status=status,progress=label,percent=percent,next=None,kinds=['ebook','audio','comic']))
+    return entries
+
+LISTS={'anilist':anilist_list,'hardcover':hardcover_list}
+
+def listing(user,service):
+    account=read().get(user,{})
+    settings=account.get('services',{}).get(service)
+    if not settings:raise TrackingError(NAMES[service]+' is not connected.')
+    linked={}
+    for local,link in account.get('links',{}).get(service,{}).items():
+        if link.get('id'):linked.setdefault(link['id'],[]).append(local)
+    return [dict(e,service=service,local=linked.get(e['id'],[])) for e in LISTS[service](settings['token'])]
+
 SYNC={'anilist':anilist,'hardcover':hardcover}
 KINDS={'anilist':('manga','ebook'),'hardcover':('ebook','audio','comic')}
 
@@ -201,6 +259,7 @@ def install(app):
         if action not in ('status','sync') and service not in URLS:abort(400)
         try:
             if action=='sync':return jsonify(results=sync(user,clean(d.get('item'))),**overview(user))
+            if action=='list':return jsonify(entries=listing(user,service))
             if action=='connect':
                 token=re.sub(r'^bearer\s+','',str(d.get('token') or '').strip(),flags=re.I)
                 if not 20<=len(token)<=4000 or not token.isascii() or any(c.isspace() for c in token):

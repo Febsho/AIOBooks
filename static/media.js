@@ -116,6 +116,7 @@ function slider(el,value,max){
 }
 let collection=[],filter='',loadId=0;
 function drawLibrary(){
+ if(window.drawTracker?.(filter))return;
  const q=by('libSearch').value.toLowerCase().trim();
  let items=collection.filter(b=>(!filter||b.kind===filter)&&[b.title,b.author,b.folder].join(' ').toLowerCase().includes(q));
  const sort=by('libSort').value,facet=by('facet'),old=facet.value;
@@ -133,9 +134,10 @@ function drawLibrary(){
    card.append(art(item),text('strong',item.title),text('small',(sort&&groups(item)[0])||item.author||'Unknown author'),
       text('span',[kinds[item.kind],detail].filter(Boolean).join(' · '),'mKicker'));
    card.onclick=()=>flyOpen(item,card.querySelector('.libArt'));
-   card.oncontextmenu=e=>{e.preventDefault();edit(item)};
    const wrapper=text('div','','libItem'),more=text('button','•••','editItem');
-   more.setAttribute('aria-label','Edit metadata for '+item.title);more.onclick=()=>edit(item);
+   more.setAttribute('aria-label','Options for '+item.title);wrapper.dataset.item=item.id;
+   more.onclick=e=>{e.stopPropagation();const r=more.getBoundingClientRect();itemMenu(item,card.querySelector('.libArt'),r.right-220,r.bottom+6)};
+   more.onpointerdown=e=>e.stopPropagation();
    wrapper.append(card,more);grid.append(wrapper);
    if(!resume.children.length&&mark.at&&!q&&!sort){
      const ribbon=text('button'),copy=text('span','','resumeCopy'),arrow=text('span');paint(ribbon,item);
@@ -164,7 +166,8 @@ window.openLibrary=async function(folder){
      const item=collection.find(b=>b.folder===folder);
      if(item){drawLibrary();openItem(item);return}
    }
-   drawLibrary();window.spawn([...by('libResume').children,...by('libGrid').children])
+   drawLibrary();window.spawn([...by('libResume').children,...by('libGrid').children]);
+   window.refreshTrackerTabs?.()
  }catch(e){if(id===loadId)by('libStatus').textContent=e.message}
 };
 by('libSort').onchange=by('facet').onchange=drawLibrary;
@@ -956,22 +959,16 @@ function face(item){
 }
 function place(host,cls,rect){const node=text('div','',cls);Object.assign(node.style,box(rect));host.append(node);return node}
 const travel=(el,from,to,radius,duration)=>el.animate([{...box(from),borderRadius:'10px'},{...box(to),borderRadius:radius}],{duration,easing:spring,fill:'both'}).finished;
-// Audio: a record slips out of the sleeve, spins and slides back as the cover lands.
 async function landOnPlayer(item,from,host,onTidy){
  const stage=by('albumArt');
  stage.style.transition='none';stage.style.transform='scale(1)';
  const to=stage.getBoundingClientRect();
  stage.style.visibility='hidden';
  onTidy(()=>{stage.style.visibility='';stage.style.transform='';requestAnimationFrame(()=>stage.style.transition='')});
- const record=place(host,'flyRecord',from),sleeve=place(host,'flySleeve',from);
- sleeve.append(face(item));record.append(face(item));
- const radius=to.width*.06+'px';
- record.animate([{...box(from),transform:'translateX(0) rotate(0deg)',opacity:0},{opacity:1,offset:.15},
-   {...box(to),transform:'translateX(46%) rotate(260deg)',offset:.6},{...box(to),transform:'translateX(0) rotate(420deg)',opacity:1}],{duration:1150,easing:'cubic-bezier(.4,.05,.25,1)',fill:'both'});
+ const sleeve=place(host,'flySleeve',from);sleeve.append(face(item));
  [...player.children].filter(el=>el.id!=='albumStage'&&!el.hidden&&el.id!=='chapterSheet').forEach((el,i)=>
-   el.animate([{opacity:0,transform:'translateY(26px)'},{opacity:1,transform:'none'}],{duration:520,delay:220+i*55,easing:spring,fill:'backwards'}));
- await travel(sleeve,from,to,radius,720);
- await wait(440);
+   el.animate([{opacity:0,transform:'translateY(18px)'},{opacity:1,transform:'none'}],{duration:480,delay:140+i*45,easing:spring,fill:'backwards'}));
+ await travel(sleeve,from,to,to.width*.06+'px',560)
 }
 // The rectangle the page is painted in, not the box that holds it.
 function painted(el){
@@ -988,35 +985,28 @@ async function shownPage(gone){
  }
  return []
 }
-// Books: the cover lands on the page, swings open on its spine and a few leaves riffle past.
+// Books: the cover grows into the page and dissolves onto it.
 async function landOnPage(item,from,host,onTidy,gone){
- const paper=by('paper'),back=by('readDirection').value==='rtl',height=Math.min(innerHeight*.66,innerWidth*1.2);
+ const paper=by('paper'),height=Math.min(innerHeight*.66,innerWidth*1.2);
  paper.style.visibility='hidden';onTidy(()=>paper.style.visibility='');
  let to=new DOMRect((innerWidth-height*2/3)/2,(innerHeight-height)/2,height*2/3,height);
- const card=place(host,'flyBook'+(back?' back':''),from),front=text('div','','flyLeaf');
- front.append(face(item),text('div','','flyInside'));card.append(front);
- await travel(card,from,to,'6px',520);
- // A slow page: the book breathes until it arrives.
- const breathe=card.animate([{transform:'none'},{transform:'translateY(-7px)'},{transform:'none'}],{duration:1400,iterations:Infinity,easing:'ease-in-out'});
- const nodes=await shownPage(gone);breathe.cancel();
+ const card=place(host,'flySleeve',from);card.append(face(item));
+ await travel(card,from,to,'6px',460);
+ const nodes=await shownPage(gone);
  if(gone())return;
  if(nodes.length){
-   const target=painted(nodes.length>1&&back?nodes[0]:nodes.at(-1));
-   await travel(card,to,target,'3px',300);to=target
+   const target=painted(nodes.length>1&&by('readDirection').value==='rtl'?nodes[0]:nodes.at(-1));
+   await travel(card,to,target,'3px',280)
  }
- const leaves=Array.from({length:3},()=>{const leaf=text('div','','flyLeaf sheet');leaf.append(text('div','','flyInside'),text('div','','flyInside'));card.prepend(leaf);return leaf});
  paper.style.visibility='';
- const angle=back?172:-172;
- await Promise.all([front,...leaves.reverse()].map((leaf,i)=>leaf.animate(
-   [{transform:'rotateY(0deg)',opacity:1},{opacity:1,offset:.75},{transform:'rotateY('+angle+'deg)',opacity:0}],
-   {duration:620,delay:i*95,easing:'cubic-bezier(.45,.05,.3,1)',fill:'forwards'}).finished))
+ await card.animate([{opacity:1},{opacity:0}],{duration:320,easing:'ease',fill:'forwards'}).finished
 }
 function shelf(root,title,items,caption){
  if(!items.length)return;
  root.append(text('h2',title));
  const rail=text('div','','dShelf');
  for(const item of items){
-   const b=text('button','','dBook');paint(b,item);
+   const b=text('button','','dBook');paint(b,item);b.dataset.item=item.id;
    const slot=text('span','','dCover');slot.append(art(item));
    b.append(slot,text('strong',item.title),text('small',caption(item)));
    const done=saved(item).done;
@@ -1040,7 +1030,7 @@ function overviewView(root){
  const open=started.filter(i=>!(saved(i).done>=.995));
  const item=open[0];
  if(item){
-   const hero=text('button','','dHero'),info=text('span','','dHeroInfo'),mark=saved(item);paint(hero,item);
+   const hero=text('button','','dHero'),info=text('span','','dHeroInfo'),mark=saved(item);paint(hero,item);hero.dataset.item=item.id;
    const track=text('span','','dTrack'),fill=text('i');fill.style.width=Math.min(100,(mark.done||0)*100)+'%';track.append(fill);
    info.append(text('small',item.kind==='audio'?'Continue listening':'Continue reading'),text('strong',item.title),text('span',item.author||'Unknown author'),
      track,text('span',progressText(item),'dHeroNote'),text('b',item.kind==='audio'?'▶  Resume':'Resume  →'));
@@ -1199,5 +1189,145 @@ function historyView(root){
  }
  if(!Object.keys(stats).length)root.append(text('p','Your reading and listening history will appear here.'))
 }
+// The AniList and Hardcover tabs of My Library, and the menu on a title.
+window.updateTrackerTabs=updateTrackerTabs;
+const TRACKERS={anilist:'AniList',hardcover:'Hardcover'};
+const trackerLists=new Map();
+function updateTrackerTabs(accounts={}){
+ const bar=by('libFilters');
+ for(const [service,name] of Object.entries(TRACKERS)){
+   let tab=bar.querySelector('[data-service='+service+']');
+   if(service in accounts&&!tab){
+     tab=text('button',name);tab.dataset.service=service;tab.setAttribute('aria-pressed','false');
+     tab.onclick=()=>{filter=service;for(const b of bar.children)b.setAttribute('aria-pressed',String(b===tab));trackerLists.delete(service);drawLibrary()};
+     bar.append(tab)
+   }else if(!(service in accounts)&&tab){
+     tab.remove();trackerLists.delete(service);
+     if(filter===service)bar.firstChild.click()
+   }
+ }
+}
+const plain=s=>String(s||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/\([^)]*\)|\[[^\]]*\]/g,' ').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
+// The same rule as the server: an exact title or main title, and the author where both are known.
+function localCopy(entry){
+ const linked=collection.find(i=>entry.local?.includes(i.id));if(linked)return linked;
+ const names=new Set(entry.names.map(plain)),words=new Set(entry.authors.flatMap(a=>plain(a).split(' ')));
+ return collection.find(i=>entry.kinds.includes(i.kind)&&[i.title,i.title.split(/:| [-–—] /)[0]].some(t=>plain(t)&&names.has(plain(t)))&&
+   (!words.size||!i.author||i.author.split(',').some(a=>words.has(plain(a).split(' ').at(-1)))))
+}
+function openTracked(entry,item,cover){
+ // Without a position on this device, continue after the last chapter the tracker knows.
+ if(entry.next&&!saved(item).at){
+   const wanted=new RegExp('(?<![\\d.])0*'+entry.next+'(?!\\d)');
+   const index=item.files.findIndex(f=>wanted.test(f.name.replace(/\.[^.]+$/,'')));
+   if(index>=0)save(item,index,0)
+ }
+ flyOpen(item,cover)
+}
+async function getTitle(entry){
+ if(entry.kinds.includes('manga')){
+   by('libStatus').textContent='Looking up “'+entry.title+'” …';
+   try{
+     const found=(await api('/catalog',{q:entry.title,kind:'manga'})).groups[0].items;
+     const book=found.find(b=>entry.names.some(n=>plain(n)===plain(b.title)))||found[0];
+     by('libStatus').textContent='';
+     if(book)return openDetail(book)
+   }catch(e){by('libStatus').textContent=e.message}
+ }
+ // Books exist as audiobook, e-book or comic, so the search shows each.
+ by('searchDialog').showModal();by('query').value=entry.title;runCatalogSearch()
+}
+function trackedCard(entry){
+ const item=localCopy(entry),card=text('article','','trackCard'),cover=text('span','','libArt');
+ card.style.setProperty('--tone',[...entry.title].reduce((n,c)=>n+c.charCodeAt(0),0)%360);
+ cover.append(text('b',entry.title));
+ if(entry.cover){const img=new Image();img.alt='';img.loading='lazy';img.src=entry.cover;img.onerror=()=>img.remove();cover.append(img)}
+ const info=text('div','','trackInfo'),actions=text('div','','trackActions');
+ info.append(text('strong',entry.title),text('small',entry.authors.join(', ')),text('span',entry.progress,'trackProgress'));
+ if(entry.percent!=null){const track=text('span','','dTrack'),fill=text('i');fill.style.width=Math.min(100,entry.percent*100)+'%';track.append(fill);info.append(track)}
+ const add=(label,action,cls='')=>{const b=text('button',label,cls);b.type='button';b.onclick=action;actions.append(b)};
+ if(item)add(item.kind==='audio'?'▶ Listen':'Read',()=>openTracked(entry,item,cover),'primary');
+ add(entry.kinds.includes('manga')?'Get chapters':'Download',()=>getTitle(entry),item?'':'primary');
+ const site=text('a','↗');site.href=entry.url;site.target='_blank';site.rel='noopener';site.setAttribute('aria-label','Open on '+TRACKERS[entry.service]);actions.append(site);
+ cover.onclick=()=>item?openTracked(entry,item,cover):getTitle(entry);
+ if(item)card.dataset.item=item.id;
+ info.append(actions);card.append(cover,info);return card
+}
+// Called by drawLibrary; true when a tracker tab is open.
+window.drawTracker=service=>{
+ const on=service in TRACKERS;
+ by('libSort').hidden=on;by('libGrid').classList.toggle('tracked',on);
+ if(!on)return false;
+ by('facet').hidden=true;by('libResume').replaceChildren();
+ const grid=by('libGrid'),list=trackerLists.get(service);
+ if(!list){
+   grid.replaceChildren();by('libStatus').textContent='Loading your '+TRACKERS[service]+' list …';
+   const request={loading:true};trackerLists.set(service,request);
+   api('/tracking',{action:'list',service}).then(result=>{
+     if(trackerLists.get(service)!==request)return;
+     trackerLists.set(service,result.entries);
+     if(filter===service){drawLibrary();window.spawn?.(grid.querySelectorAll('.trackCard'))}
+   }).catch(e=>{trackerLists.delete(service);if(filter===service)by('libStatus').textContent=e.message});
+   return true
+ }
+ if(list.loading)return true;
+ const q=by('libSearch').value.toLowerCase().trim();
+ const entries=list.filter(e=>[...e.names,...e.authors].join(' ').toLowerCase().includes(q));
+ grid.replaceChildren();
+ by('libStatus').textContent=!list.length?'Your list is empty.':entries.length+' title'+(entries.length===1?'':'s')+' on '+TRACKERS[service];
+ for(const [status,label] of [['reading','In progress'],['planned','Planned'],['completed','Completed'],['paused','Paused and dropped']]){
+   const group=entries.filter(e=>e.status===status);
+   if(group.length)grid.append(text('h3',label+' · '+group.length),...group.map(trackedCard))
+ }
+ return true
+};
+
+// Menu on a title: right click, or a long press on touch screens.
+const menu=text('div','','itemMenu');menu.hidden=true;menu.setAttribute('role','menu');document.body.append(menu);
+const closeMenu=()=>menu.hidden=true;
+function forget(item){
+ if(active?.id===item.id)by('playerStop').click();
+ try{localStorage.removeItem(progressKey(item))}catch{}
+}
+function redraw(){if(!by('mediaLibrary').hidden)drawLibrary();window.refreshDashboard?.()}
+async function removeTitle(item){
+ if(!await ask('Delete “'+item.title+'”?','Its files are removed from the server and from Audiobookshelf. This cannot be undone.','Delete'))return;
+ try{
+   await api('/library/'+item.id+'/delete');
+   forget(item);collection=collection.filter(i=>i.id!==item.id);redraw()
+ }catch(e){notify(e.message)}
+}
+function itemMenu(item,cover,x,y){
+ const mark=saved(item);menu.replaceChildren(text('strong',item.title));
+ const add=(label,action,cls='')=>{const b=text('button',label,cls);b.type='button';b.setAttribute('role','menuitem');b.onclick=()=>{closeMenu();action()};menu.append(b)};
+ add(item.kind==='audio'?'Play':'Open',()=>flyOpen(item,cover));
+ add('Edit metadata',()=>edit(item));
+ if(!(mark.done>=.995))add('Mark as finished',()=>{if(active?.id===item.id)by('playerStop').click();save(item,item.files.length-1,0,{done:1,fileDone:true});redraw()});
+ if(mark.at)add('Reset progress',()=>{forget(item);redraw()});
+ add('Delete from library',()=>removeTitle(item),'danger');
+ menu.hidden=false;
+ menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
+ menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px'
+}
+function menuFor(target,x,y){
+ const holder=target.closest?.('[data-item]'),item=holder&&collection.find(i=>i.id===holder.dataset.item);
+ if(!item)return false;
+ itemMenu(item,holder.querySelector('.libArt'),x,y);return true
+}
+document.addEventListener('contextmenu',e=>{if(menuFor(e.target,e.clientX,e.clientY))e.preventDefault()});
+let press=0,held=false,origin;
+document.addEventListener('pointerdown',e=>{
+ if(!menu.contains(e.target))closeMenu();
+ held=false;clearTimeout(press);
+ if(e.pointerType!=='touch')return;
+ origin=e;press=setTimeout(()=>held=menuFor(e.target,e.clientX,e.clientY),550)
+});
+document.addEventListener('pointermove',e=>{if(press&&origin&&Math.hypot(e.clientX-origin.clientX,e.clientY-origin.clientY)>10)clearTimeout(press)});
+for(const name of ['pointerup','pointercancel'])document.addEventListener(name,()=>clearTimeout(press));
+// The tap that ends a long press must not also open the title.
+document.addEventListener('click',e=>{if(held&&!menu.contains(e.target)){e.preventDefault();e.stopPropagation()}held=false},true);
+for(const name of ['wheel','touchmove'])addEventListener(name,closeMenu,{passive:true});
+addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
+window.addEventListener('mediaLogout',()=>{closeMenu();updateTrackerTabs()});
 if(by('user').textContent)window.mediaHome();
 })();

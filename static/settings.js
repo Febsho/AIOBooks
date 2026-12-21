@@ -95,7 +95,7 @@ function backup(){
 let tracking=null,trackingUser='';
 async function call(data){
  const user=by('user').textContent,result=await api('/tracking',data);
- if(result.accounts){tracking=result;trackingUser=user}
+ if(result.accounts){tracking=result;trackingUser=user;window.updateTrackerTabs?.(result.accounts)}
  return result
 }
 const SERVICES={
@@ -201,6 +201,7 @@ window.trackProgress=(item,file,extra)=>{
    }catch{setTimeout(()=>sent.delete(item.id),120000)}
  },6000))
 };
+window.refreshTrackerTabs=()=>call({action:'status'}).catch(()=>{});
 window.forgetTracking=()=>{tracking=null;sent.clear()};
 window.addEventListener('mediaLogout',()=>{timers.forEach(clearTimeout);window.forgetTracking()})
 })();

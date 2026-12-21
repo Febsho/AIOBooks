@@ -410,6 +410,29 @@ def run(x,b,j,token,alternatives=()):
             j['active']=False
             persist()
 
+@app.post('/library/<item_id>/delete')
+def delete_title(item_id):
+    directory=library._locate(item_id)[0]
+    with gate:
+        if any(j.get('active') and j.get('title')==directory.name for j in jobs.values()):
+            return jsonify(error='This title is still being imported.'),409
+        h={'Authorization':'Bearer '+request.user['token']}
+        try:
+            res=requests.get(absurl+lib+'/items?limit=0',headers=h,timeout=12)
+            res.raise_for_status()
+            item=next((x for x in res.json()['results'] if x['path']==str(directory)),None)
+        except Exception:return jsonify(error='Audiobookshelf is not reachable, so nothing was deleted.'),409
+        trash=directory.with_name('.delete-'+secrets.token_hex(12))
+        try:directory.rename(trash)
+        except OSError:return jsonify(error='The server may not change this folder.'),409
+        if item:
+            try:requests.delete(absurl+'/api/items/'+item['id'],headers=h,timeout=15).raise_for_status()
+            except Exception:
+                trash.rename(directory)
+                return jsonify(error='Audiobookshelf refused, so nothing was deleted.'),409
+        shutil.rmtree(trash,ignore_errors=True)
+    return jsonify(ok=True)
+
 @app.post('/job')
 def job_action():
     k=request.json.get('id');action=request.json.get('action')

@@ -46,4 +46,14 @@ class TrackerTests(unittest.TestCase):
             self.assertEqual(trackers.overview('b')['accounts'],{})
             self.assertNotIn('secret',str(trackers.overview('a')))
 
+    def test_tracker_list_shows_progress_and_linked_titles(self):
+        def graphql(service,token,query,variables=None):
+            if 'Viewer' in query:return {'Viewer':{'id':1}}
+            media=dict(id=3,format='MANGA',chapters=100,volumes=None,synonyms=[],title=dict(romaji='X',english=None,native=None),coverImage=dict(large='u'),siteUrl='s')
+            return {'MediaListCollection':{'lists':[{'entries':[dict(status='CURRENT',progress=45,progressVolumes=0,media=media)]}]}}
+        with tempfile.TemporaryDirectory() as folder,patch.object(trackers,'store',Path(folder)/'tracking.json'),patch.object(trackers,'graphql',graphql):
+            trackers.change('a',lambda a:a.update(services={'anilist':dict(token='t',name='A')},links={'anilist':{'local1':dict(id=3)}}))
+            entry=trackers.listing('a','anilist')[0]
+        self.assertEqual((entry['progress'],entry['next'],entry['local']),('Chapter 45 of 100',46,['local1']))
+
 if __name__=='__main__':unittest.main()
