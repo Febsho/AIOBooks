@@ -44,3 +44,7 @@ Open Library previews are cached in /settings/covers with a periodic 512 MiB cle
 ## Discover
 
 Curated lists and genre cards use the daily catalog for each media type. Community Prompts are local to this server. Each signed-in account can recommend one catalog title per prompt and media type. Choose another title to replace a pick or select the same pick again to remove it. Only totals and your own picks appear in the app. Usernames and title IDs are stored in `/settings/discover.sqlite3`. Keep that volume writable and persistent.
+
+## Comic discovery
+
+The image includes a starter catalog of bibliographic records from [Open Library](https://openlibrary.org/developers/dumps), with work IDs and cover references in `comic-shelves.json`. Cover images are fetched separately. Publisher and genre shelves refresh daily into `/settings/daily-v7-comic.json` and merge with the starter selection. Counts refer to catalog works, not available download releases or individual issues.

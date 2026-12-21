@@ -613,6 +613,16 @@ function discovery(groups,books,category){
    }
    return art
  }
+ const imprints=['Marvel','DC','Image Comics','Dark Horse','IDW','BOOM! Studios','Fantagraphics','Dynamite','Archie'];
+ const publishers=category==='comic'?groups.filter(g=>imprints.includes(g.title)):[];
+ if(publishers.length){
+   const deck=row('Browse by Publisher');
+   for(const g of publishers){
+     const card=text('button');
+     card.append(stack(g.items),text('strong',g.title),text('span',g.items.length+' comics ↗','tally'));
+     card.onclick=()=>showCollection(g.title,g.items);deck.append(card)
+   }
+ }
  const lists=row('Curated Lists');
  const year=new Date().getFullYear();
  const picks=[
@@ -620,7 +630,7 @@ function discovery(groups,books,category){
  ['Across the Decades','Older favorites, starting with the earliest releases.',books.filter(b=>+b.year>0&&+b.year<year-20).sort((a,b)=>a.year-b.year)],
  ['The Shortlist','Highest scores among titles with at least ten ratings.',books.filter(b=>b.rating?.count>=10).sort((a,b)=>b.rating.average-a.rating.average).slice(0,30)]
  ];
- for(const g of groups.slice(0,8))picks.push([g.title,g.title.startsWith('Top 10')?'Follow the latest shifts in your catalog.':'Explore the full selection of '+names[category].toLowerCase()+'.',g.items]);
+ for(const g of groups.filter(g=>!publishers.includes(g)).slice(0,8))picks.push([g.title,g.title.startsWith('Top 10')?'Follow the latest shifts in your catalog.':'Explore the full selection of '+names[category].toLowerCase()+'.',g.items]);
  for(const [name,description,items] of picks){
    if(!items.length)continue;
    const card=text('button');

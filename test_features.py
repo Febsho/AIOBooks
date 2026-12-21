@@ -60,6 +60,7 @@ class Discovery(unittest.TestCase):
                 patch.object(catalog, '_daily', {}), patch.object(catalog, '_pending', {}), \
                 patch.object(catalog, '_shelves', return_value=[('Shelf',[{'id':'one'}])]) as build:
             catalog.shelves('comic','global')[0][1].clear()
+            catalog._pending['comic'][0].result(timeout=3)
             catalog._daily.clear()
             self.assertEqual(catalog.shelves('comic','global')[0][1][0]['id'], 'one')
             build.assert_called_once()
@@ -407,3 +408,21 @@ class MetadataRecovery(unittest.TestCase):
             return dict(authors=[dict(author=dict(key='/authors/OL2A'))])
         with patch('catalog.get',get):
             self.assertEqual(catalog._detail(book)['author'],'Writer')
+
+class ComicPublishers(unittest.TestCase):
+    def test_publisher_and_subject_both_required(self):
+        row=dict(key='/works/OL1W',title='Example',author_name=['Writer'],cover_i=123,
+                 publisher=['Marvel Comics'],subject=['Graphic novels'])
+        docs=[row,row,dict(row,key='/works/OL2W',title='Wrong imprint',publisher=['DC Comics']),
+              dict(row,key='/works/OL3W',title='Prose',subject=['Fiction'])]
+        self.assertEqual([x['title'] for x in catalog.comic_records(docs,'Marvel')],['Example'])
+
+    def test_starter_catalog(self):
+        groups=dict(catalog.comic_base())
+        for name in ('Marvel','DC'):
+            self.assertGreater(len(groups[name]),150)
+        for books in groups.values():
+            self.assertEqual(len(books),len({b['id'] for b in books}))
+            self.assertTrue(all(b['cover'] and b['kind']=='comic' and b['title'] for b in books))
+        with patch.object(catalog,'_daily',{'comic':(0,list(groups.items()))}),patch('catalog.comic_search',return_value=[]):
+            self.assertTrue(catalog.search('Spider-Man','comic','global'))

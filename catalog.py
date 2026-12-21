@@ -100,7 +100,7 @@ def comic_subject(d):
 def comic_search(q):
     params=dict(q=q,limit=60,lang='en',fields=_fields)
     docs=get('https://openlibrary.org/search.json',params).get('docs',[])
-    return unique([ol_doc(d,'comic') for d in docs if comic_subject(d)])
+    return unique([ol_doc(d,'comic') for d in docs if comic_subject(d) and comic_subject(dict(d,subject=d['subject'][:6]))])
 
 _COMIC_SEEDS={
     'Between the Panels · True Stories':[('They Called Us Enemy','George Takei'),('Persepolis','Marjane Satrapi'),('March','John Lewis'),('Fun Home','Alison Bechdel')],
@@ -110,14 +110,6 @@ _COMIC_SEEDS={
     'Europe in Color':[('Asterix','René Goscinny'),('Tintin','Hergé'),('Blacksad','Juan Díaz Canales'),('Valerian','Pierre Christin')],
     'Under Alien Skies':[('Saga','Brian K Vaughan'),('Descender','Jeff Lemire'),('Paper Girls','Brian K Vaughan'),('The Incal','Alejandro Jodorowsky')],
     'After Midnight':[('Hellboy','Mike Mignola'),('Harrow County','Cullen Bunn'),('Locke & Key','Joe Hill'),('The Walking Dead','Robert Kirkman')],
-    'Marvel': [('Amazing Spider-Man','Stan Lee'),('X-Men','Chris Claremont'),
-               ('Daredevil','Frank Miller'),('Fantastic Four','Stan Lee'),
-               ('Avengers','Brian Michael Bendis'),('Black Panther','Ta-Nehisi Coates'),
-               ('Ms. Marvel','G. Willow Wilson'),('Iron Man','Matt Fraction')],
-    'DC': [('Batman Year One','Frank Miller'),('Watchmen','Alan Moore'),
-           ('Batman The Long Halloween','Jeph Loeb'),('All-Star Superman','Grant Morrison'),
-           ('Wonder Woman','George Perez'),('The Sandman','Neil Gaiman'),
-           ('Green Lantern Rebirth','Geoff Johns'),('Kingdom Come','Mark Waid')],
     'Crime in the Rain':[('Sin City','Frank Miller'),('Criminal','Ed Brubaker'),('Gotham Central','Greg Rucka'),('100 Bullets','Brian Azzarello')],
     'When Animals Talk':[('Calvin and Hobbes','Bill Watterson'),('Garfield','Jim Davis'),('Bone','Jeff Smith'),('Peanuts','Charles Schulz')],
     'Cities After the End':[('Y the Last Man','Brian K Vaughan'),('Sweet Tooth','Jeff Lemire'),('East of West','Jonathan Hickman')],
@@ -125,7 +117,93 @@ _COMIC_SEEDS={
     'Rebellion in Color':[('V for Vendetta','Alan Moore'),('Transmetropolitan','Warren Ellis'),('The Invisibles','Grant Morrison')],
 }
 
+_PUBLISHERS={
+    'Marvel':'Marvel','DC':'DC Comics','Image Comics':'Image Comics',
+    'Dark Horse':'Dark Horse Comics','IDW':'IDW Publishing','BOOM! Studios':'BOOM! Studios',
+    'Fantagraphics':'Fantagraphics Books','Dynamite':'Dynamite Entertainment','Archie':'Archie Comics'
+}
+_COMIC_THEMES={
+    'Clues in the Shadows':'detective','Yesterday’s Future':'science fiction',
+    'Magic & Myths':'fantasy','Behind the Mask':'superheroes','Lives in Panels':'biography',
+    'Strange Encounters':'horror','For Laughs':'humor','Rebellion & Resistance':'revolution',
+    'On the High Seas':'adventure','First Love':'romance'
+}
+
+def comic_records(docs,publisher=None):
+    rows=[]
+    for d in docs:
+        if not (d.get('cover_i') and d.get('author_name') and d.get('title') and comic_subject(d)):continue
+        if not re.fullmatch(r'/works/OL\d+W',d.get('key') or ''):continue
+        if publisher:
+            imprint={'Marvel':'Marvel','Archie Comics':'Archie Comic'}.get(publisher,publisher)
+            if not any(re.match(re.escape(imprint)+r'(?=s?\b)',p,re.I) for p in d.get('publisher') or []):continue
+        # A prose work can have a single graphic adaptation among hundreds of editions.
+        if not comic_subject(dict(d,subject=d['subject'][:6 if publisher else 3])):continue
+        if not publisher and any(re.search(r'audiobooks?|large (type|print)|prose fiction',str(t),re.I) for t in d['subject']):continue
+        if re.search(r'\b(novella|the laughing corpse|bloom into you|anita blake|the man with the golden gun)\b',d['title']+' '+(d.get('subtitle') or ''),re.I):continue
+        if re.search(r'[ぁ-ヿ]|\b(?:manga|dork diaries|death note|naruto|one piece)\b',d['title'],re.I):continue
+        b=ol_doc(d,'comic')
+        b['title']=' '.join(b['title'].split())
+        sub=' '.join((d.get('subtitle') or '').split())
+        if sub and sub.casefold() not in b['title'].casefold():
+            b['title']+=' — '+sub
+        rows.append(b)
+    return comic_unique(rows)
+
+def comic_unique(rows):
+    seen=set();titles=set();result=[]
+    for b in rows:
+        key=tuple(matching.tokens(b['title']))
+        if not key or b['id'] in seen or key in titles:continue
+        seen.add(b['id']);titles.add(key);result.append(b)
+    return result
+
+def comic_page(name,page=1):
+    publisher=_PUBLISHERS.get(name)
+    params=dict(limit=100,fields=_fields+',subtitle')
+    if publisher:params.update(publisher=publisher,page=page,fields=_fields+',publisher,subtitle')
+    else:params.update(q='(subject:"graphic novels" OR subject:"comic books, strips, etc.") AND subject:"'+_COMIC_THEMES[name]+'"',lang='en')
+    docs=get('https://openlibrary.org/search.json',params).get('docs',[])
+    return comic_records(docs,publisher)
+
+def comic_base():
+    groups=json.loads(Path(__file__).with_name('comic-shelves.json').read_text())
+    return [(name,rows) for name,rows in groups.items()]
+
+_COMIC_TOPICS={
+    'Between the Panels · True Stories':r'biograph|memoir|autobiograph',
+    'Under Alien Skies':r'space opera|outer space|space travel|alien|extraterrestrial|star wars|star trek',
+    'After Midnight':r'horror|ghost|vampire|zombie|haunted',
+    'Crime in the Rain':r'noir|detective|crime|murder|criminal',
+    'When Animals Talk':r'talking animals|anthropomorph|animal fiction|donald duck|garfield|snoopy|peanuts',
+    'Cities After the End':r'apocalyp|dystopi|survival|end of the world|walking dead',
+    'Magic Between the Lines':r'witchcraft|magic|wizard|sorcer|fairy tales',
+    'Rebellion in Color':r'revolution|resistance|rebellion|protest|civil rights'
+}
+
+def comic_mix(groups,lang,rank=True):
+    collections=dict(groups)
+    pool=comic_unique(interleave([rows for _,rows in groups]))
+    for name,pattern in _COMIC_TOPICS.items():
+        matches=[b for b in pool if re.search(pattern,' '.join([b['title'],*b.get('subjects',[])]),re.I)]
+        collections[name]=comic_unique(collections.get(name,[])+matches)[:80]
+    groups=list(collections.items())
+    picks=pool[:150]
+    top=[('Stories in Pictures',picks)]
+    if rank:
+        month,annual=charts('comic-v4',lang,picks)
+        top.extend([('Top 10 · This Month',month),('Top 10 · This Year',annual)])
+    return top+groups
+
 def comic_shelves(lang):
+    groups=[]
+    for name,backup in comic_base():
+        fresh=[]
+        for page in range(1,4 if name in ('Marvel','DC') else 2):
+            try:fresh.extend(comic_page(name,page))
+            except (requests.RequestException,ValueError,TypeError,KeyError):pass
+            time.sleep(1)
+        groups.append((name,comic_unique(fresh+backup)))
     def lookup(pair):
         title,author=pair
         try:
@@ -139,26 +217,10 @@ def comic_shelves(lang):
                     return ol_doc(d,'comic')
         except Exception:pass
         return None
-    groups=[]
     for name,seeds in _COMIC_SEEDS.items():
-        groups.append((name,unique([x for x in _pool.map(lookup,seeds) if x])))
-    collections=[
-        ('Clues in the Shadows','detective'),('Yesterday’s Future','science fiction'),
-        ('Magic & Myths','fantasy'),('Behind the Mask','superheroes'),
-        ('Lives in Panels','biography'),('Strange Encounters','horror'),
-        ('For Laughs','humor'),('Rebellion & Resistance','revolution'),
-        ('On the High Seas','adventure'),('First Love','romance')]
-    def collection(pair):
-        name,subject=pair
-        try:
-            rows=comic_search('subject:"graphic novels" AND subject:"'+subject+'"')
-            return name,rows[:48]
-        except requests.RequestException:return name,[]
-    groups.extend(_pool.map(collection,collections))
-    picks=unique(interleave([rows for _,rows in groups]))[:100]
-    month,annual=charts('comic-v3',lang,picks)
-    return [('Stories in Pictures',picks),('Top 10 · This Month',month),
-            ('Top 10 · This Year',annual)]+groups
+        rows=unique([x for x in _pool.map(lookup,seeds) if x])
+        groups.append((name,rows))
+    return comic_mix(groups,lang)
 
 def olsearch(q,kind,sort=None,year=None):
     params=dict(q=q or '*:*',limit=75,fields=_fields)
@@ -173,7 +235,7 @@ def search(q,kind,lang):
         rows=_search(q,kind,lang)
     except (requests.RequestException,RuntimeError,ValueError):
         rows=None
-    if rows:return rows
+    if rows and kind!='comic':return rows
     words=set(matching.tokens(q))
     with _lock:
         groups=_daily.get(kind,(-1,[]))[1]
@@ -182,6 +244,7 @@ def search(q,kind,lang):
         for b in books:
             fields=[b['title'],b.get('author') or '',*(b.get('aliases') or [])]
             if words and words.issubset(matching.tokens(' '.join(fields))):hits[b['id']]=b
+    if kind=='comic' and (hits or rows):return comic_unique(copy.deepcopy(list(hits.values()))+(rows or []))[:100]
     if hits:return copy.deepcopy(list(hits.values())[:100])
     if rows is None:raise RuntimeError('Catalog unavailable')
     return []
@@ -393,7 +456,7 @@ def english_groups(groups):
 
 
 def shelves(kind,lang,wait=True):
-    path=_directory/f'daily-v6-{kind}.json'
+    path=_directory/('daily-v7-comic.json' if kind=='comic' else f'daily-v6-{kind}.json')
     with _lock:
         if kind not in _daily:
             try:_daily[kind]=json.loads(path.read_text())
@@ -401,6 +464,11 @@ def shelves(kind,lang,wait=True):
                 _daily[kind]=(-1,[])
                 try:_daily[kind]=(-1,json.loads((_directory/f'daily-v5-{kind}.json').read_text())[1])
                 except (OSError,ValueError,IndexError):pass
+                if kind=='comic':
+                    starter=comic_mix(comic_base(),lang,False)
+                    old=dict(_daily[kind][1])
+                    old.update(starter)
+                    _daily[kind]=(-1,list(old.items()))
         day,rows=_daily[kind]
         if day!=int(time.time()//86400):
             future,started=_pending.get(kind,(None,0))
@@ -482,7 +550,7 @@ def _detail(b):
             title=(e.get('title') or '').strip()
             sub=(e.get('subtitle') or '').strip()
             return title+(' — '+sub if sub and sub.casefold() not in title.casefold() else '')
-        base=b['title'].casefold().strip()
+        base=b['title'].split(' — ',1)[0].casefold().strip()
         editions=[e for e in editions if isinstance(e,dict) and isinstance(e.get('title'),str)]
         def english(e):
             return any(x.get('key')=='/languages/eng' for x in e.get('languages') or [] if isinstance(x,dict))

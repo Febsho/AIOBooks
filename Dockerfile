@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir flask requests gunicorn langdetect
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 && rm -r /var/lib/apt/lists/*
 COPY --from=speech /src/build/bin/whisper-cli /usr/local/bin/whisper-cli
 WORKDIR /app
-COPY *.py index.html ./
+COPY *.py comic-shelves.json index.html ./
 ENV HOME=/tmp
 USER 1001:1001
 CMD ["gunicorn","--threads","12","--timeout","120","--bind","0.0.0.0:8000","app:app"]
