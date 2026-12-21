@@ -100,7 +100,7 @@ class Manga(unittest.TestCase):
             stats=dict(scoreDistribution=[dict(amount=10)]),averageScore=90,volumes=18))
         self.assertEqual(row['rating']['average'],4.5)
         self.assertEqual(row['author'],'Naoki Urasawa')
-        self.assertEqual(row['metadata']['Bände'],18)
+        self.assertEqual(row['metadata']['Volumes'],18)
         self.assertIn('モンスター',row['aliases'])
 
     def test_jikan_fallback(self):
@@ -120,7 +120,7 @@ class Manga(unittest.TestCase):
         self.assertEqual(app.source_kind(book),'comic')
         release='Naruto Manga Vol. 02.cbz'
         self.assertEqual(matching.match({'title':release},book)['status'],'edition')
-        self.assertEqual(app.manga_edition(book,release)['title'],'Naruto · Band 2')
+        self.assertEqual(app.manga_edition(book,release)['title'],'Naruto · Volume 2')
 
 
 class Chapters(unittest.TestCase):
@@ -172,9 +172,12 @@ class Chapters(unittest.TestCase):
                 patch.object(app,'jobs',{}):
             row=client.post('/chapters',json=dict(id=book['id'],lang='de')).json['rows'][0]
             self.assertEqual(client.post('/download',json=dict(id=row['id'],catalogId='other')).status_code,409)
-            result=client.post('/download',json=dict(id=row['id'],catalogId=book['id']))
+            body=dict(id=row['id'],catalogId=book['id'])
+            review=client.post('/download/review',json=body)
+            submit.assert_not_called()
+            result=client.post('/download',json=dict(body,reviewId=review.json['reviewId']))
             self.assertEqual(result.status_code,200)
-            self.assertIn('Kapitel 3.5 [DE]',submit.call_args.args[3]['title'])
+            self.assertIn('Chapter 3.5 [DE]',submit.call_args.args[3]['title'])
 
 
 class ExpandedCatalog(unittest.TestCase):
@@ -241,6 +244,14 @@ class CoversAndComics(unittest.TestCase):
 
 
 class DownloadReview(unittest.TestCase):
+    def test_comparison_uses_available_evidence(self):
+        import app
+        book=dict(title='Example',author='A Writer',year=2000,metadata={'Pages':320})
+        release=dict(title='Example',requested='en',lang='en',match=dict(status='title',sourceYears=[2001]))
+        verdicts={row['field']:row['verdict'] for row in app.review_fields(book,release)}
+        self.assertEqual(verdicts,dict(Title='match',Author='unknown',Year='mismatch',Language='match',Pages='unknown'))
+
+
     def test_only_confirmed_source_by_default(self):
         import app,time
         from types import SimpleNamespace
@@ -255,7 +266,13 @@ class DownloadReview(unittest.TestCase):
             if choice is not None:body['allowFallback']=choice
             with patch.dict(app.sessions,demo=user),patch('app.worker.submit') as submit, \
                     patch('shutil.disk_usage',return_value=SimpleNamespace(free=2**40)),patch.object(app,'jobs',{}):
+                self.assertEqual(client.post('/download',json=body).status_code,409)
+                review=client.post('/download/review',json=body)
+                submit.assert_not_called()
+                body['reviewId']=review.json['reviewId']
                 self.assertEqual(client.post('/download',json=body).status_code,200)
+                self.assertEqual(client.post('/download',json=body).status_code,409)
+                submit.assert_called_once()
                 self.assertEqual(submit.call_args.args[-1],[rows['two']] if choice is True else [])
 
 

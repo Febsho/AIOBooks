@@ -18,7 +18,32 @@ for path in (Path('/local').iterdir() if not history.exists() and Path('/local')
     if path.name.startswith('.') or path.is_symlink() or not path.is_dir():continue
     if any(v.get('ino')==path.stat().st_ino for v in jobs.values()):continue
     key='local-'+str(path.stat().st_ino)
-    jobs[key]=dict(id=key,active=False,committed=True,ino=path.stat().st_ino,title=path.name,kind='ebook' if path.name.endswith('[E-Book]') else 'audio',status='Gespeichert',detail='Lokal gespeichert',progress=100)
+    jobs[key]=dict(id=key,active=False,committed=True,ino=path.stat().st_ino,title=path.name,kind='ebook' if path.name.endswith('[E-Book]') else 'audio',status='Saved',detail='Saved locally',progress=100)
+# Only translate application-generated history labels, never file paths.
+_legacy_jobs={
+    "Gespeichert": "Saved",
+    "Lokal gespeichert": "Saved locally",
+    "Audiobookshelf wird aktualisiert": "Updating Audiobookshelf",
+    "Download läuft": "Downloading",
+    "Quelle wird verbunden": "Connecting to source",
+    "Dateien werden geprüft": "Checking files",
+    "In die Bibliothek kopieren": "Copying to library",
+    "Bestätigung des Scans steht aus": "Awaiting scan confirmation",
+    "Warte auf Download": "Waiting for download",
+    "Warteschlange": "Queued",
+    "Abgebrochen": "Canceled",
+    "Download gestoppt": "Download stopped",
+    "Fehler": "Error",
+    "Import fehlgeschlagen": "Import failed",
+    "Wird abgebrochen": "Canceling",
+    "Import abgeschlossen": "Import complete",
+    "In Audiobookshelf verfügbar": "Available in Audiobookshelf",
+    "Import wird abgeschlossen": "Finishing import"
+}
+for _job in jobs.values():
+    for _field in ('status','detail'):
+        if _job.get(_field) in _legacy_jobs:_job[_field]=_legacy_jobs[_job[_field]]
+
 def persist():
     with gate:
         tmp=history.with_suffix('.tmp')
@@ -66,7 +91,7 @@ def check():
     if not isinstance(request.json,dict):abort(400)
     request.sid=request.cookies.get('sid','')
     request.user=sessions.get(request.sid)
-    if request.path!='/login' and (not request.user or request.user['until']<time.time()):return jsonify(error='Bitte anmelden'),401
+    if request.path!='/login' and (not request.user or request.user['until']<time.time()):return jsonify(error='Please sign in'),401
 @app.post('/login')
 def login():
     for key,v in list(sessions.items()):
@@ -74,7 +99,7 @@ def login():
     d=request.json
     r=requests.post(absurl+'/login',json={'username':d['username'],'password':d['password']},timeout=12)
     u=r.json().get('user',{}) if r.ok else {}
-    if u.get('type') not in ('root','admin'):return jsonify(error='Admin-Anmeldung fehlgeschlagen'),401
+    if u.get('type') not in ('root','admin'):return jsonify(error='Administrator sign-in failed'),401
     sid=secrets.token_urlsafe(32)
     sessions[sid]=dict(username=u['username'],token=u.get('token') or u.get('accessToken'),until=time.time()+43200,books=[],results={})
     res=jsonify(username=u['username'])
@@ -109,10 +134,10 @@ def catalog_api():
     d=request.json;kind=d.get('kind','audio');lang='global';q=(d.get('q') or '').strip()[:130]
     if kind not in ('audio','ebook','comic','manga'):abort(400)
     try:
-        groups=[('Suchergebnisse',catalog.search(q,kind,lang))] if q else catalog.shelves(kind,lang)
+        groups=[('Search results',catalog.search(q,kind,lang))] if q else catalog.shelves(kind,lang)
     except Exception as e:
         print('catalog',type(e).__name__,flush=True)
-        return jsonify(error='Metadaten-Katalog derzeit nicht erreichbar'),502
+        return jsonify(error='Metadata catalog temporarily unavailable'),502
     if kind=='comic':
         groups=[(t,[b for b in rows if not catalog.excluded_comic(b['title'],b.get('author'))]) for t,rows in groups]
     u=request.user
@@ -156,7 +181,7 @@ def ratings_api():
 @app.post('/detail')
 def catalog_detail():
     b=request.user.get('catalog',{}).get(request.json.get('id'))
-    if not b:return jsonify(error='Bitte Katalog erneut öffnen'),404
+    if not b:return jsonify(error='Please reopen the catalog'),404
     return jsonify(book=catalog.detail(b))
 
 def source_kind(book):
@@ -167,18 +192,18 @@ def manga_edition(book,release):
     volumes=matching.VOLUME.findall(release)
     if len(volumes)!=1 or re.search(r'\d\s*[-–]\s*\d',release):
         return dict(book,title=book['title']+' · '+release)
-    return dict(book,title=book['title']+' · Band '+str(int(volumes[0])))
+    return dict(book,title=book['title']+' · Volume '+str(int(volumes[0])))
 
 
 def requested_chapters():
     try:return chapters.selection(request.json.get('chapters',''))
-    except ValueError:abort(400,description='Ungültige Kapitelauswahl')
+    except ValueError:abort(400,description='Invalid chapter selection')
 
 
 @app.post('/search')
 def search():
     q=request.json['q'].strip()[:130];lang=request.json.get('lang')
-    if len(q)<2:return jsonify(error='Mindestens zwei Zeichen eingeben'),400
+    if len(q)<2:return jsonify(error='Enter at least two characters'),400
     data=[];books=[];warnings=[]
     marker=secrets.token_hex(8);request.user['searching']=marker
     kind=request.json.get('kind','')
@@ -186,7 +211,7 @@ def search():
     target=None
     if request.json.get('catalogId'):
         target=request.user.get('catalog',{}).get(request.json['catalogId'])
-        if not target or source_kind(target)!=kind:return jsonify(error='Titel erneut öffnen'),400
+        if not target or source_kind(target)!=kind:return jsonify(error='Reopen the title'),400
         target=catalog.detail(target)
         q=target['title']
     selected=requested_chapters()
@@ -207,24 +232,24 @@ def search():
         tasks[pool.submit(lambda t:list(p._cloud(t)),term)]='TorBox Cloud'
         if kind in ('','audio'):
             tasks[pool.submit(lambda t:list(p.librivox(t,lang)),term)]='LibriVox'
-            if not target:tasks[pool.submit(metadata,term,lang)]='Metadaten Hörbuch'
-            tasks[pool.submit(lambda t:list(p._newznab(t)),term)]='Usenet Hörbuch'
+            if not target:tasks[pool.submit(metadata,term,lang)]='Audiobook metadata'
+            tasks[pool.submit(lambda t:list(p._newznab(t)),term)]='Usenet audiobook'
         if kind in ('','ebook'):
             tasks[pool.submit(lambda t:list(p.gutenberg(t,lang)),term)]='Gutenberg'
-            if not target:tasks[pool.submit(ebookmeta,term,lang)]='Metadaten Buch'
-            tasks[pool.submit(lambda t:list(p._newznab(t,'ebook')),term)]='Usenet Buch'
+            if not target:tasks[pool.submit(ebookmeta,term,lang)]='Book metadata'
+            tasks[pool.submit(lambda t:list(p._newznab(t,'ebook')),term)]='Usenet book'
         if kind=='comic':
-            tasks[pool.submit(lambda t:list(p._newznab(t,'comic')),term)]='Usenet Comic'
+            tasks[pool.submit(lambda t:list(p._newznab(t,'comic')),term)]='Usenet comic'
         for src in connections.read()['sources']:
             for k in ([kind] if kind else ['audio','ebook','comic']):
                 tasks[pool.submit(lambda s,t,k:list(connections.direct(s,t,k)),src,term,k)]=src['name']
     def collect(tasks):
         for future,name in tasks.items():
             try:
-                if name.startswith('Metadaten'):books.extend(future.result())
+                if name in ('Audiobook metadata','Book metadata'):books.extend(future.result())
                 else:data.extend(future.result())
             except Exception as e:
-                print(name,type(e).__name__,flush=True);warnings.append(name+' nicht verfügbar')
+                print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
     collect(tasks)
     if target:
         eligible=[x for x in data if x['kind']==kind and (not lang or languages.identify(x)==lang)]
@@ -234,19 +259,19 @@ def search():
             # Repeat with parent categories before declaring that nothing was found.
             fallback={}
             for term in terms[:2]:
-                fallback[pool.submit(lambda t:list(p._newznab(t,kind,True)),term)]='Usenet · alle Unterkategorien'
+                fallback[pool.submit(lambda t:list(p._newznab(t,kind,True)),term)]='Usenet · all subcategories'
                 for src in connections.read()['sources']:
                     fallback[pool.submit(lambda s,t:list(connections.direct(s,t,kind,True)),src,term)]=src['name']
             collect(fallback)
     for x in data:x['lang']=languages.identify(x)
     data=[x for x in data if (not kind or x['kind']==kind) and (not lang or x['lang']==lang)]
     data=chapters.matching_rows(data,target,selected) if target else rank(data,books,q)
-    if lang:warnings.append('Nur eindeutig gekennzeichnete Treffer. '+('Hörproben werden vor dem Import geprüft.' if kind=='audio' else ''))
-    if request.user.get('searching')!=marker:return jsonify(error='Neue Suche gestartet'),409
+    if lang:warnings.append('Only releases with an identifiable language are shown. '+('Audio samples are checked before import.' if kind=='audio' else ''))
+    if request.user.get('searching')!=marker:return jsonify(error='A new search has started'),409
     request.user.update(books=books,matchedCatalog=request.json.get('catalogId') if target else None,results={x['id']:dict(x,requested=lang) for x in data})
     try:stored=local.result()
     except Exception:
-        stored=[];warnings.append('BookOrbit ist vorübergehend nicht erreichbar.')
+        stored=[];warnings.append('BookOrbit is temporarily unavailable.')
     if target:
         checked=chapters.matching_rows([dict(x,sourceAuthor=x.get('author','')) for x in stored if x['kind']==kind],target,selected)
         stored=[dict(x,match=dict(status='library',issues=[],sourceYears=[])) for x in checked
@@ -255,11 +280,11 @@ def search():
 def download_sources(x,alternatives,tmp,update):
     errors=[]
     for n,source in enumerate([x]+alternatives):
-        update(None,'Quelle '+str(n+1)+' wird heruntergeladen')
+        update(None,'Source '+str(n+1)+' is downloading')
         try:
             p.download(source['id'],tmp,source['kind'],update)
             if not any(Path(tmp).iterdir()):
-                raise p.UsenetFailed('Keine unterstützte Buchdatei enthalten')
+                raise p.UsenetFailed('No supported book files found')
             return
         except p.Cancelled:raise
         except p.UsenetFailed as e:
@@ -267,7 +292,7 @@ def download_sources(x,alternatives,tmp,update):
             for f in Path(tmp).iterdir():
                 if f.is_dir():shutil.rmtree(f)
                 else:f.unlink()
-    raise RuntimeError(' · '.join(dict.fromkeys(errors))+' · '+str(len(errors))+' Quellen versucht')
+    raise RuntimeError(' · '.join(dict.fromkeys(errors))+' · '+str(len(errors))+' sources tried')
 
 def import_metadata(book,language):
     data={'language':language} if language else {}
@@ -282,21 +307,21 @@ def import_metadata(book,language):
 def run(x,b,j,token,alternatives=()):
     try:
         def check():
-            if j.get('cancel'):raise p.Cancelled('Abgebrochen')
+            if j.get('cancel'):raise p.Cancelled('Canceled')
         check()
-        j.update(status='Download läuft',detail='Quelle wird verbunden')
+        j.update(status='Downloading',detail='Connecting to source')
         def update(percent,detail):
             check()
             j.update(progress=percent,detail=detail)
         update.check=check
         with tempfile.TemporaryDirectory(dir='/downloads') as tmp:
             download_sources(x,alternatives,tmp,update)
-            update(92,'Dateien werden geprüft')
+            update(92,'Checking files')
             files=list(Path(tmp).iterdir())
-            if not files:raise RuntimeError('Keine passenden Dateien gefunden')
+            if not files:raise RuntimeError('No matching files found')
             languages.verify(files,x['kind'],x['requested'],update)
             if b or x['requested']:
-                update(94,'Titel und Metadaten abgleichen')
+                update(94,'Matching title and metadata')
                 meta=import_metadata(b,x.get('chapterLang') or x['requested'])
                 Path(tmp,'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
             if b:
@@ -307,9 +332,9 @@ def run(x,b,j,token,alternatives=()):
                         r=requests.get(b['cover'],timeout=10)
                         if r.ok and r.content.startswith(b'\xff\xd8'):Path(tmp,'cover.jpg').write_bytes(r.content)
                     except requests.RequestException:pass
-            update(95,'In die Bibliothek kopieren')
+            update(95,'Copying to library')
             dest=Path('/local')/j['title']
-            if dest.exists():raise RuntimeError('Bereits vorhanden')
+            if dest.exists():raise RuntimeError('Already exists')
             stage=Path('/local/.import-'+secrets.token_hex(8))
             try:
                 shutil.copytree(tmp,stage)
@@ -318,19 +343,19 @@ def run(x,b,j,token,alternatives=()):
                     stage.rename(dest)
                     j.update(committed=True,ino=dest.stat().st_ino)
             finally:shutil.rmtree(stage,ignore_errors=True)
-        update(98,'Audiobookshelf wird aktualisiert')
+        update(98,'Updating Audiobookshelf')
         r=requests.post(absurl+lib+'/scan',headers={'Authorization':'Bearer '+token},timeout=30)
         if r.ok:
             for _ in range(15):
                 time.sleep(2)
                 res=requests.get(absurl+lib+'/items?limit=0',headers={'Authorization':'Bearer '+token},timeout=15)
                 if res.ok and any(i.get('path')==str(dest) and not i.get('isMissing') for i in res.json()['results']):
-                    j.update(status='Import abgeschlossen',progress=100,detail='In Audiobookshelf verfügbar')
+                    j.update(status='Import complete',progress=100,detail='Available in Audiobookshelf')
                     return
-        j.update(status='Gespeichert',detail='Bestätigung des Scans steht aus',progress=98)
-    except p.Cancelled:j.update(status='Abgebrochen',progress=0,detail='Download gestoppt')
-    except RuntimeError as e:j.update(status='Fehler',progress=0,detail=str(e))
-    except Exception as e:print(type(e).__name__,flush=True);j.update(status='Fehler',progress=0,detail='Import fehlgeschlagen')
+        j.update(status='Saved',detail='Awaiting scan confirmation',progress=98)
+    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Download stopped')
+    except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
+    except Exception as e:print(type(e).__name__,flush=True);j.update(status='Error',progress=0,detail='Import failed')
     finally:
         with gate:
             j['active']=False
@@ -341,27 +366,27 @@ def job_action():
     k=request.json.get('id');action=request.json.get('action')
     with gate:
         j=jobs.get(k)
-        if not j:return jsonify(error='Eintrag nicht mehr vorhanden'),404
+        if not j:return jsonify(error='Entry no longer available'),404
         if j.get('active'):
-            if action!='cancel' or j.get('committed'):return jsonify(error='Import wird abgeschlossen'),409
-            j.update(cancel=True,status='Wird abgebrochen')
+            if action!='cancel' or j.get('committed'):return jsonify(error='Finishing import'),409
+            j.update(cancel=True,status='Canceling')
             return jsonify(ok=True)
         if action=='delete' and j.get('committed'):
             dest=Path('/local')/j['title']
             if dest.parent!=Path('/local') or dest.is_symlink() or not dest.is_dir() or dest.stat().st_ino!=j['ino']:
-                return jsonify(error='Ordner wurde verändert. Löschen abgelehnt.'),409
+                return jsonify(error='Folder changed. Deletion refused.'),409
             h={'Authorization':'Bearer '+request.user['token']}
             res=requests.get(absurl+lib+'/items?limit=0',headers=h,timeout=12)
             res.raise_for_status()
             item=next((x for x in res.json()['results'] if x['path']==str(dest)),None)
-            if not item:return jsonify(error='Bibliothekseintrag nicht gefunden'),409
+            if not item:return jsonify(error='Library entry not found'),409
             trash=Path('/local/.delete-'+secrets.token_hex(12))
             dest.rename(trash)
             try:
                 requests.delete(absurl+'/api/items/'+item['id'],headers=h,timeout=15).raise_for_status()
             except Exception:
                 trash.rename(dest)
-                return jsonify(error='Löschen fehlgeschlagen'),409
+                return jsonify(error='Could not delete files'),409
             shutil.rmtree(trash)
         elif action!='dismiss':abort(400)
         del jobs[k]
@@ -389,7 +414,7 @@ def aidoku():
                 connections.save(cfg)
         elif d['action']!='list':abort(400)
         return jsonify(entries=connections.read().get('aidoku',[]),index=chapters.INDEX)
-    except Exception:return jsonify(error='AIDoku-Index oder Quelle nicht erreichbar. HTTPS-Adresse und Format prüfen.'),400
+    except Exception:return jsonify(error='Cannot reach the Aidoku index or source. Check the HTTPS address and format.'),400
 
 
 @app.post('/chapters')
@@ -398,7 +423,7 @@ def chapter_list():
     u=request.user
     book=u.get('catalog',{}).get(d.get('id'))
     offset=d.get('offset',0)
-    lang=d.get('lang') or 'de'
+    lang=d.get('lang') or 'en'
     if not book or book['kind']!='manga' or lang not in languages.SUPPORTED or type(offset)!=int or not 0<=offset<10000:abort(400)
     selected=requested_chapters()
     entries=connections.read().get('aidoku',[])
@@ -406,49 +431,100 @@ def chapter_list():
     for entry in entries:
         try:items,has_more=chapters.feed(entry,book,lang,offset,selected)
         except Exception:
-            warnings.append(entry['name']+' nicht erreichbar')
+            warnings.append(entry['name']+' unreachable')
             continue
         more|=has_more
         for number,label,group,count,ref in items:
-            title='Kapitel '+str(number)
+            title='Chapter '+str(number)
             row=p._result(title,0,entry['name'],('chapter',ref),'comic')
             language=lang if ref[0]=='dex' else ''
             with gate:
                 tickets=u.setdefault('chapters',{})
                 if len(tickets)>=1200:tickets.pop(next(iter(tickets)))
-                tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language)
+                tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language,searchLang=lang,chapterLabel=label)
             rows.append(dict(row,label=label,group=group,pages=count,lang=language))
     return jsonify(rows=rows,more=more,warnings=warnings,configured=bool(entries))
 
 
+def review_fields(book,source):
+    """Compare only evidence available before contacting the download client."""
+    rows=[]
+    def add(field,wanted,actual,verdict=None):
+        if not verdict:
+            if not wanted or not actual:verdict='unknown'
+            else:verdict='match' if matching.tokens(wanted)==matching.tokens(actual) else 'mismatch'
+        rows.append(dict(field=field,requested=wanted,release=actual,verdict=verdict))
+
+    match=source.get('match') or {}
+    chapter=source.get('chapterBook')
+    if chapter:
+        add('Series',book['title'],None)
+        add('Chapter',source['title'],source.get('chapterLabel'),'unknown')
+    else:
+        status=match.get('status')
+        add('Title',book.get('title'),source['title'],'match' if status in ('confirmed','plausible','title','edition') else 'unknown')
+        author=source.get('sourceAuthor')
+        if not author and status in ('confirmed','plausible'):
+            add('Author',book.get('author'),'Found in release title','match')
+        else:add('Author',book.get('author'),author)
+        published=str((book.get('metadata') or {}).get('Published') or '')
+        year=re.search(r'\b(?:18|19|20)\d{2}\b',published)
+        wanted=year[0] if year else str(book.get('year') or '')
+        years=[str(y) for y in match.get('sourceYears',[])]
+        add('Year',wanted,', '.join(years),'match' if wanted and wanted in years else None)
+        if source.get('chapterNumber'):add('Chapter',source['chapterNumber'],'In release title','match')
+    add('Language',source.get('requested') or source.get('searchLang'),source.get('lang') or source.get('chapterLang'))
+    meta=book.get('metadata') or {}
+    for key in ('ISBN','Publisher','Duration','Pages','Format'):
+        value=source.get('edition',{}).get(key)
+        if value or meta.get(key):add(key,meta.get(key),value)
+    return rows
+
+
+@app.post('/download/review')
 @app.post('/download')
 def download():
     u=request.user;x=u['results'].get(request.json['id']);b=request.json.get('book')
     if not x:x=u.get('chapters',{}).get(request.json['id'])
-    if not x:return jsonify(error='Bitte erneut suchen'),400
+    if not x:return jsonify(error='Please search again'),400
     if x.get('chapterBook') and x['chapterBook']!=request.json.get('catalogId'):abort(409)
     if x.get('match') and request.json.get('catalogId')!=u.get('matchedCatalog'):
-        return jsonify(error='Titel erneut suchen'),409
+        return jsonify(error='Search for the title again'),409
     if request.json.get('catalogId'):
         b=u.get('catalog',{}).get(request.json['catalogId'])
-        if not b or source_kind(b)!=x['kind']:return jsonify(error='Titel erneut öffnen'),400
+        if not b or source_kind(b)!=x['kind']:return jsonify(error='Reopen the title'),400
         b=catalog.detail(b)
         if x.get('chapterBook'):
             suffix=' ['+x['chapterLang'].upper()+']' if x['chapterLang'] else ''
             b=dict(b,title=b['title']+' · '+x['title']+suffix)
-        elif x.get('chapterNumber'):b=dict(b,title=b['title']+' · Kapitel '+x['chapterNumber'])
+        elif x.get('chapterNumber'):b=dict(b,title=b['title']+' · Chapter '+x['chapterNumber'])
         elif b['kind']=='manga':b=manga_edition(b,x['title'])
-    elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Bitte erneut suchen'),400
-    if x['requested'] and (x['requested']!=languages.identify(x) or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Sprachauswahl geändert. Bitte erneut suchen.'),409
+    elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Please search again'),400
+    if x['requested'] and (x['requested']!=languages.identify(x) or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Language selection changed. Search again.'),409
     title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
     if x['kind']=='ebook':title+=' [E-Book]'
     if x['kind']=='comic':title+=' [Manga]' if b and b['kind']=='manga' else ' [Comic]'
     if title and len(title.encode())>223:title=title.encode()[:223].decode(errors='ignore')
-    if not title or Path('/local',title).exists() or shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3:return jsonify(error='Bereits vorhanden oder zu wenig Speicher'),409
+    binding=(x['id'],request.json.get('catalogId'),request.json.get('lang'),title)
+    if request.path=='/download/review':
+        fields=review_fields(u.get('catalog',{}).get(x.get('chapterBook')) or b or {},x)
+        with gate:
+            reviews=u.setdefault('reviews',{})
+            if len(reviews)>=12:reviews.pop(next(iter(reviews)))
+            review_id=secrets.token_urlsafe(24)
+            reviews[review_id]=(time.monotonic()+300,binding)
+        return jsonify(reviewId=review_id,fields=fields,saveAs=title,files=x.get('previewFiles',[]),
+                       fileCount=x.get('fileCount'),source=x['source'])
+    review_id=request.json.get('reviewId')
     with gate:
-        if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Bereits gestartet'),409
+        ticket=u.get('reviews',{}).pop(review_id,None) if isinstance(review_id,str) else None
+        if not ticket or ticket[0]<time.monotonic() or ticket[1]!=binding:
+            return jsonify(error='Review this release again before downloading.'),409
+    if not title or Path('/local',title).exists() or shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3:return jsonify(error='Already in the library or insufficient space'),409
+    with gate:
+        if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started'),409
         key=secrets.token_hex(16)
-        j=dict(id=key,active=True,title=title,kind=x['kind'],progress=None,detail='Warte auf Download',status='Warteschlange')
+        j=dict(id=key,active=True,title=title,kind=x['kind'],progress=None,detail='Waiting for download',status='Queued')
         jobs[key]=j
         alternatives=[]
         if request.json.get('allowFallback') is True and x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):

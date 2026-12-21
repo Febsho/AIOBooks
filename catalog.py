@@ -56,9 +56,9 @@ def audio_doc(d):
                 year=(d.get('releaseDate') or '')[:4],description=html.unescape(re.sub('<[^>]+>',' ',d.get('description') or ''))[:6000],
                 subjects=[d['primaryGenreName']] if d.get('primaryGenreName') else [],
                 metadata={k:v for k,v in {
-                    'Veröffentlicht':(d.get('releaseDate') or '')[:10],
-                    'Dauer':str(round(d['trackTimeMillis']/60000))+' Min.' if d.get('trackTimeMillis') else '',
-                    'Verlag':d.get('copyright') or '',
+                    'Published':(d.get('releaseDate') or '')[:10],
+                    'Duration':str(round(d['trackTimeMillis']/60000))+' min' if d.get('trackTimeMillis') else '',
+                    'Publisher':d.get('copyright') or '',
                 }.items() if v})
 
 REGIONS=('US','DE','FR','ES','JP','GB')
@@ -100,13 +100,13 @@ def comic_search(q):
     return unique([ol_doc(d,'comic') for d in docs if comic_subject(d)])
 
 _COMIC_SEEDS={
-    'Zwischen den Panels · Gelebte Geschichte':[('They Called Us Enemy','George Takei'),('Persepolis','Marjane Satrapi'),('March','John Lewis'),('Fun Home','Alison Bechdel')],
-    'Indie · Nordamerika':[('Blankets','Craig Thompson'),('Ghost World','Daniel Clowes'),('Essex County','Jeff Lemire'),('This One Summer','Mariko Tamaki'),('Black Hole','Charles Burns')],
+    'Between the Panels · True Stories':[('They Called Us Enemy','George Takei'),('Persepolis','Marjane Satrapi'),('March','John Lewis'),('Fun Home','Alison Bechdel')],
+    'North American Indies':[('Blankets','Craig Thompson'),('Ghost World','Daniel Clowes'),('Essex County','Jeff Lemire'),('This One Summer','Mariko Tamaki'),('Black Hole','Charles Burns')],
     'British Invasion':[('Judge Dredd','John Wagner'),('From Hell','Alan Moore'),('The Invisibles','Grant Morrison'),('When the Wind Blows','Raymond Briggs'),('The Ballad of Halo Jones','Alan Moore')],
-    'Weltreise in Panels':[('The Arrival','Shaun Tan'),('The Eternaut','Héctor Germán Oesterheld'),('Daytripper','Fábio Moon'),('Palestine','Joe Sacco'),('The Arab of the Future','Riad Sattouf')],
-    'Europa in Farbe':[('Asterix','René Goscinny'),('Tintin','Hergé'),('Blacksad','Juan Díaz Canales'),('Valerian','Pierre Christin')],
-    'Unter fremden Sternen':[('Saga','Brian K Vaughan'),('Descender','Jeff Lemire'),('Paper Girls','Brian K Vaughan'),('The Incal','Alejandro Jodorowsky')],
-    'Nach Mitternacht':[('Hellboy','Mike Mignola'),('Harrow County','Cullen Bunn'),('Locke & Key','Joe Hill'),('The Walking Dead','Robert Kirkman')],
+    'Around the World in Panels':[('The Arrival','Shaun Tan'),('The Eternaut','Héctor Germán Oesterheld'),('Daytripper','Fábio Moon'),('Palestine','Joe Sacco'),('The Arab of the Future','Riad Sattouf')],
+    'Europe in Color':[('Asterix','René Goscinny'),('Tintin','Hergé'),('Blacksad','Juan Díaz Canales'),('Valerian','Pierre Christin')],
+    'Under Alien Skies':[('Saga','Brian K Vaughan'),('Descender','Jeff Lemire'),('Paper Girls','Brian K Vaughan'),('The Incal','Alejandro Jodorowsky')],
+    'After Midnight':[('Hellboy','Mike Mignola'),('Harrow County','Cullen Bunn'),('Locke & Key','Joe Hill'),('The Walking Dead','Robert Kirkman')],
     'Marvel': [('Amazing Spider-Man','Stan Lee'),('X-Men','Chris Claremont'),
                ('Daredevil','Frank Miller'),('Fantastic Four','Stan Lee'),
                ('Avengers','Brian Michael Bendis'),('Black Panther','Ta-Nehisi Coates'),
@@ -115,11 +115,11 @@ _COMIC_SEEDS={
            ('Batman The Long Halloween','Jeph Loeb'),('All-Star Superman','Grant Morrison'),
            ('Wonder Woman','George Perez'),('The Sandman','Neil Gaiman'),
            ('Green Lantern Rebirth','Geoff Johns'),('Kingdom Come','Mark Waid')],
-    'Tatort im Regen':[('Sin City','Frank Miller'),('Criminal','Ed Brubaker'),('Gotham Central','Greg Rucka'),('100 Bullets','Brian Azzarello')],
-    'Wenn Tiere reden':[('Calvin and Hobbes','Bill Watterson'),('Garfield','Jim Davis'),('Bone','Jeff Smith'),('Peanuts','Charles Schulz')],
-    'Städte nach dem Ende':[('Y the Last Man','Brian K Vaughan'),('Sweet Tooth','Jeff Lemire'),('East of West','Jonathan Hickman')],
-    'Magie zwischen den Zeilen':[('Fables','Bill Willingham'),('Monstress','Marjorie Liu'),('The Books of Magic','Neil Gaiman')],
-    'Rebellion in Farbe':[('V for Vendetta','Alan Moore'),('Transmetropolitan','Warren Ellis'),('The Invisibles','Grant Morrison')],
+    'Crime in the Rain':[('Sin City','Frank Miller'),('Criminal','Ed Brubaker'),('Gotham Central','Greg Rucka'),('100 Bullets','Brian Azzarello')],
+    'When Animals Talk':[('Calvin and Hobbes','Bill Watterson'),('Garfield','Jim Davis'),('Bone','Jeff Smith'),('Peanuts','Charles Schulz')],
+    'Cities After the End':[('Y the Last Man','Brian K Vaughan'),('Sweet Tooth','Jeff Lemire'),('East of West','Jonathan Hickman')],
+    'Magic Between the Lines':[('Fables','Bill Willingham'),('Monstress','Marjorie Liu'),('The Books of Magic','Neil Gaiman')],
+    'Rebellion in Color':[('V for Vendetta','Alan Moore'),('Transmetropolitan','Warren Ellis'),('The Invisibles','Grant Morrison')],
 }
 
 def comic_shelves(lang):
@@ -140,11 +140,11 @@ def comic_shelves(lang):
     for name,seeds in _COMIC_SEEDS.items():
         groups.append((name,unique([x for x in _pool.map(lookup,seeds) if x])))
     collections=[
-        ('Spuren im Schatten','detective'),('Die Zukunft von gestern','science fiction'),
-        ('Magie & Mythen','fantasy'),('Jenseits der Maske','superheroes'),
-        ('Leben in Panels','biography'),('Unheimliche Begegnungen','horror'),
-        ('Zum Schmunzeln','humor'),('Rebellion & Widerstand','revolution'),
-        ('Auf großer Fahrt','adventure'),('Erste Liebe','romance')]
+        ('Clues in the Shadows','detective'),('Yesterday’s Future','science fiction'),
+        ('Magic & Myths','fantasy'),('Behind the Mask','superheroes'),
+        ('Lives in Panels','biography'),('Strange Encounters','horror'),
+        ('For Laughs','humor'),('Rebellion & Resistance','revolution'),
+        ('On the High Seas','adventure'),('First Love','romance')]
     def collection(pair):
         name,subject=pair
         try:
@@ -154,8 +154,8 @@ def comic_shelves(lang):
     groups.extend(_pool.map(collection,collections))
     picks=unique(interleave([rows for _,rows in groups]))[:100]
     month,annual=charts('comic-v3',lang,picks)
-    return [('Geschichten in Bildern',picks),('Top 10 · Dieser Monat',month),
-            ('Top 10 · Dieses Jahr',annual)]+groups
+    return [('Stories in Pictures',picks),('Top 10 · This Month',month),
+            ('Top 10 · This Year',annual)]+groups
 
 def olsearch(q,kind,sort=None,year=None):
     params=dict(q=q or '*:*',limit=75,fields=_fields)
@@ -228,22 +228,22 @@ _daily={}
 _refresh=ThreadPoolExecutor(4)
 _pending={}
 _themes=[
-    ('Zeitschleifen & zweite Chancen','Zeitreise','time travel'),
-    ('Nur noch eine Nacht','Psychothriller','psychological thrillers'),
-    ('Tatort Polarkreis','Nordic Noir','scandinavian mysteries'),
-    ('Der Ozean unter uns','Tiefsee','oceans'),
-    ('Geheimnisse alter Häuser','Familiengeheimnis','family secrets'),
-    ('Auf den Spuren der Götter','Mythologie','mythology'),
-    ('Die Welt von morgen','Künstliche Intelligenz','artificial intelligence'),
-    ('Spuk nach Sonnenuntergang','Geistergeschichten','ghost stories'),
-    ('Das letzte Raumschiff','Science Fiction','space opera'),
-    ('Ein Fall für verregnete Sonntage','Cosy Crime','cozy mysteries'),
-    ('Drachen & alte Magie','Drachen Fantasy','dragons'),
-    ('Briefe aus der Vergangenheit','Historische Romane','historical fiction'),
-    ('Herzklopfen auf Reisen','Liebesroman','romance'),
-    ('Menschen, die Geschichte schreiben','Biografie','biography'),
-    ('Expedition ins Unbekannte','Expedition Abenteuer','exploration'),
-    ('Was uns antreibt','Psychologie','psychology')]
+    ('Time Loops & Second Chances','Zeitreise','time travel'),
+    ('Just One More Night','Psychothriller','psychological thrillers'),
+    ('Nordic Noir','Nordic Noir','scandinavian mysteries'),
+    ('The Ocean Below','Tiefsee','oceans'),
+    ('Secrets of Old Houses','Familiengeheimnis','family secrets'),
+    ('In the Footsteps of Gods','Mythologie','mythology'),
+    ('Tomorrow’s World','Künstliche Intelligenz','artificial intelligence'),
+    ('Ghosts After Sunset','Geistergeschichten','ghost stories'),
+    ('The Last Spaceship','Science Fiction','space opera'),
+    ('Rainy Sunday Mysteries','Cosy Crime','cozy mysteries'),
+    ('Dragons & Ancient Magic','Drachen Fantasy','dragons'),
+    ('Letters from the Past','Historische Romane','historical fiction'),
+    ('Love on the Road','Liebesroman','romance'),
+    ('Lives That Changed History','Biografie','biography'),
+    ('Into the Unknown','Expedition Abenteuer','exploration'),
+    ('What Drives Us','Psychologie','psychology')]
 
 def _build(kind,lang,path,old):
     groups=_shelves(kind,lang)
@@ -257,7 +257,7 @@ def _build(kind,lang,path,old):
                 return title,rows[:48]
             except Exception:return title,[]
         groups.extend(_pool.map(theme,_themes))
-    if not any(rows for _,rows in groups):raise RuntimeError('Katalog leer')
+    if not any(rows for _,rows in groups):raise RuntimeError('Empty catalog')
     previous=dict(old)
     groups=[(title,rows or previous.get(title,[])) for title,rows in groups]
     item=(int(time.time()//86400),groups)
@@ -276,6 +276,100 @@ def daily_refresh():
             except Exception as error:print('catalog refresh',kind,type(error).__name__,flush=True)
         time.sleep(86400-time.time()%86400+1)
 
+# Upgrade daily snapshots and chart entries from pre-English versions.
+_LEGACY_LABELS={
+    "Seiten": "Pages",
+    "Kapitel": "Chapters",
+    "Zwischen den Panels · Gelebte Geschichte": "Between the Panels · True Stories",
+    "Indie · Nordamerika": "North American Indies",
+    "Weltreise in Panels": "Around the World in Panels",
+    "Europa in Farbe": "Europe in Color",
+    "Unter fremden Sternen": "Under Alien Skies",
+    "Nach Mitternacht": "After Midnight",
+    "Tatort im Regen": "Crime in the Rain",
+    "Wenn Tiere reden": "When Animals Talk",
+    "Städte nach dem Ende": "Cities After the End",
+    "Magie zwischen den Zeilen": "Magic Between the Lines",
+    "Rebellion in Farbe": "Rebellion in Color",
+    "Zeitschleifen & zweite Chancen": "Time Loops & Second Chances",
+    "Nur noch eine Nacht": "Just One More Night",
+    "Tatort Polarkreis": "Nordic Noir",
+    "Der Ozean unter uns": "The Ocean Below",
+    "Geheimnisse alter Häuser": "Secrets of Old Houses",
+    "Auf den Spuren der Götter": "In the Footsteps of Gods",
+    "Die Welt von morgen": "Tomorrow’s World",
+    "Spuk nach Sonnenuntergang": "Ghosts After Sunset",
+    "Das letzte Raumschiff": "The Last Spaceship",
+    "Ein Fall für verregnete Sonntage": "Rainy Sunday Mysteries",
+    "Drachen & alte Magie": "Dragons & Ancient Magic",
+    "Briefe aus der Vergangenheit": "Letters from the Past",
+    "Herzklopfen auf Reisen": "Love on the Road",
+    "Menschen, die Geschichte schreiben": "Lives That Changed History",
+    "Expedition ins Unbekannte": "Into the Unknown",
+    "Was uns antreibt": "What Drives Us",
+    "Spuren im Schatten": "Clues in the Shadows",
+    "Die Zukunft von gestern": "Yesterday’s Future",
+    "Magie & Mythen": "Magic & Myths",
+    "Jenseits der Maske": "Behind the Mask",
+    "Leben in Panels": "Lives in Panels",
+    "Unheimliche Begegnungen": "Strange Encounters",
+    "Zum Schmunzeln": "For Laughs",
+    "Rebellion & Widerstand": "Rebellion & Resistance",
+    "Auf großer Fahrt": "On the High Seas",
+    "Erste Liebe": "First Love",
+    "Katalog leer": "Empty catalog",
+    "Im Trend": "Trending",
+    "Top 10 · Dieser Monat": "Top 10 · This Month",
+    "Top 10 · Dieses Jahr": "Top 10 · This Year",
+    "Beliebte Titel": "Popular titles",
+    "Geschichten in Bildern": "Stories in Pictures",
+    "Stimmen aus aller Welt": "Voices Around the World",
+    "Falsche Fährten · Krimi": "False Leads · Crime",
+    "Hinter dem Portal · Fantasy": "Beyond the Portal · Fantasy",
+    "Beliebt · Neu aus": "Popular · New in",
+    "Deutsche Nationalbibliothek · ISBN": "German National Library · ISBN",
+    "Veröffentlicht": "Published",
+    "Verlag": "Publisher",
+    "Offline · Manga-Klassiker": "Offline · Manga classics",
+    "Dauer": "Duration",
+    "Abgeschlossen": "Completed",
+    "Laufend": "Ongoing",
+    "Pausiert": "On hiatus",
+    "Angekündigt": "Announced",
+    "Eingestellt": "Canceled",
+    "Unter der Oberfläche": "Beneath the Surface",
+    "Die letzte Mission": "The Last Mission",
+    "Dämonen im Alltag": "Everyday Demons",
+    "Lachen bis zum letzten Panel": "Laugh to the Last Panel",
+    "Reise ohne Rückfahrkarte": "One-Way Adventures",
+    "Schatten im Flur": "Shadows in the Hall",
+    "Gerade im Gespräch": "Trending now",
+    "Meisterwerke": "Masterpieces",
+    "Schwerter & Magie": "Swords & Magic",
+    "Herzklopfen": "Hearts Racing",
+    "Psychologische Abgründe": "Psychological Thrillers",
+    "Alltag in Japan": "Everyday Japan",
+    "Jenseits der Erde": "Beyond Earth",
+    "Auf dem Spielfeld": "On the Field",
+    "Originaltitel": "Original title",
+    "Bände": "Volumes",
+    "Manga-Katalog nicht erreichbar": "Manga catalog unavailable",
+    "Offline-Auswahl · Manga-Dienste derzeit nicht erreichbar": "Offline selection · Manga services unavailable"
+}
+
+
+def english_groups(groups):
+    for title,rows in groups:
+        for book in rows:
+            if book.get('metadata'):
+                book['metadata']={_LEGACY_LABELS.get(k,k):_LEGACY_LABELS.get(v,v) if k=='Status' else v
+                                  for k,v in book['metadata'].items()}
+            if book.get('metadataSource') in _LEGACY_LABELS:
+                book['metadataSource']=_LEGACY_LABELS[book['metadataSource']]
+            if book.get('rating') and book['rating'].get('scope')=='Werk':book['rating']['scope']='Work'
+        yield _LEGACY_LABELS.get(title,title.replace('Beliebt · Neu aus','Popular · New in')),rows
+
+
 def shelves(kind,lang,wait=True):
     path=_directory/f'daily-v6-{kind}.json'
     with _lock:
@@ -292,9 +386,9 @@ def shelves(kind,lang,wait=True):
                 future=_refresh.submit(_build,kind,lang,path,rows)
                 _pending[kind]=(future,time.monotonic())
     if not wait:return
-    try:return copy.deepcopy(rows or future.result())
+    try:return list(english_groups(copy.deepcopy(rows or future.result())))
     except RuntimeError:
-        if kind=='manga':return [('Offline · Manga-Klassiker',manga.starter())]
+        if kind=='manga':return [('Offline · Manga classics',manga.starter())]
         raise
 
 def _shelves(kind,lang):
@@ -315,8 +409,8 @@ def _shelves(kind,lang):
         groups=[unique(interleave(list(_pool.map(discover,[(r,g) for r in REGIONS])))) for g in range(3)]
         trend=groups[0][:90]
         month,annual=charts('audio-global-v1','global',trend)
-        return [('Stimmen aus aller Welt',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),
-                ('Falsche Fährten · Krimi',groups[1][:90]),('Hinter dem Portal · Fantasy',groups[2][:90])]
+        return [('Voices Around the World',trend),('Top 10 · This Month',month),('Top 10 · This Year',annual),
+                ('False Leads · Crime',groups[1][:90]),('Beyond the Portal · Fantasy',groups[2][:90])]
     def safe(fn):
         try:return fn()
         except Exception:return []
@@ -324,7 +418,7 @@ def _shelves(kind,lang):
     popular=safe(lambda:olsearch('',kind,'readinglog'))
     recent=safe(lambda:olsearch('',kind,'readinglog',year))
     month,annual=charts(kind+'-global-v1','global',trend)
-    return [('Im Trend',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),('Beliebte Titel',popular[:60]),(f'Beliebt · Neu aus {year}',recent[:60])]
+    return [('Trending',trend),('Top 10 · This Month',month),('Top 10 · This Year',annual),('Popular titles',popular[:60]),(f'Popular · New in {year}',recent[:60])]
 
 def detail(b):
     if b['kind'] in ('audio','manga'):return b
@@ -371,7 +465,7 @@ def _detail(b):
             elif b['kind']!='comic' and ed.get('title'):out['title']=ed['title']
         if ed:
             meta={}
-            for label,key in [('Veröffentlicht','publish_date'),('Seiten','number_of_pages'),('Verlag','publishers'),('ISBN','isbn_13'),('Format','physical_format')]:
+            for label,key in [('Published','publish_date'),('Pages','number_of_pages'),('Publisher','publishers'),('ISBN','isbn_13'),('Format','physical_format')]:
                 value=ed.get(key)
                 if value:meta[label]=', '.join(map(str,value[:3])) if isinstance(value,list) else str(value)
             out['metadata']=meta
@@ -396,5 +490,5 @@ def _detail(b):
                 out['author']=extra['author']
                 out['aliases']=list(dict.fromkeys((out.get('aliases') or [])+extra['aliases']))[:12]
                 if not out.get('description'):out['description']=extra.get('description','')
-                out['metadataSource']='Deutsche Nationalbibliothek · ISBN'
+                out['metadataSource']='German National Library · ISBN'
     return out

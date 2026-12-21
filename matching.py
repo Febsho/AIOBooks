@@ -35,7 +35,7 @@ def match(x,b):
         return name[-1] in parts and (len(name)==1 or any(w in parts for w in (name[0],name[0][0])))
     years={w for w in tokens(x.get('title')) if YEAR.fullmatch(w)}
     if YEAR.fullmatch(str(x.get('sourceYear') or '')):years.add(str(x['sourceYear']))
-    expected=set(re.findall(r'\b(?:18|19|20)\d{2}\b',str((b.get('metadata') or {}).get('Veröffentlicht') or '')))
+    expected=set(re.findall(r'\b(?:18|19|20)\d{2}\b',str((b.get('metadata') or {}).get('Published') or '')))
     if not expected and b.get('year'):expected={str(b['year'])[:4]}
     target_volumes={t for title in titles for t in tokens(title) if t.startswith('volume') and t[6:].isdigit()}
     source_volumes={t for t in raw if t.startswith('volume') and t[6:].isdigit()}
@@ -83,11 +83,11 @@ def match(x,b):
     if mismatch:score-=15
     if len(extra)>3 or score<48:return None
     issues=[]
-    if not author_hit:issues.append('Autor nicht in der Quelle bestätigt')
-    if mismatch:issues.append('Jahr weicht von der Katalogausgabe ab')
-    if extra:issues.append('Zusatz im Quellentitel')
-    if not years:issues.append('Quellenjahr unbekannt')
-    if volume_note:issues.append('Bandnummer nur in der Quelle angegeben')
+    if not author_hit:issues.append('Author unverified')
+    if mismatch:issues.append('Year differs from the catalog edition')
+    if extra:issues.append('Extra text in the release title')
+    if not years:issues.append('Source year unknown')
+    if volume_note:issues.append('Volume number only appears in the release')
     status=('confirmed' if author_hit and not mismatch and not extra and bool(years & expected)
             else 'plausible' if author_hit and not mismatch and not extra
             else 'title' if not mismatch and not extra else 'possible')
@@ -97,7 +97,7 @@ def match(x,b):
 
 def nearby(x,b):
     # Only offer candidates sharing distinctive title words. Never auto-confirm these.
-    stop={'the','a','an','to','of','and','der','die','das','und','von','den','des','vol','volume','band'}
+    stop={'the','a','an','to','of','and','der','die','das','und','of','den','des','vol','volume','band'}
     def meaningful(s):
         return {t for t in tokens(s) if len(t)>2 and t not in stop and not YEAR.fullmatch(t)
                 and not (t.startswith('volume') and t[6:].isdigit())}
@@ -105,7 +105,7 @@ def nearby(x,b):
     found=meaningful(x.get('title'))
     common=wanted & found
     if len(common)<2 or len(common)/max(len(wanted),1)<.6:return None
-    return dict(score=30+len(common),status='possible',issues=['Titelähnlichkeit · Ausgabe und Autor prüfen'],sourceYears=sorted(
+    return dict(score=30+len(common),status='possible',issues=['Similar title · Check edition and author'],sourceYears=sorted(
         t for t in tokens(x.get('title')) if YEAR.fullmatch(t)))
 
 def select(rows,b):

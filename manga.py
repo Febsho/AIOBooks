@@ -6,20 +6,20 @@ import time
 import requests
 
 SHELVES = [
-    ('Unter der Oberfläche','SCORE_DESC','Mystery'),
-    ('Die letzte Mission','POPULARITY_DESC','Action'),
-    ('Dämonen im Alltag','SCORE_DESC','Supernatural'),
-    ('Lachen bis zum letzten Panel','SCORE_DESC','Comedy'),
-    ('Reise ohne Rückfahrkarte','POPULARITY_DESC','Adventure'),
-    ('Schatten im Flur','SCORE_DESC','Horror'),
-    ('Gerade im Gespräch', 'TRENDING_DESC', None),
-    ('Meisterwerke', 'SCORE_DESC', None),
-    ('Schwerter & Magie', 'POPULARITY_DESC', 'Fantasy'),
-    ('Herzklopfen', 'POPULARITY_DESC', 'Romance'),
-    ('Psychologische Abgründe', 'POPULARITY_DESC', 'Psychological'),
-    ('Alltag in Japan', 'POPULARITY_DESC', 'Slice of Life'),
-    ('Jenseits der Erde', 'POPULARITY_DESC', 'Sci-Fi'),
-    ('Auf dem Spielfeld', 'POPULARITY_DESC', 'Sports'),
+    ('Beneath the Surface','SCORE_DESC','Mystery'),
+    ('The Last Mission','POPULARITY_DESC','Action'),
+    ('Everyday Demons','SCORE_DESC','Supernatural'),
+    ('Laugh to the Last Panel','SCORE_DESC','Comedy'),
+    ('One-Way Adventures','POPULARITY_DESC','Adventure'),
+    ('Shadows in the Hall','SCORE_DESC','Horror'),
+    ('Trending now', 'TRENDING_DESC', None),
+    ('Masterpieces', 'SCORE_DESC', None),
+    ('Swords & Magic', 'POPULARITY_DESC', 'Fantasy'),
+    ('Hearts Racing', 'POPULARITY_DESC', 'Romance'),
+    ('Psychological Thrillers', 'POPULARITY_DESC', 'Psychological'),
+    ('Everyday Japan', 'POPULARITY_DESC', 'Slice of Life'),
+    ('Beyond Earth', 'POPULARITY_DESC', 'Sci-Fi'),
+    ('On the Field', 'POPULARITY_DESC', 'Sports'),
 ]
 GENRES = {'Mystery':7,'Action':1,'Supernatural':37,'Comedy':4,'Adventure':2,'Horror':14,'Fantasy':10, 'Romance':22, 'Psychological':40, 'Slice of Life':36, 'Sci-Fi':24, 'Sports':30}
 QUERY = """
@@ -35,9 +35,9 @@ query ($search:String, $sort:[MediaSort], $genre:String) {
   }
 }
 """
-STATUS = {'FINISHED':'Abgeschlossen','RELEASING':'Laufend','HIATUS':'Pausiert',
-          'NOT_YET_RELEASED':'Angekündigt','CANCELLED':'Eingestellt',
-          'Publishing':'Laufend','Finished':'Abgeschlossen','On Hiatus':'Pausiert'}
+STATUS = {'FINISHED':'Completed','RELEASING':'Ongoing','HIATUS':'On hiatus',
+          'NOT_YET_RELEASED':'Announced','CANCELLED':'Canceled',
+          'Publishing':'Ongoing','Finished':'Completed','On Hiatus':'On hiatus'}
 _lock = threading.Lock()
 _cache = {}
 _retry = {}
@@ -68,14 +68,14 @@ def document(x, mal=False):
         desc = x.get('description')
     aliases = list(dict.fromkeys(t.strip() for t in titles if t and t.strip()))
     status = x.get('status')
-    fields = {'Originaltitel':titles[2], 'Rōmaji':titles[1] if not mal else None,
-              'Status':STATUS.get(status,status), 'Bände':x.get('volumes'), 'Kapitel':x.get('chapters')}
+    fields = {'Original title':titles[2], 'Rōmaji':titles[1] if not mal else None,
+              'Status':STATUS.get(status,status), 'Volumes':x.get('volumes'), 'Chapters':x.get('chapters')}
     return dict(id=f'{provider}:{key}', kind='manga', title=aliases[0], aliases=aliases[1:12],
                 author=', '.join(dict.fromkeys(n for n in names if n)), year=year, cover=cover or '',
                 description=html.unescape(re.sub('<[^>]+>', ' ', desc or ''))[:6000],
                 subjects=genres, metadataSource=provider, seriesUrl=url,
                 metadata={k:v for k,v in fields.items() if v and v!=aliases[0]},
-                rating=dict(average=score,count=count,provider=provider,url=url,scope='Reihe') if score and count else None)
+                rating=dict(average=score,count=count,provider=provider,url=url,scope='Series') if score and count else None)
 
 
 def lookup(q=None, sort='SEARCH_MATCH', genre=None):
@@ -108,7 +108,7 @@ def lookup(q=None, sort='SEARCH_MATCH', genre=None):
             return rows
         except (requests.RequestException,ValueError,TypeError,KeyError,IndexError):
             _retry[provider]=time.monotonic()+60
-    raise RuntimeError('Manga-Katalog nicht erreichbar')
+    raise RuntimeError('Manga catalog unavailable')
 
 
 def shelves():
@@ -135,6 +135,6 @@ def starter(q=''):
         ('Sailor Moon','美少女戦士セーラームーン','Naoko Takeuchi',1991)]:
         if q.casefold() in f'{title} {original} {author}'.casefold():
             rows.append(dict(id='manga:'+title,title=title,kind='manga',author=author,year=year,
-                             aliases=[original],cover='',description='',metadata={'Originaltitel':original},
-                             metadataSource='Offline-Auswahl · Manga-Dienste derzeit nicht erreichbar'))
+                             aliases=[original],cover='',description='',metadata={'Original title':original},
+                             metadataSource='Offline selection · Manga services unavailable'))
     return rows

@@ -16,6 +16,6 @@ def search(q,kind,lang):
         language=(b.get('language') or '').lower().split('-')[0]
         code=next((k for k,names in languages.SUPPORTED.items() if language==k or language in names[:2] or language in names[2:]),'')
         if (lang and code!=lang) or (kind and fmt!=kind):continue
-        out.append(dict(orbit=int(b['id']),title=b['title'],source='BookOrbit · In deiner Bibliothek',kind=fmt,lang=code,
+        out.append(dict(orbit=int(b['id']),title=b['title'],source='BookOrbit · In your library',kind=fmt,lang=code,
                         author=', '.join((a if isinstance(a,str) else a['name']) for a in b['authors']),size=sum(f.get('sizeBytes') or 0 for f in files)))
     return out

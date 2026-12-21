@@ -38,7 +38,7 @@ def _ol_cached(key,bucket):
 def ol_score(avg,count,key):
     if not avg or not count:return None
     return dict(provider='Open Library',average=round(float(avg),2),count=int(count),
-                url='https://openlibrary.org'+key,scope='Werk')
+                url='https://openlibrary.org'+key,scope='Work')
 
 def audio_region(b):
     try:
@@ -78,7 +78,7 @@ def _audible_cached(title,author,year,region,bucket,metadata=False):
             if pt!=target and len(pt)==1 and (not year or release!=year):continue
             score=2*int(pt==target)+int(bool(year and release==year))
             choices.append((score,dict(provider='Audible',average=round(float(avg),2),count=int(count),
-                url='https://www.audible.'+region+'/pd/'+asin,scope='Hörbuchausgabe',
+                url='https://www.audible.'+region+'/pd/'+asin,scope='Audiobook edition',
                 title=p.get('title'),narrators=', '.join(n.get('name','') for n in p.get('narrators',[])))))
         if metadata:break
         if choices and max(c[0] for c in choices)>=2:break

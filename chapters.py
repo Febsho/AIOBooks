@@ -141,7 +141,7 @@ def matching_rows(rows,book,selected):
         result=matching.match(dict(row,title=stripped),book)
         if result:
             result['status']='edition'
-            result['issues'].insert(0,'Kapitel '+number(hit[1])+' laut Quellentitel')
+            result['issues'].insert(0,'Chapter '+number(hit[1])+' according to the release title')
             checked.append(dict(row,match=result,chapterNumber=number(hit[1])))
     unique={(x['source'],x['title'],x['size']):x for x in checked}
     return sorted(unique.values(),key=lambda x:(float(x['chapterNumber']),-x['match']['score']))[:100]
@@ -184,17 +184,17 @@ def download(ref,folder,update):
         chapter=info['chapter']
         pages=[info['baseUrl']+'/data/'+quote(chapter['hash'],safe='')+'/'+quote(f,safe='') for f in chapter['data']]
     else:pages=value
-    if not 1<=len(pages)<=600:raise RuntimeError('Ungültige Seitenzahl')
+    if not 1<=len(pages)<=600:raise RuntimeError('Invalid page count')
     total=0
     with zipfile.ZipFile(folder/'chapter.cbz','x') as archive:
         for i,url in enumerate(pages,1):
-            update(90*(i-1)/len(pages),f'Seite {i} von {len(pages)}')
+            update(90*(i-1)/len(pages),f'Page {i} of {len(pages)}')
             image=public_bytes(url,24<<20)
             total+=len(image)
-            if total>1<<30:raise RuntimeError('Kapitel zu groß')
+            if total>1<<30:raise RuntimeError('Chapter too large')
             if image.startswith(b'\xff\xd8\xff'):ext='jpg'
             elif image.startswith(b'\x89PNG\r\n\x1a\n'):ext='png'
             elif image.startswith(b'RIFF') and image[8:12]==b'WEBP':ext='webp'
-            else:raise RuntimeError(f'Seite {i} ist kein unterstütztes Bild')
+            else:raise RuntimeError(f'Page {i} is not a supported image')
             archive.writestr(f'{i:04d}.{ext}',image)
-    update(90,'Kapitel vollständig')
+    update(90,'Chapter complete')
