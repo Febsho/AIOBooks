@@ -515,11 +515,38 @@ class ManualAidokuSources(unittest.TestCase):
 
     def test_runtime_keeps_manual_package_on_list_host(self):
         import aidoku_runtime as runtime
+        import io,zipfile
+        data=io.BytesIO()
+        with zipfile.ZipFile(data,'w') as archive:
+            archive.writestr('Payload/source.json','{"info":{"id":"en.good"}}')
         source={'id':'en.good','downloadURL':'sources/en.good-v2.aix'}
-        with patch.object(runtime,'source_id',side_effect=[None,'runtime-id']),patch.object(runtime,'call'), \
-             patch.object(runtime.connections,'fetch',return_value=b'PK' + b'payload') as fetch, \
+        with patch.object(runtime,'source_id',return_value='runtime-id'),patch.object(runtime,'call'), \
+             patch.object(runtime.connections,'fetch',return_value=data.getvalue()) as fetch, \
              patch.object(runtime,'ROOT',Path(tempfile.mkdtemp())):
             runtime.install(source,'https://my-sources.example/lists/index.json')
             self.assertEqual(fetch.call_args.args[0],'https://my-sources.example/lists/sources/en.good-v2.aix')
         for package in ('https://evil.example/x.aix','../x.aix','sources/%2e%2e/x.aix'):
             with self.assertRaises(ValueError):runtime.install(dict(source,downloadURL=package),'https://my-sources.example/index.json')
+
+    def test_source_actions_are_scoped(self):
+        import aidoku_runtime as runtime
+        with patch.object(runtime,'source_id',return_value=9),patch.object(runtime,'call',return_value={'ok':True}) as call:
+            runtime.source_account('en.madokami','login','demo','example')
+            call.assert_called_once_with('/sources/9/login/basic',dict(key='login',username='demo',password='example'))
+            runtime.source_account('en.madokami','logout')
+            call.assert_called_with('/sources/9/login/logout',dict(key='login',clearCookies=True))
+            runtime.source_account('en.comix','reset')
+            call.assert_called_with('/sources/9/cache/clear',{})
+            with self.assertRaises(ValueError):runtime.source_account('en.comix','login','demo','example')
+            self.assertEqual(call.call_count,3)
+
+    def test_source_errors_are_sanitized(self):
+        import aidoku_runtime as runtime
+        import requests
+        for reason,hint in [('Login required.','Sign in'),('js error','WebView'),('captcha','verification'),('private detail','HTTP 502')]:
+            response=requests.Response()
+            response.status_code=502
+            response._content=('{"error":{"message":"'+reason+'"}}').encode()
+            message=runtime.error_hint(requests.HTTPError(response=response))
+            self.assertIn(hint,message)
+            self.assertNotIn('private detail',message)

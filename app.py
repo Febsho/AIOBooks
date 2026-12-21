@@ -435,7 +435,20 @@ def aidoku():
     try:
         if d['action']=='index':
             return jsonify(sources=chapters.index(d.get('index')))
-        if d['action']=='connect':
+        if d['action'] in ('login','logout','reset','update'):
+            entry=next(e for e in connections.read().get('aidoku',[]) if e['id']==d.get('id'))
+            key=entry['adapter']
+            if d['action']=='update':
+                if key in chapters.SUPPORTED:abort(400)
+                url=entry['index']
+                chapters.invalidate(key,url)
+                chapters.runtime.install(chapters.repository(url)[key],url)
+            else:
+                try:chapters.runtime.source_account(key,d['action'],d.get('username'),d.get('password'))
+                except Exception:
+                    return jsonify(error='Sign-in failed. Check your account and server connection.' if d['action']=='login' else 'Source action failed.'),400
+            chapters.invalidate(key)
+        elif d['action']=='connect':
             entry=chapters.configure(d)
             with connections.lock:
                 cfg=connections.read()
@@ -446,6 +459,10 @@ def aidoku():
         elif d['action']=='remove':
             with connections.lock:
                 cfg=connections.read()
+                for entry in cfg.get('aidoku',[]):
+                    if entry['id']==d['id'] and entry['adapter']=='en.madokami':
+                        chapters.runtime.source_account(entry['adapter'],'logout')
+                        chapters.invalidate(entry['adapter'])
                 cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if e['id']!=d['id']]
                 connections.save(cfg)
         elif d['action']!='list':abort(400)
@@ -468,8 +485,8 @@ def chapter_list():
     rows=[];warnings=[];more=False
     for entry in entries:
         try:items,has_more=chapters.feed(entry,book,lang,offset,selected)
-        except Exception:
-            warnings.append(entry['name']+' unreachable')
+        except Exception as error:
+            warnings.append(entry['name']+' · '+chapters.runtime.error_hint(error))
             continue
         more|=has_more
         for number,label,group,count,ref in items:
@@ -477,7 +494,7 @@ def chapter_list():
             if ref[0]=='wasm' and ref[1][2]:title='Vol. '+ref[1][2]+' · '+title
             if not chapters.number(number):title=label or 'Special '+str(number)
             if d.get('menu') and chapters.number(number):
-                rows.append(dict(chapterNumber=str(number),label=label,source=entry['name']))
+                rows.append(dict(chapterNumber=str(number),label=label,group=group,source=entry['name']))
                 continue
             row=p._result(title,0,entry['name'],('chapter',ref),'comic')
             language=(lang or 'en') if ref[0]=='dex' else ref[1][1] if ref[0]=='wasm' else ''

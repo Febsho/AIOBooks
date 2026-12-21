@@ -216,7 +216,7 @@ def feed(entry,book,lang,offset,selected=()):
     series=cached(('id',book['id']),lambda:dex_id(book),86400)
     if not series:return [],False
     params={'translatedLanguage[]':lang,'limit':100,'offset':offset,'order[chapter]':'asc',
-            'includeExternalUrl':0,'includeEmptyPages':0}
+            'includes[]':'scanlation_group','includeExternalUrl':0,'includeEmptyPages':0}
     path='/manga/'+series+'/feed'
     if selected:
         path='/chapter'
@@ -227,7 +227,9 @@ def feed(entry,book,lang,offset,selected=()):
         a=row['attributes']
         if selected and number(a.get('chapter')) not in selected:continue
         if a.get('externalUrl') or not a.get('pages') or a.get('translatedLanguage')!=lang:continue
-        rows.append((a.get('chapter') or 'Special',a.get('title') or '',lang,a['pages'],('dex',str(UUID(row['id'])))))
+        group=', '.join(r['attributes']['name'] for r in row.get('relationships',[])
+                        if r.get('type')=='scanlation_group' and (r.get('attributes') or {}).get('name'))
+        rows.append((a.get('chapter') or 'Special',a.get('title') or '',group,a['pages'],('dex',str(UUID(row['id'])))))
     return rows,offset+100<min(data['total'],10000)
 
 
@@ -254,3 +256,10 @@ def download(ref,folder,update):
             else:raise RuntimeError(f'Page {i} is not a supported image')
             archive.writestr(f'{i:04d}.{ext}',image)
     update(90,'Chapter complete')
+
+
+def invalidate(key,url=None):
+    with _lock:
+        if url:_cache.pop(('index',url+'index.min.json' if url.endswith('/') else url),None)
+        for cache_key in list(_cache):
+            if cache_key[:2]==('wasm',key):_cache.pop(cache_key,None)

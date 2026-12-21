@@ -294,6 +294,7 @@ header{background:#0e0e11e8}
 #chapterBrowser{margin:12px 0}
 #chapterBrowser summary{cursor:pointer;color:var(--accent);font-weight:600}
 #chapterQuery{width:100%;margin:12px 0;font-size:16px}
+.chapterTools select{flex:1 1 125px;width:0;min-width:0}.chapterTools button{flex:auto}
 #chapterChoices{max-height:32svh;overflow:auto;overscroll-behavior:contain}
 .chapterOption{display:grid;width:100%;padding:10px 12px;border-radius:12px;text-align:left;background:#ffffff06;border:1px solid var(--line);margin:5px 0}
 .chapterOption small{color:var(--muted)}
@@ -380,6 +381,13 @@ header{background:#0e0e11e8}
  <details id="chapterBrowser">
   <summary>Browse available chapters</summary>
   <input id="chapterQuery" type="search" placeholder="Number, title or source" aria-label="Filter available chapters">
+  <div class="chapterControls chapterTools">
+   <select id="chapterSort" aria-label="Chapter order"><option value="-1">Highest number first</option><option value="1">Lowest number first</option></select>
+   <select id="chapterSource" aria-label="Chapter source"></select>
+   <select id="chapterGroup" aria-label="Translation group"></select>
+   <button type="button" class="btn" id="selectVisible">Select visible</button>
+   <button type="button" class="btn" id="clearVisible">Clear selection</button>
+  </div>
   <p id="chapterCount" class="small" role="status"></p><div id="chapterChoices"></div>
  </details>
  <p class="small" id="chapterHelp">Choose up to 100 chapters. All sources use this selection. MangaDex defaults to English when language is set to All.</p>
@@ -1195,54 +1203,78 @@ function setupChapters(book){
 }
 let chapterChoices=new Map(),menuRevision=0,menuBusy=false,menuNote='';
 function clearChapterMenu(){
- ++menuRevision;chapterChoices.clear();menuBusy=false;menuNote='';
+ ++menuRevision;chapterChoices.clear();$('chapterGroup').replaceChildren();$('chapterSource').replaceChildren();menuBusy=false;menuNote='';
  $('chapterBrowser').open=false;$('chapterQuery').value='';$('chapterChoices').replaceChildren()
 }
 function rememberChapters(rows){
  for(const r of rows){
-   const number=String(r.chapterNumber??'');
-   if(!/^\d{1,6}(?:\.\d{1,3})?$/.test(number)){
-     if(r.pages!=null&&r.id)chapterChoices.set('special:'+r.source+':'+r.title,{special:r,labels:new Set(),sources:new Set([r.source])});
-     continue
-   }
-   const key=String(Number(number));
-   if(!chapterChoices.has(key))chapterChoices.set(key,{labels:new Set(),sources:new Set()});
-   const entry=chapterChoices.get(key);
-   if(r.label)entry.labels.add(r.label);
-   entry.sources.add(r.source)
+   const number=String(r.chapterNumber??''),numeric=/^\d{1,6}(?:\.\d{1,3})?$/.test(number);
+   if(!numeric&&!(r.pages!=null&&r.id))continue;
+   const key=numeric?String(Number(number)):'special:'+r.source+':'+r.title;
+   if(!chapterChoices.has(key))chapterChoices.set(key,new Map());
+   chapterChoices.get(key).set(JSON.stringify([r.source,r.group,r.label]),r)
  }
  if($('chapterBrowser').open&&!menuBusy)drawChapters()
 }
+function chapterFilter(id,label,values){
+ const el=$(id),old=el.value;
+ el.replaceChildren(new Option(label,''),...[...values].filter(Boolean).sort().map(v=>new Option(v,v)));
+ if(old&&values.has(old))el.value=old;
+ el.hidden=el.options.length<2;
+ return el.value
+}
+function pickedChapters(){
+ const values=new Set();
+ for(const token of $('chapterNumbers').value.split(',')){
+   const match=token.trim().match(/^(\d{1,6}(?:\.\d{1,3})?)(?:\s*[-–]\s*(\d{1,6}))?$/);
+   if(!match)continue;
+   const last=Number(match[2]||match[1]);
+   for(let i=Number(match[1]);i<=last&&values.size<=100;i++)values.add(String(i))
+ }
+ return values
+}
 function drawChapters(){
  const query=$('chapterQuery').value.trim().toLowerCase(),list=$('chapterChoices');
- const selected=new Set($('chapterNumbers').value.split(',').map(s=>s.trim()));
- const fragment=document.createDocumentFragment();
- let count=0;
- for(const [number,item] of [...chapterChoices].sort(([a],[b])=>(isNaN(a)?Infinity:Number(a))-(isNaN(b)?Infinity:Number(b)))){
-   const name=item.special?.title||['Chapter '+number,...item.labels].join(' · '),sources=[...item.sources].join(', ');
-   if(query&&!(name+' '+sources).toLowerCase().includes(query))continue;
-   count++;
+ const all=[...chapterChoices.values()].flatMap(m=>[...m.values()]);
+ const source=chapterFilter('chapterSource','All sources',new Set(all.map(r=>r.source)));
+ const group=chapterFilter('chapterGroup','All groups',new Set(all.filter(r=>!source||r.source===source).map(r=>r.group)));
+ const selected=pickedChapters(),visible=[],fragment=document.createDocumentFragment();
+ const order=Number($('chapterSort').value);
+ const report=()=>{$('chapterCount').textContent=[list.childElementCount+' chapters',selected.size+' selected',menuBusy?'Loading …':menuNote].filter(Boolean).join(' · ')};
+ function commit(values){
+   const input=$('chapterNumbers'),raw=[...values].join(', ');
+   if(values.size>100||raw.length>600){$('chapterCount').textContent='Choose up to 100 chapters. Narrow the filter first.';return}
+   input.value=raw;input.setCustomValidity('');drawChapters()
+ }
+ for(const [number,map] of [...chapterChoices].sort(([a],[b])=>isNaN(a)||isNaN(b)?Number(isNaN(a))-Number(isNaN(b)):order*(a-b))){
+   const rows=[...map.values()].filter(r=>(!source||source===r.source)&&(!group||group===r.group));
+   if(!rows.length)continue;
+   const special=isNaN(number)?rows[0]:null;
+   const name=special?.title||['Chapter '+number,...new Set(rows.map(r=>r.label).filter(Boolean))].join(' · ');
+   const detail=[...new Set(rows.map(r=>[r.source,r.group].filter(Boolean).join(' · ')))].join(', ');
+   if(query&&!(name+' '+detail).toLowerCase().includes(query))continue;
    const btn=text('button','','chapterOption');btn.type='button';
-   btn.setAttribute('aria-pressed',String(selected.has(number)));
-   btn.append(text('strong',name),text('small',sources));
-   if(item.special){
-     btn.classList.add('transfer');btn.dataset.source=item.special.id;
-     btn.onclick=()=>reviewDownload(btn,item.special);
-     btn.append(text('small','Review special ↗'));
-     fragment.append(btn);continue
+   btn.append(text('strong',name),text('small',detail));
+   if(special){
+     btn.classList.add('transfer');btn.dataset.source=special.id;
+     btn.onclick=()=>reviewDownload(btn,special);
+     btn.append(text('small','Review special ↗'))
+   }else{
+     visible.push(number);btn.setAttribute('aria-pressed',String(selected.has(number)));
+     btn.onclick=()=>{
+       const values=pickedChapters();
+       if(values.has(number))values.delete(number);else values.add(number);
+       commit(values)
+     }
    }
-   btn.onclick=()=>{
-     const input=$('chapterNumbers'),values=new Set(input.value.split(',').map(s=>s.trim()).filter(Boolean));
-     if(values.has(number))values.delete(number);else values.add(number);
-     if(values.size>100||[...values].join(', ').length>600){$('chapterCount').textContent='Too many chapters selected.';return}
-     input.value=[...values].join(', ');input.setCustomValidity('');
-     btn.setAttribute('aria-pressed',String(values.has(number)))
-   };
    fragment.append(btn)
  }
- list.replaceChildren(fragment);
- $('chapterCount').textContent=[count+' chapters',menuBusy?'Loading …':menuNote,!count&&!menuBusy?'Try another search or enter a number above.':''].filter(Boolean).join(' · ')
+ list.replaceChildren(fragment);report();
+ $('selectVisible').disabled=!visible.length;
+ $('selectVisible').onclick=()=>commit(new Set([...selected,...visible]));
+ $('clearVisible').onclick=()=>commit(new Set())
 }
+for(const id of ['chapterSort','chapterGroup','chapterSource'])$(id).onchange=drawChapters;
 async function chapterRequests(entries,run,valid){
  const queue=entries.slice();
  async function next(){while(queue.length&&valid())await run(queue.shift())}
@@ -1263,7 +1295,7 @@ async function browseChapters(){
          if(!valid())return;
          rememberChapters(data.rows);
          if(!offset)drawChapters();
-         if(data.warnings?.length)errors.add(source.name);
+         for(const warning of data.warnings||[])errors.add(warning);
          if(!data.more)break
        }
      }catch{errors.add(source.name)}
@@ -1372,9 +1404,28 @@ async function aidoku(action,params={}){
   $('aidokuActive').replaceChildren();
   for(let entry of d.entries){
    let row=text('div','','connectionRow'),remove=text('button','Disconnect','btn');
-   remove.onclick=()=>aidoku('remove',{id:entry.id});row.append(text('strong',entry.name),remove);$('aidokuActive').append(row)
+   const id=entry.id;
+   row.style.flexWrap='wrap';row.append(text('strong',entry.name));
+   function action(label,key){
+     const b=text('button',label,'btn');b.type='button';b.onclick=()=>aidoku(key,{id});row.append(b)
+   }
+   if(!['multi.mangadex','multi.cubari'].includes(entry.adapter))action('Update','update');
+   if(entry.adapter==='en.comix')action('Reset cache','reset');
+   if(entry.adapter==='en.madokami'){
+     const form=text('form'),user=text('input'),pass=text('input'),submit=text('button','Sign in','btn primary');
+     user.placeholder='Madokami username';user.autocomplete='username';user.required=true;
+     pass.placeholder='Madokami password';pass.type='password';pass.autocomplete='current-password';pass.required=true;
+     form.append(text('p','This login is shared. Only sign in if you trust the extension from '+(entry.index?new URL(entry.index).hostname:'your configured source list')+'.','small'),user,pass,submit);
+     form.onsubmit=async e=>{
+       e.preventDefault();submit.disabled=true;
+       const password=pass.value;pass.value='';
+       await aidoku('login',{id,username:user.value.trim(),password});submit.disabled=false
+     };
+     row.append(form);action('Sign out','logout')
+   }
+   remove.onclick=()=>aidoku('remove',{id});row.append(remove);$('aidokuActive').append(row)
   }
-  msg.textContent=action==='connect'?'Source connected.':''
+  msg.textContent=({connect:'Source connected.',login:'Signed in.',logout:'Signed out.',reset:'Source cache cleared.',update:'Source list checked and package reloaded.'})[action]||''
  }catch(e){msg.textContent=e.message}
 }
 $('aidokuChoice').onchange=()=>$('cubariRow').hidden=$('aidokuChoice').value!=='multi.cubari';
