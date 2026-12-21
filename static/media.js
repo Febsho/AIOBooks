@@ -183,11 +183,13 @@ function rates(el){
  for(const n of [.65,.8,1,1.15,1.25,1.5,1.75,2,2.5])el.add(new Option(n+'×',n));
  el.value='1'
 }
-rates(by('listenRate'));rates(by('readRate'));
+rates(by('listenRate'));rates(by('readRate'));rates(by('miniRate'));
+by('miniSleep').replaceChildren(...[...by('sleepTimer').options].map(o=>o.cloneNode(true)));
 let active=null,track=0,sleep=0,lastSaved=0;
 function syncAudio(){
  const playing=active&&!audio.paused;
  player.classList.toggle('playing',!!playing);
+ by('miniPrevious').disabled=by('previousTrack').disabled;by('miniNext').disabled=by('nextTrack').disabled;
  for(const id of ['toggleAudio','miniToggle']){
    icon(by(id),playing?'pause':'play');by(id).setAttribute('aria-label',playing?'Pause':'Play')
  }
@@ -227,11 +229,11 @@ function startTrack(item,n,offset=0,autoplay=true){
 }
 function setTimer(){
  clearTimeout(sleep);const minutes=Number(by('sleepTimer').value);
- if(minutes>0)sleep=setTimeout(()=>{audio.pause();by('sleepTimer').value='0';by('playerStatus').textContent='Sleep timer ended'},minutes*60000)
+ if(minutes>0)sleep=setTimeout(()=>{audio.pause();by('sleepTimer').value=by('miniSleep').value='0';by('playerStatus').textContent='Sleep timer ended'},minutes*60000)
 }
 function stop(){
  tick();rememberAudio();audio.pause();active=null;audio.onloadedmetadata=null;
- audio.removeAttribute('src');audio.load();mini.hidden=true;by('sleepTimer').value='0';setTimer();
+ audio.removeAttribute('src');audio.load();mini.hidden=true;by('sleepTimer').value=by('miniSleep').value='0';setTimer();
  if('mediaSession' in navigator)navigator.mediaSession.metadata=null;
  syncAudio();dismiss(player)
 }
@@ -303,7 +305,10 @@ audio.ontimeupdate=()=>{
  by('trackSelect').value=String(index);
  by('chapterName').textContent=by('trackSelect').selectedOptions[0]?.textContent||'';
  by('previousTrack').disabled=index<=0;by('nextTrack').disabled=index>=by('trackSelect').length-1;
- mini.style.setProperty('--played',(100*t/max)+'%');
+ slider(by('miniPosition'),inside,part.length);
+ by('miniChapter').textContent=by('chapterName').textContent;
+ by('miniPrevious').disabled=by('previousTrack').disabled;by('miniNext').disabled=by('nextTrack').disabled;
+ by('miniTime').textContent=clock(inside);by('miniLeft').textContent='−'+clock(part.length-inside);
  by('trackTime').textContent=clock(inside);
  by('trackLeft').textContent='−'+clock(part.length-inside);
  by('bookLeft').textContent=timeline?span(max-t)+' left':'';
@@ -312,7 +317,7 @@ audio.ontimeupdate=()=>{
 audio.onplaying=()=>{lastTick=Date.now();syncAudio();by('playerStatus').textContent=''};
 audio.onpause=()=>{if(active&&audio.readyState)record(active,Math.max(0,Math.min(5,(Date.now()-lastTick)/1000)));lastTick=Date.now();syncAudio();rememberAudio()};
 audio.onended=()=>{
- if(by('sleepTimer').value==='-1'){by('sleepTimer').value='0';return}
+ if(by('sleepTimer').value==='-1'){by('sleepTimer').value=by('miniSleep').value='0';return}
  if(active?.files[track+1])startTrack(active,track+1);
  else by('playerStatus').textContent='Finished'
 };
@@ -320,19 +325,36 @@ audio.onerror=()=>{if(active)by('playerStatus').textContent='Audio unavailable. 
 by('toggleAudio').onclick=by('miniToggle').onclick=toggle;
 by('miniStop').onclick=by('playerStop').onclick=stop;
 by('trackSelect').onchange=e=>changeChapter(Number(e.target.value));
-by('trackPosition').oninput=e=>{
+by('trackPosition').oninput=by('miniPosition').oninput=e=>{
  if(!active)return;
  scrubbing??=+by('trackSelect').value;
  const part=section(scrubbing);
  slider(e.target,+e.target.value,part.length);
  jumpTo(part.start+Math.min(+e.target.value,Math.max(0,part.length-.3)))
 };
-for(const name of ['change','pointerup','pointercancel','blur'])by('trackPosition').addEventListener(name,()=>scrubbing=null);
-by('listenRate').onchange=e=>audio.playbackRate=Number(e.target.value);
-by('sleepTimer').onchange=setTimer;
-by('previousTrack').onclick=()=>changeChapter(+by('trackSelect').value-1);
-by('nextTrack').onclick=()=>changeChapter(+by('trackSelect').value+1);
-by('back15').onclick=()=>seek(-15);by('forward15').onclick=()=>seek(15);
+for(const id of ['trackPosition','miniPosition'])for(const name of ['change','pointerup','pointercancel','blur'])by(id).addEventListener(name,()=>scrubbing=null);
+by('listenRate').onchange=by('miniRate').onchange=e=>{
+ by('listenRate').value=by('miniRate').value=e.target.value;audio.playbackRate=Number(e.target.value)
+};
+by('sleepTimer').onchange=by('miniSleep').onchange=e=>{by('sleepTimer').value=by('miniSleep').value=e.target.value;setTimer()};
+function setVolume(value){
+ audio.volume=value;
+ for(const el of document.querySelectorAll('.volumeSlider'))slider(el,value,1);
+ try{localStorage.setItem('aio.volume',value)}catch{}
+}
+// iOS ignores page volume (hardware buttons only), so the sliders are hidden there.
+audio.volume=.5;
+if(audio.volume===.5){
+ const stored=parseFloat(localStorage.getItem('aio.volume'));
+ for(const el of document.querySelectorAll('.volumeSlider'))el.oninput=()=>setVolume(Number(el.value));
+ for(const el of document.querySelectorAll('.volumeSlider'))el.max=1;
+ setVolume(stored>=0&&stored<=1?stored:1)
+}else for(const el of document.querySelectorAll('.volume'))el.hidden=true;
+by('previousTrack').onclick=by('miniPrevious').onclick=()=>changeChapter(+by('trackSelect').value-1);
+by('nextTrack').onclick=by('miniNext').onclick=()=>changeChapter(+by('trackSelect').value+1);
+by('back15').onclick=by('miniBack').onclick=()=>seek(-15);by('forward15').onclick=by('miniForward').onclick=()=>seek(15);
+// Other fixed elements make room for the mini player, whatever its height.
+new ResizeObserver(()=>document.body.style.setProperty('--mini',mini.offsetHeight+'px')).observe(mini);
 by('expandAudio').onclick=()=>{mini.hidden=true;show(player)};
 player.onclose=()=>{
  if(!library.hidden)drawLibrary();dashboard();

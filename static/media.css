@@ -62,9 +62,8 @@
 #toggleAudio svg{width:32px;height:32px}
 .mOptions select{font-size:13px;border-radius:30px;padding:10px 8px}
 #playerStatus,#readerStatus{font-size:12px;color:#fffb;text-align:center;overflow-wrap:anywhere}
-#miniAudio{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:9;background:linear-gradient(105deg,hsl(var(--tone) 40% 24%/.92),#19191df5);border:1px solid #ffffff26;border-radius:23px;width:min(438px,94vw);padding:9px;backdrop-filter:blur(27px);box-shadow:0 16px 50px #0009;overflow:hidden}
-#miniAudio:after{content:'';position:absolute;bottom:0;left:0;height:3px;width:var(--played,0%);background:#ffffffe0}
-body:has(#miniAudio:not([hidden])) main{padding-bottom:115px}
+#miniAudio{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:9;background:linear-gradient(105deg,hsl(var(--tone) 40% 24%/.92),#19191df5);border:1px solid #ffffff26;border-radius:23px;width:min(438px,94vw);padding:11px 14px;backdrop-filter:blur(27px);box-shadow:0 16px 50px #0009;overflow:hidden}
+body:has(#miniAudio:not([hidden])) main{padding-bottom:calc(var(--mini,230px) + 32px)}
 #miniAudio #expandAudio{padding:0;justify-content:start;flex:1;text-align:left;min-width:0}
 #miniArt{width:46px;flex:none;font-size:7px}
 #miniLabel{font-weight:600;font-size:14px}
@@ -138,7 +137,7 @@ body:has(#miniAudio:not([hidden])) main{padding-bottom:115px}
 .suggestion span{flex:1}
 #editBook button{font-size:13px;padding:10px 12px;color:#fff}
 #miniReader{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:9;display:flex;width:min(438px,94vw);padding:10px;align-items:center;background:linear-gradient(110deg,hsl(var(--tone) 32% 25%),#18181bf7);border:1px solid #ffffff24;border-radius:22px;box-shadow:0 14px 36px #0007}
-body:has(#miniAudio:not([hidden])) #miniReader{bottom:calc(94px + env(safe-area-inset-bottom))}
+body:has(#miniAudio:not([hidden])) #miniReader{bottom:calc(var(--mini,230px) + 24px + env(safe-area-inset-bottom))}
 #miniReader button{background:none;color:white;border:none;display:flex;align-items:center;gap:12px;min-width:0}
 #backReader{flex:1;text-align:left}
 #backReader strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
@@ -234,3 +233,22 @@ header .nav{grid-template-columns:1fr auto}
 #miniReader{background:linear-gradient(110deg,var(--c1,hsl(var(--tone) 32% 25%)),var(--c3,#18181b))}
 #readSheet{background:linear-gradient(180deg,var(--c2,#111114),var(--c3,#111114) 55%,#111114)}
 #readSheet :is(.readHead,.readerDock){background:#0e0e12a8;backdrop-filter:blur(20px)}
+/* Volume and the full mini player */
+.volume{display:flex;align-items:center;gap:10px;flex:none;min-width:0}
+.volume svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
+.volume.volume input[type=range]{flex:1 1 0;width:0;min-width:0;appearance:none;height:24px;margin:0;padding:0;border:0;cursor:pointer;background:linear-gradient(to right,#fff var(--played,100%),#ffffff38 var(--played,100%)) center/100% 5px no-repeat}
+.volume input::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 5px #0005}
+#listenSheet>.volume{margin-bottom:14px}
+#miniAudio:not([hidden]){display:flex;flex-direction:column;gap:2px;align-items:stretch}
+#miniAudio .miniText{display:grid;min-width:0}
+#miniChapter{color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#miniLabel{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#miniPosition{width:100%;appearance:none;height:22px;margin:2px 0 0;padding:0;border:0;cursor:pointer;touch-action:none;background:linear-gradient(to right,#fff var(--played,0%),#ffffff38 var(--played,0%)) center/100% 5px no-repeat}
+#miniPosition::-webkit-slider-thumb{appearance:none;width:11px;height:11px;border-radius:50%;background:#fff}
+.miniTransport{display:flex;justify-content:space-evenly;align-items:center}
+#miniAudio .miniTransport .mIcon{background:none}
+#miniAudio .miniTransport .jump svg{width:29px;height:29px}
+#miniAudio #miniToggle{background:#fff;color:#111;width:48px;height:48px}
+#miniAudio select{border:0;background:#ffffff14;color:#fff;border-radius:30px;padding:7px 8px;font-size:12px;flex:none;max-width:34%}
+#miniAudio option{background:#19191f}
+.miniOptions .volume{flex:1}
