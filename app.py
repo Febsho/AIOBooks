@@ -12,7 +12,7 @@ import threading,unicodedata
 gate=threading.RLock()
 history=Path('/settings/jobs.json')
 jobs=json.loads(history.read_text()) if history.exists() else {}
-for path in (Path('/local').iterdir() if not history.exists() else []):
+for path in (Path('/local').iterdir() if not history.exists() and Path('/local').is_dir() else []):
     if path.name.startswith('.') or path.is_symlink() or not path.is_dir():continue
     if any(v.get('ino')==path.stat().st_ino for v in jobs.values()):continue
     key='local-'+str(path.stat().st_ino)
@@ -57,7 +57,7 @@ def home():return send_file('index.html')
 @app.before_request
 def check():
     if request.method=='GET':return
-    if not request.is_json or request.headers.get('Origin') not in (None,'https://aiobooks.febsho.me'):abort(403)
+    if not request.is_json or request.headers.get('Origin') not in (None,'https://'+os.getenv('AIOBOOKS_HOSTNAME','aiobooks.febsho.me')):abort(403)
     if not isinstance(request.json,dict):abort(400)
     request.sid=request.cookies.get('sid','')
     request.user=sessions.get(request.sid)
@@ -99,7 +99,7 @@ def catalog_api():
     u=request.user
     with gate:
         if 'catalog' not in u:u['catalog']={}
-        if len(u['catalog'])>1200:u['catalog'].clear()
+        if len(u['catalog'])>3000:u['catalog']=dict(list(u['catalog'].items())[-2000:])
         for _,rows in groups:
             for b in rows:
                 b['catalogLang']=lang
@@ -140,7 +140,7 @@ def search():
     for code in languages.SUPPORTED.get(lang,())[:2]:
         localized.extend((target or {}).get('localizedTitles',{}).get(code,[]))
     variants=matching.queries(q,kind) if target else [q]
-    terms=list(dict.fromkeys(localized+variants+[a for a in (target or {}).get('aliases',[]) if a and a!=q]))[:3]
+    terms=list(dict.fromkeys(variants[:1]+localized+variants[1:]+[a for a in (target or {}).get('aliases',[]) if a and a!=q]))[:3]
     for term in terms:
         tasks[pool.submit(lambda t:list(p.cached(t,kind)),term)]='TorBox Cache'
         tasks[pool.submit(lambda t:list(p._cloud(t)),term)]='TorBox Cloud'
@@ -208,6 +208,16 @@ def download_sources(x,alternatives,tmp,update):
                 else:f.unlink()
     raise RuntimeError(' · '.join(dict.fromkeys(errors))+' · '+str(len(errors))+' Quellen versucht')
 
+def import_metadata(book,language):
+    data={'language':language} if language else {}
+    if not book:return data
+    data.update(title=book['title'],authors=[book['author']],description=book.get('description'),
+                publishedYear=str(book.get('year') or ''),genres=book.get('subjects'))
+    if book['kind']=='audio':
+        try:data.update(ratings.audio_metadata(book))
+        except Exception:pass
+    return {k:v for k,v in data.items() if v and v!=['']}
+
 def run(x,b,j,token,alternatives=()):
     try:
         def check():
@@ -224,10 +234,13 @@ def run(x,b,j,token,alternatives=()):
             files=list(Path(tmp).iterdir())
             if not files:raise RuntimeError('Keine passenden Dateien gefunden')
             languages.verify(files,x['kind'],x['requested'],update)
-            if not b and x['requested'] and x['kind']=='audio':
-                Path(tmp,'metadata.json').write_text(json.dumps(dict(language=x['requested'])))
+            if b or x['requested']:
+                update(94,'Titel und Metadaten abgleichen')
+                meta=import_metadata(b,x['requested'])
+                Path(tmp,'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
             if b:
-                Path(tmp,'metadata.json').write_text(json.dumps(dict(title=b['title'],authors=[b['author']],description=b['description'])))
+                if len(files)==1 and files[0].is_file():
+                    files[0].rename(Path(tmp,j['title']+files[0].suffix.lower()))
                 if b['cover'].startswith('https://'):
                     try:
                         r=requests.get(b['cover'],timeout=10)
@@ -306,7 +319,7 @@ def download():
         b=catalog.detail(b)
     elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Bitte erneut suchen'),400
     if x['requested'] and (x['requested']!=languages.identify(x) or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Sprachauswahl geändert. Bitte erneut suchen.'),409
-    title=re.sub(r'[/\\\x00-\x1f]',' ',b['author']+' - '+b['title'] if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
+    title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
     if x['kind']=='ebook':title+=' [E-Book]'
     if x['kind']=='comic':title+=' [Comic]'
     if title and len(title.encode())>223:title=title.encode()[:223].decode(errors='ignore')
@@ -331,9 +344,11 @@ def download():
                     alternatives.append(candidate);seen.add(key)
                     if len(alternatives)==2:break
         worker.submit(run,x,b,j,u['token'],alternatives)
-    return jsonify(ok=True)
+    return jsonify(ok=True,jobId=j['id'])
 @app.post('/jobs')
 def status():
     with gate:return jsonify(jobs=[dict(j) for j in reversed(jobs.values())])
 
 connections.install(app)
+if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
+    threading.Thread(target=catalog.daily_refresh,daemon=True).start()

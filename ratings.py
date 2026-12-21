@@ -50,7 +50,7 @@ def audible(b):
     return _audible_cached(b['title'],b.get('author',''),str(b.get('year') or ''),audio_region(b),int(time.time()//21600))
 
 @lru_cache(maxsize=3000)
-def _audible_cached(title,author,year,region,bucket):
+def _audible_cached(title,author,year,region,bucket,metadata=False):
     if not author:return None
     target=matching.tokens(title)
     parts=[matching.tokens(t) for t in re.split(r'[:–—]',title)]
@@ -67,6 +67,10 @@ def _audible_cached(title,author,year,region,bucket):
             if not any(n[-1] in a and (len(n)==1 or n[0] in a) for n in names for a in authors):continue
             pt=matching.tokens(p.get('title'))
             if pt not in targets:continue
+            if metadata:
+                if pt==target and year and str(p.get('release_date') or '')[:4]==year and any(n in authors for n in names) and p.get('asin'):
+                    choices.append(p)
+                continue
             s=(p.get('rating') or {}).get('overall_distribution') or {}
             avg=s.get('average_rating');count=s.get('num_ratings');asin=p.get('asin')
             if not avg or not count or not re.fullmatch(r'[A-Z0-9]{10}',asin or ''):continue
@@ -76,8 +80,18 @@ def _audible_cached(title,author,year,region,bucket):
             choices.append((score,dict(provider='Audible',average=round(float(avg),2),count=int(count),
                 url='https://www.audible.'+region+'/pd/'+asin,scope='Hörbuchausgabe',
                 title=p.get('title'),narrators=', '.join(n.get('name','') for n in p.get('narrators',[])))))
+        if metadata:break
         if choices and max(c[0] for c in choices)>=2:break
+    if metadata:
+        if len(choices)!=1:return {}
+        product=choices[0]
+        return dict(asin=product['asin'],publisher=product.get('publisher_name'),
+                    narrators=[n['name'] for n in product.get('narrators',[]) if n.get('name')])
     return max(choices,key=lambda x:x[0])[1] if choices else None
+
+def audio_metadata(book):
+    return _audible_cached(book['title'],book.get('author',''),str(book.get('year') or ''),
+                           audio_region(book),int(time.time()//21600),True)
 
 def lookup_many(books):
     def one(b):

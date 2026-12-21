@@ -11,6 +11,8 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      DAILY_CATALOG_REFRESH: ${DAILY_CATALOG_REFRESH:-true}
     volumes:
       - ./data/library:/local
       - ./data/settings:/settings

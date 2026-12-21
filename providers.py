@@ -96,6 +96,7 @@ def _fetch(url, limit, params=None):
 
 AUDIO={'.mp3','.m4b','.m4a','.opus','.ogg','.flac','.aac','.wav'}
 def indexers():
+    if not os.getenv('NEWZNAB_API_KEY') or not os.getenv('NEWZNAB_URL'):return []
     return _indexers(int(time.monotonic()//20))
 
 @lru_cache(maxsize=4)
@@ -105,14 +106,15 @@ def _indexers(bucket):
     labels=conn.read().get('labels',{})
     result=[]
     for x in r.json():
-        if x['protocol']!='usenet' or not x['enable'] or x['id']==5:continue
+        if x['protocol']!='usenet' or not x['enable']:continue
         fields={i['name']:i.get('value') for i in x['fields']}
         url=fields['baseUrl'].rstrip('/')+(fields.get('apiPath') or '/api')
         result.append(dict(id=x['id'],name=labels.get(str(x['id'])) or x['name'],url=url,host=urlsplit(url).hostname))
     return result
 
 def _newznab(q,kind='audio',broad=False):
-    api=os.environ['NEWZNAB_URL']
+    api=os.getenv('NEWZNAB_URL','').rstrip('/')
+    if not api or any(s['url']==api for s in conn.read()['sources']):return
     custom={urlsplit(x['url']).hostname for x in conn.read()['sources']}
     names={x['id']:x['name'] for x in indexers() if x['host'] not in custom}
     ids=list(names)

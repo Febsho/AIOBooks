@@ -1,4 +1,7 @@
 """Public catalog metadata. Download sources are resolved separately by AIOBooks."""
+import json, copy
+from pathlib import Path
+import matching
 import time, threading, re, html
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -92,6 +95,10 @@ def comic_search(q):
     return unique([ol_doc(d,'comic') for d in docs if comic_subject(d)])
 
 _COMIC_SEEDS={
+    'Zwischen den Panels · Gelebte Geschichte':[('Maus','Art Spiegelman'),('Persepolis','Marjane Satrapi'),('March','John Lewis'),('Fun Home','Alison Bechdel')],
+    'Europa in Farbe':[('Asterix','René Goscinny'),('Tintin','Hergé'),('Blacksad','Juan Díaz Canales'),('Valerian','Pierre Christin')],
+    'Unter fremden Sternen':[('Saga','Brian K Vaughan'),('Descender','Jeff Lemire'),('Akira','Katsuhiro Otomo'),('The Incal','Alejandro Jodorowsky')],
+    'Nach Mitternacht':[('Hellboy','Mike Mignola'),('Uzumaki','Junji Ito'),('Locke & Key','Joe Hill'),('The Walking Dead','Robert Kirkman')],
     'Marvel': [('Amazing Spider-Man','Stan Lee'),('X-Men','Chris Claremont'),
                ('Daredevil','Frank Miller'),('Fantastic Four','Stan Lee'),
                ('Avengers','Brian Michael Bendis'),('Black Panther','Ta-Nehisi Coates'),
@@ -134,9 +141,14 @@ def olsearch(q,kind,sort=None,year=None):
     return unique([ol_doc(x,kind) for x in docs if kind!='ebook' or not comic_subject(x)])
 
 def search(q,kind,lang):
-    if kind=='comic':return comic_search(q)
-    if kind=='audio':return apple(q,lang)
-    return olsearch(q,kind)
+    rows=apple(q,lang) if kind=='audio' else olsearch(q,kind)
+    words=matching.tokens(q)
+    def score(book):
+        title=matching.tokens(book['title'])
+        combined=set(title+matching.tokens(book['author']))
+        return (title==words,len(combined.intersection(words)),title[:len(words)]==words,
+                len(set(title).intersection(words)))
+    return sorted(rows,key=score,reverse=True)
 
 def audio_from_books(rows,lang):
     def match(b):
@@ -176,12 +188,62 @@ def charts(kind,lang,rows):
         return [items[k] for k in sorted(scores,key=scores.get,reverse=True)[:10]]
     return ranking(now.strftime('%Y-%m')),ranking(year)
 
-def shelves(kind,lang):
-    return _shelves_cached(kind,lang,int(time.time()//900))
+_directory=Path('/settings')
+_daily={}
+_refresh=ThreadPoolExecutor(3)
+_pending={}
+_themes=[
+    ('Das letzte Raumschiff','Science Fiction','space opera'),
+    ('Ein Fall für verregnete Sonntage','Cosy Crime','cozy mysteries'),
+    ('Drachen & alte Magie','Drachen Fantasy','dragons'),
+    ('Briefe aus der Vergangenheit','Historische Romane','historical fiction'),
+    ('Herzklopfen auf Reisen','Liebesroman','romance'),
+    ('Menschen, die Geschichte schreiben','Biografie','biography'),
+    ('Expedition ins Unbekannte','Expedition Abenteuer','exploration'),
+    ('Was uns antreibt','Psychologie','psychology')]
 
-@lru_cache(maxsize=24)
-def _shelves_cached(kind,lang,bucket):
-    return _shelves(kind,lang)
+def _build(kind,lang,path,old):
+    groups=_shelves(kind,lang)
+    if kind!='comic':
+        def theme(entry):
+            title,term,subject=entry
+            try:
+                rows=apple(term,country='DE') if kind=='audio' else olsearch('subject:"'+subject+'"',kind)
+                return title,rows[:16]
+            except Exception:return title,[]
+        groups.extend(_pool.map(theme,_themes))
+    if not any(rows for _,rows in groups):raise RuntimeError('Katalog leer')
+    previous=dict(old)
+    groups=[(title,rows or previous.get(title,[])) for title,rows in groups]
+    item=(int(time.time()//86400),groups)
+    try:
+        tmp=path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(item))
+        tmp.replace(path)
+    except OSError:pass
+    with _lock:_daily[kind]=item
+    return groups
+
+def daily_refresh():
+    while True:
+        for kind in ('audio','ebook','comic'):
+            try:shelves(kind,'global')
+            except Exception as error:print('catalog refresh',kind,type(error).__name__,flush=True)
+        time.sleep(86400-time.time()%86400+1)
+
+def shelves(kind,lang):
+    path=_directory/f'daily-{kind}.json'
+    with _lock:
+        if kind not in _daily:
+            try:_daily[kind]=json.loads(path.read_text())
+            except (OSError,ValueError):_daily[kind]=(-1,[])
+        day,rows=_daily[kind]
+        if day!=int(time.time()//86400):
+            future,started=_pending.get(kind,(None,0))
+            if future is None or (future.done() and (time.monotonic()-started>300 or future.exception() is None)):
+                future=_refresh.submit(_build,kind,lang,path,rows)
+                _pending[kind]=(future,time.monotonic())
+    return copy.deepcopy(rows or future.result())
 
 def _shelves(kind,lang):
     year=time.gmtime().tm_year
