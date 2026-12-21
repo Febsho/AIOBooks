@@ -69,7 +69,7 @@ def interleave(groups):
 def apple(q,lang=None,country=None):
     def region(region):
         try:
-            d=get('https://itunes.apple.com/search',dict(term=q,media='audiobook',country=region,limit=30))
+            d=get('https://itunes.apple.com/search',dict(term=q,media='audiobook',country=region,limit=60))
             return [audio_doc(x) for x in d.get('results',[]) if x.get('collectionName') and x.get('collectionId')]
         except requests.RequestException:return []
     if country:return unique(region(country))
@@ -131,13 +131,26 @@ def comic_shelves(lang):
     groups=[]
     for name,seeds in _COMIC_SEEDS.items():
         groups.append((name,unique([x for x in _pool.map(lookup,seeds) if x])))
-    picks=unique([x for _,rows in groups for x in rows])
+    collections=[
+        ('Spuren im Schatten','detective'),('Die Zukunft von gestern','science fiction'),
+        ('Magie & Mythen','fantasy'),('Jenseits der Maske','superheroes'),
+        ('Leben in Panels','biography'),('Unheimliche Begegnungen','horror'),
+        ('Zum Schmunzeln','humor'),('Rebellion & Widerstand','revolution'),
+        ('Auf großer Fahrt','adventure'),('Erste Liebe','romance')]
+    def collection(pair):
+        name,subject=pair
+        try:
+            rows=comic_search('subject:"graphic novels" AND subject:"'+subject+'"')
+            return name,rows[:48]
+        except requests.RequestException:return name,[]
+    groups.extend(_pool.map(collection,collections))
+    picks=unique(interleave([rows for _,rows in groups]))[:100]
     month,annual=charts('comic-v3',lang,picks)
     return [('Geschichten in Bildern',picks),('Top 10 · Dieser Monat',month),
             ('Top 10 · Dieses Jahr',annual)]+groups
 
 def olsearch(q,kind,sort=None,year=None):
-    params=dict(q=q or '*:*',limit=30,fields=_fields)
+    params=dict(q=q or '*:*',limit=75,fields=_fields)
     if kind=='comic':return comic_search(q)
     if sort:params['sort']=sort
     if year:params['first_publish_year']=str(year)
@@ -231,7 +244,7 @@ def _build(kind,lang,path,old):
             title,term,subject=entry
             try:
                 rows=apple(term,country='DE') if kind=='audio' else olsearch('subject:"'+subject+'"',kind)
-                return title,rows[:16]
+                return title,rows[:48]
             except Exception:return title,[]
         groups.extend(_pool.map(theme,_themes))
     if not any(rows for _,rows in groups):raise RuntimeError('Katalog leer')
@@ -254,15 +267,14 @@ def daily_refresh():
         time.sleep(86400-time.time()%86400+1)
 
 def shelves(kind,lang,wait=True):
-    path=_directory/f'daily-v3-{kind}.json'
+    path=_directory/f'daily-v4-{kind}.json'
     with _lock:
         if kind not in _daily:
             try:_daily[kind]=json.loads(path.read_text())
             except (OSError,ValueError):
                 _daily[kind]=(-1,[])
-                if kind!='comic':
-                    try:_daily[kind]=(-1,json.loads((_directory/f'daily-{kind}.json').read_text())[1])
-                    except (OSError,ValueError,IndexError):pass
+                try:_daily[kind]=(-1,json.loads((_directory/f'daily-v3-{kind}.json').read_text())[1])
+                except (OSError,ValueError,IndexError):pass
         day,rows=_daily[kind]
         if day!=int(time.time()//86400):
             future,started=_pending.get(kind,(None,0))
@@ -291,18 +303,18 @@ def _shelves(kind,lang):
             region,genre=pair
             return apple(terms[region][genre],country=region)
         groups=[unique(interleave(list(_pool.map(discover,[(r,g) for r in REGIONS])))) for g in range(3)]
-        trend=groups[0][:30]
+        trend=groups[0][:90]
         month,annual=charts('audio-global-v1','global',trend)
         return [('Stimmen aus aller Welt',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),
-                ('Falsche Fährten · Krimi',groups[1][:40]),('Hinter dem Portal · Fantasy',groups[2][:40])]
+                ('Falsche Fährten · Krimi',groups[1][:90]),('Hinter dem Portal · Fantasy',groups[2][:90])]
     def safe(fn):
         try:return fn()
         except Exception:return []
-    trend=safe(lambda:olsearch('',kind,'readinglog')) if kind=='comic' else safe(lambda:unique([ol_doc(x,kind) for x in get('https://openlibrary.org/trending/weekly.json',dict(limit=30)).get('works',[]) if kind!='ebook' or not comic_subject(x)]))
+    trend=safe(lambda:olsearch('',kind,'readinglog')) if kind=='comic' else safe(lambda:unique([ol_doc(x,kind) for x in get('https://openlibrary.org/trending/weekly.json',dict(limit=75)).get('works',[]) if kind!='ebook' or not comic_subject(x)]))
     popular=safe(lambda:olsearch('',kind,'readinglog'))
     recent=safe(lambda:olsearch('',kind,'readinglog',year))
     month,annual=charts(kind+'-global-v1','global',trend)
-    return [('Im Trend',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),('Beliebte Titel',popular[:10]),(f'Beliebt · Neu aus {year}',recent[:10])]
+    return [('Im Trend',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),('Beliebte Titel',popular[:60]),(f'Beliebt · Neu aus {year}',recent[:60])]
 
 def detail(b):
     if b['kind'] in ('audio','manga'):return b

@@ -24,7 +24,7 @@ SHELVES = [
 GENRES = {'Mystery':7,'Action':1,'Supernatural':37,'Comedy':4,'Adventure':2,'Horror':14,'Fantasy':10, 'Romance':22, 'Psychological':40, 'Slice of Life':36, 'Sci-Fi':24, 'Sports':30}
 QUERY = """
 query ($search:String, $sort:[MediaSort], $genre:String) {
-  Page(perPage:20) {
+  Page(perPage:50) {
     media(type:MANGA, format:MANGA, countryOfOrigin:"JP", isAdult:false,
           search:$search, sort:$sort, genre:$genre) {
       id title {english romaji native} synonyms description genres
@@ -94,7 +94,7 @@ def lookup(q=None, sort='SEARCH_MATCH', genre=None):
                 r.raise_for_status()
                 rows=[document(x) for x in r.json()['data']['Page']['media']]
             else:
-                params=dict(type='manga',sfw='true',limit=20)
+                params=dict(type='manga',sfw='true',limit=25)
                 if q:params['q']=q
                 elif genre:params.update(genres=GENRES[genre],order_by='members',sort='desc')
                 elif sort=='TRENDING_DESC':params['filter']='bypopularity'

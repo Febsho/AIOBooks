@@ -175,3 +175,28 @@ class Chapters(unittest.TestCase):
             result=client.post('/download',json=dict(id=row['id'],catalogId=book['id']))
             self.assertEqual(result.status_code,200)
             self.assertIn('Kapitel 3.5 [DE]',submit.call_args.args[3]['title'])
+
+
+class ExpandedCatalog(unittest.TestCase):
+    def test_shelf_titles_survive_search_eviction(self):
+        import app,time
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        user=dict(catalog={},until=time.time()+50)
+        book=dict(id='AniList:1',kind='manga',title='Monster')
+        with patch.dict(app.sessions,demo=user),patch('catalog.shelves',return_value=[('Shelf',[book])]), \
+                patch('catalog.search',return_value=[]):
+            self.assertEqual(client.post('/catalog',json=dict(kind='manga')).status_code,200)
+            user['catalog'].update({str(i):{} for i in range(5100)})
+            client.post('/catalog',json=dict(kind='manga',q='Monster'))
+            self.assertEqual(client.post('/detail',json={'id':book['id']}).json['book']['title'],'Monster')
+
+    def test_previous_snapshot_while_refreshing(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder,patch.object(catalog,'_directory',Path(folder)), \
+                patch.object(catalog,'_daily',{}),patch.object(catalog,'_pending',{}), \
+                patch.object(catalog,'_shelves',return_value=[('New',[{'id':'new'}])]):
+            (Path(folder)/'daily-v3-comic.json').write_text(json.dumps([0,[['Old',[{'id':'old'}]]]]))
+            self.assertEqual(catalog.shelves('comic','global')[0][0],'Old')
+            catalog._pending['comic'][0].result(timeout=3)
+            self.assertEqual(catalog.shelves('comic','global')[0][0],'New')

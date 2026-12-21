@@ -100,7 +100,12 @@ def catalog_api():
     u=request.user
     with gate:
         if 'catalog' not in u:u['catalog']={}
-        if len(u['catalog'])>3000:u['catalog']=dict(list(u['catalog'].items())[-2000:])
+        # Keep prefetched shelves available while users run unrelated searches.
+        if not q:
+            u.setdefault('shelf_ids',{})[kind]={b['id'] for _,rows in groups for b in rows}
+        if len(u['catalog'])>5000:
+            keep=set().union(*u.get('shelf_ids',{}).values(),list(u['catalog'])[-500:])
+            u['catalog']={k:v for k,v in u['catalog'].items() if k in keep}
         for _,rows in groups:
             for b in rows:
                 b['catalogLang']=lang
