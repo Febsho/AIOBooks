@@ -196,7 +196,7 @@ class ExpandedCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder,patch.object(catalog,'_directory',Path(folder)), \
                 patch.object(catalog,'_daily',{}),patch.object(catalog,'_pending',{}), \
                 patch.object(catalog,'_shelves',return_value=[('New',[{'id':'new'}])]):
-            (Path(folder)/'daily-v4-comic.json').write_text(json.dumps([0,[['Old',[{'id':'old'}]]]]))
+            (Path(folder)/'daily-v5-comic.json').write_text(json.dumps([0,[['Old',[{'id':'old'}]]]]))
             self.assertEqual(catalog.shelves('comic','global')[0][0],'Old')
             catalog._pending['comic'][0].result(timeout=3)
             self.assertEqual(catalog.shelves('comic','global')[0][0],'New')
@@ -218,7 +218,7 @@ class CoversAndComics(unittest.TestCase):
         import covers
         book=dict(cover='https://covers.openlibrary.org/b/id/42-L.jpg',coverEdition='OL1M')
         with tempfile.TemporaryDirectory() as folder,patch.object(covers,'ROOT',Path(folder)),patch.object(covers,'_tasks',{}), \
-                patch.object(covers,'read_image',side_effect=[None,None,b'image']) as read:
+                patch.object(covers,'backup_urls',return_value=[]),patch.object(covers,'read_image',side_effect=[None,None,b'image']) as read:
             covers.preview(book)
             covers._tasks['42'][1].result(timeout=3)
             self.assertEqual(covers.preview(book),b'image')
@@ -257,3 +257,27 @@ class DownloadReview(unittest.TestCase):
                     patch('shutil.disk_usage',return_value=SimpleNamespace(free=2**40)),patch.object(app,'jobs',{}):
                 self.assertEqual(client.post('/download',json=body).status_code,200)
                 self.assertEqual(submit.call_args.args[-1],[rows['two']] if choice is True else [])
+
+
+class ComicPreviewFallback(unittest.TestCase):
+    def test_isbn_provider_after_open_library_failure(self):
+        import covers
+        with patch.object(covers,'read_image',side_effect=[None,b'image']) as read,patch.object(covers,'store'):
+            book=dict(coverIsbns=['9781607066019'])
+            self.assertEqual(covers.fetch(book,'42'),b'image')
+            self.assertIn('books.google.com/books/content?vid=ISBN9781607066019',read.call_args.args[0])
+
+    def test_reject_invalid_isbn(self):
+        import covers
+        self.assertEqual(list(covers.backup_urls(dict(coverIsbns=['x&other','123']))),[])
+
+    def test_preload_first_comic_row(self):
+        import app,time
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        book=dict(id='a',kind='comic',title='Saga',cover='https://covers.openlibrary.org/b/id/42-L.jpg',coverIsbns=['9781607066019'])
+        with patch.dict(app.sessions,demo=dict(until=time.time()+50)),patch('catalog.shelves',return_value=[('Shelf',[book])]),patch('covers.preview',return_value=False) as preview:
+            self.assertEqual(client.post('/catalog',json={'kind':'comic'}).status_code,200)
+            preview.assert_called_once()
+            self.assertEqual(client.get('/cover/42').status_code,202)
+            self.assertEqual(preview.call_args.args[0]['coverIsbns'],book['coverIsbns'])

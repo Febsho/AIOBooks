@@ -235,6 +235,22 @@ header{background:#0e0e11e8}
  #verdict{margin:10px 0 3px;padding:10px}
  #allowOther:not([hidden]){margin-top:8px}
 }
+/* Keep the disc visible after the transition and in the confirmation sheet. */
+.cdCase{position:relative;isolation:isolate;flex:none;width:100%;padding-right:23%}
+.cdCase .poster{position:relative;width:100%;aspect-ratio:1;border-radius:7px;box-shadow:4px 5px 16px #0007;z-index:2}
+.cdCase .disc{inset:2% auto auto 2%;width:74%;aspect-ratio:1;transform:translateX(31%) rotate(125deg);z-index:1}
+#detailDialog .detailcover.audio{box-shadow:none}
+#catalogSummary .cdCase{width:clamp(72px,12vw,98px)}
+#catalogSummary .cdCase .poster{width:100%}
+.disc{display:block;box-sizing:border-box;-webkit-mask-image:radial-gradient(transparent 8%,black 9%);background-color:#b9c9de}
+.disc:after{content:'';position:absolute;inset:11%;border:1px solid #fff9;border-radius:50%;border-top-color:#50497599;border-right-color:transparent}
+.flight.record{perspective:none}
+.flight.record .disc{z-index:1;left:2%;top:2%;width:96%;height:96%}
+.flight.record .poster{z-index:2;backface-visibility:visible}
+@keyframes slideDisc{from{transform:translateX(0) rotate(-65deg)}to{transform:translateX(31%) rotate(125deg)}}
+@media(prefers-reduced-motion:no-preference){
+ .cdCase .disc{animation:slideDisc .85s .1s cubic-bezier(.16,.76,.22,1) both}
+}
 </style></head><body>
 <header><div class="shell nav"><a class="brand" href="#" id="home"><b>AIO</b>Books</a>
 <nav class="tabs" aria-label="Kategorien"><button class="tab active" data-kind="audio">Hörbuch</button><button class="tab" data-kind="ebook">Buch</button><button class="tab" data-kind="comic">Comic</button><button class="tab" data-kind="manga">Manga</button></nav>
@@ -333,16 +349,24 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function cachedPreview(id){
  if(previews.has(id))return previews.get(id);
  const job=(async()=>{
-   for(let i=0;i<8;i++){
+   for(let i=0;i<18;i++){
      const response=await fetch('/cover/'+id);
-     if(response.status===200)return;
+     if(response.status===200){
+       const blob=await response.blob();
+       return new Promise((resolve,reject)=>{
+         const reader=new FileReader();
+         reader.onload=()=>resolve(reader.result);
+         reader.onerror=reject;reader.readAsDataURL(blob)
+       })
+     }
      if(response.status!==202)throw Error();
      await delay(Math.min(3000,350*2**i))
    }
    throw Error()
  })();
+ if(previews.size>=120)previews.delete(previews.keys().next().value);
  previews.set(id,job);
- try{await job}catch(e){previews.delete(id);throw e}
+ try{return await job}catch(e){previews.delete(id);throw e}
 }
 function displayCover(holder,b,alternate){
  holder.replaceChildren(text('span',b.title,'typeCover'));
@@ -369,10 +393,10 @@ function displayCover(holder,b,alternate){
  holder._startCover=()=>{
    if(!id)return direct();
    urls.unshift(b.cover.replace('-L.jpg','-M.jpg')+'?default=false');
-   const timer=setTimeout(direct,1400);
-   cachedPreview(id).then(()=>{clearTimeout(timer);tryImage('/cover/'+id,direct)}).catch(()=>{clearTimeout(timer);direct()})
+   const timer=setTimeout(direct,850);
+   cachedPreview(id).then(src=>{clearTimeout(timer);tryImage(src,direct)}).catch(()=>{clearTimeout(timer);direct()})
  };
- if(holder.closest('.tile'))coverObserver.observe(holder);else holder._startCover()
+ if(holder.closest('.tile')&&!holder.closest('.tile').hasAttribute('data-eager'))coverObserver.observe(holder);else holder._startCover()
 }
 const coverObserver=new IntersectionObserver(entries=>{
  for(const e of entries)if(e.isIntersecting){
@@ -388,8 +412,9 @@ function prepareDetail(b){
  if(detailRequests.size>=100)detailRequests.delete(detailRequests.keys().next().value);
  detailRequests.set(b.id,{pending,until:Date.now()+900000});return pending
 }
-function tile(b,rank){
+function tile(b,rank,eager=false){
  let el=text('button','','tile '+b.kind),cover=text('div','','poster');
+ if(eager)el.dataset.eager='';
  el.append(cover);displayCover(cover,b);
  let intent;
  el.onpointerenter=()=>{intent=setTimeout(()=>prepareDetail(b),230)};
@@ -442,7 +467,7 @@ function spotlight(items){
  copy.append(text('div','Tipp des Tages','eyebrow'),text('h2',pick.title),text('p',[pick.author,pick.year].filter(Boolean).join(' · ')),go);
  for(let i of [2,1,0]){
    if(i>=items.length)continue;
-   const b=items[(start+i)%items.length],card=tile(b);
+   const b=items[(start+i)%items.length],card=tile(b,null,true);
    card.setAttribute('aria-label',b.title);
    card.style.setProperty('--offset',[0,-39,39][i]+'%');
    card.style.setProperty('--angle',[0,-11,11][i]+'deg');
@@ -450,7 +475,7 @@ function spotlight(items){
  }
  spot.append(copy,fan);return spot
 }
-function shelf(g){
+function shelf(g,groupIndex){
  const sec=text('section','','shelf'),head=text('div','','shelfhead'),rail=text('div','','rail'),ar=text('div','','arrows');
  const all=text('button','Alle ansehen · '+g.items.length,'btn all');
  all.onclick=()=>showCollection(g.title,g.items);all.setAttribute('aria-label',g.title+' – alle ansehen');
@@ -459,7 +484,7 @@ function shelf(g){
    let b=text('button',label,'btn');b.setAttribute('aria-label',dir<0?'Zurück':'Weiter');
    b.onclick=()=>rail.scrollBy({left:dir*rail.clientWidth*.8,behavior:motionOK()?'smooth':'auto'});ar.append(b)
  }
- const add=(start)=>g.items.slice(start,start+12).forEach((b,i)=>rail.append(tile(b,g.title.startsWith('Top 10')?start+i+1:null)));
+ const add=(start)=>g.items.slice(start,start+12).forEach((b,i)=>rail.append(tile(b,g.title.startsWith('Top 10')?start+i+1:null,groupIndex===0&&start+i<8)));
  add(0);
  rail.onscroll=()=>{if(rail.children.length<g.items.length&&rail.scrollWidth-rail.scrollLeft<rail.clientWidth*1.6)add(rail.children.length)};
  sec.append(head,rail);return sec
@@ -543,6 +568,11 @@ dialog.addEventListener('close',()=>{
  if(dialog.open)return;
  ++opening;++sourceRevision;++chapterRequest;resetStage()
 });
+function jacket(book,poster){
+ if(book.kind!=='audio')return poster;
+ const sleeve=text('div','','cdCase'),disc=text('span','','disc');
+ disc.setAttribute('aria-hidden','true');sleeve.append(disc,poster);return sleeve
+}
 function startFlight(book,origin,source){
  if(!motionOK()||!dialog.animate||!origin?.width)return null;
  const audio=book.kind==='audio',stage=text('div','','flight '+(audio?'record':'book'));
@@ -560,7 +590,7 @@ function startFlight(book,origin,source){
  const curve='cubic-bezier(.2,.72,.24,1)';
  stage.animate([{transform:'translate('+(origin.x-left)+'px,'+(origin.y-top)+'px) scale('+origin.width/w+','+origin.height/h+')'},{transform:'none'}],{duration:360,fill:'both',easing:curve});
  if(audio){
-   part.animate([{transform:'translateX(0) rotate(0deg)'},{transform:'translateX(73%) rotate(148deg)'}],{delay:165,duration:460,fill:'both',easing:curve});
+   part.animate([{transform:'translateX(0) rotate(0deg)'},{transform:'translateX(85%) rotate(245deg)'}],{delay:140,duration:700,fill:'both',easing:curve});
    front.animate([{transform:'none'},{transform:'rotateY(-18deg) translateX(-8%)'}],{delay:140,duration:420,fill:'both',easing:curve})
  }else{
    [front,...[...stage.querySelectorAll('.leaf')].reverse()].forEach((leaf,i)=>{
@@ -578,7 +608,7 @@ async function openDetail(b,origin,source){
  dialog.showModal();panel.scrollTop=0;
  const stage=startFlight(b,origin,source);
  const notice=text('div','Titeldaten werden geladen …','preparing');
- notice.hidden=true;setTimeout(()=>{if(notice.isConnected)notice.hidden=false},780);
+ notice.hidden=true;setTimeout(()=>{if(notice.isConnected)notice.hidden=false},1200);
  const cancel=text('button','Abbrechen','btn');
  cancel.onclick=()=>dialog.close();notice.append(cancel);
  notice.setAttribute('role','status');dialog.append(notice);
@@ -587,7 +617,7 @@ async function openDetail(b,origin,source){
  $('sourceLang').value=$('searchLang').value;
  if(b.kind==='manga')loadChapters();
  findSources();
- const [full]=await Promise.all([Promise.race([prepareDetail(b),delay(6500).then(()=>b)]),delay(stage?660:0)]);
+ const [full]=await Promise.all([Promise.race([prepareDetail(b),delay(6500).then(()=>b)]),delay(stage?(b.kind==='audio'?1080:660):0)]);
  if(rev!==opening||!dialog.open)return;
  current=full;
  drawDetail(full,b.cover);
@@ -602,7 +632,7 @@ async function openDetail(b,origin,source){
  panel.animate([{clipPath:shape('0%'),opacity:.2},{clipPath:shape('125%'),opacity:1}],{duration:390,easing:curve});
  stage.animate([{opacity:1,scale:'1'},{opacity:0,scale:'1.09'}],{duration:290,easing:curve,fill:'forwards'}).onfinish=()=>stage.remove()
 }
-function drawDetail(b,alternate){let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate);cover.append(poster);let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',b.title),text('p',b.author,'muted'));
+function drawDetail(b,alternate){let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate);cover.append(jacket(b,poster));let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',b.title),text('p',b.author,'muted'));
  if(b.subjects?.length){
    const tags=text('div','','subjects');
    for(let topic of b.subjects.slice(0,5))tags.append(text('span',topic));
@@ -654,7 +684,7 @@ function reviewDownload(btn,r){
  if(shown)poster.append(shown.cloneNode(true));else displayCover(poster,book);
  details.append(text('strong',book.title),text('p',book.author||'Autor unbekannt'),
    text('p',[singular[book.kind],book.year].filter(Boolean).join(' · ')));
- side.replaceChildren(poster,details);
+ side.replaceChildren(jacket(book,poster),details);
  const filename=text('strong');
  for(const part of [r.title,r.label].filter(Boolean).join(' · ').split(/(?<=[._-])/)){
    filename.append(part,document.createElement('wbr'))

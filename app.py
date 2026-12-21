@@ -55,7 +55,10 @@ def rank(data,books,q):
 pool=ThreadPoolExecutor(8)
 worker=ThreadPoolExecutor(1)
 @app.get('/')
-def home():return send_file('index.html')
+def home():
+    response=send_file('index.html',conditional=False)
+    response.headers['Cache-Control']='no-store'
+    return response
 @app.before_request
 def check():
     if request.method=='GET':return
@@ -128,8 +131,12 @@ def catalog_api():
                 key=covers.cover_id(b)
                 if key:
                     cache=u.setdefault('covers',{})
-                    cache[key]=dict(cover=b['cover'],coverEdition=b.get('coverEdition'))
+                    cache[key]=dict(cover=b['cover'],coverEdition=b.get('coverEdition'),coverIsbns=b.get('coverIsbns'))
                     if len(cache)>6000:cache.pop(next(iter(cache)))
+    if kind=='comic':
+        # Start fetching the first row before the browser requests individual images.
+        for b in next((rows[:8] for _,rows in groups if rows),[]):
+            if covers.cover_id(b):covers.preview(b)
     response=jsonify(groups=[dict(title=t,items=r) for t,r in groups])
     if request.accept_encodings['gzip'] and response.content_length>4096:
         import gzip

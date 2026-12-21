@@ -45,12 +45,29 @@ def store(key,data):
             if size>512<<20:f.unlink(missing_ok=True)
 
 
+def backup_urls(book):
+    # Use identifiers from the same Open Library work, never a free-text match.
+    numbers=book.get('coverIsbns') or []
+    edition=book.get('coverEdition') or ''
+    if not numbers and re.fullmatch(r'OL\d+M',edition):
+        try:
+            r=requests.get(f'https://openlibrary.org/books/{edition}.json',timeout=(3,5))
+            r.raise_for_status()
+            doc=r.json()
+            numbers=doc.get('isbn_13') or doc.get('isbn_10') or []
+        except (requests.RequestException,ValueError):return
+    for isbn in numbers[:2]:
+        if isinstance(isbn,str) and re.fullmatch(r'(?:97[89]\d{10}|\d{9}[0-9X])',isbn):
+            yield f'https://books.google.com/books/content?vid=ISBN{isbn}&printsec=frontcover&img=1&zoom=1'
+
+
 def fetch(book,key):
+    from itertools import chain
     urls=[f'https://covers.openlibrary.org/b/id/{key}-{s}.jpg?default=false' for s in ('M','L')]
     edition=book.get('coverEdition') or ''
     if re.fullmatch(r'OL\d+M',edition):
         urls.append(f'https://covers.openlibrary.org/b/olid/{edition}-M.jpg?default=false')
-    for url in urls:
+    for url in chain(urls[:1],backup_urls(book),urls[1:]):
         try:data=read_image(url)
         except requests.RequestException:continue
         if data:

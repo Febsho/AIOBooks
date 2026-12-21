@@ -19,7 +19,7 @@ _regions_pool=ThreadPoolExecutor(4)
 _detail_pool=ThreadPoolExecutor(4)
 _detail_futures={}
 _pool=ThreadPoolExecutor(6)
-_fields='key,title,author_name,cover_i,cover_edition_key,first_publish_year,subject,language,ratings_average,ratings_count'
+_fields='key,title,author_name,cover_i,cover_edition_key,isbn,first_publish_year,subject,language,ratings_average,ratings_count'
 
 def get(url,params=None):
     key=(url,tuple(sorted((params or {}).items())))
@@ -45,7 +45,7 @@ def get(url,params=None):
 def ol_doc(d,kind):
     key=d.get('key','')
     cover=d.get('cover_i') or d.get('cover_id')
-    return dict(id=key,kind=kind,coverEdition=d.get('cover_edition_key'),title=d.get('title',''),author=', '.join(d.get('author_name',[])[:3]),
+    return dict(id=key,kind=kind,coverEdition=d.get('cover_edition_key'),coverIsbns=(d.get('isbn') or [])[:2],title=d.get('title',''),author=', '.join(d.get('author_name',[])[:3]),
                 cover=f'https://covers.openlibrary.org/b/id/{cover}-L.jpg' if cover else '',
                 year=d.get('first_publish_year'),description='',subjects=(d.get('subject') or [])[:8],
                 rating=ratings.ol_score(d.get('ratings_average'),d.get('ratings_count'),key) if key else None)
@@ -277,13 +277,13 @@ def daily_refresh():
         time.sleep(86400-time.time()%86400+1)
 
 def shelves(kind,lang,wait=True):
-    path=_directory/f'daily-v5-{kind}.json'
+    path=_directory/f'daily-v6-{kind}.json'
     with _lock:
         if kind not in _daily:
             try:_daily[kind]=json.loads(path.read_text())
             except (OSError,ValueError):
                 _daily[kind]=(-1,[])
-                try:_daily[kind]=(-1,json.loads((_directory/f'daily-v4-{kind}.json').read_text())[1])
+                try:_daily[kind]=(-1,json.loads((_directory/f'daily-v5-{kind}.json').read_text())[1])
                 except (OSError,ValueError,IndexError):pass
         day,rows=_daily[kind]
         if day!=int(time.time()//86400):
