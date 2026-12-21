@@ -122,5 +122,13 @@ function create(paper,{old,next,side,unfold}){
    remove(){stage.remove();for(const child of paper.children)child.style.visibility=''}
  }
 }
-return {create}
+// A still copy of what is on screen, to fade out above the next spread.
+function ghost(paper){
+ const old=[...paper.children].filter(n=>!n.classList.contains('turnStage'));
+ if(!old.length)return null;
+ const stage=el('turnStage');
+ layout(old,paper.clientWidth,paper.clientHeight).forEach((box,i)=>stage.append(face(old[i],box)));
+ return stage
+}
+return {create,ghost}
 })();

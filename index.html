@@ -2,7 +2,7 @@
 <style>
 :root{color-scheme:dark;--bg:#080808;--panel:#131313;--line:#292929;--muted:#a0a0a0;--fg:#f5f5f5}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif}button,input,select{font:inherit}button,a{cursor:pointer}button{color:inherit}a{color:inherit;text-decoration:none}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid white;outline-offset:3px}[hidden],.hidden{display:none!important}.shell{max-width:1540px;margin:auto;padding:0 5%}header{position:sticky;top:0;z-index:5;background:#080808ed;backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}.nav{height:74px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}.brand{font-size:23px;letter-spacing:-1.3px;font-weight:750}.brand b{font-weight:850}.tabs,.tools,.filters,.top,.actions{display:flex;align-items:center;gap:8px}.tabs{background:#161616;padding:4px;border:1px solid var(--line);border-radius:30px}.tab,.plain,.chip{border:0;background:transparent;color:var(--muted);padding:9px 16px;border-radius:22px;font-weight:600}.tab.active,.chip.active{background:#f4f4f4;color:#101010}.tools{justify-content:flex-end}.plain{padding:9px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}.plain:hover,.chip:hover{background:#262626;color:white}.plain svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.8}.btn{border:1px solid var(--line);border-radius:9px;background:#1a1a1a;color:white;padding:10px 15px;font-weight:600}.btn.primary{background:#f5f5f5;color:#111;border-color:#fff}.btn:disabled{opacity:.5;cursor:wait}.muted,.small{color:var(--muted)}.small{font-size:13px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}h1,h2,h3,p{margin:0}h1{font-size:clamp(34px,5vw,68px);letter-spacing:-.06em;line-height:1.08;font-weight:650}h2{font-size:clamp(21px,2.4vw,30px);letter-spacing:-.04em;font-weight:650}h3{font-size:16px;line-height:1.35}.intro{padding:48px 0 24px;display:flex;justify-content:space-between;align-items:end;gap:15px}.intro p{margin-top:10px;color:var(--muted)}.libraries{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted)}.libraries a:hover{color:white}.shelf{padding:24px 0 18px}.shelfhead,.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.shelfhead{margin-bottom:16px}.rail{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x proximity;padding:3px 2px 14px;scrollbar-width:thin;scrollbar-color:#373737 transparent}.tile{background:none;border:0;text-align:left;padding:0;flex:0 0 clamp(126px,15vw,214px);min-width:0;scroll-snap-align:start}.poster{position:relative;overflow:hidden;border:1px solid #303030;border-radius:12px;background:linear-gradient(145deg,#282828,#121212);aspect-ratio:2/3;display:grid;place-items:center;transition:transform .18s,border .18s}.audio .poster{aspect-ratio:1}.poster img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}.tile:hover .poster{transform:translateY(-3px);border-color:#aaa}.tile strong,.tile .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tile strong{margin-top:9px;font-size:15px}.rank{position:absolute;z-index:1;bottom:8px;left:8px;background:#080808df;border:1px solid #ffffff44;border-radius:7px;padding:1px 9px;font-size:19px;font-weight:750}.arrows{display:flex;gap:4px}.arrows button{padding:5px 12px}.notice{padding:16px;color:var(--muted);border:1px dashed var(--line);border-radius:10px;margin:12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:22px 16px}.grid .tile{width:100%}.filters{flex-wrap:wrap;margin:15px 0}.chip,select,input{border:1px solid var(--line);background:#161616;border-radius:9px;padding:9px 12px;color:var(--fg)}.chip{font-size:13px}.field{display:grid;gap:6px;color:var(--muted);font-size:13px}.field input,.field select{width:100%;min-width:0}.searchbar{display:flex;gap:8px;margin:14px 0}.searchbar input{flex:1;min-width:0}.rating{display:block;color:#c7c7c7;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ratingDetail{margin-top:8px;color:#ddd}.ratingDetail a{text-decoration:underline;text-underline-offset:3px}.detailhero{display:flex;gap:24px;align-items:start;margin:14px 0 22px}.detailcover{width:clamp(95px,22vw,180px);flex:none}.detailhero h2{font-size:clamp(25px,4vw,42px);line-height:1.1;margin:7px 0}.description{white-space:pre-line;color:#c5c5c5;margin-top:12px;max-height:250px;overflow:auto}.source{border:1px solid var(--line);border-radius:11px;padding:14px;margin:8px 0;display:flex;align-items:center;gap:12px;justify-content:space-between}.source>div{min-width:0;overflow-wrap:anywhere}.source .small{margin-top:3px}.source-list{max-height:46vh;overflow:auto}.progress{height:6px;background:#303030;border-radius:9px;overflow:hidden;margin-top:9px}.progress span{display:block;height:100%;background:white}.job,.connectionRow{padding:14px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;justify-content:space-between}.job .info,.connectionRow .info{flex:1;min-width:0;overflow-wrap:anywhere}.actions{flex-wrap:wrap}.actions .btn,.connectionRow .btn{font-size:12px;padding:7px 10px}.activity{margin:16px 0 26px}.overlay{position:fixed;inset:0;z-index:10;background:#000d;display:grid;place-items:center;padding:16px}.login{width:min(380px,100%);background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:26px;display:grid;gap:12px}.login label,#drawer label{display:grid;gap:5px;color:var(--muted);font-size:13px}.error{color:#ffb4b4}dialog{background:#101010;color:var(--fg);border:1px solid #333;border-radius:16px;padding:24px;width:min(760px,calc(100% - 24px));max-height:90dvh;overflow:auto}dialog::backdrop{background:#000b;backdrop-filter:blur(5px)}#drawer{margin:0 0 0 auto;width:min(460px,100%);height:100dvh;max-height:100dvh;border-radius:0;padding:24px}#connection{display:grid;gap:12px;margin-top:22px}#drawer h3{margin-top:15px}.filters .field{flex:1;min-width:105px}footer{border-top:1px solid var(--line);margin-top:42px;padding:20px 0;color:var(--muted);font-size:12px}@media(max-width:720px){.shell{padding:0 16px}.nav{height:auto;min-height:62px;grid-template-columns:1fr auto;padding-top:10px;gap:8px}.tabs{grid-row:2;grid-column:1/-1;justify-self:center;margin-bottom:9px}.tools{grid-column:2;grid-row:1}.tools .label,.username{display:none}.intro{padding:28px 0 12px;display:block}.libraries{margin-top:14px}.rail{gap:11px}.tile{flex-basis:135px}.detailhero{gap:12px}.source,.job{align-items:start;flex-wrap:wrap}.grid{grid-template-columns:repeat(auto-fill,minmax(115px,1fr))}}
 .discover{margin-bottom:28px}
-.discover h2{font:700 clamp(23px,2.4vw,31px)/1.2 Georgia,serif;letter-spacing:-.035em}
+.discover h2{font:700 clamp(21px,2.2vw,28px)/1.2 system-ui,sans-serif;letter-spacing:-.03em}
 .discover .shelfhead{margin:0 0 12px}
 .discover .shelfhead button{font-size:20px;padding:2px 11px}
 .deck{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:4px 0 10px;margin-bottom:20px}
@@ -47,7 +47,9 @@
 #detailDialog .detailcover.audio{box-shadow:none;align-self:start}
 #catalogSummary.audio .poster{width:clamp(72px,12vw,98px);flex:none}
 #detailPanel{background:linear-gradient(170deg,var(--c1,#1d1d23),var(--c2,#17171b) 42%,var(--c3,#131317) 80%);transition:background .3s}
-#detailDialog #detailPanel>.top:first-child{background:color-mix(in srgb,var(--c1,#17171b) 45%,transparent);backdrop-filter:blur(26px)}
+#detailDialog #detailPanel>.top:first-child{justify-content:flex-end;background:transparent;border:0;transition:background .2s}
+#detailDialog #detailPanel.scrolled>.top:first-child{background:color-mix(in srgb,var(--c3,#131317) 82%,transparent);backdrop-filter:blur(26px)}
+#detailPanel>.top:first-child [data-close]{width:36px;height:36px;padding:0;border:0;border-radius:50%;background:#00000047;font-size:20px;line-height:1}
 #detailPanel .muted,#detailPanel .small{color:#ffffffb8}
 </style><style>
 #drawer{background:radial-gradient(ellipse at 100% 0,#173331,transparent 380px),#101415}
@@ -172,7 +174,6 @@ header{background:#0e0e11e8}
 }
 #browse{margin-top:12px;color:var(--accent);border-radius:24px;padding:7px 15px;font-size:13px}
 
-#toDownloads{margin-left:auto;background:var(--accent);border:0;color:#171319;border-radius:22px;padding:8px 14px;font-size:13px}
 .subjects{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
 .subjects span{padding:4px 10px;font-size:12px;background:#ffffff0b;border-radius:12px;color:#dedbe1;max-width:100%}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:10px;border-block:1px solid var(--line);padding:12px 0;margin:12px 0}
@@ -189,7 +190,7 @@ header{background:#0e0e11e8}
  #detailDialog>.top:first-child .eyebrow{letter-spacing:.03em}
 }
 #detailDialog{height:min(88svh,920px);max-height:88svh;padding:0;border:0;background:transparent;overflow:visible;outline:none}
-#detailPanel{height:100%;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-gutter:stable;border:1px solid #ffffff24;border-radius:22px;padding:0 24px 24px;background:radial-gradient(ellipse at 0 0,var(--c1,color-mix(in srgb,var(--accent) 12%,#17171b)),transparent 62%),linear-gradient(180deg,var(--c3,#131317),#131317 60%)}
+#detailPanel{height:100%;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ffffff30 transparent;border:1px solid #ffffff24;border-radius:22px;padding:0 24px 24px;background:radial-gradient(ellipse at 0 0,var(--c1,color-mix(in srgb,var(--accent) 12%,#17171b)),transparent 62%),linear-gradient(180deg,var(--c3,#131317),#131317 60%)}
 #detailPanel>.top:first-child{position:sticky;top:0;background:#151519f5;z-index:4;padding:12px 24px;margin:0 -24px}
 #detailDialog.waiting #detailPanel{visibility:hidden}
 #detailPanel>.top,#chapterSection{scroll-margin-top:74px}
@@ -375,7 +376,7 @@ header{background:#0e0e11e8}
 <select id="sortBooks" aria-label="Sort by"><option value="default">Catalog order</option><option value="title">Title A–Z</option><option value="year">Newest first</option></select></div><div id="pickInfo" role="status"></div></div>
 <div id="allGrid" class="grid"></div></dialog>
 <dialog id="searchDialog"><div class="top"><h2>Search titles</h2><button class="btn" data-close="searchDialog">×</button></div><form class="searchbar" id="searchForm"><input id="query" placeholder="Title or author …" autocomplete="off" minlength="2" required><button class="btn primary">Search</button></form><label class="field">Preferred source language<select id="searchLang"></select></label><div class="filters" id="searchTabs" aria-label="Search categories"></div><div id="searchResults"></div></dialog>
-<dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><span class="eyebrow">Title details</span><button class="btn" id="toDownloads">Downloads ↓</button><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
+<dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
 <section id="chapterSection" hidden>
 <div class="top"><h2>Chapters</h2><button type="button" class="chip" id="chapterSort">Newest first</button></div>
 <div id="chapterRanges"></div>
@@ -798,10 +799,6 @@ async function runCatalogSearch(){
 $('searchForm').onsubmit=e=>{e.preventDefault();runCatalogSearch()};
 $('query').oninput=()=>{clearTimeout(typingTimer);++searchRevision;lastQuery='';searchState={};$('searchResults').replaceChildren();if($('query').value.trim().length>=3)typingTimer=setTimeout(runCatalogSearch,750)};
 searchTabs();
-$('toDownloads').onclick=()=>{
- const section=$('chapterSection').hidden?$('rescan').parentElement:$('chapterSection');
- section.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'auto'})
-};
 let opening=0;
 const dialog=$('detailDialog');
 function resetStage(){
@@ -823,13 +820,14 @@ function startFlight(book,origin,source){
  const manga=book.kind==='manga',illustrated=manga||book.kind==='comic';
  if(illustrated)stage.classList.add('illustrated',book.kind);
  const w=Math.min(innerWidth*.36,innerHeight*.27,224),h=audio?w:w*1.5;
- const left=(innerWidth-w)/2+(audio?0:manga?-.48:.48)*w,top=(innerHeight-h)/2;
+ const left=(innerWidth-w)/2+(audio?-.363:manga?-.48:.48)*w,top=(innerHeight-h)/2;
  Object.assign(stage.style,{left:left+'px',top:top+'px',width:w+'px',height:h+'px'});
  const front=source?.cloneNode(true)||text('div','','poster');
  if(!source)displayCover(front,book);
  front.querySelector('.rank')?.remove();
  stage.setAttribute('aria-hidden','true');
- if(!audio)stage.append(text('div','','pages'));
+ const part=text('div','',audio?'disc':'pages');
+ stage.append(part);
  if(!audio)for(let i=0;i<4;i++)stage.append(text('div','','leaf'));
  if(illustrated){
    for(const sheet of stage.children){
@@ -839,7 +837,10 @@ function startFlight(book,origin,source){
  stage.append(front);dialog.append(stage);
  const curve='cubic-bezier(.2,.72,.24,1)';
  stage.animate([{transform:'translate('+(origin.x-left)+'px,'+(origin.y-top)+'px) scale('+origin.width/w+','+origin.height/h+')'},{transform:'none'}],{duration:335,fill:'both',easing:curve});
- if(!audio){
+ if(audio){
+   part.animate([{transform:'translateX(0) rotate(0deg)'},{transform:'translateX(105%) rotate(120deg)'}],{delay:170,duration:660,fill:'both',easing:'cubic-bezier(.36,.03,.18,1)'});
+   front.animate([{transform:'none'},{transform:'translateX(-6%)'}],{delay:170,duration:660,fill:'both',easing:curve})
+ }else{
    [front,...[...stage.querySelectorAll('.leaf')].reverse()].forEach((leaf,i)=>{
      const turn=degrees=>'rotateY('+(manga?degrees:-degrees)+'deg)';
      leaf.animate([{transform:turn(0)},{transform:turn(84),offset:.45},{transform:turn(166)}],{delay:140+i*58,duration:362,fill:'both',easing:'ease-in-out'})
@@ -885,7 +886,7 @@ async function openDetail(b,origin,source){
  dialog.classList.remove('waiting');panel.inert=false;
  panel.scrollTop=0;
  if(!stage)return;
- const point=stage.getBoundingClientRect();
+ const disc=stage.querySelector('.disc'),point=(disc||stage).getBoundingClientRect();
  const frame=panel.getBoundingClientRect();
  const x=point.left+point.width/2-frame.left,y=point.top+point.height/2-frame.top;
  const shape=r=>'circle('+r+' at '+x+'px '+y+'px)';
@@ -1048,6 +1049,7 @@ async function closeTitle(){
  }
 }
 dialog.querySelector('[data-close="detailDialog"]').onclick=closeTitle;
+$('detailPanel').addEventListener('scroll',e=>e.target.classList.toggle('scrolled',e.target.scrollTop>6),{passive:true});
 dialog.addEventListener('cancel',event=>{event.preventDefault();closeTitle()});
 dialog.addEventListener('close',()=>{if(!dialog.open)leaveReview()});
 function renderComparison(result){
@@ -1425,7 +1427,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 <section hidden id="mediaLibrary" class="mediaSheet shell" aria-label="My library">
  <div class="libHead">
   <div class="mRow"><div><div class="mKicker">AIOBooks</div><h2>My Library</h2></div>
-  <div class="mRow"><button class="mIcon" id="libReload" aria-label="Refresh library" data-symbol="refresh"></button><button class="mIcon" aria-label="Close library" data-dismiss data-symbol="close"></button></div></div>
+  <div class="mRow"><button class="mIcon" id="libReload" aria-label="Refresh library" data-symbol="refresh"></button></div></div>
   <input id="libSearch" type="search" aria-label="Search library" placeholder="Find a title or author">
   <div class="mRow libTools"><select aria-label="Group library" id="libSort"><option value="">Recently opened</option><option value="title">Title A–Z</option><option value="author">Author</option><option value="series">Series</option><option value="genres">Genre</option></select><select id="facet" aria-label="Library group" hidden></select></div>
   <div id="libFilters" aria-label="Media type"></div>
@@ -1489,7 +1491,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
  <div class="readHead">
   <button class="mIcon" data-dismiss aria-label="Close reader" data-symbol="down"></button>
   <div id="readTitle"></div>
-  <button class="mIcon" id="speakPage" aria-label="Read aloud" aria-pressed="false"><span data-symbol="voice"></span><span class="srOnly">Read aloud</span></button>
+  
   <button class="mIcon" id="readOptions" aria-label="Reader settings" aria-expanded="false" data-symbol="settings"></button>
  </div>
  <div id="paperView"><div id="paper"></div></div>
@@ -1517,12 +1519,6 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
   <div class="setRow" data-kind="seg"><span class="setLabel">Direction</span><select id="readDirection" aria-label="Direction"><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></div>
   <div class="setRow" data-kind="switch"><span class="setLabel">Tap edges to turn</span><select id="tapEdges" aria-label="Tap edges to turn"><option value="yes">On</option><option value="no">Off</option></select></div>
   <div class="setRow" data-kind="switch"><span class="setLabel">Preload pages</span><select id="preload" aria-label="Preload pages"><option value="on">On</option><option value="off">Off</option></select></div>
-  </div>
-  <h4>Read aloud</h4>
-  <div class="setGroup">
-  <label class="setRow inline"><span class="setLabel">Language</span><select id="readLanguage"><option value="auto">Automatic</option><option value="en">English</option><option value="de">German</option><option value="ja">Japanese</option><option value="fr">French</option><option value="es">Spanish</option><option value="it">Italian</option></select></label>
-  <label class="setRow inline"><span class="setLabel">Speed</span><select id="readRate"></select></label>
-  <label class="setRow inline"><span class="setLabel">Voice</span><select id="readVoice"></select></label>
   </div>
   <h4>Book</h4>
   <div class="setGroup">

@@ -65,7 +65,6 @@ Open **My Library** to browse the shared library under `/local` (one folder per 
 
 - Play browser-compatible audio with speed controls, a sleep timer and a mini-player. Multiple tracks are sorted by filename.
 - Read DRM-free EPUB, PDF, CBZ, TXT and compatible MOBI/FB2 files. Manga starts right-to-left. CBR and AZW files require an external reader.
-- **Read aloud** uses your browser’s speech service. Voice availability and whether speech uses a network service depend on your device. For pages without text, the server runs local OCR on demand in English, German, Japanese, French, Italian or Spanish. Recognition and panel order may vary. Select the language under Reader settings if needed.
 
 ### Overview, reader and activity
 

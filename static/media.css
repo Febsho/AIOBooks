@@ -222,8 +222,7 @@ header .nav{grid-template-columns:1fr auto}
 /* Reader bars and settings sidebar */
 .srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .readHead{display:flex;flex:none;align-items:center;gap:10px;padding:max(10px,env(safe-area-inset-top)) 14px 8px}
-#readTitle{flex:1;min-width:0;font-size:15px;font-weight:600;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:52px}
-#speakPage[aria-pressed=true]{background:#fff;color:#111}
+#readTitle{flex:1;min-width:0;font-size:15px;font-weight:600;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
 .readerDock{flex:none;padding:8px 12px max(12px,env(safe-area-inset-bottom))}
 #readerStatus{font-size:12px;color:#fffc;text-align:center;overflow-wrap:anywhere}
 #readerStatus:not(:empty){padding-bottom:6px}
@@ -302,3 +301,17 @@ header .nav{grid-template-columns:1fr auto}
  #miniAudio .miniBar{gap:0}
  #miniAudio .miniBar .mIcon{width:36px}
 }
+/* Consistency pass */
+[data-close],#compare [data-back]:not(.btn){flex:none}
+dialog [data-close],#compare .top [data-back]{width:36px;height:36px;padding:0!important;display:grid;place-items:center;border:0!important;border-radius:50%!important;background:#ffffff17!important;font-size:20px;line-height:1}
+/* Square audiobook art sits on the same baseline as book covers, so titles line up. */
+#libGrid .libArt.square{margin-top:50%}
+#libGrid .libItem{container-type:inline-size}
+#libGrid .libItem:has(.square) .editItem{top:calc(50cqw + 7px)}
+#mediaLibrary .libHead{border:0;padding-top:32px}
+#mediaLibrary .libHead h2{font-size:clamp(34px,5vw,58px);letter-spacing:-.055em;margin-top:8px}
+/* Long descriptions fade out instead of being cut through a line. */
+#detailPanel .extraInfo{-webkit-mask-image:linear-gradient(#000 calc(100% - 34px),transparent);mask-image:linear-gradient(#000 calc(100% - 34px),transparent);padding-bottom:28px}
+#mediaLibrary{max-width:1540px;padding-inline:5%}
+#mediaLibrary .libHead,#mediaLibrary #libBody{padding-inline:0}
+@media(max-width:640px){#mediaLibrary{padding-inline:16px}#mediaLibrary .libHead{padding-top:22px}}

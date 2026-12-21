@@ -184,7 +184,7 @@ function rates(el){
  for(const n of [.65,.8,1,1.15,1.25,1.5,1.75,2,2.5])el.add(new Option(n+'×',n));
  el.value='1'
 }
-rates(by('listenRate'));rates(by('readRate'));rates(by('miniRate'));
+rates(by('listenRate'));rates(by('miniRate'));
 by('miniSleep').replaceChildren(...[...by('sleepTimer').options].map(o=>o.cloneNode(true)));
 let active=null,track=0,sleep=0,lastSaved=0;
 function syncAudio(){
@@ -377,41 +377,9 @@ if('mediaSession' in navigator){
  }
 }
 
-const paper=by('paper'),position=by('pageSlider'),status=by('readerStatus'),voice=by('speakPage');
-let reading,part,page,total,data,revision=0,speech=0,speaking=false;
+const paper=by('paper'),position=by('pageSlider'),status=by('readerStatus');
+let reading,part,page,total,data,revision=0;
 const rtl=()=>by('readDirection').value==='rtl';
-const synth=window.speechSynthesis,speaker=new Audio();
-const SILENCE='data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
-let utterance=null,speakerUrl='';
-function speakingState(on){
- speaking=on;voice.lastElementChild.textContent=on?'Stop':'Read aloud';
- voice.setAttribute('aria-pressed',String(on));voice.setAttribute('aria-label',on?'Stop reading':'Read aloud')
-}
-function stopSpeech(){
- speech++;
- if(speaking){synth?.cancel();speaker.pause()}
- speakingState(false);status.textContent=''
-}
-const voiceList=()=>synth?.getVoices()||[];
-function fillVoices(){
- const select=by('readVoice'),old=select.value||localStorage.getItem(accountKey('reader.voice'))||'';
- select.replaceChildren(new Option('Automatic',''),...voiceList().map(v=>new Option(v.name+' · '+v.lang,v.voiceURI)),new Option('Server voice','server'));
- select.value=[...select.options].some(o=>o.value===old)?old:''
-}
-synth?.addEventListener?.('voiceschanged',fillVoices);
-by('readVoice').onchange=e=>{localStorage.setItem(accountKey('reader.voice'),e.target.value);stopSpeech()};
-// Some browsers deliver their voice list late.
-async function loadVoices(){
- for(let i=0;i<10&&synth&&!voiceList().length;i++)await new Promise(done=>setTimeout(done,100));
- return voiceList()
-}
-function spokenLanguage(){
- let lang=by('readLanguage').value;
- if(lang==='auto')lang=reading.language||navigator.language||'en';
- lang=lang.toLowerCase();
- const names={english:'en',german:'de',deutsch:'de',japanese:'ja',french:'fr',spanish:'es',italian:'it',eng:'en',deu:'de',ger:'de',jpn:'ja',fra:'fr',fre:'fr',spa:'es',ita:'it'};
- return names[lang]||lang.split(/[-_]/)[0]
-}
 function controls(){
  const backwards=rtl();
  for(const [id,delta] of [['pageLeft',backwards?1:-1],['pageRight',backwards?-1:1]]){
@@ -420,7 +388,7 @@ function controls(){
    b.setAttribute('aria-label',delta>0?'Next page':'Previous page');
    b.onclick=()=>turnPage(delta>0?1:-1)
  }
- position.dir='ltr';position.disabled=voice.disabled=!data;
+ position.dir='ltr';position.disabled=!data;
  slider(position,page+1,total);position.style.setProperty('--played',(total>1?100*page/(total-1):0)+'%');
  by('pageCount').textContent=data?(page+1)+(data.spread.length>1?'–'+(page+2):'')+' / '+total:'—'
 }
@@ -431,16 +399,15 @@ function openReader(item,index,n){
  by('readFiles').replaceChildren(...item.files.map((file,i)=>new Option(file.name,i)));
  by('readFiles').value=String(index);
  by('readDirection').value=item.kind==='manga'?'rtl':'ltr';
- by('readLanguage').value='auto';
- by('readZoom').value=paper.dataset.zoom='fit';
+  by('readZoom').value=paper.dataset.zoom='fit';
  by('readSettings').hidden=true;by('readOptions').setAttribute('aria-expanded','false');
- for(const el of by('readSettings').querySelectorAll('select:not(#readFiles):not(#readVoice)')){
+ for(const el of by('readSettings').querySelectorAll('select:not(#readFiles)')){
    const key=accountKey('reader.'+item.kind+'.'+el.id),value=localStorage.getItem(key);
    if(value)el.value=value;
    el.oninput=()=>localStorage.setItem(key,el.value)
  }
  paper.dataset.zoom=by('readZoom').value;paper.dataset.tone=by('paperTone').value;
- syncSettings();fillVoices();
+ syncSettings();
  paper.replaceChildren();show(reader);loadPage(n)
 }
 const pageUrl=n=>'/reader/'+reading.id+'/'+part+'/'+n;
@@ -518,7 +485,7 @@ async function endTurn(delta,complete){
  const n=target(delta);
  await active.settle(complete);
  if(turn!==active)return;
- if(complete)await loadPage(n,false,true);
+ if(complete)await loadPage(n,true);
  cancelTurn()
 }
 async function turnPage(delta,clientY){
@@ -528,12 +495,11 @@ async function turnPage(delta,clientY){
  try{if(await startTurn(delta,clientY))await endTurn(delta,true);else turning=false}
  catch{cancelTurn();loadPage(target(delta))}
 }
-async function loadPage(n,continueVoice=false,turned=false){
+async function loadPage(n,turned=false){
  n=firstPage(n);
  const samePage=data&&page===n&&data.file===part;
  const rev=++revision,forward=n>=page;
  if(!turned)cancelTurn();
- stopSpeech();
  const loading=setTimeout(()=>{if(rev===revision)status.textContent='Loading page …'},180);
  try{
    const first=await prepare(n);if(rev!==revision)return;
@@ -541,14 +507,20 @@ async function loadPage(n,continueVoice=false,turned=false){
    if(widthAt(n)===2&&n+1<count)spread.push(await prepare(n+1));
    if(rev!==revision)return;
    const fresh=data?.file!==part;
+   paper.querySelector('.turnStage')?.remove();
    const viewed=spread.filter(p=>!samePage||!data.spread.some(old=>old.n===p.n));
    total=count;page=n;data={spread,file:part};controls();save(reading,part,page);
    lastRead=Date.now();record(reading,0,viewed.length);
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
    for(const node of nodes)node.style.visibility='';
+   const ghost=!turned&&!fresh&&!samePage&&by('turn').value==='fade'&&motionOK()?PageTurn.ghost(paper):null;
    paper.replaceChildren(...nodes);by('paperView').scrollTo(0,0);
-   if(!turned&&by('turn').value==='fade')animate(paper,[{opacity:.55},{opacity:1}],100);
+   if(ghost){
+     paper.append(ghost);
+     const fade=animate(ghost,[{opacity:1},{opacity:0}],260);
+     if(fade)fade.finished.catch(()=>{}).then(()=>ghost.remove());else ghost.remove()
+   }
    status.textContent='';
    // Keep the neighbouring spreads decoded so a turn starts without delay.
    const nearby=[];
@@ -557,7 +529,6 @@ async function loadPage(n,continueVoice=false,turned=false){
    for(const key of cache.keys())if(!keep.has(key))cache.delete(key);
    if(by('preload').value==='on')for(const i of nearby.sort((a,b)=>Math.abs(a-n-(forward?1:-1))-Math.abs(b-n-(forward?1:-1))))prepare(i).catch(()=>{});
    if(fresh||!samePage)prerender();
-   if(continueVoice)readAloud(true)
  }catch(e){
    if(rev!==revision)return;
    if(n>0&&!paper.childElementCount)return loadPage(0);
@@ -565,73 +536,6 @@ async function loadPage(n,continueVoice=false,turned=false){
    const link=text('a','Download file');link.href=reading.files[part].url;link.download=reading.files[part].name;status.append(link)
  }finally{clearTimeout(loading)}
 }
-// Resolves when the browser finished the line; rejects when it cannot speak at all.
-function browserLine(line,lang,chosen){
- return new Promise((done,fail)=>{
-   utterance=new SpeechSynthesisUtterance(line); // kept referenced, or Chrome may never report the end
-   utterance.voice=chosen;utterance.lang=chosen.lang||lang;utterance.rate=Number(by('readRate').value);
-   let started=false;
-   const watchdog=setTimeout(()=>{if(!started){synth.cancel();fail(Error('silent'))}},4000);
-   utterance.onstart=()=>started=true;
-   utterance.onend=()=>{clearTimeout(watchdog);done()};
-   utterance.onerror=e=>{clearTimeout(watchdog);if(e.error==='interrupted'||e.error==='canceled')done();else fail(Error(e.error))};
-   synth.resume();synth.speak(utterance)
- })
-}
-async function serverLine(line,lang,id){
- const response=await fetch('/speech',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({text:line,lang,rate:Number(by('readRate').value)})});
- if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'Reading aloud is unavailable.');
- const blob=await response.blob();
- if(id!==speech)return;
- URL.revokeObjectURL(speakerUrl);speaker.src=speakerUrl=URL.createObjectURL(blob);
- await new Promise((done,fail)=>{speaker.onended=done;speaker.onpause=()=>{if(id!==speech)done()};speaker.onerror=()=>fail(Error('Audio could not be played.'));speaker.play().catch(fail)})
-}
-async function readAloud(continued=false){
- if(speaking&&continued!==true)return stopSpeech();
- if(!data)return;
- const id=++speech;
- speakingState(true);
- if(continued!==true){
-   // Unlock audio output while still inside the click; iOS requires this.
-   audio.pause();speaker.src=SILENCE;speaker.play().catch(()=>{});
-   if(synth){synth.cancel();synth.speak(new SpeechSynthesisUtterance(''))}
- }
- const lang=spokenLanguage();
- try{
-   const pieces=[];
-   for(const {result,n} of data.spread){
-     if(id!==speech)return;
-     if(!result.text.trim()&&result.scanned){
-       status.textContent='Recognizing text …';
-       pieces.push((await getPage(pageUrl(n)+'?ocr=1&lang='+encodeURIComponent(lang))).text)
-     }else pieces.push(result.text)
-   }
-   const content=pieces.join(' ').replace(/(\p{L})-\n(\p{L})/gu,'$1$2').replace(/\s+/g,' ').trim();
-   if(id!==speech)return;
-   const chunks=content.match(/.{1,190}(?:[.?!。]|\s|$)|.{1,190}/gu);
-   if(!chunks){
-     if(continued===true&&page+widthAt(page)<total)return loadPage(page+widthAt(page),true);
-     throw Error('No readable text on this page.')
-   }
-   const preferred=by('readVoice').value,voices=preferred==='server'?[]:await loadVoices();
-   let chosen=voices.find(v=>v.voiceURI===preferred)||voices.find(v=>v.lang.toLowerCase().startsWith(lang)&&v.default)||voices.find(v=>v.lang.toLowerCase().startsWith(lang));
-   status.textContent='Reading aloud';
-   for(const line of chunks){
-     if(id!==speech)return;
-     if(chosen){
-       try{await browserLine(line,lang,chosen);continue}
-       catch{chosen=null;if(id!==speech)return}
-     }
-     await serverLine(line,lang,id)
-   }
-   if(id!==speech)return;
-   if(page+widthAt(page)<total)loadPage(page+widthAt(page),true);
-   else stopSpeech()
- }catch(e){if(id===speech){stopSpeech();status.textContent=e.message}}
-}
-voice.onclick=()=>readAloud();
-by('readLanguage').onchange=stopSpeech;
 by('spread').onchange=by('readDirection').onchange=()=>loadPage(page);
 by('preload').addEventListener('change',prerender);
 by('paperTone').onchange=e=>paper.dataset.tone=e.target.value;
@@ -727,7 +631,7 @@ stageView.onpointerup=stageView.onpointercancel=async e=>{
 window.addEventListener('resize',()=>{if(turn)cancelTurn()});
 reader.onclose=()=>{
  tick();
- revision++;++prerendering;cancelTurn();stopSpeech();cache.clear();raw.clear();rawBytes=0;paper.replaceChildren();reader.classList.remove('focusMode');
+ revision++;++prerendering;cancelTurn();cache.clear();raw.clear();rawBytes=0;paper.replaceChildren();reader.classList.remove('focusMode');
  if(reading&&collection.length){
    const item=reading,b=by('backReader');
    b.replaceChildren(art(item),text('strong',item.title),text('small','Page '+(page+1)+' ↗'));
@@ -738,7 +642,7 @@ reader.onclose=()=>{
 by('dropReader').onclick=()=>by('miniReader').hidden=true;
 window.addEventListener('pagehide',()=>{tick();rememberAudio();stopSpeech()});
 window.addEventListener('mediaLogout',()=>{
- ++loadId;++revision;++editId;stopSpeech();stop();reading=null;stats={};by('miniReader').hidden=true;by('dashboard').replaceChildren();collection=[];
+ ++loadId;++revision;++editId;stop();reading=null;stats={};by('miniReader').hidden=true;by('dashboard').replaceChildren();collection=[];
  for(const sheet of [reader,player,editor])if(sheet.open)sheet.close();
  by('libSearch').value='';by('libFilters').firstChild.click()
 });
@@ -840,7 +744,7 @@ function record(item,seconds=0,pages=0){
 function tick(){
  const now=Date.now(),seconds=Math.min(60,(now-lastTick)/1000);lastTick=now;
  if(active&&!audio.paused&&!audio.seeking&&audio.readyState>=3)record(active,seconds);
- if(reading&&data&&(!document.hidden||speaking)&&(speaking||now-lastRead<300000))record(reading,seconds)
+ if(reading&&data&&!document.hidden&&now-lastRead<300000)record(reading,seconds)
 }
 setInterval(tick,5000);
 document.addEventListener('visibilitychange',tick);
@@ -864,7 +768,6 @@ function navigate(name){
  if(name==='Discovery')loadShelves();else dashboard()
 }
 for(const btn of by('sections').children)btn.onclick=()=>navigate(btn.dataset.view);
-library.querySelector('[data-dismiss]').onclick=()=>navigate('Overview');
 window.mediaHome=async()=>{
  try{stats=JSON.parse(localStorage.getItem(accountKey('history')))||{}}catch{stats={}}
  setView('Overview');dashboard();

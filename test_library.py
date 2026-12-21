@@ -110,16 +110,6 @@ class LocalLibraryTests(unittest.TestCase):
             ocr.assert_called_once()
             self.assertTrue(ocr.call_args.args[1] == 'ja')
 
-    def test_server_voice_requires_login_and_returns_audio(self):
-        self.assertEqual(self.client.post('/speech', json={'text': 'Hallo'}).status_code, 401)
-        self._login()
-        with patch('subprocess.run') as run:
-            run.return_value.stdout = b'RIFFwave'
-            response = self.client.post('/speech', json={'text': 'Hallo', 'lang': 'de', 'rate': 1})
-        self.assertEqual((response.status_code, response.mimetype), (200, 'audio/wav'))
-        self.assertIn('de', run.call_args.args[0])
-        self.assertEqual(self.client.post('/speech', json={'text': ''}).status_code, 400)
-
     def test_file_index_ignores_metadata_and_cover(self):
         folder = self._book('Author - Album', 'track 10.mp3', b'10')
         (folder/'track 2.mp3').write_bytes(b'2')
