@@ -1,4 +1,4 @@
-import os,json,ipaddress,socket,ssl,secrets,re,threading,urllib3,requests
+import os,json,ipaddress,socket,ssl,secrets,re,threading,time,urllib3,requests
 from pathlib import Path
 from urllib.parse import urlsplit,urljoin,urlencode
 import xml.etree.ElementTree as ET
@@ -48,9 +48,13 @@ def prowlarr(src,path,params=None):
     if not isinstance(data,list):raise RuntimeError('Invalid Prowlarr response')
     return data
 
+_enabled={}
 def enabled(src):
+    cached=_enabled.get(src['url'])
+    if cached and cached[0]>time.monotonic():return cached[1]
     ids=[i['id'] for i in prowlarr(src,'indexer') if i.get('enable') and i.get('protocol')=='usenet']
     if not ids:raise RuntimeError('No active Usenet indexers in Prowlarr')
+    _enabled[src['url']]=(time.monotonic()+300,ids)
     return ids
 
 def download_link(src,link):
@@ -59,7 +63,7 @@ def download_link(src,link):
     return url
 
 def query(src,q,cat):
-    url=src['url']+'?'+urlencode(dict(t='search',apikey=src['key'],cat=cat,q=q,limit=60))
+    url=src['url']+'?'+urlencode(dict(t='search',apikey=src['key'],cat=cat,q=q,limit=100))
     raw=fetch(url,8<<20)
     if b'<!ENTITY' in raw:raise ValueError()
     root=ET.fromstring(raw)
@@ -68,18 +72,19 @@ def query(src,q,cat):
     return root.findall('.//item')
 def direct(src,q,kind,broad=False):
     import providers as p
-    cat=({'audio':3000,'ebook':7000,'comic':7000} if broad else {'audio':3030,'ebook':7020,'comic':7030})[kind]
+    cats=p.CATEGORIES[broad][kind]
+    cat=','.join(map(str,cats))
     if src.get('type')=='prowlarr':
-        params=dict(query=q,categories=cat,type='search',indexerIds=enabled(src))
+        params=dict(query=q,categories=cats,type='search',limit=100,indexerIds=enabled(src))
         for x in prowlarr(src,'search',params):
-            if not x.get('downloadUrl') or x.get('protocol','usenet')!='usenet':continue
+            if not x.get('downloadUrl') or x.get('protocol','usenet')!='usenet' or not p.usable(x['title'],kind):continue
             url=download_link(src,x['downloadUrl'])
             yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('direct',url),kind)
         return
     for i in query(src,q,cat):
         enc=i.find('enclosure')
         link=(enc.get('url') if enc is not None else None) or i.findtext('link')
-        if not link:continue
+        if not link or not p.usable(i.findtext('title') or '',kind):continue
         size=enc.get('length','0') if enc is not None else '0'
         declared=' '.join(a.get('value','') for a in i.findall('{*}attr') if a.get('name','').lower() in ('language','languages'))
         attrs={a.get('name','').lower():a.get('value','') for a in i.findall('{*}attr')}

@@ -2,42 +2,126 @@
 import re,unicodedata
 
 VOLUME=re.compile(r'\b(?:vol(?:ume)?|band|bd|tome|tomo|v)[ ._-]*0*(\d+)\b',re.I)
+APOSTROPHES=re.compile("['’‘`´]")
 def tokens(value):
     s=unicodedata.normalize('NFKC',str(value or '')).casefold()
+    s=APOSTROPHES.sub('',s)
     s=s.replace('ä','ae').replace('ö','oe').replace('ü','ue').replace('ß','ss')
-    s=VOLUME.sub(lambda m:' volume'+str(int(m[1]))+' ',s)
+    # Release names rarely keep accents.
+    s=''.join(c for c in unicodedata.normalize('NFD',s) if not '\u0300'<=c<='\u036f')
+    s=VOLUME.sub(lambda m:' volume'+str(int(m[1]))+' ',unicodedata.normalize('NFC',s))
     return re.findall(r'[^\W_]+',s,flags=re.UNICODE)
 
-def queries(title,kind):
-    clean=' '.join(re.findall(r'[^\W_]+',title,flags=re.UNICODE))
-    if kind!='comic':return [title,clean]
-    no_volume=VOLUME.sub(' ',title)
-    main=' '.join(re.findall(r'[^\W_]+',no_volume,flags=re.UNICODE))
-    parts=re.split(r':|\s+[–—-]\s+',no_volume,maxsplit=1)
-    subtitle=' '.join(re.findall(r'[^\W_]+',parts[1],flags=re.UNICODE)) if len(parts)>1 else ''
-    return list(dict.fromkeys(t for t in (main,clean,subtitle if len(subtitle.split())>=2 else '') if t))
+def words(value):
+    """Tokens for comparing a release with a title: "Über", "Ueber" and "Uber" are one word, "&", "and" and "und" none."""
+    return [fold(t) for t in tokens(value) if t not in ('and','und')]
 
-NOISE=set('audiobook audiobooks hörbuch hoerbuch audiobookcollection unabridged abridged ungekürzt gekürzt ungek% retail proper repack complete collection digital comics comic magazine ebook hybrid marvel dc bitbook roman neuuebersetzung neue uebersetzung paperback tpb hc cd cds mp3 m4b m4a flac opus epub pdf mobi azw3 cbz cbr kbps kbit deutsch german english englisch french français spanish italiano multi web download audiobook english german edition ausgabe verlag read by narrated narrator gelesen von deutschsprachig'.split())
+def fold(word):
+    return word.replace('ae','a').replace('oe','o').replace('ue','u')
+
+ARTICLES={'the','a','an','der','die','das','ein','eine','le','la','les','el'}
+# What catalogs add behind a title and release names usually leave out.
+EDITION=re.compile(r'\s*(?:[\(\[][^\)\]]*[\)\]]|(?:[:,–—]|\s-)\s*(?:a\s+novel|roman|thriller|unabridged|ungek[üu]rzt(?:e\s+\w+)?|(?:book|band|teil|volume|vol\.)\s*\d+.*))',re.I)
+
+def core(title):
+    return EDITION.sub(' ',str(title or '')).strip(' :-–—,') or str(title or '')
+
+def main_title(title):
+    head=re.split(r':|\s+[–—-]\s+',core(title),maxsplit=1)[0].strip()
+    return head if any(t not in ARTICLES for t in tokens(head)) else core(title)
+
+def plain(value):
+    """A search term as indexers expect it: no punctuation, apostrophes joined."""
+    return ' '.join(re.findall(r'[^\W_]+',APOSTROPHES.sub('',unicodedata.normalize('NFC',str(value or ''))),flags=re.UNICODE))
+
+def surname(author):
+    first=re.split(r'[,;&]| and | und ',str(author or ''))[0]
+    parts=[p for p in plain(first).split() if len(p)>2 and p.casefold() not in ('jr','sr','phd')]
+    return parts[-1] if parts else ''
+
+def transliterate(term):
+    for a,b in zip('äöüÄÖÜß',('ae','oe','ue','Ae','Oe','Ue','ss')):term=term.replace(a,b)
+    return term
+
+def queries(title,kind,author='',localized=(),aliases=()):
+    """Search terms in two waves: precise ones first, broader ones only when those find nothing."""
+    name=surname(author)
+    full=plain(core(title))
+    main=plain(main_title(title))
+    if kind=='comic':
+        full=plain(VOLUME.sub(' ',core(title))) or full
+        main=plain(VOLUME.sub(' ',main_title(title))) or main
+    local=[plain(core(t)) for t in localized]
+    first=[main,*local[:2]]
+    if name and main:first.append(name+' '+main)
+    second=[full,plain(title)]
+    parts=main.split()
+    if len(parts)>1 and parts[0].casefold() in ARTICLES:second.append(' '.join(parts[1:]))
+    # Some posts drop the possessive word or spell it apart.
+    if APOSTROPHES.search(title):second.append(plain(re.sub(r"\S*['’]s\b",' ',core(title))))
+    second+=[plain(core(a)) for a in aliases]+local[2:4]
+    if kind=='comic':
+        pieces=re.split(r':|\s+[–—-]\s+',VOLUME.sub(' ',core(title)),maxsplit=1)
+        if len(pieces)>1 and len(plain(pieces[1]).split())>=2:second.append(plain(pieces[1]))
+    def variants(terms):
+        out=[]
+        for term in terms:
+            if not term:continue
+            out.append(transliterate(term))
+        return list(dict.fromkeys(out))
+    first=variants(first)
+    bare=[''.join(c for c in unicodedata.normalize('NFD',t) if not unicodedata.combining(c)).replace('ß','ss') for t in [main,*local[:1]] if re.search('[äöüÄÖÜ]',t)]
+    second=[t for t in dict.fromkeys(bare+variants(second)) if t.casefold() not in {f.casefold() for f in first}]
+    return first[:3],second[:4]
+
+NOISE={fold(w) for w in tokens('audiobook audiobooks hörbuch hoerbuch hörbücher audiobookcollection unabridged abridged ungekürzt gekürzt ungek unabr autorenlesung lesung retail proper repack complete collection digital comics comic magazine ebook e book hybrid marvel dc bitbook roman novel neuuebersetzung neue uebersetzung paperback tpb hc cd cds mp3 m4b m4a aac ogg flac opus epub pdf mobi azw azw3 cbz cbr kbps kbit k vbr cbr deutsch german ger deu de english englisch eng en french français spanish italiano multi ml web rip webrip download edition ausgabe auflage verlag read by narrated narrator gelesen von vom der sprecher deutschsprachig yenc nzb repost nmr')}
 YEAR=re.compile(r'^(?:18|19|20)\d{2}$')
+SEPARATORS=re.compile(r'\s+[-–—|]\s+|[._]-[._]|[\[\](){}"]|\s*[:;/]\s+')
+
+def tidy(release):
+    """Strip what posting tools add around a name."""
+    release=re.sub(r'\((?:[^)]*(?:empire|phd|digital|scan|retail|ebook|cbr|cbz)|[a-z])\)', ' ', release, flags=re.I)
+    release=re.sub(r'\byEnc\b.*$|[\[(]\d+\s*/\s*\d+[\])]|\.(?:nzb|rar|par2|zip)\b',' ',release,flags=re.I)
+    # "Some.Title.German.EPUB-GROUP": the last part names the poster.
+    if ' ' not in release.strip():release=re.sub(r'(?<=[._])([^._-]+)-[A-Za-z0-9]{2,12}$',r'\1',release.strip())
+    return release
+
+def extras(parts,author_set):
+    return [w for w in parts if w not in author_set and w not in NOISE and not YEAR.fullmatch(w)
+            and not re.fullmatch(r'\d+(?:kbps|kbit|bit|khz|k)',w)]
+
+def stands_alone(release,title,author_set):
+    """Whether one part of "Author - Series 01 - Title" is exactly the title, and none continues it."""
+    exact=False
+    bare=[t for t in title if t not in ARTICLES]
+    for segment in SEPARATORS.split(release):
+        part=extras(words(segment),author_set-set(title))
+        if not part:continue
+        trimmed=[t for t in part if t not in ARTICLES]
+        if part==title or trimmed==bare:exact=True
+        elif any(trimmed[i:i+len(bare)]==bare for i in range(len(trimmed)-len(bare)+1)) and any(not t.isdigit() for t in trimmed if t not in bare):
+            return False
+    return exact
 
 def match(x,b):
-    release=x.get('title') or ''
-    release=re.sub(r'\((?:[^)]*(?:empire|phd|digital|scan|retail|ebook|cbr|cbz)|[a-z])\)', ' ', release, flags=re.I)
-    raw=tokens(release)
+    release=tidy(x.get('title') or '')
+    raw=words(release)
     if b.get('kind')=='manga':raw=[t for t in raw if t!='manga']
     titles=[b.get('title',''),*(b.get('aliases') or [])]
     titles.extend(t for values in (b.get('localizedTitles') or {}).values() for t in values)
-    titles+= [re.split(r'[:–—]',t,1)[0] for t in titles if t]
-    author=tokens(b.get('author'))
+    titles+= [core(t) for t in titles if t]
+    titles+= [main_title(t) for t in titles if t]
+    titles=list(dict.fromkeys(t for t in titles if t))
+    author=words(b.get('author'))
     author_set={w for w in author if len(w)>2}
-    names=[part for part in (tokens(a) for a in re.split(r'[,;]',b.get('author') or '')) if part]
+    names=[part for part in (words(a) for a in re.split(r'[,;&]',b.get('author') or '')) if part]
     def full_name_match(parts,name):
         return name[-1] in parts and (len(name)==1 or any(w in parts for w in (name[0],name[0][0])))
     years={w for w in tokens(x.get('title')) if YEAR.fullmatch(w)}
     if YEAR.fullmatch(str(x.get('sourceYear') or '')):years.add(str(x['sourceYear']))
     expected=set(re.findall(r'\b(?:18|19|20)\d{2}\b',str((b.get('metadata') or {}).get('Published') or '')))
     if not expected and b.get('year'):expected={str(b['year'])[:4]}
-    target_volumes={t for title in titles for t in tokens(title) if t.startswith('volume') and t[6:].isdigit()}
+    target_volumes={t for title in titles for t in words(title) if t.startswith('volume') and t[6:].isdigit()}
     source_volumes={t for t in raw if t.startswith('volume') and t[6:].isdigit()}
     volume_note=False
     if target_volumes and source_volumes and not source_volumes.issubset(target_volumes):return None
@@ -50,7 +134,7 @@ def match(x,b):
         else:return None
     best=None
     for title in titles:
-        ts=tokens(title)
+        ts=words(title)
         if not ts:continue
         variants=[ts]
         if any(t.startswith('volume') and t[6:].isdigit() for t in ts) and len(ts)>=4:
@@ -62,18 +146,21 @@ def match(x,b):
                 rest=list(remaining)
                 bilingual=False
                 for alias in titles:
-                    at=tokens(alias)
+                    at=words(alias)
                     if not at or at==ts:continue
                     for j in range(len(rest)-len(at)+1):
                         if rest[j:j+len(at)]==at:
                             rest=rest[:j]+rest[j+len(at):];bilingual=True;break
-                extra=[w for w in rest if w not in author_set and w not in NOISE and not YEAR.fullmatch(w)
-                       and not re.fullmatch(r'\d+(?:kbps|kbit|bit|khz)',w)]
+                extra=extras(rest,author_set)
                 if bilingual:extra=[w for w in extra if w not in ('01','1')]
-                if any(w.isdigit() or (w.startswith('volume') and w[6:].isdigit()) for w in extra):continue
-                structured=tokens(x.get('sourceAuthor'))
+                structured=words(x.get('sourceAuthor'))
                 if structured and names and not any(full_name_match(structured,n) for n in names):continue
                 author_hit=any(full_name_match(remaining+structured,n) for n in names)
+                last_name=any(n[-1] in remaining+structured for n in names)
+                # A series name and number around the title do not make it another book.
+                if extra and (author_hit or last_name) and stands_alone(release,ts,author_set):
+                    extra=[];author_hit=True
+                if any(w.isdigit() or (w.startswith('volume') and w[6:].isdigit()) for w in extra):continue
                 score=70+15*author_hit+min(5,len(ts))+5*bool(years & expected)-min(35,5*len(extra))
                 result=(score,author_hit,extra)
                 if best is None or score>best[0]:best=result
@@ -99,12 +186,15 @@ def nearby(x,b):
     # Only offer candidates sharing distinctive title words. Never auto-confirm these.
     stop={'the','a','an','to','of','and','der','die','das','und','of','den','des','vol','volume','band'}
     def meaningful(s):
-        return {t for t in tokens(s) if len(t)>2 and t not in stop and not YEAR.fullmatch(t)
+        return {t for t in words(s) if len(t)>2 and t not in stop and not YEAR.fullmatch(t)
                 and not (t.startswith('volume') and t[6:].isdigit())}
-    wanted=meaningful(b.get('title'))
+    wanted=meaningful(core(b.get('title')))
     found=meaningful(x.get('title'))
     common=wanted & found
-    if len(common)<2 or len(common)/max(len(wanted),1)<.6:return None
+    name=fold((tokens(surname(b.get('author'))) or [''])[0])
+    enough=len(common)>=2 and len(common)/max(len(wanted),1)>=.6
+    # A one-word title is only worth showing next to its author.
+    if not enough and not (common and len(wanted)==1 and name in found):return None
     return dict(score=30+len(common),status='possible',issues=['Similar title · Check edition and author'],sourceYears=sorted(
         t for t in tokens(x.get('title')) if YEAR.fullmatch(t)))
 

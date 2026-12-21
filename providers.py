@@ -34,7 +34,7 @@ def _tb(endpoint, upload=None, **params):
 def _result(title, size, source, ref,kind='audio'):
     token = secrets.token_urlsafe(24)
     with _lock:
-        while _refs and (len(_refs) >= 5000 or next(iter(_refs.values()))[0] < time.monotonic()):
+        while _refs and (len(_refs) >= 20000 or next(iter(_refs.values()))[0] < time.monotonic()):
             del _refs[next(iter(_refs))]
         _refs[token] = time.monotonic() + 3600, ref
     return dict(kind=kind,title=title, size=int(size or 0), source=source, id=token)
@@ -114,21 +114,31 @@ def _indexers(bucket):
         result.append(dict(id=x['id'],name=labels.get(str(x['id'])) or x['name'],url=url,host=urlsplit(url).hostname))
     return result
 
-def _newznab(q,kind='audio',broad=False):
+CATEGORIES={False:{'audio':[3030],'ebook':[7020],'comic':[7030]},
+            True:{'audio':[3030,3000],'ebook':[7020,7000],'comic':[7030,7000]}}
+def usable(title,kind):
+    """Parent categories mix media: drop what is clearly something else."""
+    if kind=='ebook':return not re.search(r'\b(comics?|graphic[ ._-]*novels?|cbz|cbr|manga)\b',title,re.I)
+    if kind=='comic':return not re.search(r'\b(epub|mobi|azw3|audiobook|h(?:ö|oe)rbuch|mp3|m4b)\b',title,re.I)
+    return not re.search(r'\b(1080p|2160p|720p|x264|x265|bluray|epub|cbz|cbr)\b',title,re.I)
+
+def prowlarr_ids():
+    """Indexers of the built-in Prowlarr that no own connection already covers."""
     api=os.getenv('NEWZNAB_URL','').rstrip('/')
-    if not api or any(s['url']==api for s in conn.read()['sources']):return
+    if not api or any(s['url']==api for s in conn.read()['sources']):return {}
     custom={urlsplit(x['url']).hostname for x in conn.read()['sources']}
-    names={x['id']:x['name'] for x in indexers() if x['host'] not in custom}
-    ids=list(names)
+    return {x['id']:x['name'] for x in indexers() if x['host'] not in custom}
+
+def _newznab(q,kind='audio',broad=False,indexer=None):
+    api=os.getenv('NEWZNAB_URL','').rstrip('/')
+    names=prowlarr_ids()
+    ids=[i for i in names if indexer in (None,i)]
     if not ids:return
-    q=q.replace('ä','ae').replace('ö','oe').replace('ü','ue').replace('ß','ss').replace('Ü','Ue').replace('Ä','Ae').replace('Ö','Oe')
-    r=requests.get(api+'/api/v1/search',params=dict(query=q,categories=({'audio':3000,'ebook':7000,'comic':7000} if broad else {'audio':3030,'ebook':7020,'comic':7030})[kind],type='search',indexerIds=ids),headers={'X-Api-Key':os.environ['NEWZNAB_API_KEY']},timeout=55)
+    r=requests.get(api+'/api/v1/search',params=dict(query=q,categories=CATEGORIES[broad][kind],type='search',indexerIds=ids,limit=100),headers={'X-Api-Key':os.environ['NEWZNAB_API_KEY']},timeout=55)
     r.raise_for_status()
     for x in r.json():
         url=x.get('downloadUrl') or ''
-        if url.startswith(api+'/'):
-            is_comic=bool(re.search(r'\b(comics?|graphic[ ._-]*novels?|cbz|cbr|manga)\b',x['title'],re.I))
-            if kind=='ebook' and is_comic:continue
+        if url.startswith(api+'/') and usable(x['title'],kind):
             yield _result(x['title'],x['size'],'Usenet · '+names.get(x['indexerId'],x['indexer']),('nzb',url),kind)
 
 def sab(mode,files=None,**params):

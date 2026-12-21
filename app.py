@@ -1,7 +1,7 @@
 from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
-import connections,languages,orbit,catalog,matching,ratings,library_tools,sync
+import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -51,7 +51,7 @@ def persist():
         tmp.replace(history)
 
 def norm(t):
-    t=t.casefold().replace('ä','ae').replace('ö','oe').replace('ü','ue')
+    t=matching.APOSTROPHES.sub('',t).casefold().replace('ä','ae').replace('ö','oe').replace('ü','ue')
     return ' '.join(re.findall('[a-z0-9]+',unicodedata.normalize('NFKD',t).encode('ascii','ignore').decode()))
 def rank(data,books,q):
     term=norm(q)
@@ -261,56 +261,93 @@ def search():
     selected=requested_chapters()
     if selected and (not target or target['kind']!='manga'):abort(400)
     local=pool.submit(orbit.search,q,kind,lang)
-    tasks={}
     localized=[]
     for code in languages.SUPPORTED.get(lang,())[:2]:
         localized.extend((target or {}).get('localizedTitles',{}).get(code,[]))
-    variants=matching.queries(q,kind) if target else [q]
-    terms=list(dict.fromkeys(variants[:1]+localized+variants[1:]+[a for a in (target or {}).get('aliases',[]) if a and a!=q]))[:3]
+    if target:
+        first,second=matching.queries(q,kind,target.get('author'),localized,target.get('aliases') or [])
+    else:
+        typed=matching.transliterate(matching.plain(q)) or q
+        parts=typed.split()
+        first=[typed]
+        second=[' '.join(parts[1:])] if len(parts)>1 and parts[0].casefold() in matching.ARTICLES else []
     if selected:
         # Bound external requests on large ranges and filter the full series results locally.
-        terms=[q+' c'+n.zfill(3) for n in selected[:3]]+[q]
-        if len(selected)==1:terms.insert(0,q+' Chapter '+selected[0])
-    for term in terms:
-        tasks[pool.submit(lambda t:list(p.cached(t,kind)),term)]='TorBox Cache'
-        tasks[pool.submit(lambda t:list(p._cloud(t)),term)]='TorBox Cloud'
-        if kind in ('','audio'):
-            tasks[pool.submit(lambda t:list(p.librivox(t,lang)),term)]='LibriVox'
-            if not target:tasks[pool.submit(metadata,term,lang)]='Audiobook metadata'
-            tasks[pool.submit(lambda t:list(p._newznab(t)),term)]='Usenet audiobook'
-        if kind in ('','ebook'):
-            tasks[pool.submit(lambda t:list(p.gutenberg(t,lang)),term)]='Gutenberg'
-            if not target:tasks[pool.submit(ebookmeta,term,lang)]='Book metadata'
-            tasks[pool.submit(lambda t:list(p._newznab(t,'ebook')),term)]='Usenet book'
-        if kind=='comic':
-            tasks[pool.submit(lambda t:list(p._newznab(t,'comic')),term)]='Usenet comic'
-        for src in connections.read()['sources']:
-            for k in ([kind] if kind else ['audio','ebook','comic']):
-                tasks[pool.submit(lambda s,t,k:list(connections.direct(s,t,k)),src,term,k)]=src['name']
-    def collect(tasks):
-        for future,name in tasks.items():
-            try:
-                if name in ('Audiobook metadata','Book metadata'):books.extend(future.result())
-                else:data.extend(future.result())
-            except Exception as e:
-                print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
-    collect(tasks)
-    if target:
-        eligible=[x for x in data if x['kind']==kind and (not lang or languages.identify(x)==lang)]
-        found=chapters.matching_rows(eligible,target,selected)
-        if not any(x['match']['status'] in ('confirmed','plausible','title','edition') for x in found):
-            # Some indexers file comics under general Books or use broader audio categories.
-            # Repeat with parent categories before declaring that nothing was found.
-            fallback={}
-            for term in terms[:2]:
-                fallback[pool.submit(lambda t:list(p._newznab(t,kind,True)),term)]='Usenet · all subcategories'
-                for src in connections.read()['sources']:
-                    fallback[pool.submit(lambda s,t:list(connections.direct(s,t,kind,True)),src,term)]=src['name']
-            collect(fallback)
-    for x in data:x['lang']=languages.identify(x)
-    data=[x for x in data if (not kind or x['kind']==kind) and (not lang or x['lang']==lang)]
-    data=chapters.matching_rows(data,target,selected) if target else rank(data,books,q)
-    if lang:warnings.append('Only releases with an identifiable language are shown. '+('Audio samples are checked before import.' if kind=='audio' else ''))
+        series=matching.plain(q)
+        first=[series+' c'+n.zfill(3) for n in selected[:3]]+[series]
+        if len(selected)==1:first.insert(0,series+' Chapter '+selected[0])
+        second=[]
+    title_words={w.casefold() for t in [q,*(target or {}).get('aliases',[])] for w in matching.plain(t).split()}
+    def sources(term,broad,libraries):
+        """(name, key, work) for every source that can answer this term."""
+        jobs=[]
+        def add(name,key,work):jobs.append((name,key+(term.casefold(),),work))
+        if libraries:
+            add('TorBox Cache',('cache',kind),lambda:p.cached(term,kind))
+            add('TorBox Cloud',('cloud',),lambda:p._cloud(term))
+            if kind in ('','audio'):add('LibriVox',('librivox',lang),lambda:p.librivox(term,lang))
+            if kind in ('','ebook'):add('Gutenberg',('gutenberg',lang),lambda:p.gutenberg(term,lang))
+        for k in ([kind] if kind else ['audio','ebook','comic']):
+            # One request per indexer, so a slow one does not hold back the others.
+            for ident,name in prowlarr.items():
+                add('Usenet · '+name,('prowlarr',ident,k,broad),lambda k=k,ident=ident:p._newznab(term,k,broad,ident))
+            for src in own:
+                add(src['name'],('own',src['id'],src['url'],k,broad),lambda k=k,src=src:connections.direct(src,term,k,broad))
+        return jobs
+    own=connections.read()['sources']
+    try:prowlarr=p.prowlarr_ids()
+    except Exception:
+        prowlarr={};warnings.append('Default Prowlarr unavailable')
+    lookups={}
+    if not target:
+        for k,name,load in (('audio','Audiobook metadata',metadata),('ebook','Book metadata',ebookmeta)):
+            if kind in ('',k):lookups[pool.submit(load,q,lang)]=name
+    deadline=time.monotonic()+40
+    asked=[]
+    def ask(terms,broad,libraries,seconds):
+        jobs=[job for i,term in enumerate(terms) for job in sources(term,broad,libraries and i<2)]
+        rows,failed,slow=searching.collect(jobs,max(1,min(seconds,deadline-time.monotonic())))
+        data.extend(rows);asked.extend(terms)
+        warnings.extend(name+' unavailable' for name in failed)
+        warnings.extend(name+' is slow · search again in a moment for its results' for name in slow)
+    def prepare(rows):
+        kept=[]
+        for x in rows:
+            if kind and x['kind']!=kind:continue
+            found=languages.identify(x,title_words)
+            if lang and found and found!=lang:continue
+            # Most posts name no language. Keep them; the import checks the files.
+            x['lang']=found or lang or ''
+            x['assumed']=bool(lang) and not found
+            kept.append(x)
+        return kept
+    def judge():
+        rows=prepare(data)
+        if not target:return rank(rows,books,q)
+        found=chapters.matching_rows(rows,target,selected)
+        for x in found:
+            if x['assumed'] and lang!='en':
+                x['match']['issues'].append('Language not stated')
+                if x['match']['status'] in ('confirmed','plausible'):x['match']['status']='title'
+                elif x['match']['status'] in ('title','edition'):x['match']['status']='possible'
+        order={'confirmed':0,'plausible':0,'title':1,'edition':1,'possible':2}
+        if not selected:found.sort(key=lambda x:(order[x['match']['status']],x['assumed'],-x['match']['score']))
+        return found
+    def good(rows):
+        if not target:return len(rows)>=3
+        return any(x['match']['status']!='possible' for x in rows)
+    ask(first,bool(target),True,22)
+    found=judge()
+    if not good(found):
+        # Nothing convincing yet: broader spellings, and the parent categories some indexers file under.
+        ask(second[:2]+first[:1],True,False,15)
+        found=judge()
+    for future,name in lookups.items():
+        try:books.extend(future.result(timeout=max(1,deadline-time.monotonic())))
+        except Exception as e:
+            print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
+    data=judge()
+    if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
     if request.user.get('searching')!=marker:return jsonify(error='A new search has started'),409
     request.user.update(books=books,matchedCatalog=request.json.get('catalogId') if target else None,results={x['id']:dict(x,requested=lang) for x in data})
     try:stored=local.result()
@@ -320,7 +357,7 @@ def search():
         checked=chapters.matching_rows([dict(x,sourceAuthor=x.get('author','')) for x in stored if x['kind']==kind],target,selected)
         stored=[dict(x,match=dict(status='library',issues=[],sourceYears=[])) for x in checked
                 if x['match']['status'] in ('confirmed','plausible') or x.get('chapterNumber')]
-    return jsonify(results=stored+data,books=[],warnings=list(dict.fromkeys(warnings)),searched=len(terms))
+    return jsonify(results=stored+data,books=[],warnings=list(dict.fromkeys(warnings)),searched=len(dict.fromkeys(asked)))
 def download_sources(x,alternatives,tmp,update):
     errors=[]
     for n,source in enumerate([x]+alternatives):
@@ -601,7 +638,7 @@ def review_fields(book,source):
         years=[str(y) for y in match.get('sourceYears',[])]
         add('Year',wanted,', '.join(years),'match' if wanted and wanted in years else None)
         if source.get('chapterNumber'):add('Chapter',source['chapterNumber'],'In release title','match')
-    add('Language',source.get('requested') or source.get('searchLang'),source.get('lang') or source.get('chapterLang'))
+    add('Language',source.get('requested') or source.get('searchLang'),None if source.get('assumed') else source.get('lang') or source.get('chapterLang'))
     meta=book.get('metadata') or {}
     for key in ('ISBN','Publisher','Duration','Pages','Format'):
         value=source.get('edition',{}).get(key)
@@ -628,7 +665,8 @@ def download():
         elif x.get('chapterNumber'):b=dict(b,title=b['title']+' · Chapter '+x['chapterNumber'])
         elif b['kind']=='manga':b=manga_edition(b,x['title'])
     elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Please search again'),400
-    if x['requested'] and (x['requested']!=languages.identify(x) or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Language selection changed. Search again.'),409
+    stated=x['lang'] if 'lang' in x else languages.identify(x)
+    if x['requested'] and (x['requested']!=stated or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Language selection changed. Search again.'),409
     title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
     if x['kind']=='ebook':title+=' [E-Book]'
     if x['kind']=='comic':title+=' [Manga]' if b and b['kind']=='manga' else ' [Comic]'

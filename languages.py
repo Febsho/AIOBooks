@@ -24,7 +24,8 @@ SUPPORTED={
  'fi':('fin','finnish','finnisch','suomi'),
  'tr':('tur','turkish','türkisch','türkçe'),
 }
-def identify(item):
+def identify(item,own=()):
+    """The single language a release states. `own` holds words of the book's title, which state nothing."""
     title=item['title']
     if item['source'].startswith('LibriVox'):title=item['source']
     declared=item.get('declared','') or ''
@@ -32,8 +33,8 @@ def identify(item):
     if re.search(r'\b(multi(?:lingual)?|bilingual|dual)\b',combined,re.I):return ''
     marks=set()
     for lang,names in SUPPORTED.items():
-        pattern='|'.join(names)
-        if re.search(r'(?<![^\W_])(?:'+pattern+r')(?![^\W_])',combined,re.I):marks.add(lang)
+        pattern='|'.join(n for n in names if n not in own)
+        if pattern and re.search(r'(?<![^\W_])(?:'+pattern+r')(?![^\W_])',combined,re.I):marks.add(lang)
         # Two-letter codes are only accepted when explicitly separated as a release tag.
         if declared.lower().strip()==lang or re.search(r'(?:^|[.\[(_-])'+lang+r'(?:$|[.\])_-])',title,re.I) or re.search(r'\b'+lang.upper()+r'\b',title):
             marks.add(lang)

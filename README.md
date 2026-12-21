@@ -31,6 +31,12 @@ For private services set INDEXER_ORIGINS in .env to a comma-separated list of ex
 
 Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Missing author and description fields can also be filled from Open Library author records, Google Books (matching ISBN and title), and the German National Library. External lookups send catalog identifiers to those services. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
 
+## How release search works
+
+A search first asks every source for the plain main title, the localized title and author plus title. Only if nothing convincing comes back does it try other spellings and the parent categories. Each indexer is asked separately and the page does not wait longer than about 40 seconds; an answer that arrives later is kept for ten minutes, so searching again shows it. A search uses at most about six requests per indexer, which counts against indexer limits.
+
+With a language selected, releases that name no language stay in the list, because most posts name none. For languages other than English they are marked **Language not stated**. Audio samples and EPUB metadata are still checked before import.
+
 ## Manga chapters and Aidoku
 
 In **Connections → Aidoku**, paste an HTTPS source-list URL that you chose, load it, search by name or source ID, then connect individual sources. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
