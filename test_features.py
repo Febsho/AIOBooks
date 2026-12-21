@@ -55,7 +55,8 @@ class Connections(unittest.TestCase):
 
 
 class Discovery(unittest.TestCase):
-    def test_cache(self):
+    @patch('storecharts.snapshot',return_value={})
+    def test_cache(self,charts):
         with tempfile.TemporaryDirectory() as folder, patch.object(catalog, '_directory', Path(folder)), \
                 patch.object(catalog, '_daily', {}), patch.object(catalog, '_pending', {}), \
                 patch.object(catalog, '_shelves', return_value=[('Shelf',[{'id':'one'}])]) as build:
@@ -195,7 +196,8 @@ class ExpandedCatalog(unittest.TestCase):
             client.post('/catalog',json=dict(kind='manga',q='Monster'))
             self.assertEqual(client.post('/detail',json={'id':book['id']}).json['book']['title'],'Monster')
 
-    def test_previous_snapshot_while_refreshing(self):
+    @patch('storecharts.snapshot',return_value={})
+    def test_previous_snapshot_while_refreshing(self,charts):
         import json
         with tempfile.TemporaryDirectory() as folder,patch.object(catalog,'_directory',Path(folder)), \
                 patch.object(catalog,'_daily',{}),patch.object(catalog,'_pending',{}), \
@@ -426,3 +428,34 @@ class ComicPublishers(unittest.TestCase):
             self.assertTrue(all(b['cover'] and b['kind']=='comic' and b['title'] for b in books))
         with patch.object(catalog,'_daily',{'comic':(0,list(groups.items()))}),patch('catalog.comic_search',return_value=[]):
             self.assertTrue(catalog.search('Spider-Man','comic','global'))
+
+class StoreChartTests(unittest.TestCase):
+    def test_graphic_novels(self):
+        import storecharts
+        item={'id':{'attributes':{'im:id':'123'},'label':'https://books.apple.com/us/book/id123'},
+              'im:name':{'label':'Example'},'im:artist':{'label':'Writer'},
+              'im:image':[{'label':'https://is1-ssl.mzstatic.com/image/0x170bb.png'}],
+              'category':{'attributes':{'im:id':'10015'}}}
+        self.assertEqual(storecharts.entry(item,'comic')['id'],'apple-comic:123')
+        self.assertIsNone(storecharts.entry(item,'ebook'))
+        item['category']['attributes']['im:id']='10016'
+        self.assertIsNone(storecharts.entry(item,'comic'))
+
+    def test_mix_and_publisher(self):
+        import storecharts
+        def row(n):
+            return dict(id=str(n),title='Story '+str(n),author='Creator',metadata={'Publisher':'Marvel Entertainment'})
+        feeds={'us':[row(i) for i in range(6)],'gb':[row(0),row(10)]}
+        featured=storecharts.selections(feeds,'comic')[0][1]
+        self.assertEqual([x['id'] for x in featured],['0','10','1','2'])
+        with patch.object(catalog,'_daily',{'comic':(1,[('Marvel',[row(12)])])}), \
+             patch('catalog._base_shelves',return_value=[('Marvel',[row(12)])]),patch('storecharts.snapshot',return_value=feeds):
+            self.assertEqual(len(dict(catalog.shelves('comic','global'))['Marvel']),8)
+
+    def test_outage_retains_previous_market(self):
+        import storecharts
+        with tempfile.TemporaryDirectory() as tmp,patch.object(storecharts,'_state',{}), \
+             patch('storecharts.fetch',side_effect=[[],[{'id':'new'}],[],[]]):
+            path=Path(tmp)/'daily.json'
+            storecharts._update(path,'comic',1,{'us':[{'id':'saved'}]})
+            self.assertEqual(storecharts.cached(path),[[{'id':'saved'}],[{'id':'new'}]])

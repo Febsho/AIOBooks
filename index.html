@@ -429,6 +429,7 @@ function paintRating(node,r){
 }
 function queueRating(b,node){
  if(b.rating){paintRating(node,b.rating);return}
+ if(b.id?.startsWith('apple-')){node.textContent='';return}
  if(b.kind==='manga'){paintRating(node,null);return}
  if(ratingMemo.has(b.id)){paintRating(node,ratingMemo.get(b.id));return}
  if(!ratingQueue.has(b.id))ratingQueue.set(b.id,new Set());
@@ -517,7 +518,7 @@ const coverObserver=new IntersectionObserver(entries=>{
 },{rootMargin:'240px 120px'});
 const detailRequests=new Map();
 function prepareDetail(b){
- if(!['comic','ebook'].includes(b.kind))return Promise.resolve(b);
+ if(b.id?.startsWith('apple-')||!['comic','ebook'].includes(b.kind))return Promise.resolve(b);
  const old=detailRequests.get(b.id);
  if(old&&old.until>Date.now())return old.pending;
  const pending=api('/detail',{id:b.id}).then(d=>d.book||b).catch(()=>{detailRequests.delete(b.id);return b});
@@ -542,6 +543,10 @@ function cachedShelves(category){
  if(entry?.day===today&&Date.now()<entry.expires)return entry.promise;
  let promise=api('/catalog',{kind:category}).then(data=>{
    if(!data.groups.some(g=>g.items.length)||data.groups[0]?.title.startsWith('Offline'))shelvesCache.delete(category);
+   if(data.groups.every(g=>g.title.includes('Apple Books'))||category!=='manga'&&data.groups.filter(g=>g.title.includes('Apple Books')).length<5){
+     const cached=shelvesCache.get(category);
+     if(cached)cached.expires=Date.now()+30000
+   }
    return data
  }).catch(e=>{shelvesCache.delete(category);throw e});
  shelvesCache.set(category,{day:today,promise,expires:Date.now()+1800000});return promise
@@ -631,6 +636,12 @@ function discovery(groups,books,category){
  ['The Shortlist','Highest scores among titles with at least ten ratings.',books.filter(b=>b.rating?.count>=10).sort((a,b)=>b.rating.average-a.rating.average).slice(0,30)]
  ];
  for(const g of groups.filter(g=>!publishers.includes(g)).slice(0,8))picks.push([g.title,g.title.startsWith('Top 10')?'Follow the latest shifts in your catalog.':'Explore the full selection of '+names[category].toLowerCase()+'.',g.items]);
+ const featured=picks.findIndex(([title])=>title==='Across the Charts · Apple Books');
+ if(featured>=0){
+   const [card]=picks.splice(featured,1);
+   card[1]='A mix of bestsellers from the US, UK, Germany and France.';
+   picks.unshift(card)
+ }
  for(const [name,description,items] of picks){
    if(!items.length)continue;
    const card=text('button');
@@ -732,7 +743,7 @@ async function loadShelves(){
    browse.hidden=false;browse.textContent='All '+books.length.toLocaleString('en-US')+' titles ↗';
    browse.onclick=()=>showCollection(names[kind],books);
    let nodes=renderedShelves.get(d);
-   if(!nodes){nodes=[discovery(groups,books,kind),spotlight(books),...groups.map(shelf)];renderedShelves.set(d,nodes)}
+   if(!nodes){nodes=[discovery(groups,books,kind),spotlight(groups[0].title.includes('Apple Books')?groups[0].items:books),...groups.map(shelf)];renderedShelves.set(d,nodes)}
    box.replaceChildren(...nodes)
  }catch(e){if(n===revision)message(box,e.message)}
 }

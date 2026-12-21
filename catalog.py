@@ -3,6 +3,7 @@ import json, copy
 from pathlib import Path
 import matching
 import manga
+import storecharts
 import time, threading, re, html
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -240,6 +241,12 @@ def search(q,kind,lang):
     with _lock:
         groups=_daily.get(kind,(-1,[]))[1]
     hits={}
+    if kind in storecharts.FEEDS:
+        path=_directory/f'apple-charts-{kind}.json'
+        for books in storecharts.cached(path):
+            for book in books:
+                if words and words.issubset(matching.tokens(book['title']+' '+book['author'])):
+                    hits[book['id']]=book
     for _,books in groups:
         for b in books:
             fields=[b['title'],b.get('author') or '',*(b.get('aliases') or [])]
@@ -456,6 +463,32 @@ def english_groups(groups):
 
 
 def shelves(kind,lang,wait=True):
+    if kind=='manga':
+        rows=_base_shelves(kind,lang,wait)
+        if rows:rows.sort(key=lambda g:g[0] not in ('Trending now','Masterpieces'))
+        return rows
+    _base_shelves(kind,lang,False)
+    feeds=storecharts.snapshot(_directory,kind,wait)
+    if not wait:return
+    top=storecharts.selections(feeds,kind)
+    with _lock:
+        ready=bool(_daily.get(kind,(-1,[]))[1])
+    if top and not ready:return top
+    groups=_base_shelves(kind,lang)
+    if kind=='comic' and top:
+        additions={'Marvel':[], 'DC':[], 'Image Comics':[], 'Dark Horse':[]}
+        for rows in feeds.values():
+            for book in rows:
+                publisher=book['metadata'].get('Publisher','').casefold()
+                for name in additions:
+                    if publisher.startswith(name.casefold()):additions[name].append(book)
+        groups=[(name,comic_unique(additions[name]+rows) if name in additions else rows) for name,rows in groups]
+    if top and kind=='audio':
+        ranked={b['id']:b for _,books in top for b in books}
+        groups=[(name,[ranked.get(b['id'],b) for b in rows]) for name,rows in groups]
+    return top+groups
+
+def _base_shelves(kind,lang,wait=True):
     path=_directory/('daily-v7-comic.json' if kind=='comic' else f'daily-v6-{kind}.json')
     with _lock:
         if kind not in _daily:
