@@ -472,7 +472,7 @@ def chapter_list():
                 tickets=u.setdefault('chapters',{})
                 if len(tickets)>=1200:tickets.pop(next(iter(tickets)))
                 tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language,searchLang=lang,chapterLabel=label)
-            rows.append(dict(row,label=label,group=group,pages=count,lang=language))
+            rows.append(dict(row,label=label,group=group,pages=count,lang=language,chapterNumber=str(number)))
     return jsonify(rows=rows,more=more,warnings=warnings,configured=bool(entries))
 
 

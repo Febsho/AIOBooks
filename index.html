@@ -74,12 +74,10 @@ dialog[open]{animation:unfold .34s cubic-bezier(.16,1,.3,1)}
 .manga .offlineCover{background:linear-gradient(145deg,#502637,#171322 65%,#613529);writing-mode:vertical-rl;letter-spacing:.15em;color:#ffddbe;font-size:20px;padding:12px}
 #searchTabs{display:flex;flex-wrap:wrap}
 @media(max-width:520px){.tabs{gap:2px;max-width:100%;overflow:auto}.tabs .tab{font-size:13px;padding:9px 10px}}
-#chapterList{max-height:42vh;overflow:auto;scrollbar-color:#835443 transparent}
 #chapterSection,#aidokuPanel{margin:18px 0;padding:16px;border:1px solid #ffffff20;background:linear-gradient(130deg,#ffb7950e,transparent);border-radius:18px}
 #chapterSection h2,#aidokuPanel summary{color:#ffcca9;font-weight:650;cursor:pointer}
 #chapterSection .top{flex-wrap:wrap}
 #chapterSection select{width:auto}
-#chapterList .source>div{flex:1 1 190px}
 #aidokuPanel label{display:block;margin:12px 0}
 #aidokuPanel input,#aidokuPanel select{width:100%}
 .shelf{content-visibility:auto;contain-intrinsic-size:auto 350px}
@@ -193,9 +191,6 @@ header{background:#0e0e11e8}
 #detailPanel .filters{align-items:end}
 #detailPanel .field{min-width:0}
 #detailPanel .field select{width:100%;min-width:0}
-#chapterList:not(:empty){height:min(42svh,360px)}
-#chapterStatus,#sourceStatus{min-height:2.9em}
-#chapterSection:has(#chapterList:empty){min-height:184px}
 #detailPanel .source-list{min-height:110px}
 .tile .rating{min-height:1.55em}
 .typeCover{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;text-align:center;padding:0 9%;font-weight:750;font-size:clamp(14px,1.45vw,22px);line-height:1.16;overflow-wrap:anywhere}
@@ -299,8 +294,6 @@ header{background:#0e0e11e8}
 #chapterPick{max-width:130px}
 #chapterGo{background:var(--accent);color:#171519;flex:1}
 #chapterSelection{color:var(--accent);overflow-wrap:anywhere}
-#chapterStatus{min-height:3em}
-#chapterList:not(:empty){height:min(34svh,340px)}
 #detailPanel .extraInfo{height:clamp(140px,22svh,198px);width:100%;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;margin-top:8px;grid-column:1/-1}
 #detailPanel .extraInfo .description{overflow:visible;max-height:none;white-space:pre-line;margin-top:0}
 #detailPanel .extraInfo .facts{margin-top:14px}
@@ -370,23 +363,22 @@ header{background:#0e0e11e8}
 <dialog id="searchDialog"><div class="top"><h2>Search titles</h2><button class="btn" data-close="searchDialog">×</button></div><form class="searchbar" id="searchForm"><input id="query" placeholder="Title or author …" autocomplete="off" minlength="2" required><button class="btn primary">Search</button></form><label class="field">Preferred source language<select id="searchLang"></select></label><div class="filters" id="searchTabs" aria-label="Search categories"></div><div id="searchResults"></div></dialog>
 <dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><span class="eyebrow">Title details</span><button class="btn" id="toDownloads">Downloads ↓</button><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
 <section id="chapterSection" hidden>
-<div class="top"><h2>Chapters</h2><select id="chapterLang" aria-label="MangaDex language" title="MangaDex language"></select></div>
+<div class="top"><h2>Chapters</h2></div>
 <form id="chapterForm">
  <label for="chapterNumbers">Select chapters</label>
  <div class="chapterControls">
   <input id="chapterNumbers" type="text" autocomplete="off" maxlength="600" placeholder="e.g. 3, 5–8, 12.5" aria-describedby="chapterHelp">
   <select id="chapterPick" aria-label="Add chapter"></select>
  </div>
- <p class="small" id="chapterHelp">Choose up to 100 chapters. The language above applies to MangaDex.</p>
+ <p class="small" id="chapterHelp">Choose up to 100 chapters. All sources use this selection. MangaDex defaults to English when language is set to All.</p>
  <div class="chapterControls">
   <button class="btn" type="button" id="chapterAll">All</button>
   <button class="btn" type="submit" id="chapterGo">Search chapters</button>
  </div>
  <p id="chapterSelection" class="small" role="status"></p>
 </form>
-<div class="small" role="status" id="chapterStatus"></div><div id="chapterList"></div>
-<button id="chapterMore" class="btn" hidden>More chapters</button></section><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
-<div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">All quality levels</option></select></label></div><label class="small"><input type="checkbox" id="uncertain"> Show uncertain matches</label><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div></div>
+</section><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
+<div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">All quality levels</option></select></label></div><label class="small"><input type="checkbox" id="uncertain"> Show uncertain matches</label><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div><button id="chapterMore" class="btn" hidden>Load more chapters</button></div>
 <section hidden id="compare" aria-labelledby="compareTitle" aria-describedby="matchNote">
  <header class="reviewTop">
   <div><div class="eyebrow">Before downloading</div><h2 id="compareTitle">Is this the right edition?</h2></div>
@@ -794,7 +786,7 @@ function resetStage(){
 }
 dialog.addEventListener('close',()=>{
  if(dialog.open)return;
- ++opening;++sourceRevision;++chapterRequest;resetStage()
+ ++opening;++sourceRevision;resetStage()
 });
 function discTitle(book){return book.kind==='audio'}
 function jacket(book,poster){
@@ -846,10 +838,10 @@ async function openDetail(b,origin,source){
  const stage=startFlight(b,origin,source);
 
  $('chapterSection').hidden=b.kind!=='manga';
- $('chapterLang').value=$('searchLang').value||'en';
  $('sourceLang').value=$('searchLang').value;
  selectedChapters='';
- if(b.kind==='manga')setupChapters(b);else findSources();
+ if(b.kind==='manga')setupChapters(b);
+ findSources();
  let enriched=null;
  const pending=prepareDetail(b).then(data=>{enriched=data});
  if(stage)await delay(discTitle(b)?1020:stage.classList.contains('illustrated')?900:730);
@@ -900,13 +892,54 @@ function fillExtra(info,b,loading){
 function normalized(s){return (s||'').toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').normalize('NFKD').replace(/[^a-z0-9]+/g,' ').trim()}
 function format(s){return (s.match(/\b(m4b|mp3|m4a|flac|opus|epub|pdf|mobi|azw3|cbz|cbr)\b/i)||[])[1]?.toUpperCase()||'Unknown'}
 function quality(s){return (s.match(/\b(320\s?kbps|256\s?kbps|192\s?kbps|128\s?kbps|64\s?kbps|lossless|hi.?res|retail|abridged|unabridged|1080p|4k)\b/i)||[])[1]?.toUpperCase()||'Unknown'}
-async function findSources(){let b=current;if(!b)return;let n=++sourceRevision;sourceRows=[];$('sources').replaceChildren();$('sourceStatus').textContent='Searching connected sources …';$('rescan').disabled=true;
- let sourceKind=b.kind==='manga'?'comic':b.kind;
- try{let d=await api('/search',{q:b.title,kind:sourceKind,lang:$('sourceLang').value,catalogId:b.id,chapters:b.kind==='manga'?selectedChapters:''});if(n!==sourceRevision||current?.id!==b.id)return;
- sourceRows=(d.results||[]).filter(r=>r.kind===sourceKind&&r.match).map(r=>({...r,fmt:format(r.title),quality:quality(r.title)}));
- for(let [id,key,label] of [['formatFilter','fmt','All formats'],['qualityFilter','quality','All quality levels']]){let el=$(id);el.replaceChildren(new Option(label,''));for(let v of [...new Set(sourceRows.map(r=>r[key]))].sort())el.add(new Option(v,v))}
- $('sourceStatus').textContent=sourceRows.filter(r=>['confirmed','plausible','title','edition','library'].includes(r.match.status)).length+' potential matches · '+sourceRows.length+' total'+(d.warnings?.length?' · '+d.warnings.join(' · '):'');renderSources()
- }catch(e){if(n===sourceRevision)$('sourceStatus').textContent=e.message}finally{if(n===sourceRevision)$('rescan').disabled=false}}
+let chapterOffset=0,sourcePending=0,sourceWarnings=[];
+const trustedSource=r=>['confirmed','plausible','title','edition','library','chapter'].includes(r.match.status);
+function updateSources(){
+ for(const [id,key,label] of [['formatFilter','fmt','All formats'],['qualityFilter','quality','All quality levels']]){
+   const el=$(id),old=el.value;
+   el.replaceChildren(new Option(label,''));
+   for(const v of new Set(sourceRows.map(r=>r[key]).filter(Boolean)))el.add(new Option(v,v));
+   el.value=[...el.options].some(o=>o.value===old)?old:''
+ }
+ if(current.kind==='manga'){
+   const order=r=>r.chapterNumber!=null&&Number.isFinite(+r.chapterNumber)?+r.chapterNumber:Infinity;
+   sourceRows.sort((a,b)=>order(a)-order(b))
+ }
+ $('sourceStatus').textContent=[sourceRows.filter(trustedSource).length+' potential matches · '+sourceRows.length+' total',sourcePending?'Searching …':'',...sourceWarnings].filter(Boolean).join(' · ');
+ renderSources()
+}
+async function loadSources(chapter,offset=0){
+ const n=sourceRevision,b=current,lang=$('sourceLang').value,sourceKind=b.kind==='manga'?'comic':b.kind;
+ sourcePending++;
+ if(chapter)$('chapterMore').hidden=true;
+ updateSources();
+ try{
+   const d=chapter?await api('/chapters',{id:b.id,lang:lang||'en',offset,chapters:selectedChapters})
+     :await api('/search',{q:b.title,kind:sourceKind,lang,catalogId:b.id,chapters:b.kind==='manga'?selectedChapters:''});
+   if(n!==sourceRevision)return;
+   sourceWarnings.push(...(d.warnings||[]));
+   if(chapter){
+     for(const r of d.rows)sourceRows.push({...r,fmt:'CBZ',quality:'',match:{status:'chapter',issues:[]}});
+     chapterOffset=offset+100;$('chapterMore').hidden=!d.more;
+     if(!d.configured)sourceWarnings.push('Add Aidoku sources in Connections.')
+   }else{
+     for(const r of d.results||[])if(r.kind===sourceKind&&r.match)sourceRows.push({...r,fmt:format(r.title),quality:quality(r.title)})
+   }
+ }catch(e){
+   if(n===sourceRevision){
+     sourceWarnings.push((chapter?'Aidoku':'Indexer search')+' · '+e.message);
+     if(offset)$('chapterMore').hidden=false
+   }
+ }finally{
+   if(n===sourceRevision){sourcePending--;updateSources();$('rescan').disabled=sourcePending>0}
+ }
+}
+function findSources(){
+ ++sourceRevision;sourceRows=[];sourcePending=0;sourceWarnings=[];
+ $('sources').scrollTop=0;$('chapterMore').hidden=true;$('rescan').disabled=true;
+ loadSources(false);
+ if(current.kind==='manga')loadSources(true)
+}
 const transfers=new Map();
 function paintDownload(btn){
  const job=transfers.get(btn.dataset.source);
@@ -962,6 +995,8 @@ function renderComparison(result){
 async function reviewDownload(btn,r){
  const review=$('compare'),book=current,match=r.match||{},chapter=r.pages!=null;
  const start=$('startTransfer'),revision=++reviewRevision;
+ $('allowOther').hidden=true;$('fallbackChoice').checked=false;
+ $('sourceSummary').replaceChildren();$('reviewFacts').replaceChildren();
  start.disabled=true;start.textContent='Checking release …';start.onclick=null;
  $('fieldReview').replaceChildren(text('p','Comparing release details …','small'));
  reviewTrigger=btn;
@@ -983,10 +1018,8 @@ async function reviewDownload(btn,r){
    details.append(text('strong',book.title),text('p',book.author||'Unknown author'),
      text('p',[singular[book.kind],book.year].filter(Boolean).join(' · ')));
    side.replaceChildren(jacket(book,poster),details);
-   const filename=text('strong');
-   for(const part of [r.title,r.label].filter(Boolean).join(' · ').split(/([._-])/)){
-     filename.append(part);if(/^[._-]$/.test(part))filename.append(document.createElement('wbr'))
-   }
+   const filename=text('strong',[r.title,r.label].filter(Boolean).join(' · '));
+   filename.style.overflowWrap='anywhere';
    source.replaceChildren(filename,text('p',r.source));
    const years=match.sourceYears||[];
    if(r.sourceAuthor||years.length)source.append(text('p',[r.sourceAuthor,years.join(', ')].filter(Boolean).join(' · ')));
@@ -1060,7 +1093,6 @@ function bindDownload(btn,r){
    btn.closest('.source').querySelector('.transferDetail').textContent=error.message
  })
 }
-for(let [code,name] of Object.entries(languageNames))$('chapterLang').add(new Option(name,code));
 let selectedChapters='';
 function setupChapters(book){
  selectedChapters='';
@@ -1068,8 +1100,6 @@ function setupChapters(book){
  for(const [id,label] of [['formatFilter','All formats'],['qualityFilter','All quality levels']])$(id).replaceChildren(new Option(label,''));
  $('chapterNumbers').setCustomValidity('');
  $('chapterSelection').textContent='';
- $('chapterList').replaceChildren();$('chapterMore').hidden=true;
- $('chapterStatus').textContent='Select chapters or search all available releases.';
  const pick=$('chapterPick'),count=Number(book.metadata?.Chapters);
  pick.replaceChildren(new Option('+ Chapter',''));
  for(let i=1;i<=Math.min(count||100,2000);i++)pick.add(new Option('Chapter '+i,String(i)));
@@ -1104,38 +1134,20 @@ function searchChapters(all=false){
  input.setCustomValidity('');if(all)input.value='';
  selectedChapters=[...numbers].join(',');
  $('chapterSelection').textContent=all?'Searching all chapters':'Searching chapters '+raw;
- loadChapters();findSources()
+ findSources()
 }
-$('chapterForm').onsubmit=e=>{e.preventDefault();searchChapters()};
+$('chapterForm').onsubmit=e=>{e.preventDefault();searchChapters(!$('chapterNumbers').value.trim())};
 $('chapterAll').onclick=()=>searchChapters(true);
-let chapterRequest=0,chapterOffset=0;
-async function loadChapters(offset=0){
- const n=++chapterRequest,book=current,box=$('chapterList'),msg=$('chapterStatus');
- if(!offset){box.replaceChildren();box.scrollTop=0}
- $('chapterMore').hidden=true;msg.textContent='Loading chapters …';
- try{
-  const d=await api('/chapters',{id:book.id,lang:$('chapterLang').value,offset,chapters:selectedChapters});
-  if(n!==chapterRequest||current.id!==book.id)return;
-  for(let r of d.rows){
-   const row=text('div','','source'),info=text('div'),btn=text('button','Download','btn primary transfer');
-   info.append(text('strong',[r.title,r.label].filter(Boolean).join(' · ')),text('div',[r.source,r.group,r.pages+' Pages','CBZ'].join(' · '),'small'),text('div','','small transferDetail'));
-   btn.dataset.source=r.id;row.append(info,btn);bindDownload(btn,r);paintDownload(btn);box.append(row)
-  }
-  chapterOffset=offset+100;$('chapterMore').hidden=!d.more;
-  msg.textContent=[!d.configured?'Connect a source under Connections → Aidoku.':box.children.length?box.children.length+' releases · Language applies to MangaDex':'No available chapters. Try a different language.',...d.warnings].join(' · ')
- }catch(e){if(n===chapterRequest)msg.textContent=e.message}
-}
-$('chapterMore').onclick=()=>loadChapters(chapterOffset);
-$('chapterLang').onchange=()=>{if($('chapterSelection').textContent)loadChapters()};
-function renderSources(){let box=$('sources'),rows=sourceRows.filter(r=>($('uncertain').checked||['confirmed','plausible','title','edition','library'].includes(r.match.status))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));box.replaceChildren();if(!rows.length){message(box,sourceRows.length?'Enable “Show uncertain matches” to see more results.':'No results from your indexers. Try again or check your connections.');return}
- for(let r of rows){let row=text('div','','source'),info=text('div');info.append(text('strong',r.title),text('div',[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small'));let m=r.match;info.append(text('div',m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
+$('chapterMore').onclick=()=>loadSources(true,chapterOffset);
+function renderSources(){let box=$('sources'),rows=sourceRows.filter(r=>($('uncertain').checked||trustedSource(r))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));box.replaceChildren();if(!rows.length){message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.');return}
+ for(let r of rows){let row=text('div','','source'),info=text('div');info.append(text('strong',[r.title,r.label].filter(Boolean).join(' · ')),text('div',[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small'));let m=r.match;info.append(text('div',m.status==='chapter'?['Aidoku',r.group!==r.lang?r.group:'',r.pages+' pages'].filter(Boolean).join(' · '):m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
  if(r.orbit){let a=text('a','Open in BookOrbit ↗','btn');a.href='https://bookorbit.febsho.me/book/'+r.orbit;a.target='_blank';a.rel='noopener';row.append(a)}else{let btn=text('button','Download','btn primary transfer');
  let note=text('div','','small transferDetail');note.setAttribute('role','status');info.append(note);
  btn.dataset.source=r.id;row.append(btn);
  paintDownload(btn);
  bindDownload(btn,r);
  }box.append(row)}}
-$('uncertain').onchange=renderSources;$('rescan').onclick=()=>current.kind==='manga'?searchChapters(!$('chapterNumbers').value.trim()):findSources();$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);if(current.kind!=='manga'||$('chapterSelection').textContent)findSources()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
+$('uncertain').onchange=renderSources;$('rescan').onclick=()=>current.kind==='manga'?searchChapters(!$('chapterNumbers').value.trim()):findSources();$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);findSources()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
 let previous='',jobsRevision=0;async function refreshJobs(){let revision=++jobsRevision;try{let d=await api('/jobs'),sig=JSON.stringify(d);if(revision!==jobsRevision)return;for(let [source,state] of transfers){
  if(!state.id)continue;
  let job=d.jobs.find(j=>j.id===state.id);

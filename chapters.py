@@ -128,14 +128,14 @@ CHAPTER=re.compile(r'(?<![^\W_])(?:chapters?|chap|ch|kapitel|kap|c)[\s._#-]*(\d{
 
 
 def matching_rows(rows,book,selected):
-    if not selected:return matching.select(rows,book)
+    if not selected and book.get('kind')!='manga':return matching.select(rows,book)
     checked=[]
     for row in rows:
         title=row['title']
         hits=list(CHAPTER.finditer(title))
         if len(hits)!=1:continue
         hit=hits[0]
-        if number(hit[1]) not in selected:continue
+        if selected and number(hit[1]) not in selected:continue
         if re.match(r'\s*(?:[-–+&]|to\b)\s*\d',title[hit.end():],re.I):continue
         stripped=title[:hit.start()]+' '+title[hit.end():]
         result=matching.match(dict(row,title=stripped),book)
@@ -144,7 +144,11 @@ def matching_rows(rows,book,selected):
             result['issues'].insert(0,'Chapter '+number(hit[1])+' according to the release title')
             checked.append(dict(row,match=result,chapterNumber=number(hit[1])))
     unique={(x['source'],x['title'],x['size']):x for x in checked}
-    return sorted(unique.values(),key=lambda x:(float(x['chapterNumber']),-x['match']['score']))[:100]
+    singles=sorted(unique.values(),key=lambda x:(float(x['chapterNumber']),-x['match']['score']))[:100]
+    if selected:return singles
+    # Keep volumes and bundles in the unrestricted search without duplicating single chapters.
+    other=[x for x in rows if (x['source'],x['title'],x['size']) not in unique]
+    return singles+matching.select(other,book)
 
 
 def feed(entry,book,lang,offset,selected=()):

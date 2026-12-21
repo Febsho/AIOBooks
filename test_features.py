@@ -353,3 +353,6 @@ class ChapterSelection(unittest.TestCase):
         rows=[dict(title=t,source='Usenet',size=100) for t in titles]
         hits=chapters.matching_rows(rows,dict(kind='manga',title='Naruto'),('3','5.5','7'))
         self.assertEqual([r['title'] for r in hits],titles[:3])
+        all_hits=chapters.matching_rows(rows,dict(kind='manga',title='Naruto'),())
+        self.assertEqual([r.get('chapterNumber') for r in all_hits if r['title']==titles[0]],['3'])
+        self.assertIn('Naruto Band 3.cbz',[r['title'] for r in all_hits])
