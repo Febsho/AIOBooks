@@ -190,7 +190,7 @@ window.trackProgress=(item,file,extra)=>{
  const user=by('user').textContent;
  if(!user||!item?.id)return;
  const done=Math.min(1,extra?.done||0),fileDone=!!extra?.fileDone;
- const state=user+':'+Math.floor(done*50)+':'+(fileDone?file:-1)+':'+(done>=.98);
+ const state=user+':'+Math.floor(done*50)+':'+(fileDone?file:-1)+':'+(done>=.95);
  if(sent.get(item.id)===state)return;
  sent.set(item.id,state);clearTimeout(timers.get(item.id));
  timers.set(item.id,setTimeout(async()=>{

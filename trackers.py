@@ -133,7 +133,7 @@ def hardcover(token,book_id,item):
     variables={'user':me['id'],'book':book_id}
     data=graphql('hardcover',token,query,variables)
     done=max(0,min(1,float(item.get('done') or 0)))
-    finished=done>=.98 and (item.get('files')==1 or item['kind']=='audio')
+    finished=done>=.95 and (item.get('files')==1 or item['kind']=='audio')
     status=3 if finished else 2
     entry=(data['user_books'] or [None])[0]
     if entry and entry['status_id']==3:return 'Already read'

@@ -114,6 +114,8 @@ function slider(el,value,max){
  el.max=Math.max(1,max||1);el.value=value||0;
  el.style.setProperty('--played',(100*el.value/el.max)+'%')
 }
+// End matter and credits are rarely played or paged through, so this counts as finished.
+const FINISHED=.95;
 let collection=[],filter='',loadId=0;
 function drawLibrary(){
  if(window.drawTracker?.(filter))return;
@@ -130,7 +132,7 @@ function drawLibrary(){
  const ordered=items.map(b=>[b,saved(b)]).sort((a,b)=>sort?(groups(a[0])[0]||'').localeCompare(groups(b[0])[0]||'')||a[0].title.localeCompare(b[0].title,undefined,{numeric:true}):(b[1].at||0)-(a[1].at||0));
  for(const [item,mark] of ordered){
    const card=text('button');paint(card,item);
-   const detail=mark.at?(item.kind==='audio'?clock(mark.value):'Page '+(mark.value+1)):'';
+   const detail=mark.at?(mark.done>=FINISHED?'✓ Finished':item.kind==='audio'?clock(mark.value):'Page '+(mark.value+1)):'';
    card.append(art(item),text('strong',item.title),text('small',(sort&&groups(item)[0])||item.author||'Unknown author'),
       text('span',[kinds[item.kind],detail].filter(Boolean).join(' · '),'mKicker'));
    card.onclick=()=>flyOpen(item,card.querySelector('.libArt'));
@@ -139,7 +141,7 @@ function drawLibrary(){
    more.onclick=e=>{e.stopPropagation();const r=more.getBoundingClientRect();itemMenu(item,card.querySelector('.libArt'),r.right-220,r.bottom+6)};
    more.onpointerdown=e=>e.stopPropagation();
    wrapper.append(card,more);grid.append(wrapper);
-   if(!resume.children.length&&mark.at&&!q&&!sort){
+   if(!resume.children.length&&mark.at&&!(mark.done>=FINISHED)&&!q&&!sort){
      const ribbon=text('button'),copy=text('span','','resumeCopy'),arrow=text('span');paint(ribbon,item);
      copy.append(text('span',item.kind==='audio'?'Continue listening':'Continue reading','mKicker'),text('strong',item.title),
        text('small',(item.files.length>1?'Part '+(mark.file+1)+' · ':'')+detail));
@@ -533,7 +535,7 @@ async function loadPage(n,turned=false){
    const fresh=data?.file!==part;
    paper.querySelector('.turnStage')?.remove();
    const viewed=spread.filter(p=>!samePage||!data.spread.some(old=>old.n===p.n));
-   total=count;page=n;data={spread,file:part};controls();save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length,fileDone:page+spread.length>=total});
+   total=count;page=n;data={spread,file:part};controls();save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length,fileDone:page+spread.length>=total*FINISHED});
    lastRead=Date.now();record(reading,0,viewed.length);
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
@@ -1027,7 +1029,7 @@ function overviewView(root){
  root.append(text('div',new Date().toLocaleDateString('en',{weekday:'long',month:'long',day:'numeric'}),'mKicker'),
    text('h1',(hour<5?'Good night':hour<12?'Good morning':hour<18?'Good afternoon':'Good evening')+', '+by('user').textContent));
  const started=collection.filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at);
- const open=started.filter(i=>!(saved(i).done>=.995));
+ const open=started.filter(i=>!(saved(i).done>=FINISHED));
  const item=open[0];
  if(item){
    const hero=text('button','','dHero'),info=text('span','','dHeroInfo'),mark=saved(item);paint(hero,item);hero.dataset.item=item.id;
@@ -1061,7 +1063,7 @@ function overviewView(root){
  grid.append(goalCard,weekCard,streakCard);root.append(grid);
  shelf(root,'Jump back in',open.slice(1,13),progressText);
  shelf(root,'Recently added',[...collection].sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,12),i=>i.author||kinds[i.kind]);
- const finished=started.filter(i=>saved(i).done>=.995);
+ const finished=started.filter(i=>saved(i).done>=FINISHED);
  shelf(root,'Finished',finished.slice(0,12),i=>kinds[i.kind]);
  if(collection.length){
    root.append(text('h2','Your library'));
@@ -1101,7 +1103,7 @@ function statisticsView(root){
    tile(duration(sum.read),'Reading',sum.seconds?Math.round(sum.read/sum.seconds*100)+'% of total':''),
    tile(duration(sum.listen),'Listening',sum.seconds?Math.round(sum.listen/sum.seconds*100)+'% of total':''),
    tile(sum.pages,'Pages viewed',sum.active?Math.round(sum.pages/sum.active)+' per active day':''),
-   tile(perTitle.size,'Titles opened',collection.filter(i=>saved(i).done>=.995).length+' finished overall'),
+   tile(perTitle.size,'Titles opened',collection.filter(i=>saved(i).done>=FINISHED).length+' finished overall'),
    tile(sum.active,'Active days','of '+length),
    tile(duration(sum.active?sum.seconds/sum.active:0),'Daily average','on active days'),
    tile(duration(longest.seconds),'Longest day',longest.seconds?shortDate(longest.d):''),
@@ -1302,7 +1304,7 @@ function itemMenu(item,cover,x,y){
  const add=(label,action,cls='')=>{const b=text('button',label,cls);b.type='button';b.setAttribute('role','menuitem');b.onclick=()=>{closeMenu();action()};menu.append(b)};
  add(item.kind==='audio'?'Play':'Open',()=>flyOpen(item,cover));
  add('Edit metadata',()=>edit(item));
- if(!(mark.done>=.995))add('Mark as finished',()=>{if(active?.id===item.id)by('playerStop').click();save(item,item.files.length-1,0,{done:1,fileDone:true});redraw()});
+ if(!(mark.done>=FINISHED))add('Mark as finished',()=>{if(active?.id===item.id)by('playerStop').click();save(item,item.files.length-1,0,{done:1,fileDone:true});redraw()});
  if(mark.at)add('Reset progress',()=>{forget(item);redraw()});
  add('Delete from library',()=>removeTitle(item),'danger');
  menu.hidden=false;
