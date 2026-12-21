@@ -8,10 +8,10 @@ def clean(s):
     return unicodedata.normalize('NFC',re.sub(r'[\x00-\x1f\x7f-\x9f]','',s or '')).strip()
 def isbn_forms(isbn):
     s=re.sub(r'[^0-9X]','',str(isbn).upper())
-    if len(s)==13 and s.startswith('978'):
+    if len(s)==13 and s.isdigit() and s.startswith('978'):
         core=s[3:12];check=(11-sum((10-i)*int(n) for i,n in enumerate(core))%11)%11
         return {s,core+('X' if check==10 else str(check))}
-    return {s} if len(s) in (10,13) else set()
+    return {s} if re.fullmatch(r'(?:97[89]\d{10}|\d{9}[0-9X])',s) else set()
 @lru_cache(maxsize=512)
 def lookup(isbn,title):
     forms=isbn_forms(isbn)

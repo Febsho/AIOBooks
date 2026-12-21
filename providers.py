@@ -1,6 +1,7 @@
 """TorBox library and Newznab through a trusted, local NZBHydra2 instance."""
 import connections as conn
 import os
+import shutil
 from pathlib import Path
 import re
 import secrets
@@ -8,7 +9,6 @@ from threading import Lock
 import time
 from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
-import xml.etree.ElementTree as ET
 
 import requests
 
@@ -27,7 +27,7 @@ def _tb(endpoint, upload=None, **params):
         response.raise_for_status()
         result = response.json()
     if not result.get('success'):
-        raise RuntimeError('TorBox hat die Anfrage abgelehnt.')
+        raise RuntimeError('TorBox rejected the request.')
     return result['data']
 
 
@@ -53,7 +53,9 @@ def matches(item,source,typ,ref):
     for kind,ext in [('audio',AUDIO),('comic',COMIC),('ebook',EBOOK-COMIC)]:
         if any(Path(x['name']).suffix.lower() in ext for x in files):
             if kind=='ebook' and any(Path(x['name']).suffix.lower() in COMIC|AUDIO for x in files):continue
-            yield _result(item['name'],item['size'],source,(typ,ref),kind)
+            media=[Path(f['name']).name for f in files if Path(f['name']).suffix.lower() in ext]
+            yield dict(_result(item['name'],item['size'],source,(typ,ref),kind),
+                       previewFiles=media[:30],fileCount=len(media))
 
 def cached(q,kind):
     cats={'audio':[1003000],'ebook':[9001000],'comic':[9002000],'':[1003000,9001000,9002000]}
@@ -86,16 +88,17 @@ def _fetch(url, limit, params=None):
             if url.startswith(os.environ['NEWZNAB_URL']+'/'):
                 return conn.fetch(target,limit)
         if response.status_code != 200:
-            raise RuntimeError('Prowlarr HTTP '+str(response.status_code)+' · Indexer oder Downloadlimit prüfen')
+            raise RuntimeError('Prowlarr HTTP '+str(response.status_code)+' · Check indexer or download limit')
         for part in response.iter_content(65536):
             data.extend(part)
             if len(data) > limit:
-                raise RuntimeError('Indexer-Antwort zu groß.')
+                raise RuntimeError('Indexer response too large.')
     return bytes(data)
 
 
 AUDIO={'.mp3','.m4b','.m4a','.opus','.ogg','.flac','.aac','.wav'}
 def indexers():
+    if not os.getenv('NEWZNAB_API_KEY') or not os.getenv('NEWZNAB_URL'):return []
     return _indexers(int(time.monotonic()//20))
 
 @lru_cache(maxsize=4)
@@ -105,14 +108,15 @@ def _indexers(bucket):
     labels=conn.read().get('labels',{})
     result=[]
     for x in r.json():
-        if x['protocol']!='usenet' or not x['enable'] or x['id']==5:continue
+        if x['protocol']!='usenet' or not x['enable']:continue
         fields={i['name']:i.get('value') for i in x['fields']}
         url=fields['baseUrl'].rstrip('/')+(fields.get('apiPath') or '/api')
         result.append(dict(id=x['id'],name=labels.get(str(x['id'])) or x['name'],url=url,host=urlsplit(url).hostname))
     return result
 
 def _newznab(q,kind='audio',broad=False):
-    api=os.environ['NEWZNAB_URL']
+    api=os.getenv('NEWZNAB_URL','').rstrip('/')
+    if not api or any(s['url']==api for s in conn.read()['sources']):return
     custom={urlsplit(x['url']).hostname for x in conn.read()['sources']}
     names={x['id']:x['name'] for x in indexers() if x['host'] not in custom}
     ids=list(names)
@@ -136,14 +140,13 @@ class Cancelled(RuntimeError):pass
 class UsenetFailed(RuntimeError):pass
 
 def usenet(url,folder,ext,update,direct=False):
-    import shutil
-    update(None,'NZB wird abgerufen')
+    update(None,'Fetching NZB')
     try:data=conn.fetch(url,64<<20) if direct else _fetch(url,64<<20)
-    except Exception:raise UsenetFailed('NZB-Abruf fehlgeschlagen · Indexer oder TLS prüfen') from None
-    if b'<nzb' not in data[:65536]:raise UsenetFailed('Ungültige NZB-Datei')
-    update(None,'Übergabe an SABnzbd')
+    except Exception:raise UsenetFailed('NZB download failed · Check indexer or TLS') from None
+    if b'<nzb' not in data[:65536]:raise UsenetFailed('Invalid NZB file')
+    update(None,'Sending to SABnzbd')
     response=sab('addfile',{'name':('book.nzb',data)},nzbname='book-'+secrets.token_hex(8))
-    if not response.get('nzo_ids'):raise UsenetFailed('SABnzbd hat die NZB abgelehnt')
+    if not response.get('nzo_ids'):raise UsenetFailed('SABnzbd rejected the NZB')
     jid=response['nzo_ids'][0]
     try:
         receive(jid,folder,ext,update)
@@ -153,28 +156,27 @@ def usenet(url,folder,ext,update,direct=False):
         raise
 
 def receive(jid,folder,ext,update):
-    import shutil
     for _ in range(1440):
         update.check()
         time.sleep(2)
         for queued in sab('queue')['queue']['slots']:
             if queued['nzo_id']==jid:
-                update(min(89,int(float(queued.get('percentage') or 0)*.89)),queued.get('sizeleft','')+' verbleibend · '+queued.get('timeleft',''))
+                update(min(89,int(float(queued.get('percentage') or 0)*.89)),queued.get('sizeleft','')+' remaining · '+queued.get('timeleft',''))
             if queued['nzo_id']==jid and queued['status']=='Paused':
                 sab('queue',name='delete',value=jid,del_files=1)
-                raise RuntimeError('Download pausiert oder Archiv geschützt. Andere Quelle wählen.')
+                raise RuntimeError('Download paused or archive protected. Choose another source.')
         for job in sab('history',nzo_ids=jid)['history']['slots']:
             if job['nzo_id']!=jid:continue
             if job['status'] not in ('Completed','Failed','Deleted'):
-                update(90,'Archiv wird geprüft und entpackt');continue
+                update(90,'Checking and extracting archive');continue
             update.check()
             if job['status']!='Completed':
                 actions=' '.join(str(v) for stage in job.get('stage_log',[]) for v in stage.get('actions',[]))
                 missing=re.search(r'(\d+) articles? (?:was|were) missing',actions,re.I)
-                reason=(missing[1]+' Artikel fehlen auf den Usenet-Servern' if missing else 'SABnzbd konnte die NZB nicht abschließen')
+                reason=(missing[1]+' Missing articles on Usenet servers' if missing else 'SABnzbd could not finish this NZB')
                 raise UsenetFailed(reason)
             root=Path(job['storage']).resolve()
-            if not root.is_relative_to('/downloads/complete') or root==Path('/downloads/complete'):raise RuntimeError('Speicherpfad ungültig')
+            if not root.is_relative_to('/downloads/complete') or root==Path('/downloads/complete'):raise RuntimeError('Invalid storage path')
             for i,f in enumerate(sorted(root.rglob('*') if root.is_dir() else [root])):
                 if f.is_file() and f.resolve().is_relative_to(root) and f.suffix.lower() in ext:
                     update.check()
@@ -183,21 +185,24 @@ def receive(jid,folder,ext,update):
                 if root.is_dir():shutil.rmtree(root)
                 else:root.unlink()
                 return
-            raise UsenetFailed('NZB abgeschlossen, aber keine unterstützte Buchdatei enthalten')
-    raise RuntimeError('Usenet-Zeitlimit erreicht')
+            raise UsenetFailed('NZB complete, but no supported book files found')
+    raise RuntimeError('Usenet timeout')
 
 def _stage(kind, ident, folder, ext, update):
+    if kind=='chapter':
+        import chapters
+        return chapters.download(ident,folder,update)
     if kind=='pg':
         import zipfile
         r=requests.get('https://www.gutenberg.org/cache/epub/'+ident+'/pg'+ident+'-images.epub',timeout=40)
         r.raise_for_status()
         dest=folder/'book.epub'
         dest.write_bytes(r.content)
-        if not zipfile.is_zipfile(dest):raise RuntimeError('EPUB nicht verfügbar')
-        update(90,'EPUB geladen')
+        if not zipfile.is_zipfile(dest):raise RuntimeError('EPUB unavailable')
+        update(90,'EPUB downloaded')
         return
     if kind=='cache':
-        update(None,'TorBox prüft die Verfügbarkeit')
+        update(None,'Checking TorBox availability')
         job=_tb('torrents/createtorrent',{'magnet':(None,'magnet:?xt=urn:btih:'+ident),'add_only_if_cached':(None,'true'),'seed':(None,'3')})
         kind,ident='torrent',job['torrent_id']
     if kind=='lv':return archive(ident,folder,update)
@@ -210,48 +215,48 @@ def _stage(kind, ident, folder, ext, update):
         if job.get('cached') or job.get('download_finished'):
             break
         if job.get('download_state') in ('error', 'failed', 'dead') or time.monotonic() >= deadline:
-            raise RuntimeError('TorBox-Download fehlgeschlagen oder Zeitlimit erreicht.')
+            raise RuntimeError('TorBox download failed or timed out.')
         time.sleep(10)
     if not job.get('files'):
-        raise RuntimeError('TorBox meldet keine Dateien.')
+        raise RuntimeError('TorBox returned no files.')
     total=sum(int(f['size']) for f in job['files'] if Path(f['name']).suffix.lower() in ext)
     done=0
     for file in job['files']:
         parts = file['name'].replace('\\', '/').split('/')
         if file.get('infected') or any(p in ('', '.', '..') for p in parts):
-            raise RuntimeError('Unsicherer Dateieintrag.')
+            raise RuntimeError('Unsafe file entry.')
         if Path(parts[-1]).suffix.lower() not in ext:continue
         dest = folder / (str(file['id']).zfill(5)+' '+parts[-1])
         dest.parent.mkdir(parents=True, exist_ok=True)
         url = _tb(endpoint + '/requestdl', token=conn.token(),
                   **{key: ident}, file_id=file['id'])
         if urlsplit(url).scheme != 'https':
-            raise RuntimeError('Ungültiger Download-Link.')
+            raise RuntimeError('Invalid download link.')
         with requests.get(url, stream=True, timeout=(10, 120)) as response:
             response.raise_for_status()
             with dest.open('xb') as out:
                 for block in response.iter_content(1024 * 1024):
                     out.write(block)
-                    done+=len(block);update(int(90*done/max(total,1)),str(done//1048576)+" MiB geladen")
+                    done+=len(block);update(int(90*done/max(total,1)),str(done//1048576)+" MiB downloaded")
                 if file.get('size') and out.tell() != int(file['size']):
-                    raise RuntimeError('Dateigröße stimmt nicht überein.')
+                    raise RuntimeError('File size mismatch.')
 
 
 def download(id, folder,kind,update):
     with _lock:
         expiry, ref = _refs.get(id, (0, None))
     if expiry <= time.monotonic():
-        raise RuntimeError('Suchergebnis abgelaufen. Bitte erneut suchen.')
+        raise RuntimeError('Result expired. Search again.')
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     if folder.is_symlink() or any(folder.iterdir()):
-        raise RuntimeError('Zielverzeichnis muss leer sein.')
+        raise RuntimeError('Destination folder must be empty.')
     try:
         _stage(*ref, folder,AUDIO if kind=='audio' else COMIC|{'.pdf'} if kind=='comic' else EBOOK-COMIC,update)
     except RuntimeError:
         raise
     except Exception:
-        raise RuntimeError('Download fehlgeschlagen. Anbieter und Speicherplatz prüfen.') from None
+        raise RuntimeError('Download failed. Check provider and free space.') from None
 
 def librivox(q,lang):
     term=re.sub(r'[^\w -]',' ',q).strip()
@@ -267,7 +272,7 @@ def archive(ident,folder,update):
     from urllib.parse import quote
     r=requests.get('https://archive.org/metadata/'+ident,timeout=30)
     files=[f for f in r.json()['files'] if f['name'].lower().endswith('.mp3') and f.get('source')=='original']
-    if sum(int(f['size']) for f in files)>6*1024**3:raise RuntimeError('Aufnahme zu groß')
+    if sum(int(f['size']) for f in files)>6*1024**3:raise RuntimeError('Recording too large')
     def transfer(pair):
         i,f=pair
         with requests.get('https://archive.org/download/'+ident+'/'+quote(f['name']),stream=True,timeout=90) as r:
@@ -275,8 +280,8 @@ def archive(ident,folder,update):
             with (folder/('%04d.mp3'%i)).open('wb') as out:
                 for block in r.iter_content(262144):
                     update.check();out.write(block)
-                if out.tell()!=int(f['size']):raise RuntimeError('Unvollständige Aufnahme')
+                if out.tell()!=int(f['size']):raise RuntimeError('Incomplete recording')
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(3) as pool:
         for i,_ in enumerate(pool.map(transfer,enumerate(files)),1):
-            update(int(90*i/len(files)),f'{i} von {len(files)} Dateien')
+            update(int(90*i/len(files)),f'{i} of {len(files)} files')

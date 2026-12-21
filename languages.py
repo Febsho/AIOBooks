@@ -1,5 +1,4 @@
 import re,subprocess,tempfile,zipfile
-from pathlib import Path
 import xml.etree.ElementTree as ET
 
 # ISO 639-1, common ISO 639-2 aliases, and names found in release titles.
@@ -52,7 +51,7 @@ def audio_sample(file,fraction):
 
 def verify(files,kind,lang,update):
     if not lang:return
-    update(93,'Sprache wird geprüft')
+    update(93,'Checking language')
     if kind in ('ebook','comic'):
         for f in files:
             if f.suffix.lower()!='.epub':continue
@@ -61,17 +60,17 @@ def verify(files,kind,lang,update):
                     if name.lower().endswith('.opf') and z.getinfo(name).file_size<2**20:
                         flags={i.text.lower().split('-')[0] for i in ET.fromstring(z.read(name)).findall('.//{*}language') if i.text}
                         allowed={lang,*SUPPORTED.get(lang,())[:2]}
-                        if flags and not flags.issubset(allowed):raise RuntimeError('Abweichende E-Book-Sprache · Import gestoppt')
+                        if flags and not flags.issubset(allowed):raise RuntimeError('Ebook language mismatch · Import stopped')
         return
     good=0
     tracks=sorted((f for f in files if f.is_file()),key=lambda f:f.name)
     tracks=[f for f in tracks if f.stat().st_size>500000] or tracks
     for i,frac in enumerate((.26,.69,.49)):
-        update(93+i/2,f'Sprachprüfung · Hörprobe {i+1}')
+        update(93+i/2,f'Language check · Sample {i+1}')
         try:detected,confidence=audio_sample(tracks[int(len(tracks)*frac)],frac)
         except (OSError,ValueError,subprocess.SubprocessError):continue
         if confidence<.8:continue
-        if detected!=lang:raise RuntimeError('Falsche Sprache erkannt ('+detected.upper()+') · Import gestoppt')
+        if detected!=lang:raise RuntimeError('Wrong language detected ('+detected.upper()+') · Import stopped')
         good+=1
         if good==2:return
-    raise RuntimeError('Sprache nicht sicher erkennbar · Kein Import')
+    raise RuntimeError('Language uncertain · Import stopped')
