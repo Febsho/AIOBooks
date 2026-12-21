@@ -891,6 +891,17 @@ function meter(label,value,max,note,cover){
  const head=text('span','','dMeterHead');head.append(text('strong',label),text('small',note));
  info.append(head,track);row.append(info);return row
 }
+// Discovery's opening animation, for covers that go straight to the player or reader.
+// The item opens first so that audio still starts within the click.
+function flyOpen(item,cover){
+ const origin=cover.getBoundingClientRect(),poster=text('div','','poster');
+ if(item.cover){const img=new Image();img.alt='';img.src=item.cover;poster.append(img)}else poster.append(text('b',item.title));
+ openItem(item);
+ const host=text('dialog','','dFlight');document.body.append(host);host.showModal();
+ if(!startFlight(item,origin,poster,host))return host.remove();
+ host.animate([{backgroundColor:'#0b0b0e00'},{backgroundColor:'#0b0b0ef2'}],{duration:220,fill:'both'});
+ setTimeout(()=>host.animate([{opacity:1},{opacity:0}],{duration:240,fill:'forwards'}).onfinish=()=>host.remove(),760)
+}
 function shelf(root,title,items,caption){
  if(!items.length)return;
  root.append(text('h2',title));
@@ -901,7 +912,7 @@ function shelf(root,title,items,caption){
    b.append(slot,text('strong',item.title),text('small',caption(item)));
    const done=saved(item).done;
    if(done){const track=text('span','','dTrack'),fill=text('i');fill.style.width=Math.min(100,done*100)+'%';track.append(fill);b.append(track)}
-   b.onclick=()=>openItem(item);rail.append(b)
+   b.onclick=()=>flyOpen(item,slot.firstChild);rail.append(b)
  }
  root.append(rail)
 }
@@ -925,7 +936,7 @@ function overviewView(root){
    info.append(text('small',item.kind==='audio'?'Continue listening':'Continue reading'),text('strong',item.title),text('span',item.author||'Unknown author'),
      track,text('span',progressText(item),'dHeroNote'),text('b',item.kind==='audio'?'▶  Resume':'Resume  →'));
    const cover=text('span','','dCover');cover.append(art(item));
-   hero.append(cover,info);hero.onclick=()=>openItem(item);window.tintFrom(hero,item.cover);root.append(hero)
+   hero.append(cover,info);hero.onclick=()=>flyOpen(item,cover.firstChild);window.tintFrom(hero,item.cover);root.append(hero)
  }else{
    const hero=text('button','','dHero empty');
    hero.append(text('strong',collection.length?'Explore your library →':'Find your first title in Discovery →'));

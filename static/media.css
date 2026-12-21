@@ -389,10 +389,10 @@ dialog{border:0;box-shadow:0 30px 90px #000a}
 #miniAudio,#miniReader{border:0;box-shadow:0 18px 50px #000b}
 /* Motion on overview and statistics */
 @property --done{syntax:'<number>';inherits:false;initial-value:0}
-.dBook .dCover,.dHero,.dTile{transition:transform .35s cubic-bezier(.2,.8,.2,1),background-color .2s}
-.dBook:hover .dCover,.dTile[role=button]:hover{transform:translateY(-5px)}
+.dHero,.dTile{transition:transform .35s cubic-bezier(.2,.8,.2,1),background-color .2s}
+.dTile[role=button]:hover{transform:translateY(-5px)}
 .dHero:hover{transform:translateY(-3px)}
-.dHero:active,.dBook:active .dCover{transform:scale(.98)}
+.dHero:active{transform:scale(.98)}
 .reveal:not(.in){opacity:0}
 .reveal.in{animation:dRise .65s cubic-bezier(.2,.8,.2,1) var(--wait) backwards}
 .reveal.in .dStack{transform-origin:bottom;animation:dGrow .8s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + 150ms + var(--n,0)*18ms) backwards}
@@ -406,4 +406,15 @@ dialog{border:0;box-shadow:0 30px 90px #000a}
 @keyframes dFill{from{transform:scaleX(0)}}
 @keyframes dSweep{from{--done:0}}
 @keyframes dPop{from{opacity:0;transform:scale(.4)}}
-@media(prefers-reduced-motion:reduce){.dBook .dCover,.dHero,.dTile{transition:none}}
+@media(prefers-reduced-motion:reduce){.dHero,.dTile{transition:none}}
+.dBook{transition:transform .28s}
+@media(hover:hover){.dBook:hover{transform:translateY(-5px) rotate(-1deg)}.dBook:hover .libArt{transform:translateY(-3px)}}
+.dShelf{padding:10px 5px 8px;margin:-10px -5px 0}
+#dashboard :is(.dBook,.dHero) .libArt{box-shadow:0 7px 12px -5px #000b;border-radius:6px 12px 12px 6px;transition:transform .46s cubic-bezier(.2,.75,.22,1)}
+#dashboard :is(.dBook,.dHero) .libArt.square{border-radius:13px}
+#dashboard :is(.dBook,.dHero) .libArt:before{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff20;background:linear-gradient(90deg,#0004,transparent 2%,#fff2 3%,#0002 4%,transparent 6%)}
+#dashboard :is(.dBook,.dHero) .libArt.square:before{background:none}
+#dashboard :is(.dBook,.dHero) .libArt:after{z-index:1;background:linear-gradient(119deg,#fff1 5%,#fff3 25%,#ffffff0d 26%,#fff2 29%,transparent 45%,#fff1 75%,transparent 98%),linear-gradient(25deg,transparent 55%,#fff1);transition:opacity .55s,translate .65s cubic-bezier(.22,.7,.2,1)}
+#dashboard :is(.dBook,.dHero):is(:hover,:focus-visible,:active) .libArt:after{opacity:0;translate:32% -8%}
+.dFlight{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;box-shadow:none;border-radius:0;overflow:hidden;animation:none;background:transparent}
+.dFlight::backdrop{background:transparent;backdrop-filter:none;animation:none}
