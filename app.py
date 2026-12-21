@@ -398,7 +398,7 @@ def chapter_list():
                 tickets=u.setdefault('chapters',{})
                 if len(tickets)>=1200:tickets.pop(next(iter(tickets)))
                 tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language)
-            rows.append(dict(row,label=label,group=group,pages=count))
+            rows.append(dict(row,label=label,group=group,pages=count,lang=language))
     return jsonify(rows=rows,more=more,warnings=warnings,configured=bool(entries))
 
 
@@ -431,7 +431,7 @@ def download():
         j=dict(id=key,active=True,title=title,kind=x['kind'],progress=None,detail='Warte auf Download',status='Warteschlange')
         jobs[key]=j
         alternatives=[]
-        if x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):
+        if request.json.get('allowFallback') is True and x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):
             seen={tuple(matching.tokens(x['title']))}
             years=set(x['match'].get('sourceYears',[]))
             for candidate in u['results'].values():

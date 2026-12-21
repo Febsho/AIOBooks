@@ -238,3 +238,22 @@ class CoversAndComics(unittest.TestCase):
             response=client.get('/cover/42')
             self.assertEqual(response.data,b'jpeg')
             self.assertIn('private',response.headers['Cache-Control'])
+
+
+class DownloadReview(unittest.TestCase):
+    def test_only_confirmed_source_by_default(self):
+        import app,time
+        from types import SimpleNamespace
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        book=dict(id='a',kind='audio',author='Author',title='Book')
+        rows={k:dict(id=k,title='Book '+k,kind='audio',source='Usenet',requested='',size=1,
+                     match=dict(status='confirmed')) for k in ('one','two')}
+        user=dict(catalog={'a':book},matchedCatalog='a',results=rows,until=time.time()+50,token='demo')
+        for choice in (None,False,'false',True):
+            body=dict(id='one',catalogId='a')
+            if choice is not None:body['allowFallback']=choice
+            with patch.dict(app.sessions,demo=user),patch('app.worker.submit') as submit, \
+                    patch('shutil.disk_usage',return_value=SimpleNamespace(free=2**40)),patch.object(app,'jobs',{}):
+                self.assertEqual(client.post('/download',json=body).status_code,200)
+                self.assertEqual(submit.call_args.args[-1],[rows['two']] if choice is True else [])
