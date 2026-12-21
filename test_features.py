@@ -89,3 +89,35 @@ class Discovery(unittest.TestCase):
             self.assertEqual(data['language'],'de')
             self.assertEqual(data['authors'],['Frank Herbert'])
             self.assertNotIn('asin',data)
+
+
+class Manga(unittest.TestCase):
+    def test_anilist(self):
+        import manga
+        row=manga.document(dict(id=1,title=dict(english='Monster',native='モンスター'),
+            staff=dict(edges=[dict(role='Story & Art',node=dict(name=dict(full='Naoki Urasawa')))]),
+            startDate=dict(year=1994),coverImage=dict(large='https://example.org/1.jpg'),
+            stats=dict(scoreDistribution=[dict(amount=10)]),averageScore=90,volumes=18))
+        self.assertEqual(row['rating']['average'],4.5)
+        self.assertEqual(row['author'],'Naoki Urasawa')
+        self.assertEqual(row['metadata']['Bände'],18)
+        self.assertIn('モンスター',row['aliases'])
+
+    def test_jikan_fallback(self):
+        import manga
+        sample=dict(mal_id=1,title='Monster',authors=[dict(name='Urasawa, Naoki')],
+                    published={'prop':{'from':{'year':1994}}},images={'jpg':{}},score=9,scored_by=10)
+        with patch.object(manga,'_cache',{}),patch.object(manga,'_retry',{}), \
+                patch('manga.requests.post',side_effect=manga.requests.Timeout),patch('manga.requests.get') as get:
+            get.return_value.json.return_value=dict(data=[sample])
+            row,=catalog.search('Monster','manga','global')
+            self.assertEqual(row['metadataSource'],'MyAnimeList')
+            self.assertEqual(row['author'],'Naoki Urasawa')
+
+    def test_volume(self):
+        import app,manga,matching
+        book=manga.starter('Naruto')[0]
+        self.assertEqual(app.source_kind(book),'comic')
+        release='Naruto Manga Vol. 02.cbz'
+        self.assertEqual(matching.match({'title':release},book)['status'],'edition')
+        self.assertEqual(app.manga_edition(book,release)['title'],'Naruto · Band 2')

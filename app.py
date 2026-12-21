@@ -90,7 +90,7 @@ def metadata(q,lang):
 @app.post('/catalog')
 def catalog_api():
     d=request.json;kind=d.get('kind','audio');lang='global';q=(d.get('q') or '').strip()[:130]
-    if kind not in ('audio','ebook','comic'):abort(400)
+    if kind not in ('audio','ebook','comic','manga'):abort(400)
     try:
         groups=[('Suchergebnisse',catalog.search(q,kind,lang))] if q else catalog.shelves(kind,lang)
     except Exception as e:
@@ -111,7 +111,7 @@ def ratings_api():
     ids=request.json.get('ids',[])
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(i,str) for i in ids):abort(400)
     entries=request.user.get('catalog',{})
-    books=[entries[i] for i in dict.fromkeys(ids) if i in entries]
+    books=[entries[i] for i in dict.fromkeys(ids) if i in entries and entries[i]['kind']!='manga']
     return jsonify(ratings=ratings.lookup_many(books))
 
 @app.post('/detail')
@@ -119,6 +119,17 @@ def catalog_detail():
     b=request.user.get('catalog',{}).get(request.json.get('id'))
     if not b:return jsonify(error='Bitte Katalog erneut öffnen'),404
     return jsonify(book=catalog.detail(b))
+
+def source_kind(book):
+    return 'comic' if book['kind']=='manga' else book['kind']
+
+
+def manga_edition(book,release):
+    volumes=matching.VOLUME.findall(release)
+    if len(volumes)!=1 or re.search(r'\d\s*[-–]\s*\d',release):
+        return dict(book,title=book['title']+' · '+release)
+    return dict(book,title=book['title']+' · Band '+str(int(volumes[0])))
+
 
 @app.post('/search')
 def search():
@@ -131,7 +142,7 @@ def search():
     target=None
     if request.json.get('catalogId'):
         target=request.user.get('catalog',{}).get(request.json['catalogId'])
-        if not target or target['kind']!=kind:return jsonify(error='Titel erneut öffnen'),400
+        if not target or source_kind(target)!=kind:return jsonify(error='Titel erneut öffnen'),400
         target=catalog.detail(target)
         q=target['title']
     local=pool.submit(orbit.search,q,kind,lang)
@@ -315,13 +326,14 @@ def download():
         return jsonify(error='Titel erneut suchen'),409
     if request.json.get('catalogId'):
         b=u.get('catalog',{}).get(request.json['catalogId'])
-        if not b or b['kind']!=x['kind']:return jsonify(error='Titel erneut öffnen'),400
+        if not b or source_kind(b)!=x['kind']:return jsonify(error='Titel erneut öffnen'),400
         b=catalog.detail(b)
+        if b['kind']=='manga':b=manga_edition(b,x['title'])
     elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Bitte erneut suchen'),400
     if x['requested'] and (x['requested']!=languages.identify(x) or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Sprachauswahl geändert. Bitte erneut suchen.'),409
     title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
     if x['kind']=='ebook':title+=' [E-Book]'
-    if x['kind']=='comic':title+=' [Comic]'
+    if x['kind']=='comic':title+=' [Manga]' if b and b['kind']=='manga' else ' [Comic]'
     if title and len(title.encode())>223:title=title.encode()[:223].decode(errors='ignore')
     if not title or Path('/local',title).exists() or shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3:return jsonify(error='Bereits vorhanden oder zu wenig Speicher'),409
     with gate:
@@ -330,7 +342,7 @@ def download():
         j=dict(id=key,active=True,title=title,kind=x['kind'],progress=None,detail='Warte auf Download',status='Warteschlange')
         jobs[key]=j
         alternatives=[]
-        if x['source'].startswith('Usenet') and x.get('match'):
+        if x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):
             seen={tuple(matching.tokens(x['title']))}
             years=set(x['match'].get('sourceYears',[]))
             for candidate in u['results'].values():

@@ -2,6 +2,7 @@
 import json, copy
 from pathlib import Path
 import matching
+import manga
 import time, threading, re, html
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -141,6 +142,16 @@ def olsearch(q,kind,sort=None,year=None):
     return unique([ol_doc(x,kind) for x in docs if kind!='ebook' or not comic_subject(x)])
 
 def search(q,kind,lang):
+    if kind=='manga':
+        try:return manga.lookup(q)
+        except RuntimeError:
+            cached=_daily.get('manga',(-1,[]))[1]
+            hits={b['id']:b for _,books in cached for b in books
+                  if q.casefold() in ' '.join([b['title'],b['author'],*b.get('aliases',[])]).casefold()}
+            if hits:return list(hits.values())
+            rows=manga.starter(q)
+            if rows:return rows
+            raise
     rows=apple(q,lang) if kind=='audio' else olsearch(q,kind)
     words=matching.tokens(q)
     def score(book):
@@ -204,7 +215,7 @@ _themes=[
 
 def _build(kind,lang,path,old):
     groups=_shelves(kind,lang)
-    if kind!='comic':
+    if kind not in ('comic','manga'):
         def theme(entry):
             title,term,subject=entry
             try:
@@ -226,7 +237,7 @@ def _build(kind,lang,path,old):
 
 def daily_refresh():
     while True:
-        for kind in ('audio','ebook','comic'):
+        for kind in ('audio','ebook','comic','manga'):
             try:shelves(kind,'global')
             except Exception as error:print('catalog refresh',kind,type(error).__name__,flush=True)
         time.sleep(86400-time.time()%86400+1)
@@ -243,9 +254,13 @@ def shelves(kind,lang):
             if future is None or (future.done() and (time.monotonic()-started>300 or future.exception() is None)):
                 future=_refresh.submit(_build,kind,lang,path,rows)
                 _pending[kind]=(future,time.monotonic())
-    return copy.deepcopy(rows or future.result())
+    try:return copy.deepcopy(rows or future.result())
+    except RuntimeError:
+        if kind=='manga':return [('Offline · Manga-Klassiker',manga.starter())]
+        raise
 
 def _shelves(kind,lang):
+    if kind=='manga':return manga.shelves()
     year=time.gmtime().tm_year
     if kind=='comic':return comic_shelves('global')
     if kind=='audio':
@@ -274,7 +289,7 @@ def _shelves(kind,lang):
     return [('Im Trend',trend),('Top 10 · Dieser Monat',month),('Top 10 · Dieses Jahr',annual),('Beliebte Titel',popular[:10]),(f'Beliebt · Neu aus {year}',recent[:10])]
 
 def detail(b):
-    if b['kind']=='audio':return b
+    if b['kind'] in ('audio','manga'):return b
     key=(b['id'],b['kind'],b.get('title',''),int(time.time()//1800))
     with _lock:
         if len(_detail_futures)>1200:_detail_futures.clear()

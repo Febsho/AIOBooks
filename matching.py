@@ -24,6 +24,7 @@ def match(x,b):
     release=x.get('title') or ''
     release=re.sub(r'\((?:[^)]*(?:empire|phd|digital|scan|retail|ebook|cbr|cbz)|[a-z])\)', ' ', release, flags=re.I)
     raw=tokens(release)
+    if b.get('kind')=='manga':raw=[t for t in raw if t!='manga']
     titles=[b.get('title',''),*(b.get('aliases') or [])]
     titles.extend(t for values in (b.get('localizedTitles') or {}).values() for t in values)
     titles+= [re.split(r'[:–—]',t,1)[0] for t in titles if t]
@@ -43,7 +44,7 @@ def match(x,b):
     if source_volumes and not target_volumes:
         # A series volume can be inserted between the series and its subtitle.
         # It remains unverified until the catalog supplies a volume number.
-        if len(tokens(b.get('title')))>=4:
+        if b.get('kind')=='manga' or len(tokens(b.get('title')))>=4:
             raw=[t for t in raw if t not in source_volumes]
             volume_note=True
         else:return None
