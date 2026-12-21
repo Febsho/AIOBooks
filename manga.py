@@ -57,14 +57,14 @@ def document(x, mal=False):
     else:
         key = x['id']
         titles = [x['title'].get(k) for k in ('english','romaji','native')] + (x.get('synonyms') or [])
-        names = [e['node']['name']['full'] for e in x['staff']['edges']
+        names = [e['node']['name']['full'] for e in (x.get('staff') or {}).get('edges') or []
                  if re.search('story|art|original creator', e['role'], re.I) and 'assistant' not in e['role'].lower()]
-        year = x['startDate'].get('year')
-        cover = x['coverImage'].get('extraLarge') or x['coverImage'].get('large')
+        year = (x.get('startDate') or {}).get('year')
+        cover = (x.get('coverImage') or {}).get('extraLarge') or (x.get('coverImage') or {}).get('large')
         genres = x.get('genres') or []
         provider, url = 'AniList', f'https://anilist.co/manga/{key}'
         score = (x.get('averageScore') or 0)/20
-        count = sum(d['amount'] for d in x['stats']['scoreDistribution'])
+        count = sum(d['amount'] for d in (x.get('stats') or {}).get('scoreDistribution') or [])
         desc = x.get('description')
     aliases = list(dict.fromkeys(t.strip() for t in titles if t and t.strip()))
     status = x.get('status')
@@ -92,7 +92,7 @@ def lookup(q=None, sort='SEARCH_MATCH', genre=None):
                 r=requests.post('https://graphql.anilist.co',timeout=8,
                                 json=dict(query=QUERY,variables=dict(search=q,sort=[sort],genre=genre)))
                 r.raise_for_status()
-                rows=[document(x) for x in r.json()['data']['Page']['media']]
+                raw=r.json()['data']['Page']['media']
             else:
                 params=dict(type='manga',sfw='true',limit=25)
                 if q:params['q']=q
@@ -101,7 +101,13 @@ def lookup(q=None, sort='SEARCH_MATCH', genre=None):
                 path='manga' if q or genre else 'top/manga'
                 r=requests.get('https://api.jikan.moe/v4/'+path,params=params,timeout=8)
                 r.raise_for_status()
-                rows=[document(x,True) for x in r.json()['data']]
+                raw=r.json()['data']
+            rows=[]
+            for item in raw:
+                try:rows.append(document(item,provider=='jikan'))
+                except (ValueError,TypeError,KeyError,IndexError,AttributeError):continue
+            if not rows and provider=='anilist':continue
+            if raw and not rows:raise ValueError('Malformed manga results')
             with _lock:
                 if len(_cache)>=200:_cache.pop(next(iter(_cache)))
                 _cache[key]=(time.monotonic()+1800,rows)

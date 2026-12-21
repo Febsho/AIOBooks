@@ -1,5 +1,4 @@
 import re,subprocess,tempfile,zipfile
-from pathlib import Path
 import xml.etree.ElementTree as ET
 
 # ISO 639-1, common ISO 639-2 aliases, and names found in release titles.

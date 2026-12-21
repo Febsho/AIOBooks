@@ -1,6 +1,7 @@
 """TorBox library and Newznab through a trusted, local NZBHydra2 instance."""
 import connections as conn
 import os
+import shutil
 from pathlib import Path
 import re
 import secrets
@@ -8,7 +9,6 @@ from threading import Lock
 import time
 from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
-import xml.etree.ElementTree as ET
 
 import requests
 
@@ -140,7 +140,6 @@ class Cancelled(RuntimeError):pass
 class UsenetFailed(RuntimeError):pass
 
 def usenet(url,folder,ext,update,direct=False):
-    import shutil
     update(None,'Fetching NZB')
     try:data=conn.fetch(url,64<<20) if direct else _fetch(url,64<<20)
     except Exception:raise UsenetFailed('NZB download failed · Check indexer or TLS') from None
@@ -157,7 +156,6 @@ def usenet(url,folder,ext,update,direct=False):
         raise
 
 def receive(jid,folder,ext,update):
-    import shutil
     for _ in range(1440):
         update.check()
         time.sleep(2)

@@ -4,12 +4,11 @@ from pathlib import Path
 import matching
 import manga
 import time, threading, re, html
-from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 import requests
 import dnb
 import ratings
-from langdetect import detect, DetectorFactory, LangDetectException
+from langdetect import DetectorFactory
 DetectorFactory.seed=0
 
 _cache={}
@@ -34,7 +33,7 @@ def get(url,params=None):
                 time.sleep(1+attempt*2)
             time.sleep(.25)
     else:
-        r=requests.get(url,params=params,timeout=12,headers={'User-Agent':'AIOBooks/1.0 (personal catalog)'})
+        r=requests.get(url,params=params,timeout=5 if 'googleapis.com/' in url else 12,headers={'User-Agent':'AIOBooks/1.0 (personal catalog)'})
     r.raise_for_status()
     data=r.json()
     with _lock:
@@ -43,16 +42,20 @@ def get(url,params=None):
     return data
 
 def ol_doc(d,kind):
-    key=d.get('key','')
+    key=d.get('key') or ''
+    if re.fullmatch(r'OL[0-9]+W',key):key='/works/'+key
     cover=d.get('cover_i') or d.get('cover_id')
-    return dict(id=key,kind=kind,coverEdition=d.get('cover_edition_key'),coverIsbns=(d.get('isbn') or [])[:2],title=d.get('title',''),author=', '.join(d.get('author_name',[])[:3]),
-                cover=f'https://covers.openlibrary.org/b/id/{cover}-L.jpg' if cover else '',
+    art=f'https://covers.openlibrary.org/b/id/{cover}-L.jpg' if str(cover).isdigit() and int(cover)>0 else ''
+    if not art and re.fullmatch(r'OL[0-9]+M',d.get('cover_edition_key') or ''):
+        art='https://covers.openlibrary.org/b/olid/'+d['cover_edition_key']+'-L.jpg?default=false'
+    return dict(id=key,kind=kind,coverEdition=d.get('cover_edition_key'),coverIsbns=(d.get('isbn') or [])[:2],title=d.get('title',''),author=', '.join((d.get('author_name') or [])[:3]),
+                cover=art,
                 year=d.get('first_publish_year'),description='',subjects=(d.get('subject') or [])[:8],
                 rating=ratings.ol_score(d.get('ratings_average'),d.get('ratings_count'),key) if key else None)
 
 def audio_doc(d):
     return dict(id='apple:'+str(d.get('collectionId','')),kind='audio',title=d.get('collectionName',''),
-                author=d.get('artistName',''),cover=(d.get('artworkUrl100') or '').replace('100x100','400x400'),
+                author=d.get('artistName') or '',cover=(d.get('artworkUrl100') or '').replace('100x100','400x400'),
                 year=(d.get('releaseDate') or '')[:4],description=html.unescape(re.sub('<[^>]+>',' ',d.get('description') or ''))[:6000],
                 subjects=[d['primaryGenreName']] if d.get('primaryGenreName') else [],
                 metadata={k:v for k,v in {
@@ -77,9 +80,9 @@ def apple(q,lang=None,country=None):
 
 def unique(rows):
     seen=set();out=[]
-    for x in rows:
-        k=(x['title'].casefold(),x['author'].casefold())
-        if k not in seen and x['title'] and x['cover']:
+    for x in sorted(rows,key=lambda x:not x.get('cover')):
+        k=((x.get('title') or '').casefold(),(x.get('author') or '').casefold())
+        if k not in seen and x['title'] and x.get('id'):
             seen.add(k);out.append(x)
     return out
 
@@ -88,8 +91,8 @@ def excluded_comic(title,author):
 
 
 def comic_subject(d):
-    if excluded_comic(d.get('title'), ' '.join(d.get('author_name',[]))):return False
-    subjects=[str(x).lower().strip() for x in d.get('subject',[])]
+    if excluded_comic(d.get('title'), ' '.join((d.get('author_name') or []))):return False
+    subjects=[str(x).lower().strip() for x in (d.get('subject') or [])]
     if any(re.search(r'criticism|history and criticism|study and teaching|bibliograph|reference works|coloring books|how to draw|juvenile prose|novelizations|\bmanga\b',x) for x in subjects):return False
     if re.search(r'\b(companion|encyclopedia|guidebook|coloring book|art of|how to draw|novelization)\b',d.get('title',''),re.I):return False
     return any(re.match(r'^(?:superhero |adult |juvenile )?(?:comic books(?:, strips, etc[.]?)?|comics(?: & graphic novels)?|graphic novels?|comic strips|bandes dessinées)(?:$|[ ,:/-])',x) for x in subjects)
@@ -132,7 +135,7 @@ def comic_shelves(lang):
                 title_words=set(matching.tokens(title))
                 if (d.get('cover_i') and comic_subject(d)
                     and title_words.issubset(matching.tokens(d.get('title')))
-                    and any(surname in a.casefold() for a in d.get('author_name',[]))):
+                    and any(surname in a.casefold() for a in (d.get('author_name') or []))):
                     return ol_doc(d,'comic')
         except Exception:pass
         return None
@@ -166,6 +169,25 @@ def olsearch(q,kind,sort=None,year=None):
     return unique([ol_doc(x,kind) for x in docs if kind!='ebook' or not comic_subject(x)])
 
 def search(q,kind,lang):
+    try:
+        rows=_search(q,kind,lang)
+    except (requests.RequestException,RuntimeError,ValueError):
+        rows=None
+    if rows:return rows
+    words=set(matching.tokens(q))
+    with _lock:
+        groups=_daily.get(kind,(-1,[]))[1]
+    hits={}
+    for _,books in groups:
+        for b in books:
+            fields=[b['title'],b.get('author') or '',*(b.get('aliases') or [])]
+            if words and words.issubset(matching.tokens(' '.join(fields))):hits[b['id']]=b
+    if hits:return copy.deepcopy(list(hits.values())[:100])
+    if rows is None:raise RuntimeError('Catalog unavailable')
+    return []
+
+
+def _search(q,kind,lang):
     if kind=='manga':
         try:return manga.lookup(q)
         except RuntimeError:
@@ -429,7 +451,11 @@ def detail(b):
         if future is None:
             future=_detail_pool.submit(_detail,b)
             _detail_futures[key]=future
-    return future.result()
+    try:return future.result()
+    except Exception:
+        with _lock:
+            if _detail_futures.get(key) is future:_detail_futures.pop(key,None)
+        return b
 
 def _detail(b):
     if b['kind']=='audio' or not re.fullmatch(r'/works/OL[0-9]+W',b['id']):return b
@@ -438,9 +464,17 @@ def _detail(b):
     editions_future=_regions_pool.submit(get,'https://openlibrary.org'+b['id']+'/editions.json',dict(limit=30))
     try:
         d=work.result()
+        if not out.get('author'):
+            keys=[(a.get('author') or {}).get('key') for a in d.get('authors') or [] if isinstance(a,dict)]
+            def resolve(key):
+                if not re.fullmatch(r'/authors/OL[0-9]+A',key or ''):return ''
+                try:return get('https://openlibrary.org'+key+'.json').get('name') or ''
+                except requests.RequestException:return ''
+            names=list(_regions_pool.map(resolve,keys[:3]))
+            if any(names):out['author']=', '.join(dict.fromkeys(filter(None,names)))
         desc=d.get('description') or ''
         if isinstance(desc,dict):desc=desc.get('value','')
-        out.update(aliases=[a for a in d.get('alternative_titles',[]) if isinstance(a,str)][:10],description=desc[:6000],subjects=(d.get('subjects') or b.get('subjects') or [])[:12])
+        out.update(aliases=[a for a in d.get('alternative_titles') or [] if isinstance(a,str)][:10],description=desc[:6000] or b.get('description',''),subjects=(d.get('subjects') or b.get('subjects') or [])[:12])
     except Exception:pass
     try:
         editions=editions_future.result().get('entries',[])
@@ -449,46 +483,66 @@ def _detail(b):
             sub=(e.get('subtitle') or '').strip()
             return title+(' — '+sub if sub and sub.casefold() not in title.casefold() else '')
         base=b['title'].casefold().strip()
+        editions=[e for e in editions if isinstance(e,dict) and isinstance(e.get('title'),str)]
         def english(e):
-            return any(x.get('key')=='/languages/eng' for x in e.get('languages',[]))
-        candidates=[e for e in editions if e.get('title') and e.get('covers') and
-                    (e['title'].casefold()==base or e['title'].casefold().startswith(base+' ') or
-                     e['title'].casefold().startswith(base+',' ) or e['title'].casefold().startswith(base+':'))]
+            return any(x.get('key')=='/languages/eng' for x in e.get('languages') or [] if isinstance(x,dict))
+        candidates=[e for e in editions if e['title'].strip().casefold()==base or
+                    e['title'].casefold().startswith((base+':',base+' — ',base+' – '))]
         def priority(e):
-            specific=edition_title(e).casefold()!=base
-            return (english(e),specific if b['kind']=='comic' else False,
-                    e['title'].casefold()==base, bool(e.get('covers')))
+            return (bool(b.get('coverEdition') and e.get('key')=='/books/'+b['coverEdition']),
+                    english(e),e['title'].strip().casefold()==base,
+                    sum(bool(e.get(k)) for k in ('isbn_13','publishers','number_of_pages','description','covers')))
         ed=max(candidates,key=priority) if candidates else None
         if ed:
-            title=edition_title(ed)
-            if b['kind']=='comic' and english(ed) and title:out['title']=title
-            elif b['kind']!='comic' and ed.get('title'):out['title']=ed['title']
-        if ed:
-            meta={}
+            meta=dict(out.get('metadata') or {})
             for label,key in [('Published','publish_date'),('Pages','number_of_pages'),('Publisher','publishers'),('ISBN','isbn_13'),('Format','physical_format')]:
-                value=ed.get(key)
+                value=ed.get(key) or (ed.get('isbn_10') if key=='isbn_13' else None)
                 if value:meta[label]=', '.join(map(str,value[:3])) if isinstance(value,list) else str(value)
             out['metadata']=meta
             localized={}
             for e in editions:
-                for language in e.get('languages',[]):
+                for language in e.get('languages') or []:
+                    if not isinstance(language,dict):continue
                     code=language.get('key','').rsplit('/',1)[-1]
                     if code and e.get('title'):localized.setdefault(code,[]).append(edition_title(e))
             out['localizedTitles']={k:list(dict.fromkeys(v))[:3] for k,v in localized.items()}
             out['aliases']=list(dict.fromkeys((out.get('aliases') or [])+[edition_title(e) for e in candidates if english(e)]))[:10]
-            if ed.get('covers') and ed['covers'][0]>0:out['cover']='https://covers.openlibrary.org/b/id/'+str(ed['covers'][0])+'-L.jpg'
+            if ed.get('covers') and isinstance(ed['covers'][0],int) and ed['covers'][0]>0:out['cover']='https://covers.openlibrary.org/b/id/'+str(ed['covers'][0])+'-L.jpg'
             if not out.get('description'):
                 desc=ed.get('description') or ''
                 if isinstance(desc,dict):desc=desc.get('value','')
                 out['description']=desc[:6000]
     except Exception:pass
-    if not out.get('author'):
+    if not out.get('author') or not out.get('description'):
         isbn=(out.get('metadata') or {}).get('ISBN','').split(',')[0].strip()
+        if not isbn and out.get('coverIsbns'):isbn=out['coverIsbns'][0]
         if isbn:
-            extra=dnb.lookup(isbn,out['title'])
+            extra=isbn_details(isbn,out['title'])
+            if extra and (extra['description'] or (not out.get('author') and extra['author'])):
+                out['author']=out.get('author') or extra['author']
+                out['description']=out.get('description') or extra['description']
+                out['metadataSource']='Google Books · ISBN'
+            extra=dnb.lookup(isbn,out['title']) if not out.get('author') else {}
             if extra:
                 out['author']=extra['author']
                 out['aliases']=list(dict.fromkeys((out.get('aliases') or [])+extra['aliases']))[:12]
                 if not out.get('description'):out['description']=extra.get('description','')
                 out['metadataSource']='German National Library · ISBN'
     return out
+
+
+def isbn_details(isbn,title):
+    # A title search alone cannot identify an edition.
+    forms=dnb.isbn_forms(isbn)
+    if not forms:return {}
+    try:
+        data=get('https://www.googleapis.com/books/v1/volumes',dict(q='isbn:'+isbn,maxResults=5))
+        for item in data.get('items') or []:
+            info=item.get('volumeInfo') or {}
+            ids=info.get('industryIdentifiers') or []
+            if not any(forms.intersection(dnb.isbn_forms(x.get('identifier'))) for x in ids):continue
+            if matching.tokens(info.get('title'))!=matching.tokens(title):continue
+            return dict(author=', '.join(info.get('authors') or []),
+                        description=html.unescape(re.sub('<[^>]+>',' ',info.get('description') or ''))[:6000])
+    except (requests.RequestException,ValueError,TypeError,AttributeError):pass
+    return {}

@@ -29,7 +29,7 @@ Under **Verbindungen**, choose Prowlarr or NZBHydra2, enter the service base URL
 
 For private services set INDEXER_ORIGINS in .env to a comma-separated list of exact trusted origins, for example `http://prowlarr:9696,http://nzbhydra2:5076`. Use reachable Docker hostnames on the shared network. HTTP carries keys in clear text, so use HTTPS outside an isolated network. Recreate the application container after environment changes. Configure each service to generate download links using its reachable address.
 
-Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
+Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Missing author and description fields can also be filled from Open Library author records, Google Books (matching ISBN and title), and the German National Library. External lookups send catalog identifiers to those services. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
 
 ## Manga chapters and Aidoku
 

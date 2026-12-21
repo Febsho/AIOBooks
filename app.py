@@ -233,7 +233,7 @@ def requested_chapters():
 @app.post('/search')
 def search():
     q=request.json['q'].strip()[:130];lang=request.json.get('lang')
-    if len(q)<2:return jsonify(error='Enter at least two characters'),400
+    if len(q)<2 and not request.json.get('catalogId'):return jsonify(error='Enter at least two characters'),400
     data=[];books=[];warnings=[]
     marker=secrets.token_hex(8);request.user['searching']=marker
     kind=request.json.get('kind','')
@@ -327,8 +327,11 @@ def download_sources(x,alternatives,tmp,update):
 def import_metadata(book,language):
     data={'language':language} if language else {}
     if not book:return data
-    data.update(title=book['title'],authors=[book['author']],description=book.get('description'),
+    data.update(title=book['title'],authors=[book.get('author') or ''],description=book.get('description'),
                 publishedYear=str(book.get('year') or ''),genres=book.get('subjects'))
+    meta=book.get('metadata') or {}
+    if book['kind'] in ('ebook','comic') and meta.get('Publisher'):
+        data['publisher']=meta['Publisher']
     if book['kind']=='audio':
         try:data.update(ratings.audio_metadata(book))
         except Exception:pass
@@ -357,7 +360,7 @@ def run(x,b,j,token,alternatives=()):
             if b:
                 if len(files)==1 and files[0].is_file():
                     files[0].rename(Path(tmp,j['title']+files[0].suffix.lower()))
-                if b['cover'].startswith('https://'):
+                if (b.get('cover') or '').startswith('https://'):
                     try:
                         r=requests.get(b['cover'],timeout=10)
                         if r.ok and r.content.startswith(b'\xff\xd8'):Path(tmp,'cover.jpg').write_bytes(r.content)
@@ -385,7 +388,10 @@ def run(x,b,j,token,alternatives=()):
         j.update(status='Saved',detail='Awaiting scan confirmation',progress=98)
     except p.Cancelled:j.update(status='Canceled',progress=0,detail='Download stopped')
     except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
-    except Exception as e:print(type(e).__name__,flush=True);j.update(status='Error',progress=0,detail='Import failed')
+    except Exception as e:
+        print('import',type(e).__name__,flush=True)
+        if j.get('committed'):j.update(status='Saved',progress=98,detail='Library scan not confirmed. Refresh Audiobookshelf.')
+        else:j.update(status='Error',progress=0,detail='Import failed during: '+j.get('detail','download'))
     finally:
         with gate:
             j['active']=False

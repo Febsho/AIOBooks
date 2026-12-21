@@ -356,3 +356,54 @@ class ChapterSelection(unittest.TestCase):
         all_hits=chapters.matching_rows(rows,dict(kind='manga',title='Naruto'),())
         self.assertEqual([r.get('chapterNumber') for r in all_hits if r['title']==titles[0]],['3'])
         self.assertIn('Naruto Band 3.cbz',[r['title'] for r in all_hits])
+
+class MetadataRecovery(unittest.TestCase):
+    def test_search_does_not_require_a_cover(self):
+        item=catalog.ol_doc(dict(key='OL1W',title='Dune',subject=None,author_name=None),'ebook')
+        self.assertEqual(catalog.unique([item])[0]['id'],'/works/OL1W')
+        self.assertEqual(catalog.unique([item,dict(item,cover='image')])[0]['cover'],'image')
+
+    def test_local_search_on_timeout_and_empty(self):
+        book=dict(id='one',title='Example Book',author='Someone',aliases=['Other Name'])
+        with patch.object(catalog,'_daily',{'ebook':(0,[('Shelf',[book])])}),patch('catalog.olsearch') as search:
+            search.return_value=[]
+            self.assertEqual(catalog.search('Other Name','ebook','global'),[book])
+            search.side_effect=catalog.requests.Timeout()
+            self.assertEqual(catalog.search('example someone','ebook','global'),[book])
+            self.assertRaises(RuntimeError,catalog.search,'unrelated','ebook','global')
+
+    def test_edition_without_art_and_matching_isbn(self):
+        book=catalog.ol_doc(dict(key='OL1W',title='Example'),'ebook')
+        def get(url,params=None):
+            if 'editions.json' in url:
+                return dict(entries=[dict(title='Example Two',covers=[7]),dict(title='Example',isbn_10=['0306406152'],number_of_pages=100)])
+            if 'googleapis' in url:
+                return dict(items=[dict(volumeInfo=dict(title='Example',authors=['Writer'],description='Summary',
+                            industryIdentifiers=[dict(identifier='9780306406157')]))])
+            return {}
+        with patch('catalog.get',get):
+            result=catalog._detail(book)
+        self.assertEqual((result['author'],result['description'],result['metadata']['Pages']),('Writer','Summary','100'))
+        self.assertEqual(result['title'],'Example')
+
+    def test_wrong_edition_rejected(self):
+        info=dict(title='Example',industryIdentifiers=[dict(identifier='9780306406157')])
+        with patch('catalog.get',return_value=dict(items=[dict(volumeInfo=info)])):
+            self.assertFalse(catalog.isbn_details('9780306406157','Another'))
+            self.assertFalse(catalog.isbn_details('9780140328721','Example'))
+
+    def test_bad_rating_and_manga_row_do_not_discard_valid_data(self):
+        import manga
+        self.assertIsNone(ratings.ol_score('bad',15,'/works/OL1W'))
+        with patch.object(manga,'_cache',{}),patch.object(manga,'_retry',{}),patch('manga.requests.post') as post:
+            post.return_value.json.return_value={'data':{'Page':{'media':[None,{'id':2,'title':{'english':'Valid'}}]}}}
+            self.assertEqual(manga.lookup('Valid')[0]['title'],'Valid')
+
+    def test_author_reference_without_isbn(self):
+        book=catalog.ol_doc(dict(key='OL42W',title='Example'),'ebook')
+        def get(url,params=None):
+            if '/authors/' in url:return dict(name='Writer')
+            if 'editions.json' in url:return dict(entries=[])
+            return dict(authors=[dict(author=dict(key='/authors/OL2A'))])
+        with patch('catalog.get',get):
+            self.assertEqual(catalog._detail(book)['author'],'Writer')
