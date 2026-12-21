@@ -459,3 +459,36 @@ class StoreChartTests(unittest.TestCase):
             path=Path(tmp)/'daily.json'
             storecharts._update(path,'comic',1,{'us':[{'id':'saved'}]})
             self.assertEqual(storecharts.cached(path),[[{'id':'saved'}],[{'id':'new'}]])
+
+class CommunitySources(unittest.TestCase):
+    def test_only_community_packages_are_loadable(self):
+        import chapters,json
+        sample={'id':'en.demo','name':'Demo','downloadURL':'sources/en.demo-v3.aix','languages':['en']}
+        with patch.object(chapters,'_cache',{}),patch('chapters.public_bytes',return_value=json.dumps({'sources':[sample]})),patch('aidoku_runtime.install') as install:
+            self.assertIn('en.demo',chapters.index('https://aidoku-community.github.io/sources/'))
+            self.assertNotIn('en.demo',chapters.index('https://example.org/list'))
+            self.assertEqual(chapters.configure(dict(adapter='en.demo'))['languages'],['en'])
+            install.assert_called_once_with(sample)
+
+    def test_wasm_pages_and_decimal_selection(self):
+        import chapters
+        source=dict(adapter='en.demo',languages=['en'])
+        book=dict(title='Example',id='AniList:11')
+        data=[dict(id=i,chapter_number=i,title='Name') for i in range(1,111)]
+        data.extend([dict(id=111,chapter_number=112.5),dict(id=112,chapter_number=12,locked=True),
+                     dict(id=113,chapter_number=1,language='de'),dict(id=114,title='Bonus')])
+        with patch.object(chapters,'_cache',{}),patch('aidoku_runtime.resolve',return_value=data) as resolve:
+            rows,more=chapters.feed(source,book,'en',100)
+            self.assertFalse(more)
+            self.assertEqual(len(rows),12)
+            self.assertEqual(rows[-1][1],'Bonus')
+            rows,_=chapters.feed(source,book,'en',0,('112.5',))
+            self.assertEqual(rows[0][-1],('wasm',(111,'en',None)))
+            resolve.assert_called_once()
+
+    def test_runner_image_archive(self):
+        import chapters,zipfile
+        with tempfile.TemporaryDirectory() as folder,patch('aidoku_runtime.pages',return_value=['/page/0']),patch('aidoku_runtime.call',return_value=b'\xff\xd8\xffimage'):
+            chapters.download(('wasm',(10,'en',None)),Path(folder),lambda *a:None)
+            with zipfile.ZipFile(Path(folder)/'chapter.cbz') as archive:
+                self.assertEqual(archive.namelist(),['0001.jpg'])

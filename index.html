@@ -291,7 +291,14 @@ header{background:#0e0e11e8}
 #chapterForm label{font-size:13px;font-weight:600}
 .chapterControls{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap}
 #chapterNumbers{flex:1 1 124px;width:0;min-width:0;font-size:16px}
-#chapterPick{max-width:130px}
+#chapterBrowser{margin:12px 0}
+#chapterBrowser summary{cursor:pointer;color:var(--accent);font-weight:600}
+#chapterQuery{width:100%;margin:12px 0;font-size:16px}
+#chapterChoices{max-height:32svh;overflow:auto;overscroll-behavior:contain}
+.chapterOption{display:grid;width:100%;padding:10px 12px;border-radius:12px;text-align:left;background:#ffffff06;border:1px solid var(--line);margin:5px 0}
+.chapterOption small{color:var(--muted)}
+.chapterOption[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#ffffff14}
+.chapterOption[aria-pressed=true] strong:before{content:'✓ '}
 #chapterGo{background:var(--accent);color:#171519;flex:1}
 #chapterSelection{color:var(--accent);overflow-wrap:anywhere}
 #detailPanel .extraInfo{height:clamp(140px,22svh,198px);width:100%;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;margin-top:8px;grid-column:1/-1}
@@ -368,8 +375,13 @@ header{background:#0e0e11e8}
  <label for="chapterNumbers">Select chapters</label>
  <div class="chapterControls">
   <input id="chapterNumbers" type="text" autocomplete="off" maxlength="600" placeholder="e.g. 3, 5–8, 12.5" aria-describedby="chapterHelp">
-  <select id="chapterPick" aria-label="Add chapter"></select>
+
  </div>
+ <details id="chapterBrowser">
+  <summary>Browse available chapters</summary>
+  <input id="chapterQuery" type="search" placeholder="Number, title or source" aria-label="Filter available chapters">
+  <p id="chapterCount" class="small" role="status"></p><div id="chapterChoices"></div>
+ </details>
  <p class="small" id="chapterHelp">Choose up to 100 chapters. All sources use this selection. MangaDex defaults to English when language is set to All.</p>
  <div class="chapterControls">
   <button class="btn" type="button" id="chapterAll">All</button>
@@ -850,6 +862,7 @@ function startFlight(book,origin,source){
  return stage
 }
 async function openDetail(b,origin,source){
+ flightSource=source;
  const rev=++opening;
  resetStage();
  current=b;sourceRows=[];
@@ -931,11 +944,30 @@ function updateSources(){
    el.value=[...el.options].some(o=>o.value===old)?old:''
  }
  if(current.kind==='manga'){
+   rememberChapters(sourceRows);
    const order=r=>r.chapterNumber!=null&&Number.isFinite(+r.chapterNumber)?+r.chapterNumber:Infinity;
    sourceRows.sort((a,b)=>order(a)-order(b))
  }
  $('sourceStatus').textContent=[sourceRows.filter(trustedSource).length+' potential matches · '+sourceRows.length+' total',sourcePending?'Searching …':'',...sourceWarnings].filter(Boolean).join(' · ');
  renderSources()
+}
+let moreSources=[];
+async function combinedChapters(id,lang,offset,n){
+ const entries=offset?moreSources:(await api('/aidoku',{action:'list'})).entries;
+ if(!entries)return api('/chapters',{id,lang,offset,chapters:selectedChapters});
+ const more=[],warnings=[];
+ await chapterRequests(entries,async source=>{
+   try{
+     const d=await api('/chapters',{id,lang,offset,sourceId:source.id,chapters:selectedChapters});
+     if(n!==sourceRevision)return;
+     warnings.push(...(d.warnings||[]));
+     if(d.more)more.push(source);
+     for(const r of d.rows)sourceRows.push({...r,fmt:'CBZ',quality:'',match:{status:'chapter',issues:[]}});
+     updateSources()
+   }catch{warnings.push(source.name+' unavailable')}
+ },()=>n===sourceRevision);
+ if(n===sourceRevision)moreSources=more;
+ return {rows:[],warnings,configured:!!entries.length,more:!!more.length}
 }
 async function loadSources(chapter,offset=0){
  const n=sourceRevision,b=current,lang=$('sourceLang').value,sourceKind=b.kind==='manga'?'comic':b.kind;
@@ -943,7 +975,7 @@ async function loadSources(chapter,offset=0){
  if(chapter)$('chapterMore').hidden=true;
  updateSources();
  try{
-   const d=chapter?await api('/chapters',{id:b.id,lang:lang||'en',offset,chapters:selectedChapters})
+   const d=chapter?await combinedChapters(b.id,lang,offset,n)
      :await api('/search',{q:b.title,kind:sourceKind,lang,catalogId:b.id,chapters:b.kind==='manga'?selectedChapters:''});
    if(n!==sourceRevision)return;
    sourceWarnings.push(...(d.warnings||[]));
@@ -981,6 +1013,7 @@ function paintDownload(btn){
  btn.style.setProperty('--done',(job?.progress||0)+'%');
  btn.title=job?.detail||'';
  btn.setAttribute('aria-label',job?[job.status,job.detail].filter(Boolean).join(' ')||'Connecting …':'Download');
+ if(btn.classList.contains('chapterOption'))return;
  btn.textContent=!job?'Download':busy?(job.progress==null?(job.detail?.startsWith('NZB')?'Fetching NZB …':'Connecting …'):Math.round(job.progress)+' % ↓'):job.committed?'Saved ✓':'Try again';
 }
 let reviewRevision=0,reviewTrigger=null;
@@ -995,9 +1028,36 @@ function leaveReview(){
  reviewTrigger=null
 }
 $('compare').querySelectorAll('[data-back]').forEach(button=>button.onclick=leaveReview);
-dialog.addEventListener('cancel',event=>{
- if(!$('compare').hidden){event.preventDefault();leaveReview()}
-});
+let flightSource=null,closing=false;
+async function closeTitle(){
+ if(closing||!dialog.open)return;
+ if(!$('compare').hidden){leaveReview();return}
+ closing=true;++opening;++sourceRevision;++menuRevision;
+ try{
+   if(!motionOK()||!current||!flightSource?.isConnected)return;
+   const panel=$('detailPanel');
+   const openingStage=dialog.classList.contains('waiting');
+   if(!openingStage)resetStage();
+   const stage=dialog.querySelector('.flight')||startFlight(current,flightSource.getBoundingClientRect(),flightSource);
+   if(!stage)return;
+   panel.inert=true;
+   const motions=stage.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations===1);
+   const length=Math.max(0,...motions.map(a=>a.effect.getComputedTiming().endTime));
+   for(const a of motions){
+     a.pause();
+     a.currentTime=openingStage?a.currentTime:length;
+     a.playbackRate=-1.65;a.play()
+   }
+   const curve='cubic-bezier(.3,0,.2,1)';
+   const fade=panel.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.92)'}],{duration:195,fill:'forwards',easing:curve});
+   stage.animate([{opacity:0},{opacity:1}],{duration:145,easing:curve});
+   await Promise.race([Promise.allSettled([fade,...motions].map(a=>a.finished)),delay(560)])
+ }finally{
+   dialog.close();resetStage();closing=false
+ }
+}
+dialog.querySelector('[data-close="detailDialog"]').onclick=closeTitle;
+dialog.addEventListener('cancel',event=>{event.preventDefault();closeTitle()});
 dialog.addEventListener('close',()=>{if(!dialog.open)leaveReview()});
 function renderComparison(result){
  const table=text('table','','compareTable'),head=table.createTHead().insertRow(),body=table.createTBody();
@@ -1072,7 +1132,7 @@ async function reviewDownload(btn,r){
    fact('Language',languageNames[r.lang]||'Not specified');
    fact('Format',chapter?'CBZ':[r.fmt||format(r.title),r.quality==='Unknown'?'':r.quality].filter(Boolean).join(' · '));
    if(chapter){
-     fact('Pages',String(r.pages));
+     if(r.pages)fact('Pages',String(r.pages));
      if(!r.lang)fact('Group',r.group)
    }else if(r.size>0){
      const large=r.size>=1073741824;
@@ -1129,19 +1189,94 @@ function setupChapters(book){
  for(const [id,label] of [['formatFilter','All formats'],['qualityFilter','All quality levels']])$(id).replaceChildren(new Option(label,''));
  $('chapterNumbers').setCustomValidity('');
  $('chapterSelection').textContent='';
- const pick=$('chapterPick'),count=Number(book.metadata?.Chapters);
- pick.replaceChildren(new Option('+ Chapter',''));
- for(let i=1;i<=Math.min(count||100,2000);i++)pick.add(new Option('Chapter '+i,String(i)));
+ clearChapterMenu();
  $('rescan').disabled=false;
  $('sources').replaceChildren();$('sourceStatus').textContent='Your selection also applies to the source search.'
 }
-$('chapterPick').onchange=()=>{
- const select=$('chapterPick'),input=$('chapterNumbers');
- if(!select.value)return;
- input.value=[input.value.trim(),select.value].filter(Boolean).join(', ');
- select.value='';input.setCustomValidity('');input.focus()
-};
-$('chapterNumbers').oninput=e=>e.target.setCustomValidity('');
+let chapterChoices=new Map(),menuRevision=0,menuBusy=false,menuNote='';
+function clearChapterMenu(){
+ ++menuRevision;chapterChoices.clear();menuBusy=false;menuNote='';
+ $('chapterBrowser').open=false;$('chapterQuery').value='';$('chapterChoices').replaceChildren()
+}
+function rememberChapters(rows){
+ for(const r of rows){
+   const number=String(r.chapterNumber??'');
+   if(!/^\d{1,6}(?:\.\d{1,3})?$/.test(number)){
+     if(r.pages!=null&&r.id)chapterChoices.set('special:'+r.source+':'+r.title,{special:r,labels:new Set(),sources:new Set([r.source])});
+     continue
+   }
+   const key=String(Number(number));
+   if(!chapterChoices.has(key))chapterChoices.set(key,{labels:new Set(),sources:new Set()});
+   const entry=chapterChoices.get(key);
+   if(r.label)entry.labels.add(r.label);
+   entry.sources.add(r.source)
+ }
+ if($('chapterBrowser').open&&!menuBusy)drawChapters()
+}
+function drawChapters(){
+ const query=$('chapterQuery').value.trim().toLowerCase(),list=$('chapterChoices');
+ const selected=new Set($('chapterNumbers').value.split(',').map(s=>s.trim()));
+ const fragment=document.createDocumentFragment();
+ let count=0;
+ for(const [number,item] of [...chapterChoices].sort(([a],[b])=>(isNaN(a)?Infinity:Number(a))-(isNaN(b)?Infinity:Number(b)))){
+   const name=item.special?.title||['Chapter '+number,...item.labels].join(' · '),sources=[...item.sources].join(', ');
+   if(query&&!(name+' '+sources).toLowerCase().includes(query))continue;
+   count++;
+   const btn=text('button','','chapterOption');btn.type='button';
+   btn.setAttribute('aria-pressed',String(selected.has(number)));
+   btn.append(text('strong',name),text('small',sources));
+   if(item.special){
+     btn.classList.add('transfer');btn.dataset.source=item.special.id;
+     btn.onclick=()=>reviewDownload(btn,item.special);
+     btn.append(text('small','Review special ↗'));
+     fragment.append(btn);continue
+   }
+   btn.onclick=()=>{
+     const input=$('chapterNumbers'),values=new Set(input.value.split(',').map(s=>s.trim()).filter(Boolean));
+     if(values.has(number))values.delete(number);else values.add(number);
+     if(values.size>100||[...values].join(', ').length>600){$('chapterCount').textContent='Too many chapters selected.';return}
+     input.value=[...values].join(', ');input.setCustomValidity('');
+     btn.setAttribute('aria-pressed',String(values.has(number)))
+   };
+   fragment.append(btn)
+ }
+ list.replaceChildren(fragment);
+ $('chapterCount').textContent=[count+' chapters',menuBusy?'Loading …':menuNote,!count&&!menuBusy?'Try another search or enter a number above.':''].filter(Boolean).join(' · ')
+}
+async function chapterRequests(entries,run,valid){
+ const queue=entries.slice();
+ async function next(){while(queue.length&&valid())await run(queue.shift())}
+ await Promise.all(Array.from({length:Math.min(3,queue.length)},next))
+}
+async function browseChapters(){
+ drawChapters();
+ if(menuBusy)return;
+ const revision=++menuRevision,id=current.id,lang=$('sourceLang').value;
+ const valid=()=>revision===menuRevision&&dialog.open&&current?.id===id;
+ const errors=new Set();menuBusy=true;drawChapters();
+ try{
+   const {entries=[]}=await api('/aidoku',{action:'list'});
+   await chapterRequests(entries,async source=>{
+     try{
+       for(let offset=0;offset<10000&&valid();offset+=100){
+         const data=await api('/chapters',{id,lang,offset,sourceId:source.id,menu:true});
+         if(!valid())return;
+         rememberChapters(data.rows);
+         if(!offset)drawChapters();
+         if(data.warnings?.length)errors.add(source.name);
+         if(!data.more)break
+       }
+     }catch{errors.add(source.name)}
+   },valid)
+ }catch(e){errors.add(e.message)}
+ finally{
+   if(valid()){menuBusy=false;menuNote=errors.size?'Unavailable: '+[...errors].join(', '):'';drawChapters()}
+ }
+}
+$('chapterBrowser').ontoggle=()=>{if($('chapterBrowser').open)browseChapters()};
+$('chapterQuery').oninput=drawChapters;
+$('chapterQuery').onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
+$('chapterNumbers').oninput=e=>{e.target.setCustomValidity('');if($('chapterBrowser').open)drawChapters()};
 function searchChapters(all=false){
  const input=$('chapterNumbers'),raw=all?'':input.value.trim();
  const numbers=new Set();
@@ -1161,7 +1296,7 @@ function searchChapters(all=false){
    }
  }
  input.setCustomValidity('');if(all)input.value='';
- selectedChapters=[...numbers].join(',');
+ selectedChapters=[...numbers].join(',');$('chapterBrowser').open=false;
  $('chapterSelection').textContent=all?'Searching all chapters':'Searching chapters '+raw;
  findSources()
 }
@@ -1169,14 +1304,14 @@ $('chapterForm').onsubmit=e=>{e.preventDefault();searchChapters(!$('chapterNumbe
 $('chapterAll').onclick=()=>searchChapters(true);
 $('chapterMore').onclick=()=>loadSources(true,chapterOffset);
 function renderSources(){let box=$('sources'),rows=sourceRows.filter(r=>($('uncertain').checked||trustedSource(r))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));box.replaceChildren();if(!rows.length){message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.');return}
- for(let r of rows){let row=text('div','','source'),info=text('div');info.append(text('strong',[r.title,r.label].filter(Boolean).join(' · ')),text('div',[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small'));let m=r.match;info.append(text('div',m.status==='chapter'?['Aidoku',r.group!==r.lang?r.group:'',r.pages+' pages'].filter(Boolean).join(' · '):m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
+ for(let r of rows){let row=text('div','','source'),info=text('div');info.append(text('strong',[r.title,r.label].filter(Boolean).join(' · ')),text('div',[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small'));let m=r.match;info.append(text('div',m.status==='chapter'?['Aidoku',r.group!==r.lang?r.group:'',r.pages?r.pages+' pages':''].filter(Boolean).join(' · '):m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
  if(r.orbit){let a=text('a','Open in BookOrbit ↗','btn');a.href='https://bookorbit.febsho.me/book/'+r.orbit;a.target='_blank';a.rel='noopener';row.append(a)}else{let btn=text('button','Download','btn primary transfer');
  let note=text('div','','small transferDetail');note.setAttribute('role','status');info.append(note);
  btn.dataset.source=r.id;row.append(btn);
  paintDownload(btn);
  bindDownload(btn,r);
  }box.append(row)}}
-$('uncertain').onchange=renderSources;$('rescan').onclick=()=>current.kind==='manga'?searchChapters(!$('chapterNumbers').value.trim()):findSources();$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);findSources()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
+$('uncertain').onchange=renderSources;$('rescan').onclick=()=>current.kind==='manga'?searchChapters(!$('chapterNumbers').value.trim()):findSources();$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
 let previous='',jobsRevision=0;async function refreshJobs(){let revision=++jobsRevision;try{let d=await api('/jobs'),sig=JSON.stringify(d);if(revision!==jobsRevision)return;for(let [source,state] of transfers){
  if(!state.id)continue;
  let job=d.jobs.find(j=>j.id===state.id);
@@ -1195,11 +1330,11 @@ api('/session').then(signedIn).catch(()=>$('overlay').classList.remove('hidden')
 <dialog id="drawer"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small">Changes apply to all administrators on this server.</p>
 <details id="aidokuPanel"><summary>Aidoku · Manga sources</summary>
-<p class="small">Connect MangaDex or your own Cubari series using an Aidoku source list. Only supported entries are shown.</p>
+<p class="small">Browse Aidoku Community packages. Only connect sources you trust. Installed extensions can make network requests. Some sites require sign-in or additional setup.</p>
 <div id="aidokuActive"></div>
 <label>Source list (HTTPS)<input id="aidokuIndex" type="url"></label>
 <button class="btn" id="aidokuRead">Load list</button>
-<label>Source<select id="aidokuChoice"></select></label>
+<label>Find a source<input type="search" id="aidokuFilter" placeholder="Name, language or ID"></label><label>Source<select id="aidokuChoice"></select></label>
 <label id="cubariRow" hidden>Series JSON with direct image links<input id="cubariSeries" type="url" placeholder="https://…/series.json"></label>
 <button class="btn primary" id="aidokuSave" disabled>Connect</button>
 <p id="aidokuMsg" role="status"></p></details>
@@ -1216,15 +1351,22 @@ api('/session').then(signedIn).catch(()=>$('overlay').classList.remove('hidden')
 </form><p id="feedback" role="status"></p></dialog>
 <script>
 let config;
+let aidokuOptions={};
+function filterAidoku(){
+ const query=$('aidokuFilter').value.trim().toLowerCase(),select=$('aidokuChoice');
+ select.replaceChildren();
+ for(const [key,name] of Object.entries(aidokuOptions))if((key+' '+name).toLowerCase().includes(query))select.add(new Option(name,key));
+ if(!query&&aidokuOptions['multi.mangadex'])select.value='multi.mangadex';
+ select.onchange();$('aidokuSave').disabled=!select.value;
+ $('aidokuMsg').textContent=select.length+' sources'
+}
+$('aidokuFilter').oninput=filterAidoku;
 async function aidoku(action,params={}){
  const msg=$('aidokuMsg');msg.textContent='Please wait …';
  try{
   let d=await api('/aidoku',{action,...params});
   if(action==='index'){
-   let select=$('aidokuChoice');select.replaceChildren();
-   for(let [key,name] of Object.entries(d.sources))select.add(new Option(name,key));if(d.sources['multi.mangadex'])select.value='multi.mangadex';
-   select.onchange();$('aidokuSave').disabled=!select.value;
-   msg.textContent=select.value?'':'No supported entries found.';return
+   aidokuOptions=d.sources;filterAidoku();return
   }
   if(action==='list')$('aidokuIndex').value=d.index;
   $('aidokuActive').replaceChildren();
@@ -1237,7 +1379,7 @@ async function aidoku(action,params={}){
 }
 $('aidokuChoice').onchange=()=>$('cubariRow').hidden=$('aidokuChoice').value!=='multi.cubari';
 $('aidokuRead').onclick=()=>aidoku('index',{index:$('aidokuIndex').value.trim()});
-$('aidokuIndex').oninput=()=>$('aidokuSave').disabled=true;
+$('aidokuIndex').oninput=()=>{aidokuOptions={};filterAidoku()};
 $('aidokuSave').onclick=()=>aidoku('connect',{adapter:$('aidokuChoice').value,index:$('aidokuIndex').value.trim(),series:$('cubariSeries').value.trim()});
 
 function showFields(){resetEditing();

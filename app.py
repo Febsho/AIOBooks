@@ -459,10 +459,12 @@ def chapter_list():
     u=request.user
     book=u.get('catalog',{}).get(d.get('id'))
     offset=d.get('offset',0)
-    lang=d.get('lang') or 'en'
-    if not book or book['kind']!='manga' or lang not in languages.SUPPORTED or type(offset)!=int or not 0<=offset<10000:abort(400)
+    lang=d.get('lang','en')
+    if not book or book['kind']!='manga' or lang not in ('',*languages.SUPPORTED) or type(offset)!=int or not 0<=offset<10000:abort(400)
     selected=requested_chapters()
     entries=connections.read().get('aidoku',[])
+    if d.get('sourceId'):
+        entries=[e for e in entries if e['id']==d['sourceId']]
     rows=[];warnings=[];more=False
     for entry in entries:
         try:items,has_more=chapters.feed(entry,book,lang,offset,selected)
@@ -472,11 +474,16 @@ def chapter_list():
         more|=has_more
         for number,label,group,count,ref in items:
             title='Chapter '+str(number)
+            if ref[0]=='wasm' and ref[1][2]:title='Vol. '+ref[1][2]+' · '+title
+            if not chapters.number(number):title=label or 'Special '+str(number)
+            if d.get('menu') and chapters.number(number):
+                rows.append(dict(chapterNumber=str(number),label=label,source=entry['name']))
+                continue
             row=p._result(title,0,entry['name'],('chapter',ref),'comic')
-            language=lang if ref[0]=='dex' else ''
+            language=(lang or 'en') if ref[0]=='dex' else ref[1][1] if ref[0]=='wasm' else ''
             with gate:
                 tickets=u.setdefault('chapters',{})
-                if len(tickets)>=1200:tickets.pop(next(iter(tickets)))
+                if len(tickets)>=5000:tickets.pop(next(iter(tickets)))
                 tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language,searchLang=lang,chapterLabel=label)
             rows.append(dict(row,label=label,group=group,pages=count,lang=language,chapterNumber=str(number)))
     return jsonify(rows=rows,more=more,warnings=warnings,configured=bool(entries))

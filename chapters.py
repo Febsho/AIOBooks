@@ -9,6 +9,7 @@ from uuid import UUID
 import requests
 import connections
 import matching
+import aidoku_runtime as runtime
 
 INDEX='https://aidoku-community.github.io/sources/index.min.json'
 API='https://api.mangadex.org'
@@ -40,11 +41,18 @@ def public_bytes(url,limit):
     return connections.fetch(url,limit,depth=1)
 
 
-def index(url):
+def repository(url):
+    if url.rstrip('/')==INDEX.rsplit('/',1)[0]:url=INDEX
     def load():
         data=json.loads(public_bytes(url,4<<20))
-        return {s['id']:SUPPORTED[s['id']] for s in data['sources'] if s.get('id') in SUPPORTED}
+        return {s['id']:s for s in data['sources'] if s.get('id') and
+                (s['id'] in SUPPORTED or (url==INDEX and s.get('downloadURL')))}
     return cached(('index',url),load,3600)
+
+
+def index(url):
+    return {key:SUPPORTED.get(key) or (s['name']+' · '+key+(' · 18+' if s.get('contentRating')==2 else ''))
+            for key,s in repository(url).items()}
 
 
 def cubari(url):
@@ -65,7 +73,12 @@ def configure(d):
     url=d.get('index') or INDEX
     adapter=d['adapter']
     if adapter not in index(url):raise ValueError()
-    entry=dict(adapter=adapter,index=url,name=SUPPORTED[adapter])
+    entry=dict(adapter=adapter,index=url,name=index(url)[adapter])
+    if adapter not in SUPPORTED:
+        source=repository(url)[adapter]
+        runtime.install(source)
+        entry['languages']=source.get('languages') or []
+        return entry
     if adapter=='multi.cubari':
         series=d['series'].strip()
         entry.update(series=series,name='Cubari · '+cubari(series)['title'][:100])
@@ -84,7 +97,7 @@ def dex_id(book):
         hits=[]
         for row in results:
             a=row['attributes']
-            if a.get('originalLanguage')!='ja':continue
+            if a.get('originalLanguage') not in ('ja','ko','zh','zh-hk'):continue
             names=[v for field in [a['title'],*a.get('altTitles',[])] for v in field.values()]
             if not any(tuple(matching.tokens(n)) in wanted for n in names):continue
             links=a.get('links') or {}
@@ -152,6 +165,31 @@ def matching_rows(rows,book,selected):
 
 
 def feed(entry,book,lang,offset,selected=()):
+    if entry['adapter'] not in SUPPORTED:
+        key=entry['adapter']
+        queries=list(dict.fromkeys([book['title'],*book.get('aliases',[])]))[:3]
+        def load():
+            return runtime.resolve(key,queries,titles(book),lambda t:tuple(matching.tokens(t)))
+        chapters=cached(('wasm',key,book['id']),load)
+        rows=[]
+        for ch in chapters:
+            if ch.get('locked') or ch.get('trashed'):continue
+            n=number(ch.get('chapter_number'))
+            if not n:
+                match=CHAPTER.search(ch.get('title') or '')
+                n=number(match[1]) if match else None
+            if selected and n not in selected:continue
+            languages=entry.get('languages') or []
+            code=ch.get('language') or (languages[0] if len(languages)==1 else '')
+            code=code.lower().split('-')[0]
+            if code and lang and code!=lang:continue
+            label=ch.get('title') or ''
+            volume=number(ch.get('volume_number'))
+            if volume:label='Vol. '+volume+' · '+label
+            ref=('wasm',(int(ch['id']),code,volume))
+            rows.append((n or 'Special',label,', '.join(ch.get('scanlators') or []),ch.get('pageCount') or 0,ref))
+        rows.sort(key=lambda r:float(r[0]) if number(r[0]) else float('inf'))
+        return rows[offset:offset+100],len(rows)>offset+100
     if entry['adapter']=='multi.cubari':
         data=cubari(entry['series'])
         if tuple(matching.tokens(data['title'])) not in titles(book):return [],False
@@ -163,6 +201,7 @@ def feed(entry,book,lang,offset,selected=()):
                     rows.append((chapter_id,chapter.get('title',''),group,len(pages),('cubari',pages)))
         rows.sort(key=lambda r:float(r[0]) if re.fullmatch(r'\d+(?:\.\d+)?',r[0]) else float('inf'))
         return rows[offset:offset+100],len(rows)>offset+100
+    lang=lang or 'en'
     series=cached(('id',book['id']),lambda:dex_id(book),86400)
     if not series:return [],False
     params={'translatedLanguage[]':lang,'limit':100,'offset':offset,'order[chapter]':'asc',
@@ -177,7 +216,7 @@ def feed(entry,book,lang,offset,selected=()):
         a=row['attributes']
         if selected and number(a.get('chapter')) not in selected:continue
         if a.get('externalUrl') or not a.get('pages') or a.get('translatedLanguage')!=lang:continue
-        rows.append((a.get('chapter') or row['id'][:8],a.get('title') or '',lang,a['pages'],('dex',str(UUID(row['id'])))))
+        rows.append((a.get('chapter') or 'Special',a.get('title') or '',lang,a['pages'],('dex',str(UUID(row['id'])))))
     return rows,offset+100<min(data['total'],10000)
 
 
@@ -187,13 +226,15 @@ def download(ref,folder,update):
         info=dex('/at-home/server/'+value)
         chapter=info['chapter']
         pages=[info['baseUrl']+'/data/'+quote(chapter['hash'],safe='')+'/'+quote(f,safe='') for f in chapter['data']]
+    elif kind=='wasm':pages=runtime.pages(value[0])
     else:pages=value
     if not 1<=len(pages)<=600:raise RuntimeError('Invalid page count')
     total=0
     with zipfile.ZipFile(folder/'chapter.cbz','x') as archive:
         for i,url in enumerate(pages,1):
             update(90*(i-1)/len(pages),f'Page {i} of {len(pages)}')
-            image=public_bytes(url,24<<20)
+            image=runtime.call(url,image=True) if kind=='wasm' else public_bytes(url,24<<20)
+            if len(image)>24<<20:raise RuntimeError('Page too large')
             total+=len(image)
             if total>1<<30:raise RuntimeError('Chapter too large')
             if image.startswith(b'\xff\xd8\xff'):ext='jpg'
