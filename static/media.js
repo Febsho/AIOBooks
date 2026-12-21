@@ -92,9 +92,10 @@ window.tintFrom=function(el,url){
  if(!url)return apply();
  if(palettes.has(url))return apply(palettes.get(url));
  apply();
+ const source=new URL(url,location.href),foreign=source.origin!==location.origin&&source.protocol==='https:';
  const img=new Image();
  img.onload=()=>{try{const colours=pickColours(img);palettes.set(url,colours);apply(colours)}catch{}};
- img.src=url
+ img.src=foreign?'/artwork?url='+encodeURIComponent(source.href):url
 };
 function clock(value){
  const t=Math.max(0,Math.floor(value||0)),hours=Math.floor(t/3600);
@@ -745,7 +746,7 @@ async function edit(item){
  let results=[],chosen='';
  rows.replaceChildren();editions.hidden=true;msg.textContent='Loading …';show(editor);
  by('saveBook').disabled=by('matchBook').disabled=true;
- by('metaQuery').value=item.title;
+ by('metaQuery').value=item.title;paint(editor,item);tintFrom(editor,item.cover);
  by('metaProvider').value='Auto';
  try{
    const local=await api(endpoint,{action:'read'});if(rev!==editId)return;

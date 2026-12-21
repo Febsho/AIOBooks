@@ -1,7 +1,7 @@
 from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
-import connections,languages,orbit,catalog,matching,ratings
+import connections,languages,orbit,catalog,matching,ratings,library_tools
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -157,6 +157,19 @@ def cover_preview(key):
     if data is False:return '',202,{'Cache-Control':'no-store','Retry-After':'1'}
     if not data:abort(404)
     return data,200,{'Content-Type':'image/jpeg','Cache-Control':'private, max-age=604800'}
+
+
+@app.get('/artwork')
+def artwork():
+    user=sessions.get(request.cookies.get('sid',''))
+    if not user or user['until']<time.time():abort(401)
+    url=request.args.get('url','')
+    if len(url)>600 or not library_tools.catalog_host(url):abort(404)
+    try:
+        data=library_tools.provider_image(url)
+        if len(data)>5<<20 or not data.startswith((b'\xff\xd8\xff',b'\x89PNG',b'RIFF')):raise ValueError()
+    except Exception:abort(404)
+    return data,200,{'Content-Type':library._mime(data),'Cache-Control':'private, max-age=604800'}
 
 
 @app.post('/catalog')

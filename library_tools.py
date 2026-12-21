@@ -157,6 +157,14 @@ def search_auto(query,author,kind,language):
     return found[:12]
 
 
+def catalog_host(url):
+    parts=urlsplit(url)
+    host=parts.hostname or ''
+    return (parts.scheme=='https' and parts.port in (443,None) and parts.username is None and
+            (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co')
+             or host.endswith(('.mzstatic.com','.archive.org'))))
+
+
 def provider_image(url):
     # Only use the environment proxy for known catalog CDNs. Recheck each redirect.
     for _ in range(5):
