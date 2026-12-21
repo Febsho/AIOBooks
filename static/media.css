@@ -418,3 +418,70 @@ dialog{border:0;box-shadow:0 30px 90px #000a}
 #dashboard :is(.dBook,.dHero):is(:hover,:focus-visible,:active) .libArt:after{opacity:0;translate:32% -8%}
 .dFlight{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;box-shadow:none;border-radius:0;overflow:hidden;animation:none;background:transparent}
 .dFlight::backdrop{background:transparent;backdrop-filter:none;animation:none}
+/* Entrance on the other tabs */
+#libGrid>.reveal,#libResume>.reveal{animation-duration:.55s}
+#shelves .reveal.in .tile{animation:dRise .6s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + var(--n,0)*55ms) backwards}
+/* Own confirmation popup */
+dialog.ask{width:min(360px,calc(100vw - 32px));padding:24px;border-radius:24px;background:#1f1f25;text-align:center}
+dialog.ask::backdrop{background:#000a;backdrop-filter:blur(8px)}
+dialog.ask h2{margin:0 0 8px;font-size:19px;letter-spacing:-.02em}
+dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhere}
+.askButtons{display:flex;gap:10px}
+.askButtons button{flex:1;border:0;border-radius:14px;padding:12px;font:inherit;font-weight:650;background:#ffffff17;color:#fff;cursor:pointer}
+.askButtons button.danger{background:#e5484d}
+/* Catalog and search */
+#collection,#searchDialog,#activityDialog{background:radial-gradient(ellipse at 10% 0,#2b2440,transparent 420px),radial-gradient(ellipse at 100% 0,#14302f,transparent 420px),#121216;border-radius:28px}
+#collection[open],#searchDialog[open],#activityDialog[open]{animation:dRise .4s cubic-bezier(.2,.8,.2,1)}
+#collection .collectionTop{background:#14141ab8;backdrop-filter:blur(24px) saturate(160%);border-bottom:1px solid #ffffff0f;padding:24px 4% 18px}
+#collection h2{font-size:clamp(28px,4vw,42px);letter-spacing:-.04em;margin:4px 0 0}
+#collection .filters{flex-wrap:wrap}
+#within,#sortBooks,#searchDialog #query,#searchDialog select{background:#ffffff12;border:0;border-radius:14px;padding:12px 16px;color:#fff;font:inherit}
+#sortBooks option,#searchDialog option{background:#1f1f25}
+#allGrid{gap:30px 20px}
+#allGrid .tile strong{margin-top:12px}
+#searchDialog{padding:26px}
+#searchDialog h2{letter-spacing:-.03em}
+#searchDialog .searchbar .btn{border-radius:14px;padding:0 22px}
+/* Activity */
+#activityDialog{padding:26px;width:min(640px,calc(100% - 24px))}
+#activityDialog h2{font-size:30px;letter-spacing:-.04em;margin:0}
+#jobs{display:grid;gap:10px;margin:16px 0 0}
+#jobs .job{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0;padding:16px;border:0;border-radius:20px;background:#ffffff0c;animation:dRise .45s cubic-bezier(.2,.8,.2,1) backwards}
+#jobs .job:nth-child(2){animation-delay:.05s}
+#jobs .job:nth-child(3){animation-delay:.1s}
+#jobs .job:nth-child(n+4){animation-delay:.15s}
+.jobIcon{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:17px;background:#30a46c26;color:#5bd99b}
+.job.run .jobIcon{background:#3987e530;color:#7fb8ff}
+.job.fail .jobIcon{background:#e5484d26;color:#ff8a8e}
+#jobs .job .info strong{display:block;line-height:1.35}
+#jobs .job .actions{grid-column:2;display:flex;flex-wrap:wrap;gap:8px}
+#jobs .job .actions .btn{border:0;border-radius:30px;background:#ffffff14;padding:7px 14px}
+#jobs .progress{height:5px;border-radius:5px;overflow:hidden;background:#ffffff1a;margin-top:10px}
+#jobs .progress span{background:#3987e5;border-radius:5px}
+#jobs>.notice{border:0;background:#ffffff0a;border-radius:20px;padding:34px;text-align:center}
+/* Connections */
+#drawer{width:min(520px,100%);padding:0 20px 28px;border-radius:28px 0 0 28px;background:radial-gradient(ellipse at 100% 0,#1c4440,transparent 420px),#111216}
+#drawer[open]{animation:drawerIn .45s cubic-bezier(.2,.8,.2,1)}
+@keyframes drawerIn{from{transform:translateX(60px);opacity:0}}
+#drawer>.top:first-child{position:sticky;top:0;z-index:3;margin:0 -20px;padding:20px 20px 12px;background:#121a1cd9;backdrop-filter:blur(20px)}
+#drawer>.top h2{font-size:28px;letter-spacing:-.04em;margin:0}
+#drawer h3{font-size:12px!important;text-transform:uppercase;letter-spacing:.12em;margin:26px 4px 8px!important}
+#drawer .connectionRow{background:#ffffff0b;border:0;border-radius:18px;align-items:center;justify-content:flex-start}
+#drawer .avatar{width:38px;height:38px;flex:none;border-radius:12px;display:grid;place-items:center;font-weight:700;background:linear-gradient(140deg,#4fb3a3,#2d5f8f)}
+#drawer .connectionRow>strong{flex:1;min-width:0;overflow-wrap:anywhere}
+#drawer .connectionRow .info{flex:1 1 140px}
+#drawer .connectionRow .btn{border:0;border-radius:30px;background:#ffffff14;padding:7px 13px}
+#drawer .connectionRow>[role=status]{flex-basis:100%}
+#drawer .connectionRow>[role=status]:empty{display:none}
+#aidokuPanel,#connection{border:0;border-radius:22px;background:#ffffff09;padding:18px;margin:18px 0}
+#aidokuPanel summary{list-style:none;display:flex;justify-content:space-between}
+#aidokuPanel summary:after{content:'›';font-size:20px;line-height:1;transition:transform .25s}
+#aidokuPanel[open] summary:after{transform:rotate(90deg)}
+#connection h3{margin-top:0!important}
+#drawer :is(input,select){background:#00000040;border:0;border-radius:12px;padding:12px 14px;color:#fff;font:inherit;width:100%}
+#drawer form label,#aidokuPanel label{margin:12px 0}
+#drawer .btn{border-radius:14px}
+#aidokuRead,#aidokuSave{width:100%;padding:12px}
+#drawer #close{width:36px;height:36px;padding:0;border:0;border-radius:50%;background:#ffffff17;font-size:20px;line-height:1}
+@media(max-width:560px){#drawer{border-radius:0}}
+@media(prefers-reduced-motion:reduce){#drawer[open],#collection[open],#searchDialog[open],#activityDialog[open],#jobs .job{animation:none!important}}

@@ -147,7 +147,7 @@ function drawLibrary(){
 }
 for(const [kind,label] of Object.entries({'':'All',audio:'Audiobooks',ebook:'Books',comic:'Comics',manga:'Manga'})){
  const b=text('button',label);b.setAttribute('aria-pressed',String(!kind));
- b.onclick=()=>{filter=kind;for(const btn of by('libFilters').children)btn.setAttribute('aria-pressed',String(btn===b));drawLibrary();by('libBody').scrollTop=0};
+ b.onclick=()=>{filter=kind;for(const btn of by('libFilters').children)btn.setAttribute('aria-pressed',String(btn===b));drawLibrary();window.spawn?.(by('libGrid').children);by('libBody').scrollTop=0};
  by('libFilters').append(b)
 }
 window.openLibrary=async function(folder){
@@ -163,7 +163,7 @@ window.openLibrary=async function(folder){
      const item=collection.find(b=>b.folder===folder);
      if(item){drawLibrary();openItem(item);return}
    }
-   drawLibrary()
+   drawLibrary();window.spawn([...by('libResume').children,...by('libGrid').children])
  }catch(e){if(id===loadId)by('libStatus').textContent=e.message}
 };
 by('libSort').onchange=by('facet').onchange=drawLibrary;
@@ -786,8 +786,12 @@ window.mediaHome=async()=>{
 function dashboard(){
  const root=by('dashboard');if(root.hidden)return;
  hideTip();
- if(view==='History')return historyView(root);
  root.replaceChildren();
+ if(view==='History'){
+   historyView(root);
+   if(shown!=='History')window.spawn(root.children);
+   return shown='History'
+ }
  if(view==='Statistics')statisticsView(root);else overviewView(root);
  // Animate on entering a view, not on the silent refreshes that follow.
  const key=view+range+Boolean(collection.length);
@@ -795,6 +799,19 @@ function dashboard(){
  shown=key
 }
 let shown='',watcher;
+window.spawn=function(elements){
+ if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+ const seen=new IntersectionObserver(entries=>entries.filter(e=>e.isIntersecting).forEach((e,i)=>{
+   const el=e.target;seen.unobserve(el);el.style.setProperty('--wait',Math.min(i*45,600)+'ms');el.classList.add('in');
+   // Clean up afterwards: Discovery reuses its shelves.
+   setTimeout(()=>el.classList.remove('reveal','in'),1800)
+ }),{rootMargin:'0px 0px -20px'});
+ for(const el of elements){
+   el.classList.remove('in');el.classList.add('reveal');
+   el.querySelectorAll('.tile').forEach((child,i)=>child.style.setProperty('--n',Math.min(i,12)));
+   seen.observe(el)
+ }
+};
 function reveal(root){
  watcher?.disconnect();
  watcher=new IntersectionObserver(entries=>entries.filter(e=>e.isIntersecting).forEach((e,i)=>{

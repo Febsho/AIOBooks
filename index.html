@@ -404,7 +404,7 @@ header{background:#0e0e11e8}
   <button class="btn" id="startTransfer">Start download ↓</button>
  </footer>
 </section></dialog>
-<dialog id="activityDialog"><div class="top"><h2>Activity</h2><button class="btn" data-close="activityDialog">×</button></div><p class="small">Downloads and imports update automatically.</p><div id="jobs" class="activity"></div></dialog>
+<dialog id="activityDialog"><div class="top"><h2>Activity</h2><button class="btn" data-close="activityDialog">×</button></div><p class="small" id="jobSummary">Downloads and imports update automatically.</p><div id="jobs" class="activity"></div></dialog>
 <div class="overlay hidden" id="overlay"><form class="login" id="loginForm"><div class="brand">AIOBooks</div><h2>Sign in</h2><p class="small">Sign in with your Audiobookshelf account.</p><label>Username<input id="username" autocomplete="username" required></label><label>Password<input id="password" type="password" autocomplete="current-password" required></label><div class="error" id="loginError"></div><button class="btn primary">Sign in</button></form></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -749,13 +749,41 @@ async function loadShelves(){
    browse.onclick=()=>showCollection(names[kind],books);
    let nodes=renderedShelves.get(d);
    if(!nodes){nodes=[discovery(groups,books,kind),spotlight(groups[0].title.includes('Apple Books')?groups[0].items:books),...groups.map(shelf)];renderedShelves.set(d,nodes)}
-   box.replaceChildren(...nodes)
+   box.replaceChildren(...nodes);window.spawn?.(box.children)
  }catch(e){if(n===revision)message(box,e.message)}
 }
 document.querySelectorAll('.tab').forEach(t=>{t.onclick=()=>{kind=t.dataset.kind;loadShelves()};t.onpointerenter=()=>cachedShelves(t.dataset.kind).catch(()=>{})});
 
 $('home').onclick=e=>{e.preventDefault();document.querySelectorAll('dialog[open]').forEach(d=>d.close());window.mediaHome?.();window.scrollTo(0,0)};
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
+function ask(title,message,ok,cancel='Cancel'){
+ return new Promise(resolve=>{
+   const box=text('dialog','','ask'),row=text('div','','askButtons'),yes=text('button',ok,cancel?'danger':'');
+   yes.type='button';box.setAttribute('aria-label',title);box.append(text('h2',title),text('p',message));
+   const done=answer=>{box.close();box.remove();resolve(answer)};
+   if(cancel){const no=text('button',cancel);no.type='button';no.autofocus=true;no.onclick=()=>done(false);row.append(no)}
+   yes.onclick=()=>done(true);row.append(yes);box.append(row);
+   box.oncancel=e=>{e.preventDefault();done(false)};
+   box.onclick=e=>{if(e.target===box){const r=box.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)done(false)}};
+   document.body.append(box);box.showModal()
+ })
+}
+const notify=message=>ask('Something went wrong',message,'OK','');
+{
+ const closable=['detailDialog','editBook','searchDialog','collection','activityDialog','drawer'];
+ const beside=e=>{
+   if(!closable.includes(e.target.id))return false;
+   const r=(e.target.id==='detailDialog'?$('detailPanel'):e.target).getBoundingClientRect();
+   return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom
+ };
+ // Both ends outside, so that dragging a text selection out does not close.
+ let pressed=null;
+ document.addEventListener('pointerdown',e=>pressed=beside(e)?e.target:null);
+ document.addEventListener('click',e=>{
+   if(pressed===e.target&&beside(e))(e.target.querySelector('[data-close],[data-dismiss],#close'))?.click();
+   pressed=null
+ })
+}
 $('openSearch').onclick=()=>{$('searchDialog').showModal();$('query').focus()};
 const searchKinds=['audio','ebook','comic','manga'],searchLabels={'':'All',audio:'Audiobooks',ebook:'Books',comic:'Comics',manga:'Manga'};
 const searchCache=new Map();let searchState={},lastQuery='',typingTimer;
@@ -1165,7 +1193,7 @@ async function reviewDownload(btn,r){
      const result=await api('/download',payload);
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()
-   }catch(e){transfers.delete(r.id);paintDownload(btn);alert(e.message)}
+   }catch(e){transfers.delete(r.id);paintDownload(btn);notify(e.message)}
  };
 }
 function bindDownload(btn,r){
@@ -1282,10 +1310,11 @@ let previous='',jobsRevision=0;async function refreshJobs(){let revision=++jobsR
  if(job)transfers.set(source,job);else transfers.delete(source);
 }
 document.querySelectorAll('.transfer').forEach(paintDownload);
-if(sig===previous)return;previous=sig;let box=$('jobs'),widths=new Map([...box.children].map(r=>[r.dataset.job,r.querySelector('.progress span')?.style.width]));box.replaceChildren();for(let j of d.jobs||[]){let row=text('div','','job'),info=text('div','','info'),act=text('div','','actions');info.append(text('strong',j.title),text('div',[j.status,j.detail,j.progress!=null?Math.round(j.progress)+'%':''].filter(Boolean).join(' · '),'small'));row.dataset.job=j.id;if(j.active){let p=text('div','','progress'),s=text('span');p.classList.toggle('pending',j.progress==null);s.style.width=(j.progress||0)+'%';if(widths.get(j.id)&&j.progress!=null){s.style.width=widths.get(j.id);requestAnimationFrame(()=>requestAnimationFrame(()=>s.style.width=j.progress+'%'))}p.append(s);info.append(p)}
- function action(label,a){let b=text('button',label,'btn');b.onclick=async()=>{if(a==='delete'&&!confirm('Permanently delete these files?'))return;try{await api('/job',{id:j.id,action:a});await refreshJobs()}catch(e){alert(e.message)}};act.append(b)}
+if(sig===previous)return;previous=sig;let box=$('jobs'),widths=new Map([...box.children].map(r=>[r.dataset.job,r.querySelector('.progress span')?.style.width]));box.replaceChildren();for(let j of d.jobs||[]){let row=text('div','','job'),info=text('div','','info'),act=text('div','','actions');info.append(text('strong',j.title),text('div',[j.status,j.detail,j.progress!=null?Math.round(j.progress)+'%':''].filter(Boolean).join(' · '),'small'));row.dataset.job=j.id;const state=j.active?'run':/fail|error|cancel|interrupt/i.test(j.status||'')?'fail':'done';row.classList.add(state);row.append(text('span',{run:'↓',fail:'!',done:'✓'}[state],'jobIcon'));if(j.active){let p=text('div','','progress'),s=text('span');p.classList.toggle('pending',j.progress==null);s.style.width=(j.progress||0)+'%';if(widths.get(j.id)&&j.progress!=null){s.style.width=widths.get(j.id);requestAnimationFrame(()=>requestAnimationFrame(()=>s.style.width=j.progress+'%'))}p.append(s);info.append(p)}
+ function action(label,a){let b=text('button',label,'btn');b.onclick=async()=>{if(a==='delete'&&!await ask('Delete files?','“'+j.title+'” is removed from the server. This cannot be undone.','Delete'))return;try{await api('/job',{id:j.id,action:a});await refreshJobs()}catch(e){notify(e.message)}};act.append(b)}
  if(j.committed){let open=text('button','Open in Library','btn');open.onclick=()=>window.openLibrary?.(j.title);act.append(open)}
- if(j.active){if(!j.committed&&!j.cancel)action('Cancel','cancel')}else{action('Dismiss','dismiss');if(j.committed)action('Delete files','delete')}row.append(info,act);box.append(row)}if(!box.children.length)message(box,'No imports yet.')}catch(e){}}
+ if(j.active){if(!j.committed&&!j.cancel)action('Cancel','cancel')}else{action('Dismiss','dismiss');if(j.committed)action('Delete files','delete')}row.append(info,act);box.append(row)}if(!box.children.length)message(box,'No imports yet.');
+const running=(d.jobs||[]).filter(j=>j.active).length;$('jobSummary').textContent=(d.jobs||[]).length?running+' active · '+((d.jobs||[]).length-running)+' finished':'Downloads and imports update automatically.'}catch(e){}}
 $('activityBtn').onclick=()=>{refreshJobs();$('activityDialog').showModal()};
 function signedIn(j){detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('overlay').classList.add('hidden');$('loginError').textContent='';window.mediaHome?.();refreshJobs();setTimeout(()=>{if($('overlay').classList.contains('hidden'))for(let category of searchKinds)cachedShelves(category).catch(()=>{})},1200)}
 $('loginForm').onsubmit=async e=>{e.preventDefault();try{signedIn(await api('/login',{username:$('username').value,password:$('password').value}));$('password').value=''}catch(e){$('loginError').textContent=e.message}};
@@ -1334,10 +1363,12 @@ async function aidoku(action,params={}){
    aidokuOptions=d.sources;filterAidoku();return
   }
   $('aidokuActive').replaceChildren();
+  const restore=action==='list'&&d.index&&!Object.keys(aidokuOptions).length;
+  if(d.index&&!$('aidokuIndex').value)$('aidokuIndex').value=d.index;
   for(let entry of d.entries){
    let row=text('div','','connectionRow'),remove=text('button','Disconnect','btn');
    const id=entry.id;
-   row.style.flexWrap='wrap';row.append(text('strong',entry.name));
+   row.style.flexWrap='wrap';row.append(text('span',entry.name.charAt(0).toUpperCase(),'avatar'),text('strong',entry.name));
    function action(label,key){
      const b=text('button',label,'btn');b.type='button';b.onclick=()=>aidoku(key,{id});row.append(b)
    }
@@ -1355,9 +1386,10 @@ async function aidoku(action,params={}){
      };
      row.append(form);action('Sign out','logout')
    }
-   remove.onclick=()=>aidoku('remove',{id});row.append(remove);$('aidokuActive').append(row)
+   remove.onclick=async()=>{if(await ask('Disconnect source?','“'+entry.name+'” is no longer searched.','Disconnect'))aidoku('remove',{id})};row.append(remove);$('aidokuActive').append(row)
   }
-  msg.textContent=({connect:'Source connected.',login:'Signed in.',logout:'Signed out.',reset:'Source cache cleared.',update:'Source list checked and package reloaded.'})[action]||''
+  msg.textContent=({connect:'Source connected.',login:'Signed in.',logout:'Signed out.',reset:'Source cache cleared.',update:'Source list checked and package reloaded.'})[action]||'';
+  if(restore)aidoku('index',{index:$('aidokuIndex').value})
  }catch(e){msg.textContent=e.message}
 }
 $('aidokuChoice').onchange=()=>{const value=$('aidokuChoice').value;$('aidokuSave').disabled=!value;$('cubariRow').hidden=value!=='multi.cubari'};
@@ -1401,10 +1433,10 @@ async function loadConfig(){
  config=await api('/connections');let box=$('active');box.replaceChildren();
  function row(item,tag,action){
  let b=text('div','','connectionRow'),label=text('div','','info'),test=text('button','Test','ghost btn'),change=text('button','Edit','ghost btn'),msg=text('div','','small');
- msg.setAttribute('role','status');label.append(text('strong',item.label),text('div',tag,'small'));b.append(label,test,change);
+ msg.setAttribute('role','status');label.append(text('strong',item.label),text('div',tag,'small'));b.append(text('span',item.label.charAt(0).toUpperCase(),'avatar'),label,test,change);
  change.onclick=()=>edit(item);
  test.onclick=async()=>{test.disabled=true;msg.textContent='Testing …';try{await api('/connections',{...item,action:'test'});msg.textContent='✓ Connected'}catch(e){msg.textContent=e.message}finally{test.disabled=false}};
- if(action){let del=text('button',action==='reset'?'Reset':'Dismiss','ghost btn');del.onclick=async()=>{if(confirm('Change '+item.label+'?')){await api('/connections',{action,id:item.id});await loadConfig()}};b.append(del)}
+ if(action){let del=text('button',action==='reset'?'Reset':'Remove','ghost btn');del.onclick=async()=>{if(await ask(action==='reset'?'Reset to the server key?':'Remove connection?','“'+item.label+'” will be '+(action==='reset'?'reset.':'removed for all administrators.'),action==='reset'?'Reset':'Remove')){await api('/connections',{action,id:item.id});await loadConfig()}};b.append(del)}
  b.append(msg);box.append(b)
  }
  for(let warning of config.warnings)box.append(text('p',warning,'error'));

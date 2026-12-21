@@ -447,7 +447,14 @@ def aidoku():
     d=request.json
     try:
         if d['action']=='index':
-            return jsonify(sources=chapters.index(d.get('index')))
+            sources=chapters.index(d.get('index'))
+            try:
+                with connections.lock:
+                    cfg=connections.read()
+                    cfg['aidoku_index']=d['index'].strip()
+                    connections.save(cfg)
+            except OSError as error:print('aidoku index not saved',error,flush=True)
+            return jsonify(sources=sources)
         if d['action'] in ('login','logout','reset','update'):
             entry=next(e for e in connections.read().get('aidoku',[]) if e['id']==d.get('id'))
             key=entry['adapter']
@@ -479,7 +486,9 @@ def aidoku():
                 cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if e['id']!=d['id']]
                 connections.save(cfg)
         elif d['action']!='list':abort(400)
-        return jsonify(entries=connections.read().get('aidoku',[]))
+        cfg=connections.read()
+        entries=cfg.get('aidoku',[])
+        return jsonify(entries=entries,index=cfg.get('aidoku_index') or next((e['index'] for e in reversed(entries) if e.get('index')),''))
     except Exception as error:
         print('aidoku',d.get('action'),type(error).__name__,error,flush=True)
         return jsonify(error=aidoku_problem(error)),400
