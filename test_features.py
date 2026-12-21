@@ -243,6 +243,23 @@ class CoversAndComics(unittest.TestCase):
             self.assertIn('private',response.headers['Cache-Control'])
 
 
+class Recommendations(unittest.TestCase):
+    def test_vote_is_scoped_replaceable_and_anonymous_to_others(self):
+        import app,time,tempfile
+        from pathlib import Path
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        user=dict(username='A',until=time.time()+180,catalog={x:dict(kind='ebook') for x in ('a','b')})
+        def vote(book):
+            return client.post('/recommendations',json=dict(kind='ebook',prompt='escape',id=book))
+        with tempfile.TemporaryDirectory() as tmp,patch.object(app,'picks_db',Path(tmp)/'test.db'),patch.dict(app.sessions,demo=user):
+            self.assertEqual(vote('invalid').status_code,409)
+            self.assertTrue(vote('a').json['picks'][0]['mine'])
+            self.assertEqual(len(vote('b').json['picks']),1)
+            user['username']='B'
+            self.assertEqual(vote('b').json['picks'][0]['count'],2)
+            self.assertEqual(vote(None).json['picks'],[dict(prompt='escape',id='b',mine=False,count=1)])
+
 class DownloadReview(unittest.TestCase):
     def test_comparison_uses_available_evidence(self):
         import app

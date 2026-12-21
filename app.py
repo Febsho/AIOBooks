@@ -111,6 +111,36 @@ def session():return jsonify(username=request.user['username'])
 def logout():
     sessions.pop(request.sid,None)
     return jsonify(ok=True)
+picks_db=Path('/settings/discover.sqlite3')
+
+@app.post('/recommendations')
+def recommendations():
+    from contextlib import closing
+    import sqlite3
+    d=request.json
+    kind=d.get('kind')
+    if kind not in ('audio','ebook','comic','manga'):abort(400)
+    username=request.user['username']
+    prompt=d.get('prompt')
+    book=d.get('id')
+    if 'prompt' in d:
+        if prompt not in ('favorite','surprise','escape','starter'):abort(400)
+        if book is not None:
+            if not isinstance(book,str) or request.user.get('catalog',{}).get(book,{}).get('kind')!=kind:
+                return jsonify(error='Please reload the catalog.'),409
+    try:
+        with closing(sqlite3.connect(picks_db)) as db,db:
+            db.execute('CREATE TABLE IF NOT EXISTS picks (kind TEXT, prompt TEXT, user TEXT, book TEXT, PRIMARY KEY(kind,prompt,user))')
+            if prompt:
+                if book is None:
+                    db.execute('DELETE FROM picks WHERE kind=? AND prompt=? AND user=?',(kind,prompt,username))
+                else:
+                    db.execute('INSERT OR REPLACE INTO picks VALUES (?,?,?,?)',(kind,prompt,username,book))
+            rows=db.execute('SELECT prompt,book,count(*),max(user=?) FROM picks WHERE kind=? GROUP BY prompt,book ORDER BY count(*) DESC',(username,kind))
+            return jsonify(picks=[dict(prompt=q,id=b,count=n,mine=bool(m)) for q,b,n,m in rows])
+    except sqlite3.Error:
+        return jsonify(error='Recommendations unavailable. Check the settings volume.'),503
+
 def ebookmeta(q,lang):
     r=requests.get('https://openlibrary.org/search.json',params=dict(q=q,limit=12,fields='title,author_name,cover_i,first_publish_year',lang=lang or 'de'),timeout=12)
     return [dict(kind='ebook',title=x['title'],author=', '.join(x.get('author_name',[])[:3]),cover='https://covers.openlibrary.org/b/id/'+str(x['cover_i'])+'-M.jpg' if x.get('cover_i') else '',description=str(x.get('first_publish_year',''))) for x in r.json()['docs'] if 'title' in x]

@@ -1,6 +1,46 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIOBooks</title>
 <style>
 :root{color-scheme:dark;--bg:#080808;--panel:#131313;--line:#292929;--muted:#a0a0a0;--fg:#f5f5f5}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif}button,input,select{font:inherit}button,a{cursor:pointer}button{color:inherit}a{color:inherit;text-decoration:none}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid white;outline-offset:3px}[hidden],.hidden{display:none!important}.shell{max-width:1540px;margin:auto;padding:0 5%}header{position:sticky;top:0;z-index:5;background:#080808ed;backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}.nav{height:74px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}.brand{font-size:23px;letter-spacing:-1.3px;font-weight:750}.brand b{font-weight:850}.tabs,.tools,.filters,.top,.actions{display:flex;align-items:center;gap:8px}.tabs{background:#161616;padding:4px;border:1px solid var(--line);border-radius:30px}.tab,.plain,.chip{border:0;background:transparent;color:var(--muted);padding:9px 16px;border-radius:22px;font-weight:600}.tab.active,.chip.active{background:#f4f4f4;color:#101010}.tools{justify-content:flex-end}.plain{padding:9px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}.plain:hover,.chip:hover{background:#262626;color:white}.plain svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.8}.btn{border:1px solid var(--line);border-radius:9px;background:#1a1a1a;color:white;padding:10px 15px;font-weight:600}.btn.primary{background:#f5f5f5;color:#111;border-color:#fff}.btn:disabled{opacity:.5;cursor:wait}.muted,.small{color:var(--muted)}.small{font-size:13px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}h1,h2,h3,p{margin:0}h1{font-size:clamp(34px,5vw,68px);letter-spacing:-.06em;line-height:1.08;font-weight:650}h2{font-size:clamp(21px,2.4vw,30px);letter-spacing:-.04em;font-weight:650}h3{font-size:16px;line-height:1.35}.intro{padding:48px 0 24px;display:flex;justify-content:space-between;align-items:end;gap:15px}.intro p{margin-top:10px;color:var(--muted)}.libraries{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted)}.libraries a:hover{color:white}.shelf{padding:24px 0 18px}.shelfhead,.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.shelfhead{margin-bottom:16px}.rail{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x proximity;padding:3px 2px 14px;scrollbar-width:thin;scrollbar-color:#373737 transparent}.tile{background:none;border:0;text-align:left;padding:0;flex:0 0 clamp(126px,15vw,214px);min-width:0;scroll-snap-align:start}.poster{position:relative;overflow:hidden;border:1px solid #303030;border-radius:12px;background:linear-gradient(145deg,#282828,#121212);aspect-ratio:2/3;display:grid;place-items:center;transition:transform .18s,border .18s}.audio .poster{aspect-ratio:1}.poster img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}.tile:hover .poster{transform:translateY(-3px);border-color:#aaa}.tile strong,.tile .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tile strong{margin-top:9px;font-size:15px}.rank{position:absolute;z-index:1;bottom:8px;left:8px;background:#080808df;border:1px solid #ffffff44;border-radius:7px;padding:1px 9px;font-size:19px;font-weight:750}.arrows{display:flex;gap:4px}.arrows button{padding:5px 12px}.notice{padding:16px;color:var(--muted);border:1px dashed var(--line);border-radius:10px;margin:12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:22px 16px}.grid .tile{width:100%}.filters{flex-wrap:wrap;margin:15px 0}.chip,select,input{border:1px solid var(--line);background:#161616;border-radius:9px;padding:9px 12px;color:var(--fg)}.chip{font-size:13px}.field{display:grid;gap:6px;color:var(--muted);font-size:13px}.field input,.field select{width:100%;min-width:0}.searchbar{display:flex;gap:8px;margin:14px 0}.searchbar input{flex:1;min-width:0}.rating{display:block;color:#c7c7c7;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ratingDetail{margin-top:8px;color:#ddd}.ratingDetail a{text-decoration:underline;text-underline-offset:3px}.detailhero{display:flex;gap:24px;align-items:start;margin:14px 0 22px}.detailcover{width:clamp(95px,22vw,180px);flex:none}.detailhero h2{font-size:clamp(25px,4vw,42px);line-height:1.1;margin:7px 0}.description{white-space:pre-line;color:#c5c5c5;margin-top:12px;max-height:250px;overflow:auto}.source{border:1px solid var(--line);border-radius:11px;padding:14px;margin:8px 0;display:flex;align-items:center;gap:12px;justify-content:space-between}.source>div{min-width:0;overflow-wrap:anywhere}.source .small{margin-top:3px}.source-list{max-height:46vh;overflow:auto}.progress{height:6px;background:#303030;border-radius:9px;overflow:hidden;margin-top:9px}.progress span{display:block;height:100%;background:white}.job,.connectionRow{padding:14px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;justify-content:space-between}.job .info,.connectionRow .info{flex:1;min-width:0;overflow-wrap:anywhere}.actions{flex-wrap:wrap}.actions .btn,.connectionRow .btn{font-size:12px;padding:7px 10px}.activity{margin:16px 0 26px}.overlay{position:fixed;inset:0;z-index:10;background:#000d;display:grid;place-items:center;padding:16px}.login{width:min(380px,100%);background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:26px;display:grid;gap:12px}.login label,#drawer label{display:grid;gap:5px;color:var(--muted);font-size:13px}.error{color:#ffb4b4}dialog{background:#101010;color:var(--fg);border:1px solid #333;border-radius:16px;padding:24px;width:min(760px,calc(100% - 24px));max-height:90dvh;overflow:auto}dialog::backdrop{background:#000b;backdrop-filter:blur(5px)}#drawer{margin:0 0 0 auto;width:min(460px,100%);height:100dvh;max-height:100dvh;border-radius:0;padding:24px}#connection{display:grid;gap:12px;margin-top:22px}#drawer h3{margin-top:15px}.filters .field{flex:1;min-width:105px}footer{border-top:1px solid var(--line);margin-top:42px;padding:20px 0;color:var(--muted);font-size:12px}@media(max-width:720px){.shell{padding:0 16px}.nav{height:auto;min-height:62px;grid-template-columns:1fr auto;padding-top:10px;gap:8px}.tabs{grid-row:2;grid-column:1/-1;justify-self:center;margin-bottom:9px}.tools{grid-column:2;grid-row:1}.tools .label,.username{display:none}.intro{padding:28px 0 12px;display:block}.libraries{margin-top:14px}.rail{gap:11px}.tile{flex-basis:135px}.detailhero{gap:12px}.source,.job{align-items:start;flex-wrap:wrap}.grid{grid-template-columns:repeat(auto-fill,minmax(115px,1fr))}}
+.discover{margin-bottom:28px}
+.discover h2{font:700 clamp(23px,2.4vw,31px)/1.2 Georgia,serif;letter-spacing:-.035em}
+.discover .shelfhead{margin:0 0 12px}
+.discover .shelfhead button{font-size:20px;padding:2px 11px}
+.deck{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:4px 0 10px;margin-bottom:20px}
+.deck::-webkit-scrollbar{display:none}
+.deck>button{flex:0 0 min(78vw,292px);display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:none;border:0;padding:0;scroll-snap-align:start;gap:6px;min-width:0}
+.deck strong{font-size:16px;line-height:1.28;letter-spacing:-.02em}
+.deck small{color:#bcbcc7;font-size:13px;line-height:1.35}
+.deck .tally{color:var(--accent);margin-top:auto;font-size:12px;font-weight:600}
+.stack{display:flex;width:100%;height:clamp(128px,38vw,168px);margin-bottom:6px;isolation:isolate}
+.stack .poster{height:100%;flex:1;min-width:0;aspect-ratio:auto;border-radius:9px;box-shadow:-6px 0 16px #0007;transition:transform .32s ease}
+.stack .poster+.poster{margin-left:-13%}
+.stack .typeCover{font-size:12px}
+.deck .question{flex-basis:min(85vw,336px);border:1px solid #ffffff1a;border-radius:20px;background:linear-gradient(130deg,#232329,#17171c);padding:17px}
+.question .stack{height:98px;width:68%;margin:7px 0}
+.question .stack .typeCover{font-size:10px}
+.deck .genre{flex-basis:min(45vw,204px);height:114px;padding:15px;position:relative;overflow:hidden;border-radius:17px;background:linear-gradient(125deg,var(--paint),color-mix(in srgb,var(--paint),black 29%));color:white;gap:2px}
+.genre small{color:#fffd}
+.genre svg{position:absolute;width:88px;height:88px;right:-9px;bottom:-16px;opacity:.38;transform:rotate(-18deg);transition:transform .35s}
+.pickCell{min-width:0;display:flex;flex-direction:column;gap:7px}
+.pickCell .tile{width:100%;flex:1}
+.pickCell .btn{font-size:12px;padding:7px 3px}
+.pickCell [aria-pressed=true]{color:var(--accent);border-color:currentColor}
+#pickInfo{color:var(--accent);margin-top:8px;font-size:13px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .deck button:hover .poster:nth-child(2){transform:translateY(-4px) rotate(2deg)}
+ .deck button:hover .poster:last-child{transform:translateX(4px) rotate(3deg)}
+ .genre:hover svg{transform:scale(1.12) rotate(-6deg)}
+}
+@media(max-width:720px){
+ .deck{gap:12px;margin-right:-16px;padding-right:16px}
+ .discover .arrows{display:none}
+ main.shell .intro{padding:15px 0 20px}
+ .intro>div:first-child{display:flex;align-items:center;justify-content:space-between}
+ .intro>div:first-child .eyebrow{display:none}
+ .intro #heading{font-size:27px}
+ .intro #browse{margin:0;font-size:12px;padding:7px 10px}
+ .intro .libraries{margin-top:7px;font-size:12px}
+}
 </style><style>
 #drawer{background:radial-gradient(ellipse at 100% 0,#173331,transparent 380px),#101415}
 #drawer h3{margin:24px 0 10px;font-size:15px;color:#a6e8d9}
@@ -325,7 +365,7 @@ header{background:#0e0e11e8}
 <dialog id="collection" aria-labelledby="collectionTitle">
 <div class="collectionTop"><div class="top"><div><div class="eyebrow" id="totalBooks"></div><h2 id="collectionTitle"></h2></div><button class="btn" aria-label="Close" data-close="collection" autofocus>×</button></div>
 <div class="filters"><input id="within" type="search" placeholder="Filter by title or author …" aria-label="Filter collection">
-<select id="sortBooks" aria-label="Sort by"><option value="default">Catalog order</option><option value="title">Title A–Z</option><option value="year">Newest first</option></select></div></div>
+<select id="sortBooks" aria-label="Sort by"><option value="default">Catalog order</option><option value="title">Title A–Z</option><option value="year">Newest first</option></select></div><div id="pickInfo" role="status"></div></div>
 <div id="allGrid" class="grid"></div></dialog>
 <dialog id="searchDialog"><div class="top"><h2>Search titles</h2><button class="btn" data-close="searchDialog">×</button></div><form class="searchbar" id="searchForm"><input id="query" placeholder="Title or author …" autocomplete="off" minlength="2" required><button class="btn primary">Search</button></form><label class="field">Preferred source language<select id="searchLang"></select></label><div class="filters" id="searchTabs" aria-label="Search categories"></div><div id="searchResults"></div></dialog>
 <dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><span class="eyebrow">Title details</span><button class="btn" id="toDownloads">Downloads ↓</button><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
@@ -476,7 +516,7 @@ function displayCover(holder,b,alternate){
    const timer=setTimeout(direct,850);
    cachedPreview(id).then(src=>{clearTimeout(timer);tryImage(src,direct)}).catch(()=>{clearTimeout(timer);direct()})
  };
- if(holder.closest('.tile')&&!holder.closest('.tile').hasAttribute('data-eager'))coverObserver.observe(holder);else holder._startCover()
+ if(holder.closest('.stack')||holder.closest('.tile')&&!holder.closest('.tile').hasAttribute('data-eager'))coverObserver.observe(holder);else holder._startCover()
 }
 const coverObserver=new IntersectionObserver(entries=>{
  for(const e of entries)if(e.isIntersecting){
@@ -526,10 +566,13 @@ function drawCollection(){
  grid.querySelectorAll('.tile').forEach(t=>{ratingObserver.unobserve(t);coverObserver.unobserve(t.querySelector('.poster'))});
  grid.replaceChildren();
  if(!rows.length)message(grid,'No matching titles.');
- for(let b of rows)grid.append(tile(b,collectionRanked?collectionBooks.indexOf(b)+1:null));
+ const state=activePrompt?.state;
+ $('pickInfo').textContent=state?(state.error||(!state.ready?'Loading recommendations …':'One pick per question. Tap your pick again to remove it. Only totals are shared.')):'';
+ for(let b of rows)grid.append(activePrompt?pickCell(b,activePrompt):tile(b,collectionRanked?collectionBooks.indexOf(b)+1:null));
  $('collection').scrollTop=0
 }
-function showCollection(title,items){
+function showCollection(title,items,prompt=null){
+ activePrompt=prompt;
  collectionBooks=items;collectionRanked=title.startsWith('Top 10');
  $('collectionTitle').textContent=title;$('within').value='';$('sortBooks').value='default';
  drawCollection();$('collection').showModal()
@@ -538,8 +581,113 @@ $('within').oninput=drawCollection;
 $('sortBooks').onchange=drawCollection;
 $('collection').onclose=()=>{
  $('allGrid').querySelectorAll('.tile').forEach(t=>{ratingObserver.unobserve(t);coverObserver.unobserve(t.querySelector('.poster'))});
- $('allGrid').replaceChildren();collectionBooks=[]
+ $('allGrid').replaceChildren();collectionBooks=[];activePrompt=null
 };
+const genres=[
+ ['Fantasy',/fantasy|dragons|magic/i,'#7353ee','M12 2l2 8 8 2-8 2-2 8-2-8-8-2 8-2z'],
+ ['Mystery',/mystery|mysteries|crime|clues|noir|beneath the surface/i,'#007bd2','M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0'],
+ ['Romance',/love|hearts racing/i,'#ee3867','M12 21L3 12C-2 5 7 0 12 7C17 0 26 5 21 12Z'],
+ ['Sci-Fi',/spaceship|tomorrow|time loops|beyond earth|alien|future/i,'#445ad9','M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M3 11C-10 26 36 4 20 9'],
+ ['Adventure',/adventure|unknown|high seas|last mission|mask/i,'#008974','M1 21L10 3L15 14L18 9L23 21ZM7 10l3 2 3-2'],
+ ['Horror',/ghost|midnight|strange encounters|shadows in the hall|demons/i,'#a13881','M4 22V10a8 8 0 0 1 16 0V22L16 19L12 22L8 19ZM9 10v2m6-2v2'],
+ ['Biography',/lives|true stories/i,'#be5a14','M17 7a5 5 0 1 1-10 0 5 5 0 1 1 10 0M3 22a9 8 0 0 1 18 0'],
+ ['Thrillers',/thriller|one more night/i,'#b53545','M14 2L4 14H11L9 22L20 9H13Z']
+];
+const prompts=[
+ ['favorite','Which story stays with you?','The one you keep coming back to.'],
+ ['surprise','What deserves more attention?','Share a hidden gem from the catalog.'],
+ ['escape','Where would you spend a weekend?','Pick a world you could disappear into.'],
+ ['starter','Where should a newcomer begin?','Choose a first title for a friend.']
+];
+let activePrompt=null;
+function discovery(groups,books,category){
+ const root=text('div','','discover'),byId=new Map(books.map(b=>[b.id,b]));
+ function row(title){
+   const head=text('div','','shelfhead'),deck=text('div','','deck'),nav=text('div','','arrows');
+   for(const dir of [-1,1]){
+     const arrow=text('button',dir<0?'‹':'›','btn');
+     arrow.setAttribute('aria-label',(dir<0?'Previous ':'Next ')+title);
+     arrow.onclick=()=>deck.scrollBy({left:dir*deck.clientWidth*.8,behavior:motionOK()?'smooth':'auto'});
+     nav.append(arrow)
+   }
+   head.append(text('h2',title),nav);root.append(head,deck);
+   new ResizeObserver(()=>nav.hidden=deck.scrollWidth<=deck.clientWidth).observe(deck);
+   return deck
+ }
+ function stack(items){
+   const art=text('span','','stack');art.setAttribute('aria-hidden','true');
+   for(const b of items.slice(0,3)){
+     const cover=text('span','','poster');art.append(cover);displayCover(cover,b)
+   }
+   return art
+ }
+ const lists=row('Curated Lists');
+ const year=new Date().getFullYear();
+ const picks=[
+ ['Fresh off the Press','New arrivals from the last two years.',books.filter(b=>+b.year>=year-1&&+b.year<=year)],
+ ['Across the Decades','Older favorites, starting with the earliest releases.',books.filter(b=>+b.year>0&&+b.year<year-20).sort((a,b)=>a.year-b.year)],
+ ['The Shortlist','Highest scores among titles with at least ten ratings.',books.filter(b=>b.rating?.count>=10).sort((a,b)=>b.rating.average-a.rating.average).slice(0,30)]
+ ];
+ for(const g of groups.slice(0,8))picks.push([g.title,g.title.startsWith('Top 10')?'Follow the latest shifts in your catalog.':'Explore the full selection of '+names[category].toLowerCase()+'.',g.items]);
+ for(const [name,description,items] of picks){
+   if(!items.length)continue;
+   const card=text('button');
+   card.append(stack(items),text('strong',name),text('small',description),text('span',items.length+(items.length===1?' title':' titles')+'  ↗','tally'));
+   card.onclick=()=>showCollection(name,items);lists.append(card)
+ }
+ const questions=row('Community Prompts');
+ const state={picks:[],error:'',ready:false};
+ function refresh(){
+   questions.querySelectorAll('.poster').forEach(el=>coverObserver.unobserve(el));
+   questions.replaceChildren();
+   prompts.forEach(([key,title,desc],i)=>{
+     const votes=state.picks.filter(p=>p.prompt===key&&byId.has(p.id));
+     const ranked=votes.map(p=>byId.get(p.id));
+     const items=[...new Set([...ranked,...books.slice(i*5),...books])];
+     const card=text('button','','question'),count=votes.reduce((sum,p)=>sum+p.count,0);
+     card.append(text('strong',title),text('small',desc),stack(items),
+       text('span',count?count+' vote'+(count===1?'':'s')+' · View picks ↗':'Add your pick ↗','tally'));
+     card.onclick=()=>showCollection(title,items,{state,key,category,refresh});
+     questions.append(card)
+   })
+ }
+ refresh();
+ api('/recommendations',{kind:category}).then(d=>{state.picks=d.picks||[];state.ready=true}).catch(e=>state.error=e.message).finally(()=>{
+   refresh();if(activePrompt?.state===state)drawCollection()
+ });
+ const available=genres.map(([name,pattern,color,path])=>[name,color,path,[...new Set(groups.filter(g=>pattern.test(g.title)).flatMap(g=>g.items))]]).filter(g=>g[3].length);
+ if(available.length){
+   const deck=row('Browse by Genre');
+   for(const [name,color,path,items] of available){
+     const card=text('button','','genre');card.style.setProperty('--paint',color);
+     const icon=document.createElementNS('http://www.w3.org/2000/svg','svg'),shape=document.createElementNS(icon.namespaceURI,'path');
+     icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
+     shape.setAttribute('d',path);shape.setAttribute('stroke','white');shape.setAttribute('stroke-width','2.3');shape.setAttribute('stroke-linejoin','round');shape.setAttribute('fill','none');icon.append(shape);
+     card.append(text('strong',name),text('small',items.length+(items.length===1?' title':' titles')),icon);
+     card.onclick=()=>showCollection(name,items);deck.append(card)
+   }
+ }
+ return root
+}
+function pickCell(book,prompt){
+ const {key,state,category,refresh}=prompt;
+ const vote=state.picks.find(p=>p.prompt===key&&p.id===book.id);
+ const cell=text('div','','pickCell'),button=text('button',(vote?.mine?'✓ Your pick':'Recommend')+(vote?' · '+vote.count:''),'btn');
+ button.setAttribute('aria-pressed',String(!!vote?.mine));button.disabled=!state.ready;
+ button.onclick=async()=>{
+   if(state.saving)return;
+   state.saving=true;button.disabled=true;
+   try{
+     const result=await api('/recommendations',{kind:category,prompt:key,id:vote?.mine?null:book.id});
+     state.picks=result.picks;refresh()
+   }catch(e){if(prompt===activePrompt)$('pickInfo').textContent=e.message;return}
+   finally{state.saving=false;button.disabled=false}
+   if(activePrompt?.state===state){
+     const top=$('collection').scrollTop;drawCollection();$('collection').scrollTop=top
+   }
+ };
+ cell.append(tile(book),button);return cell
+}
 function spotlight(items){
  const spot=text('section','','spot'),copy=text('div'),fan=text('div','','fan');
  const start=Math.floor(Date.now()/86400000)%items.length;
@@ -582,7 +730,7 @@ async function loadShelves(){
    browse.hidden=false;browse.textContent='All '+books.length.toLocaleString('en-US')+' titles ↗';
    browse.onclick=()=>showCollection(names[kind],books);
    let nodes=renderedShelves.get(d);
-   if(!nodes){nodes=[spotlight(books),...groups.map(shelf)];renderedShelves.set(d,nodes)}
+   if(!nodes){nodes=[discovery(groups,books,kind),spotlight(books),...groups.map(shelf)];renderedShelves.set(d,nodes)}
    box.replaceChildren(...nodes)
  }catch(e){if(n===revision)message(box,e.message)}
 }
