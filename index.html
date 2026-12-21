@@ -175,8 +175,12 @@ header{background:#0e0e11e8}
  #detailPanel select{padding-inline:6px;font-size:14px}
 }
 #compare{width:min(710px,95vw);max-height:90svh;padding:0;border-radius:24px;background:radial-gradient(ellipse at 10% 0,color-mix(in srgb,var(--accent) 10%,#151519),#151519 68%);border:1px solid #ffffff24;box-shadow:0 40px 95px #000b}
-#compare[open]{display:flex;flex-direction:column}
-#compare::backdrop{background:#08080bc9;backdrop-filter:blur(12px)}
+#compare:not([hidden]){display:flex;flex-direction:column}
+#compare{position:absolute;inset:0;margin:auto;max-width:100%;height:100%;overflow:hidden}
+#compare[hidden]{display:none}
+#detailDialog.reviewing #detailPanel{visibility:hidden}
+.reviewBody{min-height:0}
+.source .transfer,#startTransfer{touch-action:manipulation;min-height:44px}
 .reviewTop,.reviewActions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 24px;flex:none}
 #compare .reviewTop{position:static;background:none;border:0;backdrop-filter:none}
 #compare .eyebrow{font-size:11px;color:var(--accent);letter-spacing:.13em}
@@ -208,10 +212,10 @@ header{background:#0e0e11e8}
 @keyframes compareIn{from{opacity:0;transform:translateX(var(--from)) scale(.96)}}
 @keyframes verdictIn{from{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:no-preference){
- #compare[open] .pair section{--from:-14px;animation:compareIn .36s .05s cubic-bezier(.16,1,.3,1) both}
- #compare[open] .pair section:last-child{--from:14px}
- #compare[open] :is(#verdict,.bridge){animation:verdictIn .3s .23s both}
- #compare[open] #reviewFacts>div{animation:verdictIn .3s calc(.24s + var(--row)*35ms) both}
+ #compare:not([hidden]) .pair section{--from:-14px;animation:compareIn .36s .05s cubic-bezier(.16,1,.3,1) both}
+ #compare:not([hidden]) .pair section:last-child{--from:14px}
+ #compare:not([hidden]) :is(#verdict,.bridge){animation:verdictIn .3s .23s both}
+ #compare:not([hidden]) #reviewFacts>div{animation:verdictIn .3s calc(.24s + var(--row)*35ms) both}
 }
 @media(max-width:560px){
  #compare .reviewTop,#compare .reviewActions{padding:14px 16px}
@@ -342,11 +346,11 @@ header{background:#0e0e11e8}
 </form>
 <div class="small" role="status" id="chapterStatus"></div><div id="chapterList"></div>
 <button id="chapterMore" class="btn" hidden>More chapters</button></section><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
-<div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">All quality levels</option></select></label></div><label class="small"><input type="checkbox" id="uncertain"> Show uncertain matches</label><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div></div></dialog>
-<dialog id="compare" aria-labelledby="compareTitle" aria-describedby="matchNote">
+<div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">All quality levels</option></select></label></div><label class="small"><input type="checkbox" id="uncertain"> Show uncertain matches</label><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div></div>
+<section hidden id="compare" aria-labelledby="compareTitle" aria-describedby="matchNote">
  <header class="reviewTop">
   <div><div class="eyebrow">Before downloading</div><h2 id="compareTitle">Is this the right edition?</h2></div>
-  <button class="btn" aria-label="Close" data-close="compare" autofocus>×</button>
+  <button class="btn" aria-label="Close" data-back>×</button>
  </header>
  <div class="reviewBody">
   <div class="pair">
@@ -359,10 +363,10 @@ header{background:#0e0e11e8}
   <label id="allowOther"><input type="checkbox" id="fallbackChoice">If this fails, try up to two other matching Usenet releases</label>
  </div>
  <footer class="reviewActions">
-  <button class="btn" data-close="compare">Back</button>
+  <button class="btn" data-back>Back</button>
   <button class="btn" id="startTransfer">Start download ↓</button>
  </footer>
-</dialog>
+</section></dialog>
 <dialog id="activityDialog"><div class="top"><h2>Activity</h2><button class="btn" data-close="activityDialog">×</button></div><p class="small">Downloads and imports update automatically.</p><div id="jobs" class="activity"></div></dialog>
 <div class="overlay hidden" id="overlay"><form class="login" id="loginForm"><div class="brand">AIOBooks</div><h2>Sign in</h2><p class="small">Sign in with your Audiobookshelf account.</p><label>Username<input id="username" autocomplete="username" required></label><label>Password<input id="password" type="password" autocomplete="current-password" required></label><div class="error" id="loginError"></div><button class="btn primary">Sign in</button></form></div>
 <script>
@@ -769,7 +773,22 @@ function paintDownload(btn){
  btn.setAttribute('aria-label',job?[job.status,job.detail].filter(Boolean).join(' ')||'Connecting …':'Download');
  btn.textContent=!job?'Download':busy?(job.progress==null?(job.detail?.startsWith('NZB')?'Fetching NZB …':'Connecting …'):Math.round(job.progress)+' % ↓'):job.committed?'Saved ✓':'Try again';
 }
-let reviewRevision=0;
+let reviewRevision=0,reviewTrigger=null;
+function leaveReview(){
+ if($('compare').hidden)return;
+ ++reviewRevision;
+ $('compare').hidden=true;
+ dialog.classList.remove('reviewing');
+ dialog.setAttribute('aria-label','Title details');
+ $('detailPanel').inert=false;
+ if(dialog.open)reviewTrigger?.focus({preventScroll:true});
+ reviewTrigger=null
+}
+$('compare').querySelectorAll('[data-back]').forEach(button=>button.onclick=leaveReview);
+dialog.addEventListener('cancel',event=>{
+ if(!$('compare').hidden){event.preventDefault();leaveReview()}
+});
+dialog.addEventListener('close',()=>{if(!dialog.open)leaveReview()});
 function renderComparison(result){
  const table=text('table','','compareTable'),head=table.createTHead().insertRow(),body=table.createTBody();
  for(const label of ['Field','Requested','Release'])head.append(text('th',label));
@@ -794,58 +813,65 @@ function renderComparison(result){
 }
 async function reviewDownload(btn,r){
  const review=$('compare'),book=current,match=r.match||{},chapter=r.pages!=null;
- const lang=chapter?r.lang:$('sourceLang').value;
- const payload={id:r.id,lang,catalogId:book.id};
- const side=$('catalogSummary'),source=$('sourceSummary');
- side.className=book.kind;
- const poster=text('div','','poster'),details=text('div');
- const shown=$('detailBody').querySelector('.poster img');
- if(shown)poster.append(shown.cloneNode(true));else displayCover(poster,book);
- details.append(text('strong',book.title),text('p',book.author||'Unknown author'),
-   text('p',[singular[book.kind],book.year].filter(Boolean).join(' · ')));
- side.replaceChildren(jacket(book,poster),details);
- const filename=text('strong');
- for(const part of [r.title,r.label].filter(Boolean).join(' · ').split(/(?<=[._-])/)){
-   filename.append(part,document.createElement('wbr'))
- }
- source.replaceChildren(filename,text('p',r.source));
- const years=match.sourceYears||[];
- if(r.sourceAuthor||years.length)source.append(text('p',[r.sourceAuthor,years.join(', ')].filter(Boolean).join(' · ')));
- const levels={
-   confirmed:['good','✓','Title, author and year match','The source details match the catalog.'],
-   plausible:['check','≈','Title and author match','Publication year unverified.'],
-   title:['check','≈','Title matches','Author or edition unverified.'],
-   edition:['risk','!','Check the edition','Compare the volume and publication year.'],
-   possible:['risk','!','Uncertain match','This may be a different work.'],
-   chapter:['check','↳','Check the chapter','Check the chapter number and language for this series.']
- };
- const [level,icon,title,note]=levels[chapter?'chapter':match.status]||levels.possible;
- $('verdict').dataset.level=level;$('matchIcon').textContent=icon;$('matchTitle').textContent=title;
- $('matchNote').textContent=match.issues?.length?match.issues.join(' · '):note;
- const facts=$('reviewFacts');facts.replaceChildren();
- function fact(key,value){
-   if(!value)return;
-   const line=text('div');line.style.setProperty('--row',facts.children.length);
-   line.append(text('dt',key),text('dd',value));facts.append(line)
- }
- fact('Language',languageNames[r.lang]||'Not specified');
- fact('Format',chapter?'CBZ':[r.fmt||format(r.title),r.quality==='Unknown'?'':r.quality].filter(Boolean).join(' · '));
- if(chapter){
-   fact('Pages',String(r.pages));
-   if(!r.lang)fact('Group',r.group)
- }else if(r.size>0){
-   const large=r.size>=1073741824;
-   fact('Size',(r.size/(large?1073741824:1048576)).toLocaleString('en-US',{maximumFractionDigits:2})+(large?' GiB':' MiB'))
- }
- const canFallback=book.kind!=='manga'&&r.source?.startsWith('Usenet');
- $('allowOther').hidden=!canFallback;$('fallbackChoice').checked=false;
  const start=$('startTransfer'),revision=++reviewRevision;
  start.disabled=true;start.textContent='Checking release …';start.onclick=null;
  $('fieldReview').replaceChildren(text('p','Comparing release details …','small'));
- if(!review.open)review.showModal();review.querySelector('.reviewBody').scrollTop=0;
+ reviewTrigger=btn;
+ review.hidden=false;
+ dialog.classList.add('reviewing');
+ dialog.setAttribute('aria-label','Review download');
+ $('detailPanel').inert=true;
+ review.querySelector('[data-back]').focus({preventScroll:true});
+ review.querySelector('.reviewBody').scrollTop=0;
+ let payload,canFallback;
  try{
+   const lang=chapter?r.lang:$('sourceLang').value;
+   payload={id:r.id,lang,catalogId:book.id};
+   const side=$('catalogSummary'),source=$('sourceSummary');
+   side.className=book.kind;
+   const poster=text('div','','poster'),details=text('div');
+   const shown=$('detailBody').querySelector('.poster img');
+   if(shown)poster.append(shown.cloneNode(true));else displayCover(poster,book);
+   details.append(text('strong',book.title),text('p',book.author||'Unknown author'),
+     text('p',[singular[book.kind],book.year].filter(Boolean).join(' · ')));
+   side.replaceChildren(jacket(book,poster),details);
+   const filename=text('strong');
+   for(const part of [r.title,r.label].filter(Boolean).join(' · ').split(/([._-])/)){
+     filename.append(part);if(/^[._-]$/.test(part))filename.append(document.createElement('wbr'))
+   }
+   source.replaceChildren(filename,text('p',r.source));
+   const years=match.sourceYears||[];
+   if(r.sourceAuthor||years.length)source.append(text('p',[r.sourceAuthor,years.join(', ')].filter(Boolean).join(' · ')));
+   const levels={
+     confirmed:['good','✓','Title, author and year match','The source details match the catalog.'],
+     plausible:['check','≈','Title and author match','Publication year unverified.'],
+     title:['check','≈','Title matches','Author or edition unverified.'],
+     edition:['risk','!','Check the edition','Compare the volume and publication year.'],
+     possible:['risk','!','Uncertain match','This may be a different work.'],
+     chapter:['check','↳','Check the chapter','Check the chapter number and language for this series.']
+   };
+   const [level,icon,title,note]=levels[chapter?'chapter':match.status]||levels.possible;
+   $('verdict').dataset.level=level;$('matchIcon').textContent=icon;$('matchTitle').textContent=title;
+   $('matchNote').textContent=match.issues?.length?match.issues.join(' · '):note;
+   const facts=$('reviewFacts');facts.replaceChildren();
+   function fact(key,value){
+     if(!value)return;
+     const line=text('div');line.style.setProperty('--row',facts.children.length);
+     line.append(text('dt',key),text('dd',value));facts.append(line)
+   }
+   fact('Language',languageNames[r.lang]||'Not specified');
+   fact('Format',chapter?'CBZ':[r.fmt||format(r.title),r.quality==='Unknown'?'':r.quality].filter(Boolean).join(' · '));
+   if(chapter){
+     fact('Pages',String(r.pages));
+     if(!r.lang)fact('Group',r.group)
+   }else if(r.size>0){
+     const large=r.size>=1073741824;
+     fact('Size',(r.size/(large?1073741824:1048576)).toLocaleString('en-US',{maximumFractionDigits:2})+(large?' GiB':' MiB'))
+   }
+   canFallback=book.kind!=='manga'&&r.source?.startsWith('Usenet');
+   $('allowOther').hidden=!canFallback;$('fallbackChoice').checked=false;
    const result=await api('/download/review',payload);
-   if(!review.open||revision!==reviewRevision)return;
+   if(review.hidden||revision!==reviewRevision)return;
    renderComparison(result);
    const different=result.fields.filter(x=>x.verdict==='mismatch');
    if(different.length){
@@ -857,18 +883,21 @@ async function reviewDownload(btn,r){
    start.textContent=different.length||level==='risk'?'Download anyway ↓':'Confirm download ↓';
    start.disabled=false
  }catch(e){
-   if(review.open&&revision===reviewRevision){
-     $('fieldReview').replaceChildren(text('p',e.message,'error'));
+   if(!review.hidden&&revision===reviewRevision){
+     $('matchTitle').textContent='Unable to check this release';
+     $('matchNote').textContent=e.message;
+     $('fieldReview').replaceChildren();
+     review.querySelector('.reviewBody').scrollTop=0;
      start.textContent='Retry check';start.disabled=false;start.onclick=()=>reviewDownload(btn,r)
    }
    return
  }
  start.onclick=async()=>{
-   if(!review.open||start.disabled||transfers.get(r.id)?.active)return;
+   if(review.hidden||start.disabled||transfers.get(r.id)?.active)return;
    start.disabled=true;
    payload.allowFallback=!!canFallback&&$('fallbackChoice').checked;
    transfers.set(r.id,{active:true});paintDownload(btn);
-   review.close();
+   leaveReview();
    try{
      const result=await api('/download',payload);
      transfers.set(r.id,{active:true,id:result.jobId});
@@ -877,7 +906,11 @@ async function reviewDownload(btn,r){
  };
 }
 function bindDownload(btn,r){
- btn.onclick=()=>reviewDownload(btn,r)
+ btn.type='button';
+ btn.onclick=()=>reviewDownload(btn,r).catch(error=>{
+   leaveReview();
+   btn.closest('.source').querySelector('.transferDetail').textContent=error.message
+ })
 }
 for(let [code,name] of Object.entries(languageNames))$('chapterLang').add(new Option(name,code));
 let selectedChapters='';
@@ -958,7 +991,7 @@ $('uncertain').onchange=renderSources;$('rescan').onclick=()=>current.kind==='ma
 let previous='',jobsRevision=0;async function refreshJobs(){let revision=++jobsRevision;try{let d=await api('/jobs'),sig=JSON.stringify(d);if(revision!==jobsRevision)return;for(let [source,state] of transfers){
  if(!state.id)continue;
  let job=d.jobs.find(j=>j.id===state.id);
- if(job)transfers.set(source,job);else if(!state.active)transfers.delete(source);
+ if(job)transfers.set(source,job);else transfers.delete(source);
 }
 document.querySelectorAll('.transfer').forEach(paintDownload);
 if(sig===previous)return;previous=sig;let box=$('jobs'),widths=new Map([...box.children].map(r=>[r.dataset.job,r.querySelector('.progress span')?.style.width]));box.replaceChildren();for(let j of d.jobs||[]){let row=text('div','','job'),info=text('div','','info'),act=text('div','','actions');info.append(text('strong',j.title),text('div',[j.status,j.detail,j.progress!=null?Math.round(j.progress)+'%':''].filter(Boolean).join(' · '),'small'));row.dataset.job=j.id;if(j.active){let p=text('div','','progress'),s=text('span');p.classList.toggle('pending',j.progress==null);s.style.width=(j.progress||0)+'%';if(widths.get(j.id)&&j.progress!=null){s.style.width=widths.get(j.id);requestAnimationFrame(()=>requestAnimationFrame(()=>s.style.width=j.progress+'%'))}p.append(s);info.append(p)}
