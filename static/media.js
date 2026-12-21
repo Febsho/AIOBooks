@@ -768,6 +768,7 @@ function setView(name){
  window.scrollTo(0,0)
 }
 function navigate(name){
+ shown='';
  if(name==='My Library')return window.openLibrary();
  setView(name);
  if(name==='Discovery')loadShelves();else dashboard()
@@ -787,7 +788,34 @@ function dashboard(){
  hideTip();
  if(view==='History')return historyView(root);
  root.replaceChildren();
- if(view==='Statistics')statisticsView(root);else overviewView(root)
+ if(view==='Statistics')statisticsView(root);else overviewView(root);
+ // Animate on entering a view, not on the silent refreshes that follow.
+ const key=view+range+Boolean(collection.length);
+ if(key!==shown&&!matchMedia('(prefers-reduced-motion:reduce)').matches)reveal(root);
+ shown=key
+}
+let shown='',watcher;
+function reveal(root){
+ watcher?.disconnect();
+ watcher=new IntersectionObserver(entries=>entries.filter(e=>e.isIntersecting).forEach((e,i)=>{
+   watcher.unobserve(e.target);e.target.style.setProperty('--wait',i*70+'ms');e.target.classList.add('in');
+   e.target.querySelectorAll('.dBig,.dRing strong,.dTile strong').forEach(countUp)
+ }),{rootMargin:'0px 0px -40px'});
+ for(const el of root.querySelectorAll(':scope>:not(.dGrid),:scope>.dGrid>*')){
+   el.classList.add('reveal');
+   el.querySelectorAll('.dSlot,.dMeter,.dBook,.dDots span').forEach((child,i)=>child.style.setProperty('--n',Math.min(i,40)));
+   el.querySelectorAll('.dHeat button').forEach((child,i)=>child.style.setProperty('--n',Math.floor(i/7)));
+   watcher.observe(el)
+ }
+}
+function countUp(el){
+ const final=el.textContent,start=performance.now();
+ const step=now=>{
+   const t=Math.min(1,(now-start)/900),eased=1-(1-t)**3;
+   el.textContent=t<1?final.replace(/\d+/g,n=>Math.round(n*eased)):final;
+   if(t<1&&el.isConnected)requestAnimationFrame(step)
+ };
+ step(start)
 }
 const startOfDay=back=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-back);return d};
 function dayData(d){

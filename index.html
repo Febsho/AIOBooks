@@ -190,7 +190,7 @@ header{background:#0e0e11e8}
  #detailDialog>.top:first-child .eyebrow{letter-spacing:.03em}
 }
 #detailDialog{height:min(88svh,920px);max-height:88svh;padding:0;border:0;background:transparent;overflow:visible;outline:none}
-#detailPanel{height:100%;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ffffff30 transparent;border:1px solid #ffffff24;border-radius:22px;padding:0 24px 24px;background:radial-gradient(ellipse at 0 0,var(--c1,color-mix(in srgb,var(--accent) 12%,#17171b)),transparent 62%),linear-gradient(180deg,var(--c3,#131317),#131317 60%)}
+#detailPanel{height:100%;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ffffff30 transparent;border:0;border-radius:22px;padding:0 24px 24px;background:radial-gradient(ellipse at 0 0,var(--c1,color-mix(in srgb,var(--accent) 12%,#17171b)),transparent 62%),linear-gradient(180deg,var(--c3,#131317),#131317 60%)}
 #detailPanel>.top:first-child{position:sticky;top:0;background:#151519f5;z-index:4;padding:12px 24px;margin:0 -24px}
 #detailDialog.waiting #detailPanel{visibility:hidden}
 #detailPanel>.top,#chapterSection{scroll-margin-top:74px}
@@ -1323,7 +1323,7 @@ function filterAidoku(){
  for(const [key,name] of Object.entries(aidokuOptions))if((key+' '+name).toLowerCase().includes(query))select.add(new Option(name,key));
  select.selectedIndex=0;
  select.onchange();$('aidokuSave').disabled=!select.value;
- $('aidokuMsg').textContent=select.length+' sources found · Choose one to connect.'
+ $('aidokuMsg').textContent=(select.length-1)+' sources found · Choose one to connect.'
 }
 $('aidokuFilter').oninput=filterAidoku;
 async function aidoku(action,params={}){
@@ -1360,7 +1360,7 @@ async function aidoku(action,params={}){
   msg.textContent=({connect:'Source connected.',login:'Signed in.',logout:'Signed out.',reset:'Source cache cleared.',update:'Source list checked and package reloaded.'})[action]||''
  }catch(e){msg.textContent=e.message}
 }
-$('aidokuChoice').onchange=()=>$('cubariRow').hidden=$('aidokuChoice').value!=='multi.cubari';
+$('aidokuChoice').onchange=()=>{const value=$('aidokuChoice').value;$('aidokuSave').disabled=!value;$('cubariRow').hidden=value!=='multi.cubari'};
 $('aidokuRead').onclick=()=>aidoku('index',{index:$('aidokuIndex').value.trim()});
 $('aidokuIndex').oninput=()=>{aidokuOptions={};filterAidoku()};
 $('aidokuSave').onclick=()=>aidoku('connect',{adapter:$('aidokuChoice').value,index:$('aidokuIndex').value.trim(),series:$('cubariSeries').value.trim()});

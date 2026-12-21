@@ -237,7 +237,7 @@ header .nav{grid-template-columns:1fr auto}
 @media(prefers-reduced-motion:reduce){#readSettings{animation:none}}
 #readSettings[hidden]{display:none}
 /* Metadata editor in the cover colours */
-#editBook{background:linear-gradient(170deg,var(--c1,hsl(var(--tone) 32% 24%)),var(--c2,#17171d) 45%,var(--c3,#111116) 85%);border-color:#ffffff22}
+#editBook{background:linear-gradient(170deg,var(--c1,hsl(var(--tone) 32% 24%)),var(--c2,#17171d) 45%,var(--c3,#111116) 85%);border:0}
 #editBook h2{font-size:24px;letter-spacing:-.03em}
 #editBook :is(input,textarea,select):not([type=file]){background:#00000038;border:1px solid #ffffff14;border-radius:12px;color:#fff}
 #editBook :is(input,textarea):focus{outline:2px solid #ffffffa0;outline-offset:0}
@@ -250,7 +250,7 @@ header .nav{grid-template-columns:1fr auto}
 #editBook #saveBook{background:#fff;color:#141418}
 #editBook .mIcon{padding:0}
 /* Compact mini player */
-#miniAudio{flex-direction:column;align-items:stretch;gap:0;width:min(640px,calc(100vw - 20px));padding:0;border-radius:18px;border:1px solid #ffffff1f;background:linear-gradient(100deg,color-mix(in srgb,var(--c1,hsl(var(--tone) 30% 24%)) 62%,#1b1b20e6),#1b1b20e6 85%);backdrop-filter:blur(40px) saturate(1.6);box-shadow:0 12px 40px #0008;overflow:hidden}
+#miniAudio{flex-direction:column;align-items:stretch;gap:0;width:min(640px,calc(100vw - 20px));padding:0;border-radius:18px;border:0;background:linear-gradient(100deg,color-mix(in srgb,var(--c1,hsl(var(--tone) 30% 24%)) 62%,#1b1b20e6),#1b1b20e6 85%);backdrop-filter:blur(40px) saturate(1.6);box-shadow:0 12px 40px #0008;overflow:hidden}
 #miniAudio .miniBar{display:flex;align-items:center;gap:6px;padding:8px 10px 11px 8px}
 #miniAudio #expandAudio{flex:1;min-width:0;justify-content:flex-start;gap:11px;padding:0;text-align:left}
 #miniAudio #miniArt{width:44px;flex:none}
@@ -311,7 +311,7 @@ dialog [data-close],#compare .top [data-back]{width:36px;height:36px;padding:0!i
 .dTile[role=button]{cursor:pointer}
 .dTile[role=button]:hover{background:#202026}
 .dHero,.dBook,button.dMeter,.dChip,.dSlot,.dTabs button,.dHeat button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;text-align:left}
-.dHero{display:flex;gap:clamp(18px,4vw,40px);align-items:center;width:100%;margin-bottom:12px;padding:clamp(18px,3.4vw,36px);border-radius:28px;border:1px solid #ffffff1a;background:linear-gradient(125deg,var(--c1,hsl(var(--tone) 42% 32%)),var(--c2,#1c1c22) 55%,var(--c3,#141418))}
+.dHero{display:flex;gap:clamp(18px,4vw,40px);align-items:center;width:100%;margin-bottom:12px;padding:clamp(18px,3.4vw,36px);border-radius:28px;background:linear-gradient(125deg,var(--c1,hsl(var(--tone) 42% 32%)),var(--c2,#1c1c22) 55%,var(--c3,#141418))}
 .dHero.empty{--tone:171;justify-content:center;min-height:150px;font-size:22px}
 .dHero .dCover{width:clamp(104px,17vw,176px);flex:none}
 .dHero .libArt{border-radius:12px;box-shadow:0 18px 40px #0008}
@@ -381,3 +381,29 @@ button.dMeter{padding:8px 0}
 .dKey{display:flex;justify-content:flex-end;align-items:center;gap:4px;font-size:11px;color:var(--ink2);margin-top:8px}
 .dKey i{width:11px;height:11px;border-radius:3px}
 @media(max-width:640px){.dHero .libArt{font-size:11px}.dCard,.dTile{padding:15px}.dGrid.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.dTabs button{padding:7px 10px}}
+/* No light rim around tinted windows */
+.mediaSheet{border:0}
+dialog{border:0;box-shadow:0 30px 90px #000a}
+#detailDialog{box-shadow:none}
+#detailPanel,#editBook{box-shadow:0 30px 90px #000a}
+#miniAudio,#miniReader{border:0;box-shadow:0 18px 50px #000b}
+/* Motion on overview and statistics */
+@property --done{syntax:'<number>';inherits:false;initial-value:0}
+.dBook .dCover,.dHero,.dTile{transition:transform .35s cubic-bezier(.2,.8,.2,1),background-color .2s}
+.dBook:hover .dCover,.dTile[role=button]:hover{transform:translateY(-5px)}
+.dHero:hover{transform:translateY(-3px)}
+.dHero:active,.dBook:active .dCover{transform:scale(.98)}
+.reveal:not(.in){opacity:0}
+.reveal.in{animation:dRise .65s cubic-bezier(.2,.8,.2,1) var(--wait) backwards}
+.reveal.in .dStack{transform-origin:bottom;animation:dGrow .8s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + 150ms + var(--n,0)*18ms) backwards}
+.reveal.in .dTrack i{transform-origin:left;animation:dFill 1s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + 200ms + var(--n,0)*60ms) backwards}
+.reveal.in .dRing{animation:dSweep 1.2s cubic-bezier(.3,.7,.2,1) calc(var(--wait) + 150ms) backwards}
+.reveal.in .dBook{animation:dRise .6s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + var(--n,0)*50ms) backwards}
+.reveal.in .dDots span{animation:dPop .45s cubic-bezier(.3,1.6,.5,1) calc(var(--wait) + 250ms + var(--n,0)*60ms) backwards}
+.reveal.in .dHeat button{animation:dPop .35s ease-out calc(var(--wait) + var(--n,0)*14ms) backwards}
+@keyframes dRise{from{opacity:0;transform:translateY(22px)}}
+@keyframes dGrow{from{transform:scaleY(0)}}
+@keyframes dFill{from{transform:scaleX(0)}}
+@keyframes dSweep{from{--done:0}}
+@keyframes dPop{from{opacity:0;transform:scale(.4)}}
+@media(prefers-reduced-motion:reduce){.dBook .dCover,.dHero,.dTile{transition:none}}
