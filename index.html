@@ -842,7 +842,7 @@ function discTitle(book){return book.kind==='audio'}
 function jacket(book,poster){
  return poster
 }
-function startFlight(book,origin,source,host=dialog){
+function startFlight(book,origin,source){
  if(!motionOK()||!dialog.animate||!origin?.width)return null;
  const audio=discTitle(book),stage=text('div','','flight '+(audio?'record':'book'));
  const manga=book.kind==='manga',illustrated=manga||book.kind==='comic';
@@ -862,7 +862,7 @@ function startFlight(book,origin,source,host=dialog){
      for(const scene of ['city','eye','voice','action'])sheet.append(text('span','','strip '+scene))
    }
  }
- stage.append(front);host.append(stage);
+ stage.append(front);dialog.append(stage);
  const curve='cubic-bezier(.2,.72,.24,1)';
  stage.animate([{transform:'translate('+(origin.x-left)+'px,'+(origin.y-top)+'px) scale('+origin.width/w+','+origin.height/h+')'},{transform:'none'}],{duration:335,fill:'both',easing:curve});
  if(audio){

@@ -35,7 +35,7 @@ function animate(el,frames,duration=360){
 function show(sheet){
  if(sheet.open)return;
  sheet.showModal();
- animate(sheet,[{opacity:.15,transform:'translateY(38px) scale(.96)'},{opacity:1,transform:'none'}])
+ if(!sheet.dataset.flying)animate(sheet,[{opacity:.15,transform:'translateY(38px) scale(.96)'},{opacity:1,transform:'none'}])
 }
 async function dismiss(sheet){
  if(sheet.dataset.closing||!sheet.open)return;
@@ -131,7 +131,7 @@ function drawLibrary(){
    const detail=mark.at?(item.kind==='audio'?clock(mark.value):'Page '+(mark.value+1)):'';
    card.append(art(item),text('strong',item.title),text('small',(sort&&groups(item)[0])||item.author||'Unknown author'),
       text('span',[kinds[item.kind],detail].filter(Boolean).join(' · '),'mKicker'));
-   card.onclick=()=>openItem(item);
+   card.onclick=()=>flyOpen(item,card.querySelector('.libArt'));
    card.oncontextmenu=e=>{e.preventDefault();edit(item)};
    const wrapper=text('div','','libItem'),more=text('button','•••','editItem');
    more.setAttribute('aria-label','Edit metadata for '+item.title);more.onclick=()=>edit(item);
@@ -141,7 +141,7 @@ function drawLibrary(){
      copy.append(text('span',item.kind==='audio'?'Continue listening':'Continue reading','mKicker'),text('strong',item.title),
        text('small',(item.files.length>1?'Part '+(mark.file+1)+' · ':'')+detail));
      icon(arrow,item.kind==='audio'?'play':'right');
-     ribbon.append(art(item),copy,arrow);ribbon.onclick=card.onclick;resume.append(ribbon)
+     ribbon.append(art(item),copy,arrow);ribbon.onclick=()=>flyOpen(item,ribbon.querySelector('.libArt'));resume.append(ribbon)
    }
  }
 }
@@ -908,16 +908,85 @@ function meter(label,value,max,note,cover){
  const head=text('span','','dMeterHead');head.append(text('strong',label),text('small',note));
  info.append(head,track);row.append(info);return row
 }
-// Discovery's opening animation, for covers that go straight to the player or reader.
-// The item opens first so that audio still starts within the click.
+// Opening a title: the cover travels from where it was clicked to exactly where the
+// player or reader shows it, then hands over. The sheet opens first so that audio
+// still starts within the click.
 function flyOpen(item,cover){
- const origin=cover.getBoundingClientRect(),poster=text('div','','poster');
- if(item.cover){const img=new Image();img.alt='';img.src=item.cover;poster.append(img)}else poster.append(text('b',item.title));
- openItem(item);
+ const from=cover?.getBoundingClientRect();
+ if(!motionOK()||!from?.width||!cover.animate)return openItem(item);
+ const audio_=item.kind==='audio',sheet=audio_?player:reader,already=sheet.open;
+ sheet.dataset.flying='1';openItem(item);delete sheet.dataset.flying;
+ if(!already)sheet.animate([{opacity:0},{opacity:1}],{duration:420,easing:'ease-out'});
  const host=text('dialog','','dFlight');document.body.append(host);host.showModal();
- if(!startFlight(item,origin,poster,host))return host.remove();
- host.animate([{backgroundColor:'#0b0b0e00'},{backgroundColor:'#0b0b0ef2'}],{duration:220,fill:'both'});
- setTimeout(()=>host.animate([{opacity:1},{opacity:0}],{duration:240,fill:'forwards'}).onfinish=()=>host.remove(),760)
+ let gone=false,tidy=()=>{};
+ const finish=()=>{if(gone)return;gone=true;tidy();if(host.open)host.close();host.remove()};
+ host.onclose=finish;host.onclick=finish;
+ (audio_?landOnPlayer:landOnPage)(item,from,host,restore=>tidy=restore,()=>gone).catch(()=>{}).then(finish)
+}
+const spring='cubic-bezier(.2,.85,.2,1)';
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const box=r=>({left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
+function face(item){
+ const node=text('div','','flyFace');node.style.setProperty('--tone',[...item.title].reduce((n,c)=>n+c.charCodeAt(0),0)%360);
+ if(item.cover){const img=new Image();img.alt='';img.src=item.cover;node.append(img)}else node.append(text('b',item.title));
+ return node
+}
+function place(host,cls,rect){const node=text('div','',cls);Object.assign(node.style,box(rect));host.append(node);return node}
+const travel=(el,from,to,radius,duration)=>el.animate([{...box(from),borderRadius:'10px'},{...box(to),borderRadius:radius}],{duration,easing:spring,fill:'both'}).finished;
+// Audio: a record slips out of the sleeve, spins and slides back as the cover lands.
+async function landOnPlayer(item,from,host,onTidy){
+ const stage=by('albumArt');
+ stage.style.transition='none';stage.style.transform='scale(1)';
+ const to=stage.getBoundingClientRect();
+ stage.style.visibility='hidden';
+ onTidy(()=>{stage.style.visibility='';stage.style.transform='';requestAnimationFrame(()=>stage.style.transition='')});
+ const record=place(host,'flyRecord',from),sleeve=place(host,'flySleeve',from);
+ sleeve.append(face(item));record.append(face(item));
+ const radius=to.width*.06+'px';
+ record.animate([{...box(from),transform:'translateX(0) rotate(0deg)',opacity:0},{opacity:1,offset:.15},
+   {...box(to),transform:'translateX(46%) rotate(260deg)',offset:.6},{...box(to),transform:'translateX(0) rotate(420deg)',opacity:1}],{duration:1150,easing:'cubic-bezier(.4,.05,.25,1)',fill:'both'});
+ [...player.children].filter(el=>el.id!=='albumStage'&&!el.hidden&&el.id!=='chapterSheet').forEach((el,i)=>
+   el.animate([{opacity:0,transform:'translateY(26px)'},{opacity:1,transform:'none'}],{duration:520,delay:220+i*55,easing:spring,fill:'backwards'}));
+ await travel(sleeve,from,to,radius,720);
+ await wait(440);
+}
+// The rectangle the page is painted in, not the box that holds it.
+function painted(el){
+ const r=el.getBoundingClientRect(),w=el.naturalWidth||el.width,h=el.naturalHeight||el.height;
+ if(!w||!h||el.tagName==='ARTICLE')return r;
+ const s=Math.min(r.width/w,r.height/h);
+ return new DOMRect(r.left+(r.width-w*s)/2,r.top+(r.height-h*s)/2,w*s,h*s)
+}
+async function shownPage(gone){
+ for(let i=0;i<60&&!gone();i++){
+   const nodes=[...by('paper').children].filter(n=>!n.classList.contains('turnStage'));
+   if(nodes.length&&nodes.every(n=>n.tagName!=='IMG'||n.complete))return nodes;
+   await wait(50)
+ }
+ return []
+}
+// Books: the cover lands on the page, swings open on its spine and a few leaves riffle past.
+async function landOnPage(item,from,host,onTidy,gone){
+ const paper=by('paper'),back=by('readDirection').value==='rtl',height=Math.min(innerHeight*.66,innerWidth*1.2);
+ paper.style.visibility='hidden';onTidy(()=>paper.style.visibility='');
+ let to=new DOMRect((innerWidth-height*2/3)/2,(innerHeight-height)/2,height*2/3,height);
+ const card=place(host,'flyBook'+(back?' back':''),from),front=text('div','','flyLeaf');
+ front.append(face(item),text('div','','flyInside'));card.append(front);
+ await travel(card,from,to,'6px',520);
+ // A slow page: the book breathes until it arrives.
+ const breathe=card.animate([{transform:'none'},{transform:'translateY(-7px)'},{transform:'none'}],{duration:1400,iterations:Infinity,easing:'ease-in-out'});
+ const nodes=await shownPage(gone);breathe.cancel();
+ if(gone())return;
+ if(nodes.length){
+   const target=painted(nodes.length>1&&back?nodes[0]:nodes.at(-1));
+   await travel(card,to,target,'3px',300);to=target
+ }
+ const leaves=Array.from({length:3},()=>{const leaf=text('div','','flyLeaf sheet');leaf.append(text('div','','flyInside'),text('div','','flyInside'));card.prepend(leaf);return leaf});
+ paper.style.visibility='';
+ const angle=back?172:-172;
+ await Promise.all([front,...leaves.reverse()].map((leaf,i)=>leaf.animate(
+   [{transform:'rotateY(0deg)',opacity:1},{opacity:1,offset:.75},{transform:'rotateY('+angle+'deg)',opacity:0}],
+   {duration:620,delay:i*95,easing:'cubic-bezier(.45,.05,.3,1)',fill:'forwards'}).finished))
 }
 function shelf(root,title,items,caption){
  if(!items.length)return;
@@ -1070,7 +1139,7 @@ function statisticsView(root){
      let cover=null;
      if(item){cover=text('span','','dCover');paint(cover,item);cover.append(art(item))}
      const row=meter(t.title,t.seconds,ranked[0].seconds,duration(t.seconds)+(t.pages?' · '+t.pages+' pages':''),cover);
-     if(item)row.onclick=()=>openItem(item);
+     if(item)row.onclick=()=>flyOpen(item,row.querySelector('.libArt'));
      top.append(row)
    }
    const best=[...authors].sort((a,b)=>b[1]-a[1]).slice(0,6);
@@ -1101,7 +1170,7 @@ function historyView(root){
      if(item){
        const b=text('button','','dashRow');paint(b,item);
        const info=text('span');info.append(text('small',label),text('strong',item.title),text('small',item.author));
-       b.append(art(item),info,text('span',item.kind==='audio'?'▶':'↗'));b.onclick=()=>openItem(item);root.append(b)
+       b.append(art(item),info,text('span',item.kind==='audio'?'▶':'↗'));b.onclick=()=>flyOpen(item,b.querySelector('.libArt'));root.append(b)
      }else root.append(text('p',r.title+' · '+label))
    }
  }
