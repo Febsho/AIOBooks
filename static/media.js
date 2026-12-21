@@ -307,9 +307,8 @@ audio.ontimeupdate=()=>{
  by('chapterName').textContent=by('trackSelect').selectedOptions[0]?.textContent||'';
  by('previousTrack').disabled=index<=0;by('nextTrack').disabled=index>=by('trackSelect').length-1;
  slider(by('miniPosition'),inside,part.length);
- by('miniChapter').textContent=by('chapterName').textContent;
+ by('miniChapter').textContent=by('chapterName').textContent+' · −'+clock(part.length-inside);
  by('miniPrevious').disabled=by('previousTrack').disabled;by('miniNext').disabled=by('nextTrack').disabled;
- by('miniTime').textContent=clock(inside);by('miniLeft').textContent='−'+clock(part.length-inside);
  by('trackTime').textContent=clock(inside);
  by('trackLeft').textContent='−'+clock(part.length-inside);
  by('bookLeft').textContent=timeline?span(max-t)+' left':'';
@@ -354,6 +353,12 @@ if(audio.volume===.5){
 by('previousTrack').onclick=by('miniPrevious').onclick=()=>changeChapter(+by('trackSelect').value-1);
 by('nextTrack').onclick=by('miniNext').onclick=()=>changeChapter(+by('trackSelect').value+1);
 by('back15').onclick=by('miniBack').onclick=()=>seek(-15);by('forward15').onclick=by('miniForward').onclick=()=>seek(15);
+function miniPanel(open){
+ by('miniPanel').hidden=!open;by('miniMore').setAttribute('aria-expanded',String(open))
+}
+by('miniMore').onclick=()=>miniPanel(by('miniPanel').hidden);
+for(const button of by('miniPanel').querySelectorAll('[data-press]'))button.onclick=()=>by(button.dataset.press).click();
+document.addEventListener('pointerdown',e=>{if(!mini.contains(e.target))miniPanel(false)});
 // Other fixed elements make room for the mini player, whatever its height.
 new ResizeObserver(()=>document.body.style.setProperty('--mini',mini.offsetHeight+'px')).observe(mini);
 by('expandAudio').onclick=()=>{mini.hidden=true;show(player)};

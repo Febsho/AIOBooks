@@ -1461,24 +1461,28 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 </dialog>
 <div id="miniReader" hidden><button id="backReader"></button><button id="dropReader" aria-label="Close reading shortcut">×</button></div>
 <div id="miniAudio" hidden>
- <div class="mRow">
+ <div id="miniPanel" hidden>
+  <div class="phoneOnly miniExtra">
+   <button class="mIcon" data-press="miniPrevious" data-symbol="prev" aria-label="Previous track"></button>
+   <button class="mIcon" data-press="miniNext" data-symbol="next" aria-label="Next track"></button>
+   <button class="mIcon" data-press="miniStop" data-symbol="close" aria-label="Stop and close"></button>
+  </div>
+  <span class="volume"><span data-symbol="voice"></span><input type="range" class="volumeSlider" min="0" max="1" step=".01" value="1" aria-label="Volume"></span>
+  <div class="miniChoices"><select id="miniRate" aria-label="Playback speed"></select><select id="miniSleep" aria-label="Sleep timer"></select></div>
+ </div>
+ <div class="miniBar">
   <button id="expandAudio" aria-label="Expand player"><span id="miniArt"></span><span class="miniText"><span id="miniLabel"></span><small id="miniChapter"></small></span></button>
-  <button class="mIcon" id="miniStop" data-symbol="close" aria-label="Stop and close"></button>
+  <div class="miniTransport">
+   <button class="mIcon wideOnly" id="miniPrevious" data-symbol="prev" aria-label="Previous track"></button>
+   <button class="mIcon jump" id="miniBack" data-symbol="rewind" aria-label="Back 15 seconds"></button>
+   <button class="mIcon" id="miniToggle" data-symbol="play" aria-label="Play"></button>
+   <button class="mIcon jump" id="miniForward" data-symbol="forward" aria-label="Forward 15 seconds"></button>
+   <button class="mIcon wideOnly" id="miniNext" data-symbol="next" aria-label="Next track"></button>
+  </div>
+  <button class="mIcon" id="miniMore" aria-label="More controls" aria-expanded="false">•••</button>
+  <button class="mIcon wideOnly" id="miniStop" data-symbol="close" aria-label="Stop and close"></button>
  </div>
  <input id="miniPosition" type="range" min="0" max="1" step=".1" value="0" aria-label="Position in chapter">
- <div class="mRow mTime"><span id="miniTime">0:00</span><span id="miniLeft"></span></div>
- <div class="miniTransport">
-  <button class="mIcon" id="miniPrevious" data-symbol="prev" aria-label="Previous track"></button>
-  <button class="mIcon jump" id="miniBack" data-symbol="rewind" aria-label="Back 15 seconds"></button>
-  <button class="mIcon" id="miniToggle" data-symbol="play" aria-label="Play"></button>
-  <button class="mIcon jump" id="miniForward" data-symbol="forward" aria-label="Forward 15 seconds"></button>
-  <button class="mIcon" id="miniNext" data-symbol="next" aria-label="Next track"></button>
- </div>
- <div class="mRow miniOptions">
-  <select id="miniRate" aria-label="Playback speed"></select>
-  <span class="volume"><span data-symbol="voice"></span><input type="range" class="volumeSlider" min="0" max="1" step=".01" value="1" aria-label="Volume"></span>
-  <select id="miniSleep" aria-label="Sleep timer"></select>
- </div>
 </div>
 <audio id="localAudio" preload="metadata"></audio>
 <dialog id="readSheet" class="mediaSheet" aria-label="Reader">
