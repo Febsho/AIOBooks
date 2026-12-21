@@ -108,6 +108,13 @@ def configure(d):
     return entry
 
 
+def series_book(book):
+    """Comic catalogs name a collected volume, sources name the series. Subtitles stay, they tell series apart."""
+    name=' '.join(matching.VOLUME.sub(' ',matching.core(book['title'])).split()).strip(' ,:#–—-')
+    if not name or name==book['title']:return book
+    return dict(book,title=name,aliases=[book['title'],*(book.get('aliases') or [])])
+
+
 def titles(book):
     return {tuple(matching.tokens(t)) for t in [book['title'],*book.get('aliases',[])] if t}
 
@@ -206,11 +213,17 @@ def matching_rows(rows,book,selected):
 
 
 def feed(entry,book,lang,offset,selected=()):
+    if book.get('kind')=='comic':book=series_book(book)
+    year=str(book.get('year') or '')[:4]
+    def normalize(title):
+        # "Saga (2012)" is the series the catalog dates 2012; other years stay different series.
+        if year:title=str(title or '').replace('('+year+')','')
+        return tuple(matching.tokens(title))
     if entry['adapter'] not in SUPPORTED:
         key=entry['adapter']
         queries=list(dict.fromkeys([book['title'],*book.get('aliases',[])]))[:3]
         def load():
-            return runtime.resolve(key,queries,titles(book),lambda t:tuple(matching.tokens(t)))
+            return runtime.resolve(key,queries,titles(book),normalize)
         chapters=cached(('wasm',key,book['id']),load)
         rows=[]
         for ch in chapters:
@@ -233,7 +246,7 @@ def feed(entry,book,lang,offset,selected=()):
         return rows[offset:offset+100],len(rows)>offset+100
     if entry['adapter']=='multi.cubari':
         data=cubari(entry['series'])
-        if tuple(matching.tokens(data['title'])) not in titles(book):return [],False
+        if normalize(data['title']) not in titles(book):return [],False
         rows=[]
         for chapter_id,chapter in data['chapters'].items():
             if selected and number(chapter_id) not in selected:continue

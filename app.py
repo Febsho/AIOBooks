@@ -582,13 +582,18 @@ def chapter_list():
     book=u.get('catalog',{}).get(d.get('id'))
     offset=d.get('offset',0)
     lang=d.get('lang','en')
-    if not book or book['kind']!='manga' or lang not in ('',*languages.SUPPORTED) or type(offset)!=int or not 0<=offset<10000:abort(400)
+    if not book or book['kind'] not in ('manga','comic') or lang not in ('',*languages.SUPPORTED) or type(offset)!=int or not 0<=offset<10000:abort(400)
     selected=requested_chapters()
+    if book['kind']=='comic':book=catalog.detail(book)
     entries=connections.read().get('aidoku',[])
     if d.get('sourceId'):
         entries=[e for e in entries if e['id']==d['sourceId']]
     rows=[];warnings=[];more=False
     for entry in entries:
+        offered={code.lower().split('-')[0] for code in entry.get('languages') or []}
+        if lang and offered and not offered & {lang,'multi'}:
+            warnings.append(entry['name']+' · offers no '+languages.SUPPORTED[lang][2].split('(')[0].title()+' · choose All')
+            continue
         try:items,has_more=chapters.feed(entry,book,lang,offset,selected)
         except Exception as error:
             warnings.append(entry['name']+' · '+chapters.runtime.error_hint(error))

@@ -39,6 +39,8 @@ With a language selected, releases that name no language stay in the list, becau
 
 ## Manga chapters and Aidoku
 
+Comic titles search the connected sources too. A source is matched by the series name, so a volume in the catalog lists all chapters of that series. Audiobooks and books are not searched: Aidoku sources deliver pages to read, not audio, and web-novel text is not supported.
+
 In **Connections → Aidoku**, paste an HTTPS source-list URL that you chose, load it, search by name or source ID, then connect individual sources. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
 
 Community WASM packages are third-party extensions with network access, including the container's local network. Connect only sources you trust. Disconnecting stops future searches but leaves the package cached. Website changes, account requirements, locked chapters, source settings, unavailable translations and non-image formats can limit results. AIOBooks does not import cookies or credentials from another app. Source package paths are restricted to relative paths on the host of the source list you entered.

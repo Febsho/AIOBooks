@@ -120,5 +120,32 @@ class SearchRouteTests(unittest.TestCase):
         self.assertIn('Language not stated', row['match']['issues'])
 
 
+
+class ComicSourceTests(unittest.TestCase):
+    def setUp(self):
+        app.sessions['c'] = {'username': 'u', 'until': time.time()+60, 'books': [], 'results': {},
+                             'catalog': {'b': book('Saga, Vol. 2', 'Brian K. Vaughan', 'comic', year=2012)}}
+        self.addCleanup(app.sessions.pop, 'c')
+        self.client = app.app.test_client()
+        self.client.set_cookie('sid', 'c')
+        entry = dict(id='e', adapter='en.example', name='Example', languages=['en'])
+        for patcher in (patch('catalog.detail', lambda b: b), patch('connections.read', lambda: {'aidoku': [entry]})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_comic_lists_chapters_of_its_series(self):
+        def resolve(key, queries, wanted, normalize):
+            self.assertEqual(queries[0], 'Saga')
+            self.assertIn(normalize('Saga (2012)'), wanted)
+            self.assertNotIn(normalize('Saga (2020)'), wanted)
+            return [dict(id=7, chapter_number=1)]
+        with patch.object(app.chapters.runtime, 'resolve', resolve), patch.dict(app.chapters._cache, clear=True):
+            data = self.client.post('/chapters', json={'id': 'b', 'lang': 'en'}).json
+            german = self.client.post('/chapters', json={'id': 'b', 'lang': 'de'}).json
+        self.assertEqual([r['title'] for r in data['rows']], ['Chapter 1'])
+        self.assertEqual(german['rows'], [])
+        self.assertIn('choose All', german['warnings'][0])
+
+
 if __name__ == '__main__':
     unittest.main()

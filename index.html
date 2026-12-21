@@ -963,8 +963,8 @@ function updateSources(){
    for(const v of new Set(sourceRows.map(r=>r[key]).filter(Boolean)))el.add(new Option(v,v));
    el.value=[...el.options].some(o=>o.value===old)?old:''
  }
- if(current.kind==='manga'){
-   rememberChapters(sourceRows);
+ if(current.kind==='manga')rememberChapters(sourceRows);
+ if(current.kind==='manga'||current.kind==='comic'){
    const order=r=>r.chapterNumber!=null&&Number.isFinite(+r.chapterNumber)?+r.chapterNumber:Infinity;
    sourceRows.sort((a,b)=>order(a)-order(b))
  }
@@ -1002,7 +1002,7 @@ async function loadSources(chapter,offset=0){
    if(chapter){
      for(const r of d.rows)sourceRows.push({...r,fmt:'CBZ',quality:'',match:{status:'chapter',issues:[]}});
      chapterOffset=offset+100;$('chapterMore').hidden=!d.more;
-     if(!d.configured)sourceWarnings.push('Add Aidoku sources in Connections.')
+     if(!d.configured&&b.kind==='manga')sourceWarnings.push('Add Aidoku sources in Connections.')
    }else{
      for(const r of d.results||[])if(r.kind===sourceKind&&r.match)sourceRows.push({...r,fmt:format(r.title),quality:quality(r.title)})
    }
@@ -1019,7 +1019,7 @@ function findSources(){
  ++sourceRevision;sourceRows=[];sourcePending=0;sourceWarnings=[];
  $('sources').scrollTop=0;$('chapterMore').hidden=true;$('rescan').disabled=true;
  loadSources(false);
- if(current.kind==='manga')loadSources(true)
+ if(current.kind==='manga'||current.kind==='comic')loadSources(true)
 }
 const transfers=new Map();
 function paintDownload(btn){
@@ -1323,7 +1323,7 @@ api('/session').then(signedIn).catch(()=>$('overlay').classList.remove('hidden')
 </script>
 <dialog id="drawer"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small">Changes apply to all administrators on this server.</p>
-<details id="aidokuPanel"><summary>Aidoku · Manga sources</summary>
+<details id="aidokuPanel"><summary>Aidoku · Manga and comic sources</summary>
 <p class="small">Paste an HTTPS source-list URL that you choose. Only sources you connect are searched. Extensions can make network requests and may require sign-in.</p>
 <div id="aidokuActive"></div>
 <label>Your source list URL (HTTPS)<input id="aidokuIndex" type="url" placeholder="https://your-host.example/sources/index.json" autocomplete="url"></label>
