@@ -293,6 +293,7 @@ header{background:#0e0e11e8}
 #chapterChoices{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;max-height:44svh;overflow:auto;overscroll-behavior:contain}
 .chapterOption{display:grid;place-items:center;min-height:48px;padding:6px;border:0;border-radius:13px;background:#ffffff0f;color:inherit;font:600 16px system-ui;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .15s,transform .15s}
 .chapterOption:hover{background:#ffffff20}
+.chapterOption.missing:not([aria-pressed=true]){opacity:.4}
 .chapterOption:active{transform:scale(.95)}
 .chapterOption[aria-pressed=true]{background:#fafafa;color:#101013}
 .chapterOption.special{grid-column:1/-1;font-size:14px;place-items:start;text-align:left}
@@ -1194,7 +1195,10 @@ function rememberChapters(rows){
 }
 // Every chapter of the series as one tile; picking a tile looks up its downloads.
 function drawChapters(){
- const numbers=[...new Set([...knownChapters,...[...chapterChoices.keys()].filter(k=>!isNaN(k))])].sort((a,b)=>chapterOrder*(a-b));
+ // Catalogs only list what they host, so count up to the newest known chapter.
+ const found=[...knownChapters,...[...chapterChoices.keys()].filter(k=>!isNaN(k))];
+ const last=found.reduce((max,n)=>+n<=5000?Math.max(max,Math.floor(n)):max,0);
+ const numbers=[...new Set([...Array.from({length:last},(_,i)=>String(i+1)),...found])].sort((a,b)=>chapterOrder*(a-b));
  const size=100,pages=Math.ceil(numbers.length/size);
  chapterRange=Math.min(chapterRange,Math.max(0,pages-1));
  $('chapterRanges').replaceChildren(...(pages>1?Array.from({length:pages},(_,i)=>{
@@ -1207,6 +1211,7 @@ function drawChapters(){
    const tile=text('button',number,'chapterOption');tile.type='button';
    tile.setAttribute('aria-pressed',String(selectedChapters===number));
    tile.setAttribute('aria-label','Chapter '+number);
+   if(!menuBusy&&chapterChoices.size&&!chapterChoices.has(number)){tile.classList.add('missing');tile.title='Not found on your sources yet. Click to search the indexers.'}
    tile.onclick=()=>pickChapter(number);
    return tile
  });

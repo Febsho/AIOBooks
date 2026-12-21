@@ -4,7 +4,7 @@ import re
 import time
 import threading
 import zipfile
-from urllib.parse import urlsplit, quote
+from urllib.parse import urlsplit, quote, parse_qs
 from uuid import UUID
 import requests
 import connections
@@ -36,11 +36,9 @@ def public_bytes(url,limit):
 
 
 def repository(url):
-    if not isinstance(url,str) or not url.strip():raise ValueError('Enter your own HTTPS Aidoku source list URL.')
-    url=url.strip()
-    if url.endswith('/'):url+='index.min.json'
+    url=list_url(url)
     u=urlsplit(url)
-    if u.scheme!='https' or not u.hostname or u.username or u.password or u.fragment:raise ValueError('Source lists must use a valid HTTPS URL.')
+    if not u.hostname or u.username or u.password:raise ValueError('Source lists must use a valid HTTPS URL.')
     def load():
         data=json.loads(public_bytes(url,4<<20))
         sources=data.get('sources') if isinstance(data,dict) else None
@@ -58,6 +56,20 @@ def repository(url):
             rows[key]=source
         return rows
     return cached(('index',url),load,3600)
+
+
+def list_url(value):
+    """Accept the forms people actually paste and return the address of the JSON list."""
+    if not isinstance(value,str) or not value.strip():raise ValueError('Enter your own HTTPS Aidoku source list URL.')
+    url=value.strip()
+    if url.startswith('aidoku://'):url=(parse_qs(urlsplit(url).query).get('url') or [''])[0]
+    url=url.split('#')[0]
+    if not url.lower().startswith('https://'):
+        if '://' in url:raise ValueError('Source lists must use a valid HTTPS URL.')
+        url='https://'+url
+    # A folder or site address: the list itself has a fixed file name.
+    if not urlsplit(url).path.endswith('.json'):url=url.rstrip('/')+'/index.min.json'
+    return url
 
 
 def index(url):
@@ -80,10 +92,9 @@ def dex(path,**params):
 
 
 def configure(d):
-    url=d.get('index')
-    if not url:raise ValueError('Enter the HTTPS source list URL you want to use.')
+    url=list_url(d.get('index'))
     adapter=d['adapter']
-    if adapter not in index(url):raise ValueError()
+    if adapter not in index(url):raise ValueError('That source is not in this list. Load the list again.')
     entry=dict(adapter=adapter,index=url,name=index(url)[adapter])
     if adapter not in SUPPORTED:
         source=repository(url)[adapter]

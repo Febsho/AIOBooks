@@ -49,5 +49,15 @@ class ChapterListTests(unittest.TestCase):
             self.assertEqual(chapters.known_numbers(book), ['1', '2', '2.5', '3', '4'])
 
 
+class SourceListTests(unittest.TestCase):
+    def test_pasted_address_forms_reach_the_list_file(self):
+        full = 'https://host.example/sources/index.min.json'
+        for value in (full, 'https://host.example/sources', 'host.example/sources/',
+                      'aidoku://addSourceList?url=' + full):
+            self.assertEqual(chapters.list_url(value), full, value)
+        with self.assertRaises(ValueError):
+            chapters.list_url('http://host.example/sources')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -2,7 +2,7 @@ from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
 import connections,languages,orbit,catalog,matching,ratings
-import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html
+import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
@@ -467,7 +467,21 @@ def aidoku():
                 connections.save(cfg)
         elif d['action']!='list':abort(400)
         return jsonify(entries=connections.read().get('aidoku',[]))
-    except Exception:return jsonify(error='Cannot reach the Aidoku index or source. Check the HTTPS address and format.'),400
+    except Exception as error:
+        print('aidoku',d.get('action'),type(error).__name__,error,flush=True)
+        return jsonify(error=aidoku_problem(error)),400
+
+
+def aidoku_problem(error):
+    """Say what actually went wrong, so a failed connection can be fixed."""
+    if isinstance(error,FileNotFoundError):return 'The Aidoku runtime is missing in this image. Pull the latest image.'
+    if isinstance(error,socket.gaierror):return 'The server cannot resolve that host name.'
+    if isinstance(error,(json.JSONDecodeError,zipfile.BadZipFile,KeyError)):return 'That address did not return a valid source list or package.'
+    if isinstance(error,PermissionError):return 'The server cannot write to /settings/aidoku. Check the volume permissions.'
+    if isinstance(error,requests.RequestException):return 'Source or runtime request failed: '+chapters.runtime.error_hint(error)
+    message=str(error) if isinstance(error,(ValueError,RuntimeError)) else ''
+    if message:return message[:200]
+    return 'Could not connect ('+type(error).__name__+'). See the server log.'
 
 
 @app.post('/chapterlist')
