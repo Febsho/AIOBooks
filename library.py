@@ -372,6 +372,27 @@ def install(app, sessions):
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 
+    @app.post('/speech')
+    def aio_speech():
+        """Fallback voice for browsers that have no speech voices of their own."""
+        _authenticated(sessions)
+        data = request.get_json(silent=True) or {}
+        text, lang, rate = data.get('text'), data.get('lang', 'en'), data.get('rate', 1)
+        if not isinstance(text, str) or not text.strip() or len(text) > 600:
+            abort(400)
+        if lang not in ('en', 'de', 'ja', 'fr', 'es', 'it') or not isinstance(rate, (int, float)):
+            lang, rate = 'en', 1
+        speed = str(int(165 * min(2.5, max(.5, rate))))
+        try:
+            result = subprocess.run(['espeak-ng', '-v', lang, '-s', speed, '--stdin', '--stdout'],
+                                    input=text.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    timeout=20, check=True)
+        except (OSError, subprocess.SubprocessError):
+            return jsonify(error='This browser has no voice and the server voice is unavailable.'), 503
+        response = app.response_class(result.stdout, mimetype='audio/wav')
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     @app.get('/reader/<item_id>/<int:file_index>/<int:page_number>')
     def aio_library_page(item_id, file_index, page_number):
         _authenticated(sessions)

@@ -1475,33 +1475,50 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 </div>
 <audio id="localAudio" preload="metadata"></audio>
 <dialog id="readSheet" class="mediaSheet" aria-label="Reader">
- <div class="mRow readHead">
+ <div class="readHead">
   <button class="mIcon" data-dismiss aria-label="Close reader" data-symbol="down"></button>
   <div id="readTitle"></div>
+  <button class="mIcon" id="speakPage" aria-label="Read aloud" aria-pressed="false"><span data-symbol="voice"></span><span class="srOnly">Read aloud</span></button>
   <button class="mIcon" id="readOptions" aria-label="Reader settings" aria-expanded="false" data-symbol="settings"></button>
- </div>
- <div id="readSettings" hidden>
-  <label>Layout<select id="spread"><option value="1">Single page</option><option value="2">Two pages</option><option value="cover">Cover then pairs</option></select></label>
-  <label>Page turn<select id="turn"><option value="flip">Page curl</option><option value="none">Instant</option><option value="fade">Fade</option></select></label>
-  <label>Paper<select id="paperTone"><option value="original">Original</option><option value="warm">Warm</option><option value="night">Night</option></select></label>
-  <label>Preload pages<select id="preload"><option value="on">On</option><option value="off">Off</option></select></label>
-  <label>Tap edges<select id="tapEdges"><option value="yes">Turn pages</option><option value="no">Off</option></select></label>
-  <label>File<select id="readFiles"></select></label>
-  <label>Voice language<select id="readLanguage"><option value="auto">Automatic</option><option value="en">English</option><option value="de">German</option><option value="ja">Japanese</option><option value="fr">French</option><option value="es">Spanish</option><option value="it">Italian</option></select></label>
-  <label>Speed<select id="readRate"></select></label>
-  <label>Direction<select id="readDirection"><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></label>
-  <label>Page size<select id="readZoom"><option value="fit">Fit page</option><option value="width">Fit width</option><option value="large">Enlarge</option></select></label>
  </div>
  <div id="paperView"><div id="paper"></div></div>
  <div class="readerDock">
   <div id="readerStatus" role="status"></div>
-  <input type="range" id="pageSlider" min="1" max="1" value="1" aria-label="Page">
-  <div class="mRow"><button class="mIcon" id="pageLeft" data-symbol="left" aria-label="Previous page"></button>
+  <div class="dockBar">
+   <button class="mIcon" id="pageLeft" data-symbol="left" aria-label="Previous page"></button>
+   <input type="range" id="pageSlider" min="1" max="1" value="1" aria-label="Page">
    <span id="pageCount"></span>
-   <button id="speakPage"><span data-symbol="voice"></span><span>Read aloud</span></button>
    <button class="mIcon" id="pageRight" data-symbol="right" aria-label="Next page"></button>
   </div>
  </div>
+<aside id="readSettings" hidden aria-label="Reader settings">
+ <div class="sideHead"><h3>Settings</h3><button type="button" class="mIcon" id="readSettingsClose" data-symbol="close" aria-label="Close settings"></button></div>
+ <div class="sideBody">
+  <h4>Page</h4>
+  <div class="setGroup">
+  <div class="setRow" data-kind="seg"><span class="setLabel">Layout</span><select id="spread" aria-label="Layout"><option value="1">Single</option><option value="2">Double</option><option value="cover">Cover + pairs</option></select></div>
+  <div class="setRow" data-kind="seg"><span class="setLabel">Page size</span><select id="readZoom" aria-label="Page size"><option value="fit">Fit page</option><option value="width">Fit width</option><option value="large">Enlarge</option></select></div>
+  <div class="setRow" data-kind="tone"><span class="setLabel">Paper</span><select id="paperTone" aria-label="Paper"><option value="original">Original</option><option value="warm">Warm</option><option value="night">Night</option></select></div>
+  </div>
+  <h4>Turning</h4>
+  <div class="setGroup">
+  <div class="setRow" data-kind="seg"><span class="setLabel">Page turn</span><select id="turn" aria-label="Page turn"><option value="flip">Curl</option><option value="fade">Fade</option><option value="none">Instant</option></select></div>
+  <div class="setRow" data-kind="seg"><span class="setLabel">Direction</span><select id="readDirection" aria-label="Direction"><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></div>
+  <div class="setRow" data-kind="switch"><span class="setLabel">Tap edges to turn</span><select id="tapEdges" aria-label="Tap edges to turn"><option value="yes">On</option><option value="no">Off</option></select></div>
+  <div class="setRow" data-kind="switch"><span class="setLabel">Preload pages</span><select id="preload" aria-label="Preload pages"><option value="on">On</option><option value="off">Off</option></select></div>
+  </div>
+  <h4>Read aloud</h4>
+  <div class="setGroup">
+  <label class="setRow inline"><span class="setLabel">Language</span><select id="readLanguage"><option value="auto">Automatic</option><option value="en">English</option><option value="de">German</option><option value="ja">Japanese</option><option value="fr">French</option><option value="es">Spanish</option><option value="it">Italian</option></select></label>
+  <label class="setRow inline"><span class="setLabel">Speed</span><select id="readRate"></select></label>
+  <label class="setRow inline"><span class="setLabel">Voice</span><select id="readVoice"></select></label>
+  </div>
+  <h4>Book</h4>
+  <div class="setGroup">
+  <label class="setRow inline"><span class="setLabel">File</span><select id="readFiles"></select></label>
+  </div>
+ </div>
+</aside>
 </dialog>
 <script src="/static/pageturn.js"></script>
 <script src="/static/media.js"></script>

@@ -374,10 +374,37 @@ if('mediaSession' in navigator){
 const paper=by('paper'),position=by('pageSlider'),status=by('readerStatus'),voice=by('speakPage');
 let reading,part,page,total,data,revision=0,speech=0,speaking=false;
 const rtl=()=>by('readDirection').value==='rtl';
+const synth=window.speechSynthesis,speaker=new Audio();
+const SILENCE='data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
+let utterance=null,speakerUrl='';
+function speakingState(on){
+ speaking=on;voice.lastElementChild.textContent=on?'Stop':'Read aloud';
+ voice.setAttribute('aria-pressed',String(on));voice.setAttribute('aria-label',on?'Stop reading':'Read aloud')
+}
 function stopSpeech(){
  speech++;
- if(speaking)window.speechSynthesis?.cancel();
- speaking=false;voice.lastElementChild.textContent='Read aloud';status.textContent=''
+ if(speaking){synth?.cancel();speaker.pause()}
+ speakingState(false);status.textContent=''
+}
+const voiceList=()=>synth?.getVoices()||[];
+function fillVoices(){
+ const select=by('readVoice'),old=select.value||localStorage.getItem(accountKey('reader.voice'))||'';
+ select.replaceChildren(new Option('Automatic',''),...voiceList().map(v=>new Option(v.name+' · '+v.lang,v.voiceURI)),new Option('Server voice','server'));
+ select.value=[...select.options].some(o=>o.value===old)?old:''
+}
+synth?.addEventListener?.('voiceschanged',fillVoices);
+by('readVoice').onchange=e=>{localStorage.setItem(accountKey('reader.voice'),e.target.value);stopSpeech()};
+// Some browsers deliver their voice list late.
+async function loadVoices(){
+ for(let i=0;i<10&&synth&&!voiceList().length;i++)await new Promise(done=>setTimeout(done,100));
+ return voiceList()
+}
+function spokenLanguage(){
+ let lang=by('readLanguage').value;
+ if(lang==='auto')lang=reading.language||navigator.language||'en';
+ lang=lang.toLowerCase();
+ const names={english:'en',german:'de',deutsch:'de',japanese:'ja',french:'fr',spanish:'es',italian:'it',eng:'en',deu:'de',ger:'de',jpn:'ja',fra:'fr',fre:'fr',spa:'es',ita:'it'};
+ return names[lang]||lang.split(/[-_]/)[0]
 }
 function controls(){
  const backwards=rtl();
@@ -401,12 +428,13 @@ function openReader(item,index,n){
  by('readLanguage').value='auto';
  by('readZoom').value=paper.dataset.zoom='fit';
  by('readSettings').hidden=true;by('readOptions').setAttribute('aria-expanded','false');
- for(const el of by('readSettings').querySelectorAll('select:not(#readFiles)')){
+ for(const el of by('readSettings').querySelectorAll('select:not(#readFiles):not(#readVoice)')){
    const key=accountKey('reader.'+item.kind+'.'+el.id),value=localStorage.getItem(key);
    if(value)el.value=value;
    el.oninput=()=>localStorage.setItem(key,el.value)
  }
  paper.dataset.zoom=by('readZoom').value;paper.dataset.tone=by('paperTone').value;
+ syncSettings();fillVoices();
  paper.replaceChildren();show(reader);loadPage(n)
 }
 const pageUrl=n=>'/reader/'+reading.id+'/'+part+'/'+n;
@@ -523,7 +551,7 @@ async function loadPage(n,continueVoice=false,turned=false){
    for(const key of cache.keys())if(!keep.has(key))cache.delete(key);
    if(by('preload').value==='on')for(const i of nearby.sort((a,b)=>Math.abs(a-n-(forward?1:-1))-Math.abs(b-n-(forward?1:-1))))prepare(i).catch(()=>{});
    if(fresh||!samePage)prerender();
-   if(continueVoice)readAloud()
+   if(continueVoice)readAloud(true)
  }catch(e){
    if(rev!==revision)return;
    if(n>0&&!paper.childElementCount)return loadPage(0);
@@ -531,15 +559,39 @@ async function loadPage(n,continueVoice=false,turned=false){
    const link=text('a','Download file');link.href=reading.files[part].url;link.download=reading.files[part].name;status.append(link)
  }finally{clearTimeout(loading)}
 }
-async function readAloud(){
- if(speaking)return stopSpeech();
+// Resolves when the browser finished the line; rejects when it cannot speak at all.
+function browserLine(line,lang,chosen){
+ return new Promise((done,fail)=>{
+   utterance=new SpeechSynthesisUtterance(line); // kept referenced, or Chrome may never report the end
+   utterance.voice=chosen;utterance.lang=chosen.lang||lang;utterance.rate=Number(by('readRate').value);
+   let started=false;
+   const watchdog=setTimeout(()=>{if(!started){synth.cancel();fail(Error('silent'))}},4000);
+   utterance.onstart=()=>started=true;
+   utterance.onend=()=>{clearTimeout(watchdog);done()};
+   utterance.onerror=e=>{clearTimeout(watchdog);if(e.error==='interrupted'||e.error==='canceled')done();else fail(Error(e.error))};
+   synth.resume();synth.speak(utterance)
+ })
+}
+async function serverLine(line,lang,id){
+ const response=await fetch('/speech',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({text:line,lang,rate:Number(by('readRate').value)})});
+ if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'Reading aloud is unavailable.');
+ const blob=await response.blob();
+ if(id!==speech)return;
+ URL.revokeObjectURL(speakerUrl);speaker.src=speakerUrl=URL.createObjectURL(blob);
+ await new Promise((done,fail)=>{speaker.onended=done;speaker.onpause=()=>{if(id!==speech)done()};speaker.onerror=()=>fail(Error('Audio could not be played.'));speaker.play().catch(fail)})
+}
+async function readAloud(continued=false){
+ if(speaking&&continued!==true)return stopSpeech();
  if(!data)return;
- if(!window.speechSynthesis){status.textContent='Read aloud is unavailable in this browser.';return}
  const id=++speech;
- speaking=true;voice.lastElementChild.textContent='Stop';
- let lang=by('readLanguage').value;
- if(lang==='auto')lang=reading.language||navigator.language;
- lang=({eng:'en',deu:'de',jpn:'ja',fra:'fr',spa:'es',ita:'it'})[lang]||lang;
+ speakingState(true);
+ if(continued!==true){
+   // Unlock audio output while still inside the click; iOS requires this.
+   audio.pause();speaker.src=SILENCE;speaker.play().catch(()=>{});
+   if(synth){synth.cancel();synth.speak(new SpeechSynthesisUtterance(''))}
+ }
+ const lang=spokenLanguage();
  try{
    const pieces=[];
    for(const {result,n} of data.spread){
@@ -549,38 +601,71 @@ async function readAloud(){
        pieces.push((await getPage(pageUrl(n)+'?ocr=1&lang='+encodeURIComponent(lang))).text)
      }else pieces.push(result.text)
    }
-   const content=pieces.join(' ');
+   const content=pieces.join(' ').replace(/(\p{L})-\n(\p{L})/gu,'$1$2').replace(/\s+/g,' ').trim();
    if(id!==speech)return;
-   if(!content.trim())throw Error('No readable text on this page.');
-   status.textContent='Reading aloud';
-   const chunks=content.match(/[\s\S]{1,190}(?:[.?!。\s]|$)|[\s\S]{1,190}/gu);
-   let i=0;
-   function next(){
-     if(id!==speech)return;
-     if(i===chunks.length){
-       if(page+widthAt(page)<total)loadPage(page+widthAt(page),true);
-       else stopSpeech();
-       return
-     }
-     const line=new SpeechSynthesisUtterance(chunks[i++]);
-     line.lang=lang;line.rate=Number(by('readRate').value);
-     line.onend=next;
-     line.onerror=()=>{if(id===speech){stopSpeech();status.textContent='Check your device’s speech voices.'}};
-     window.speechSynthesis.speak(line)
+   const chunks=content.match(/.{1,190}(?:[.?!。]|\s|$)|.{1,190}/gu);
+   if(!chunks){
+     if(continued===true&&page+widthAt(page)<total)return loadPage(page+widthAt(page),true);
+     throw Error('No readable text on this page.')
    }
-   next()
+   const preferred=by('readVoice').value,voices=preferred==='server'?[]:await loadVoices();
+   let chosen=voices.find(v=>v.voiceURI===preferred)||voices.find(v=>v.lang.toLowerCase().startsWith(lang)&&v.default)||voices.find(v=>v.lang.toLowerCase().startsWith(lang));
+   status.textContent='Reading aloud';
+   for(const line of chunks){
+     if(id!==speech)return;
+     if(chosen){
+       try{await browserLine(line,lang,chosen);continue}
+       catch{chosen=null;if(id!==speech)return}
+     }
+     await serverLine(line,lang,id)
+   }
+   if(id!==speech)return;
+   if(page+widthAt(page)<total)loadPage(page+widthAt(page),true);
+   else stopSpeech()
  }catch(e){if(id===speech){stopSpeech();status.textContent=e.message}}
 }
-voice.onclick=readAloud;
+voice.onclick=()=>readAloud();
 by('readLanguage').onchange=stopSpeech;
 by('spread').onchange=by('readDirection').onchange=()=>loadPage(page);
 by('preload').addEventListener('change',prerender);
 by('paperTone').onchange=e=>paper.dataset.tone=e.target.value;
 by('readZoom').onchange=e=>paper.dataset.zoom=e.target.value;
-by('readOptions').onclick=()=>{
- const settings=by('readSettings');settings.hidden=!settings.hidden;
- by('readOptions').setAttribute('aria-expanded',String(!settings.hidden))
-};
+// The sidebar shows the hidden selects as segmented controls and switches.
+const settings=by('readSettings');
+function setSettings(open){
+ settings.hidden=!open;by('readOptions').setAttribute('aria-expanded',String(open))
+}
+function choose(select,value){
+ select.value=value;
+ for(const type of ['input','change'])select.dispatchEvent(new Event(type));
+ syncSettings()
+}
+function syncSettings(){
+ for(const row of settings.querySelectorAll('[data-kind]')){
+   const select=row.querySelector('select');
+   row.querySelector('.control')?.remove();
+   if(row.dataset.kind==='switch'){
+     const on=select.value===select.options[0].value,toggle=text('button','','control switch');
+     toggle.type='button';toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(on));
+     toggle.setAttribute('aria-label',select.getAttribute('aria-label'));
+     toggle.onclick=()=>choose(select,select.options[on?1:0].value);
+     row.append(toggle)
+   }else{
+     const group=text('div','','control segments '+row.dataset.kind);
+     for(const option of select.options){
+       const button=text('button',option.textContent);button.type='button';button.dataset.value=option.value;
+       button.setAttribute('aria-pressed',String(option.value===select.value));
+       button.onclick=()=>choose(select,option.value);
+       group.append(button)
+     }
+     row.append(group)
+   }
+ }
+}
+by('readOptions').onclick=()=>setSettings(settings.hidden);
+by('readSettingsClose').onclick=()=>setSettings(false);
+paper.parentElement.addEventListener('pointerdown',e=>{if(!settings.hidden){setSettings(false);e.stopImmediatePropagation()}},true);
+reader.oncancel=e=>{e.preventDefault();if(!settings.hidden)setSettings(false);else dismiss(reader)};
 by('readFiles').onchange=e=>{cancelTurn();part=Number(e.target.value);paper.replaceChildren();data=null;controls();loadPage(0)};
 position.oninput=()=>{slider(position,position.value,total);position.style.setProperty('--played',(total>1?100*(position.value-1)/(total-1):0)+'%');by('pageCount').textContent=position.value+' / '+total};
 position.onchange=()=>loadPage(Number(position.value)-1);
