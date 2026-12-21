@@ -1,4 +1,5 @@
 from flask import Flask,request,send_file,jsonify,abort
+import covers
 import chapters
 import connections,languages,orbit,catalog,matching,ratings
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html
@@ -88,6 +89,18 @@ def ebookmeta(q,lang):
 def metadata(q,lang):
     r=requests.get('https://itunes.apple.com/search',params=dict(term=q,media='audiobook',country='US' if lang=='en' else 'DE',limit=12),timeout=10)
     return [dict(kind='audio',title=x['collectionName'],author=x['artistName'],cover=x.get('artworkUrl100','').replace('100x100','400x400'),description=html.unescape(re.sub('<[^>]+>',' ',x.get('description','')))[:3000]) for x in r.json()['results'] if x.get('collectionName')]
+@app.get('/cover/<int:key>')
+def cover_preview(key):
+    user=sessions.get(request.cookies.get('sid',''))
+    if not user or user['until']<time.time():abort(401)
+    book=user.get('covers',{}).get(str(key))
+    if not book:abort(404)
+    data=covers.preview(book)
+    if data is False:return '',202,{'Cache-Control':'no-store','Retry-After':'1'}
+    if not data:abort(404)
+    return data,200,{'Content-Type':'image/jpeg','Cache-Control':'private, max-age=604800'}
+
+
 @app.post('/catalog')
 def catalog_api():
     d=request.json;kind=d.get('kind','audio');lang='global';q=(d.get('q') or '').strip()[:130]
@@ -97,6 +110,8 @@ def catalog_api():
     except Exception as e:
         print('catalog',type(e).__name__,flush=True)
         return jsonify(error='Metadaten-Katalog derzeit nicht erreichbar'),502
+    if kind=='comic':
+        groups=[(t,[b for b in rows if not catalog.excluded_comic(b['title'],b.get('author'))]) for t,rows in groups]
     u=request.user
     with gate:
         if 'catalog' not in u:u['catalog']={}
@@ -110,6 +125,11 @@ def catalog_api():
             for b in rows:
                 b['catalogLang']=lang
                 u['catalog'][b['id']]=b
+                key=covers.cover_id(b)
+                if key:
+                    cache=u.setdefault('covers',{})
+                    cache[key]=dict(cover=b['cover'],coverEdition=b.get('coverEdition'))
+                    if len(cache)>6000:cache.pop(next(iter(cache)))
     response=jsonify(groups=[dict(title=t,items=r) for t,r in groups])
     if request.accept_encodings['gzip'] and response.content_length>4096:
         import gzip

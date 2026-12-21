@@ -19,7 +19,7 @@ _regions_pool=ThreadPoolExecutor(4)
 _detail_pool=ThreadPoolExecutor(4)
 _detail_futures={}
 _pool=ThreadPoolExecutor(6)
-_fields='key,title,author_name,cover_i,first_publish_year,subject,language,ratings_average,ratings_count'
+_fields='key,title,author_name,cover_i,cover_edition_key,first_publish_year,subject,language,ratings_average,ratings_count'
 
 def get(url,params=None):
     key=(url,tuple(sorted((params or {}).items())))
@@ -45,7 +45,7 @@ def get(url,params=None):
 def ol_doc(d,kind):
     key=d.get('key','')
     cover=d.get('cover_i') or d.get('cover_id')
-    return dict(id=key,kind=kind,title=d.get('title',''),author=', '.join(d.get('author_name',[])[:3]),
+    return dict(id=key,kind=kind,coverEdition=d.get('cover_edition_key'),title=d.get('title',''),author=', '.join(d.get('author_name',[])[:3]),
                 cover=f'https://covers.openlibrary.org/b/id/{cover}-L.jpg' if cover else '',
                 year=d.get('first_publish_year'),description='',subjects=(d.get('subject') or [])[:8],
                 rating=ratings.ol_score(d.get('ratings_average'),d.get('ratings_count'),key) if key else None)
@@ -83,19 +83,27 @@ def unique(rows):
             seen.add(k);out.append(x)
     return out
 
+def excluded_comic(title,author):
+    return ('maus' in matching.tokens(title) and 'spiegelman' in matching.tokens(author)) or 'mausklick' in matching.tokens(title)
+
+
 def comic_subject(d):
+    if excluded_comic(d.get('title'), ' '.join(d.get('author_name',[]))):return False
     subjects=[str(x).lower().strip() for x in d.get('subject',[])]
     if any(re.search(r'criticism|history and criticism|study and teaching|bibliograph|reference works|coloring books|how to draw|juvenile prose|novelizations|\bmanga\b',x) for x in subjects):return False
     if re.search(r'\b(companion|encyclopedia|guidebook|coloring book|art of|how to draw|novelization)\b',d.get('title',''),re.I):return False
     return any(re.match(r'^(?:superhero |adult |juvenile )?(?:comic books(?:, strips, etc[.]?)?|comics(?: & graphic novels)?|graphic novels?|comic strips|bandes dessinées)(?:$|[ ,:/-])',x) for x in subjects)
 
 def comic_search(q):
-    params=dict(q=q,limit=60,fields=_fields)
+    params=dict(q=q,limit=60,lang='en',fields=_fields)
     docs=get('https://openlibrary.org/search.json',params).get('docs',[])
     return unique([ol_doc(d,'comic') for d in docs if comic_subject(d)])
 
 _COMIC_SEEDS={
-    'Zwischen den Panels · Gelebte Geschichte':[('Maus','Art Spiegelman'),('Persepolis','Marjane Satrapi'),('March','John Lewis'),('Fun Home','Alison Bechdel')],
+    'Zwischen den Panels · Gelebte Geschichte':[('They Called Us Enemy','George Takei'),('Persepolis','Marjane Satrapi'),('March','John Lewis'),('Fun Home','Alison Bechdel')],
+    'Indie · Nordamerika':[('Blankets','Craig Thompson'),('Ghost World','Daniel Clowes'),('Essex County','Jeff Lemire'),('This One Summer','Mariko Tamaki'),('Black Hole','Charles Burns')],
+    'British Invasion':[('Judge Dredd','John Wagner'),('From Hell','Alan Moore'),('The Invisibles','Grant Morrison'),('When the Wind Blows','Raymond Briggs'),('The Ballad of Halo Jones','Alan Moore')],
+    'Weltreise in Panels':[('The Arrival','Shaun Tan'),('The Eternaut','Héctor Germán Oesterheld'),('Daytripper','Fábio Moon'),('Palestine','Joe Sacco'),('The Arab of the Future','Riad Sattouf')],
     'Europa in Farbe':[('Asterix','René Goscinny'),('Tintin','Hergé'),('Blacksad','Juan Díaz Canales'),('Valerian','Pierre Christin')],
     'Unter fremden Sternen':[('Saga','Brian K Vaughan'),('Descender','Jeff Lemire'),('Paper Girls','Brian K Vaughan'),('The Incal','Alejandro Jodorowsky')],
     'Nach Mitternacht':[('Hellboy','Mike Mignola'),('Harrow County','Cullen Bunn'),('Locke & Key','Joe Hill'),('The Walking Dead','Robert Kirkman')],
@@ -118,7 +126,7 @@ def comic_shelves(lang):
     def lookup(pair):
         title,author=pair
         try:
-            docs=get('https://openlibrary.org/search.json',dict(title=title,author=author,limit=8,fields=_fields)).get('docs',[])
+            docs=get('https://openlibrary.org/search.json',dict(title=title,author=author,lang='en',limit=12,fields=_fields)).get('docs',[])
             surname=author.casefold().split()[-1]
             for d in docs:
                 title_words=set(matching.tokens(title))
@@ -243,7 +251,9 @@ def _build(kind,lang,path,old):
         def theme(entry):
             title,term,subject=entry
             try:
-                rows=apple(term,country='DE') if kind=='audio' else olsearch('subject:"'+subject+'"',kind)
+                if kind=='audio':
+                    rows=unique(interleave([apple(subject,country='US'),apple(term,country='DE')]))
+                else:rows=olsearch('subject:"'+subject+'"',kind)
                 return title,rows[:48]
             except Exception:return title,[]
         groups.extend(_pool.map(theme,_themes))
@@ -267,13 +277,13 @@ def daily_refresh():
         time.sleep(86400-time.time()%86400+1)
 
 def shelves(kind,lang,wait=True):
-    path=_directory/f'daily-v4-{kind}.json'
+    path=_directory/f'daily-v5-{kind}.json'
     with _lock:
         if kind not in _daily:
             try:_daily[kind]=json.loads(path.read_text())
             except (OSError,ValueError):
                 _daily[kind]=(-1,[])
-                try:_daily[kind]=(-1,json.loads((_directory/f'daily-v3-{kind}.json').read_text())[1])
+                try:_daily[kind]=(-1,json.loads((_directory/f'daily-v4-{kind}.json').read_text())[1])
                 except (OSError,ValueError,IndexError):pass
         day,rows=_daily[kind]
         if day!=int(time.time()//86400):

@@ -196,7 +196,45 @@ class ExpandedCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder,patch.object(catalog,'_directory',Path(folder)), \
                 patch.object(catalog,'_daily',{}),patch.object(catalog,'_pending',{}), \
                 patch.object(catalog,'_shelves',return_value=[('New',[{'id':'new'}])]):
-            (Path(folder)/'daily-v3-comic.json').write_text(json.dumps([0,[['Old',[{'id':'old'}]]]]))
+            (Path(folder)/'daily-v4-comic.json').write_text(json.dumps([0,[['Old',[{'id':'old'}]]]]))
             self.assertEqual(catalog.shelves('comic','global')[0][0],'Old')
             catalog._pending['comic'][0].result(timeout=3)
             self.assertEqual(catalog.shelves('comic','global')[0][0],'New')
+
+
+class CoversAndComics(unittest.TestCase):
+    def test_exclude_spiegelman_in_old_shelves(self):
+        import app,time
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        bad=dict(id='a',kind='comic',title='Maus I',author='Art Spiegelman')
+        good=dict(id='b',kind='comic',title='Saga',author='Brian K Vaughan')
+        with patch.dict(app.sessions,demo=dict(until=time.time()+50)),patch('catalog.shelves',return_value=[('Shelf',[bad,good])]):
+            rows=client.post('/catalog',json=dict(kind='comic')).json['groups'][0]['items']
+            self.assertEqual([x['title'] for x in rows],['Saga'])
+        self.assertFalse(catalog.comic_subject(dict(title='Maus I',author_name=['Art Spiegelman'],subject=['Graphic novels'])))
+
+    def test_cover_cache_and_fallback(self):
+        import covers
+        book=dict(cover='https://covers.openlibrary.org/b/id/42-L.jpg',coverEdition='OL1M')
+        with tempfile.TemporaryDirectory() as folder,patch.object(covers,'ROOT',Path(folder)),patch.object(covers,'_tasks',{}), \
+                patch.object(covers,'read_image',side_effect=[None,None,b'image']) as read:
+            covers.preview(book)
+            covers._tasks['42'][1].result(timeout=3)
+            self.assertEqual(covers.preview(book),b'image')
+            self.assertEqual(read.call_count,3)
+            self.assertIn('olid/OL1M',read.call_args.args[0])
+            self.assertIsNone(covers.cover_id(dict(cover='https://example.com/42-L.jpg')))
+
+    def test_cover_route(self):
+        import app,time
+        client=app.app.test_client()
+        self.assertEqual(client.get('/cover/42').status_code,401)
+        client.set_cookie('sid','demo')
+        with patch.dict(app.sessions,demo=dict(until=time.time()+50,covers={'42':{'cover':'test'}})), \
+                patch('covers.preview',side_effect=[False,b'jpeg']):
+            self.assertEqual(client.get('/cover/9').status_code,404)
+            self.assertEqual(client.get('/cover/42').status_code,202)
+            response=client.get('/cover/42')
+            self.assertEqual(response.data,b'jpeg')
+            self.assertIn('private',response.headers['Cache-Control'])
