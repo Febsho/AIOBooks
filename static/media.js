@@ -105,9 +105,9 @@ function progressKey(item){return 'aio.media.'+by('user').textContent+'.'+(item.
 function saved(item){
  try{return JSON.parse(localStorage.getItem(progressKey(item)))||{}}catch{return {}}
 }
-function save(item,file,value){
+function save(item,file,value,extra){
  if(!item||!Number.isFinite(value))return;
- try{localStorage.setItem(progressKey(item),JSON.stringify({file,value,at:Date.now()}))}catch{}
+ try{localStorage.setItem(progressKey(item),JSON.stringify({file,value,at:Date.now(),...extra}))}catch{}
 }
 function slider(el,value,max){
  el.max=Math.max(1,max||1);el.value=value||0;
@@ -197,7 +197,11 @@ function syncAudio(){
  if('mediaSession' in navigator)navigator.mediaSession.playbackState=!active?'none':playing?'playing':'paused'
 }
 function rememberAudio(){
- if(active&&audio.readyState>0)save(active,track,audio.currentTime)
+ if(!active||!(audio.readyState>0))return;
+ const at=(timeline?.offsets[track]||0)+audio.currentTime;
+ const extra=timeline?{done:at/timeline.length,left:Math.max(0,timeline.length-at)}
+   :{done:(track+audio.currentTime/(audio.duration||1))/active.files.length};
+ save(active,track,audio.currentTime,extra)
 }
 function play(){
  if(!active)return;
@@ -509,7 +513,7 @@ async function loadPage(n,turned=false){
    const fresh=data?.file!==part;
    paper.querySelector('.turnStage')?.remove();
    const viewed=spread.filter(p=>!samePage||!data.spread.some(old=>old.n===p.n));
-   total=count;page=n;data={spread,file:part};controls();save(reading,part,page);
+   total=count;page=n;data={spread,file:part};controls();save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length});
    lastRead=Date.now();record(reading,0,viewed.length);
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
@@ -739,6 +743,7 @@ function record(item,seconds=0,pages=0){
  const day=stats[dayKey(new Date())]??={};
  const entry=day[item.id]??={seconds:0,pages:0,kind:item.kind,title:item.title};
  entry.seconds+=seconds;entry.pages+=pages;entry.at=Date.now();
+ if(seconds){const hour=new Date().getHours(),hours=entry.hours??={};hours[hour]=(hours[hour]||0)+seconds}
  try{localStorage.setItem(accountKey('history'),JSON.stringify(stats))}catch{}
 }
 function tick(){
@@ -779,81 +784,272 @@ window.mediaHome=async()=>{
 };
 function dashboard(){
  const root=by('dashboard');if(root.hidden)return;
- const entries=Object.values(stats).flatMap(d=>Object.values(d));
- const recent=collection.filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at);
- const sum=(rows,key)=>rows.reduce((s,r)=>s+r[key],0);
- const total=kind=>sum(entries.filter(e=>kind==='audio'?e.kind==='audio':e.kind!=='audio'),'seconds');
- const days=Array.from({length:364},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-363);return d});
- let streak=0,best=0;
- const daily=days.map(d=>{
-   const rows=Object.values(stats[dayKey(d)]||{});
-   streak=rows.length?streak+1:0;best=Math.max(best,streak);
-   return {d,rows,seconds:sum(rows,'seconds')}
+ hideTip();
+ if(view==='History')return historyView(root);
+ root.replaceChildren();
+ if(view==='Statistics')statisticsView(root);else overviewView(root)
+}
+const startOfDay=back=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-back);return d};
+function dayData(d){
+ const rows=Object.entries(stats[dayKey(d)]||{}).map(([id,r])=>({id,...r}));
+ const of=audio=>rows.filter(r=>(r.kind==='audio')===audio).reduce((s,r)=>s+r.seconds,0);
+ return {d,rows,read:of(false),listen:of(true),seconds:of(false)+of(true),pages:rows.reduce((s,r)=>s+r.pages,0)}
+}
+const totals=days=>days.reduce((t,d)=>({seconds:t.seconds+d.seconds,read:t.read+d.read,listen:t.listen+d.listen,pages:t.pages+d.pages,active:t.active+(d.rows.length?1:0)}),{seconds:0,read:0,listen:0,pages:0,active:0});
+const lastDays=(n,skip=0)=>Array.from({length:n},(_,i)=>dayData(startOfDay(skip+n-1-i)));
+function streaks(){
+ let run=0,best=0;
+ const days=lastDays(730);
+ for(const d of days){run=d.rows.length?run+1:0;best=Math.max(best,run)}
+ // Today may still be empty without ending the streak.
+ let current=0;
+ for(let i=days.length-(days.at(-1).rows.length?1:2);i>=0&&days[i].rows.length;i--)current++;
+ return {current,best}
+}
+const shortDate=d=>d.toLocaleDateString('en',{month:'short',day:'numeric'});
+function card(title,cls=''){
+ const box=text('section','','dCard '+cls);
+ if(title)box.append(text('h3',title));
+ return box
+}
+function change(now,before){
+ if(!before)return now?'New this period':'No activity yet';
+ const p=Math.round((now-before)/before*100);
+ return (p>0?'▲ '+p+'%':p<0?'▼ '+-p+'%':'Same')+' vs previous period'
+}
+function tile(value,name,note){
+ const box=text('div','','dTile');box.append(text('small',name),text('strong',value));
+ if(note)box.append(text('span',note));
+ return box
+}
+// One tooltip for every mark.
+const tip=text('div','','dTip');tip.hidden=true;document.body.append(tip);
+function hideTip(){tip.hidden=true}
+function hover(el,label){
+ el.setAttribute('aria-label',label);
+ const show=()=>{
+   tip.textContent=label;tip.hidden=false;
+   const r=el.getBoundingClientRect(),w=tip.offsetWidth;
+   tip.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))+'px';
+   tip.style.top=Math.max(8,r.top-tip.offsetHeight-8)+'px'
+ };
+ el.onpointerenter=el.onfocus=el.onclick=show;el.onpointerleave=el.onblur=hideTip
+}
+window.addEventListener('scroll',hideTip,{passive:true});
+// Vertical bars; each column is a list of [value, css class] segments.
+function bars(columns,format,cls=''){
+ const max=Math.max(1,...columns.map(c=>c.parts.reduce((s,p)=>s+p[0],0)));
+ const wrap=text('div','','dBars '+cls);
+ wrap.append(text('small',format(max),'dScale'));
+ const plot=text('div','','dPlot');
+ for(const column of columns){
+   const slot=text('button','','dSlot'),stack=text('span','','dStack');slot.type='button';
+   for(const [value,name] of column.parts)if(value>0){
+     const part=text('i','',name);part.style.height=Math.max(2,value/max*100)+'%';stack.append(part)
+   }
+   slot.append(stack,text('small',column.label||''));hover(slot,column.tip);plot.append(slot)
+ }
+ wrap.append(plot);return wrap
+}
+function legend(){
+ const box=text('div','','dLegend');
+ for(const [cls,name] of [['read','Reading'],['listen','Listening']]){const item=text('span',name);item.prepend(text('i','',cls));box.append(item)}
+ return box
+}
+function meter(label,value,max,note,cover){
+ const row=text(cover?'button':'div','','dMeter'),info=text('span','','dMeterText'),track=text('span','','dTrack'),fill=text('i');
+ if(cover)row.append(cover);
+ fill.style.width=(max?Math.max(value?2:0,value/max*100):0)+'%';track.append(fill);
+ const head=text('span','','dMeterHead');head.append(text('strong',label),text('small',note));
+ info.append(head,track);row.append(info);return row
+}
+function shelf(root,title,items,caption){
+ if(!items.length)return;
+ root.append(text('h2',title));
+ const rail=text('div','','dShelf');
+ for(const item of items){
+   const b=text('button','','dBook');paint(b,item);
+   const slot=text('span','','dCover');slot.append(art(item));
+   b.append(slot,text('strong',item.title),text('small',caption(item)));
+   const done=saved(item).done;
+   if(done){const track=text('span','','dTrack'),fill=text('i');fill.style.width=Math.min(100,done*100)+'%';track.append(fill);b.append(track)}
+   b.onclick=()=>openItem(item);rail.append(b)
+ }
+ root.append(rail)
+}
+function progressText(item){
+ const mark=saved(item);
+ if(!mark.at)return kinds[item.kind];
+ const percent=mark.done?Math.round(Math.min(1,mark.done)*100)+'% · ':'';
+ if(item.kind==='audio')return percent+(mark.left?duration(mark.left)+' left':clock(mark.value)+' played');
+ return percent+'Page '+(mark.value+1)
+}
+function overviewView(root){
+ const hour=new Date().getHours();
+ root.append(text('div',new Date().toLocaleDateString('en',{weekday:'long',month:'long',day:'numeric'}),'mKicker'),
+   text('h1',(hour<5?'Good night':hour<12?'Good morning':hour<18?'Good afternoon':'Good evening')+', '+by('user').textContent));
+ const started=collection.filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at);
+ const open=started.filter(i=>!(saved(i).done>=.995));
+ const item=open[0];
+ if(item){
+   const hero=text('button','','dHero'),info=text('span','','dHeroInfo'),mark=saved(item);paint(hero,item);
+   const track=text('span','','dTrack'),fill=text('i');fill.style.width=Math.min(100,(mark.done||0)*100)+'%';track.append(fill);
+   info.append(text('small',item.kind==='audio'?'Continue listening':'Continue reading'),text('strong',item.title),text('span',item.author||'Unknown author'),
+     track,text('span',progressText(item),'dHeroNote'),text('b',item.kind==='audio'?'▶  Resume':'Resume  →'));
+   const cover=text('span','','dCover');cover.append(art(item));
+   hero.append(cover,info);hero.onclick=()=>openItem(item);window.tintFrom(hero,item.cover);root.append(hero)
+ }else{
+   const hero=text('button','','dHero empty');
+   hero.append(text('strong',collection.length?'Explore your library →':'Find your first title in Discovery →'));
+   hero.onclick=()=>navigate(collection.length?'My Library':'Discovery');root.append(hero)
+ }
+ const week=lastDays(7),today=week.at(-1),now=totals(week),before=totals(lastDays(7,7)),run=streaks();
+ const grid=text('div','','dGrid three');
+ // Today against a daily goal
+ const goal=Number(localStorage.getItem(accountKey('goal')))||30,done=Math.min(1,today.seconds/(goal*60));
+ const goalCard=card('Today'),ring=text('div','','dRing');ring.style.setProperty('--done',done*100);
+ ring.append(text('strong',duration(today.seconds)));
+ const goalButton=text('button','Goal '+goal+' min','dChip');
+ goalButton.onclick=()=>{const steps=[15,30,45,60,90,120];localStorage.setItem(accountKey('goal'),steps[(steps.indexOf(goal)+1)%steps.length]);dashboard()};
+ goalCard.append(ring,text('p',today.pages+' pages · '+(done>=1?'Goal reached':Math.ceil(goal-today.seconds/60)+' min to go')),goalButton);
+ const weekCard=card('This week');
+ weekCard.append(text('p',duration(now.seconds),'dBig'),text('p',change(now.seconds,before.seconds),'dNote'),
+   bars(week.map(d=>({label:d.d.toLocaleDateString('en',{weekday:'narrow'}),parts:[[d.read,'read'],[d.listen,'listen']],
+     tip:shortDate(d.d)+' · Reading '+duration(d.read)+' · Listening '+duration(d.listen)})),duration,'compact'),legend());
+ const streakCard=card('Streak'),dots=text('div','','dDots');
+ for(const d of week){const dot=text('span',d.d.toLocaleDateString('en',{weekday:'narrow'}),d.rows.length?'on':'');hover(dot,shortDate(d.d)+' · '+duration(d.seconds));dots.append(dot)}
+ streakCard.append(text('p',run.current+(run.current===1?' day':' days'),'dBig'),text('p','Best: '+run.best+(run.best===1?' day':' days'),'dNote'),dots,
+   text('p',now.active+' of the last 7 days active','dNote'));
+ grid.append(goalCard,weekCard,streakCard);root.append(grid);
+ shelf(root,'Jump back in',open.slice(1,13),progressText);
+ shelf(root,'Recently added',[...collection].sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,12),i=>i.author||kinds[i.kind]);
+ const finished=started.filter(i=>saved(i).done>=.995);
+ shelf(root,'Finished',finished.slice(0,12),i=>kinds[i.kind]);
+ if(collection.length){
+   root.append(text('h2','Your library'));
+   const tiles=text('div','','dGrid tiles');
+   const add=(value,name,filterName)=>{
+     const b=tile(value,name);b.tabIndex=0;b.setAttribute('role','button');
+     b.onclick=async()=>{await window.openLibrary();[...by('libFilters').children].find(x=>x.textContent===filterName)?.click()};
+     tiles.append(b)
+   };
+   add(collection.length,'All titles','All');
+   for(const [kind,filterName] of Object.entries({audio:'Audiobooks',ebook:'Books',comic:'Comics',manga:'Manga'}))
+     add(collection.filter(i=>i.kind===kind).length,filterName,filterName);
+   root.append(tiles)
+ }
+}
+let range='30';
+function statisticsView(root){
+ root.append(text('div','On this device','mKicker'),text('h1','Statistics'));
+ const tabs=text('div','','dTabs');
+ for(const [key,name] of [['7','7 days'],['30','30 days'],['365','12 months'],['all','All time']]){
+   const b=text('button',name);b.type='button';b.setAttribute('aria-pressed',String(range===key));
+   b.onclick=()=>{range=key;dashboard()};tabs.append(b)
+ }
+ root.append(tabs);
+ const oldest=Object.values(stats).flatMap(d=>Object.values(d)).reduce((m,r)=>Math.min(m,r.at),Date.now());
+ const length=range==='all'?Math.max(7,Math.min(3650,Math.ceil((Date.now()-oldest)/864e5)+1)):Number(range);
+ const days=lastDays(length),sum=totals(days),before=range==='all'?null:totals(lastDays(length,length)),run=streaks();
+ const rows=days.flatMap(d=>d.rows),perTitle=new Map();
+ for(const r of rows){
+   const entry=perTitle.get(r.id)||{id:r.id,title:r.title,kind:r.kind,seconds:0,pages:0};
+   entry.seconds+=r.seconds;entry.pages+=r.pages;perTitle.set(r.id,entry)
+ }
+ const longest=days.reduce((a,d)=>d.seconds>a.seconds?d:a,days.at(-1));
+ const tiles=text('div','','dGrid tiles');
+ tiles.append(
+   tile(duration(sum.seconds),'Total time',before&&change(sum.seconds,before.seconds)),
+   tile(duration(sum.read),'Reading',sum.seconds?Math.round(sum.read/sum.seconds*100)+'% of total':''),
+   tile(duration(sum.listen),'Listening',sum.seconds?Math.round(sum.listen/sum.seconds*100)+'% of total':''),
+   tile(sum.pages,'Pages viewed',sum.active?Math.round(sum.pages/sum.active)+' per active day':''),
+   tile(perTitle.size,'Titles opened',collection.filter(i=>saved(i).done>=.995).length+' finished overall'),
+   tile(sum.active,'Active days','of '+length),
+   tile(duration(sum.active?sum.seconds/sum.active:0),'Daily average','on active days'),
+   tile(duration(longest.seconds),'Longest day',longest.seconds?shortDate(longest.d):''),
+   tile(run.current,'Current streak','days in a row'),
+   tile(run.best,'Best streak','days'));
+ root.append(tiles);
+ // Time over the period, grouped so that bars stay readable
+ const unit=length<=31?'day':length<=92?'week':'month',groups=new Map();
+ for(const d of days){
+   const monday=new Date(d.d);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
+   const key=unit==='day'?dayKey(d.d):unit==='week'?dayKey(monday):d.d.getFullYear()+'-'+d.d.getMonth();
+   const g=groups.get(key)||{d:unit==='week'?monday:d.d,read:0,listen:0};g.read+=d.read;g.listen+=d.listen;groups.set(key,g)
+ }
+ const list=[...groups.values()].slice(-36),step=Math.ceil(list.length/8);
+ const name=g=>unit==='month'?g.d.toLocaleDateString('en',{month:'short',year:'numeric'}):shortDate(g.d);
+ const chart=card('Time per '+unit,'wide');
+ chart.append(legend(),bars(list.map((g,i)=>({label:(list.length-1-i)%step?'':unit==='month'?g.d.toLocaleDateString('en',{month:'short'}):shortDate(g.d),
+   parts:[[g.read,'read'],[g.listen,'listen']],tip:name(g)+' · Reading '+duration(g.read)+' · Listening '+duration(g.listen)})),duration));
+ const details=text('details'),table=text('table','','dTable');details.append(text('summary','Show as table'));
+ for(const cells of [['Period','Reading','Listening'],...list.slice().reverse().map(g=>[name(g),duration(g.read),duration(g.listen)])]){
+   const tr=table.insertRow();for(const c of cells)tr.append(text('td',c))
+ }
+ details.append(table);chart.append(details);root.append(chart);
+ const pair=text('div','','dGrid two');
+ const formats=card('By format'),byKind=Object.entries(kinds).map(([kind,label])=>({label,titles:collection.filter(i=>i.kind===kind).length,seconds:rows.filter(r=>r.kind===kind).reduce((s,r)=>s+r.seconds,0)}));
+ const most=Math.max(...byKind.map(k=>k.seconds));
+ for(const k of byKind)formats.append(meter(k.label,k.seconds,most,duration(k.seconds)+' · '+k.titles+' in library'));
+ const weekdays=card('By weekday'),names=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+ weekdays.append(bars(names.map((n,i)=>{
+   const s=days.filter(d=>(d.d.getDay()+6)%7===i).reduce((a,d)=>a+d.seconds,0);
+   return {label:n[0],parts:[[s,'one']],tip:n+' · '+duration(s)}
+ }),duration));
+ const hours=Array(24).fill(0);
+ for(const r of rows)for(const [h,s] of Object.entries(r.hours||{}))hours[h]+=s;
+ const clockCard=card('Time of day','wide');
+ if(hours.some(Boolean))clockCard.append(bars(hours.map((s,h)=>({label:h%6?'':String(h).padStart(2,'0'),parts:[[s,'one']],tip:String(h).padStart(2,'0')+':00 · '+duration(s)})),duration));
+ else clockCard.append(text('p','Collected from now on. Read or listen and the pattern appears here.','dNote'));
+ pair.append(formats,weekdays);root.append(pair,clockCard);
+ const ranked=[...perTitle.values()].sort((a,b)=>b.seconds-a.seconds),authors=new Map();
+ for(const t of perTitle.values()){
+   const author=collection.find(i=>i.id===t.id)?.author;
+   if(author)authors.set(author,(authors.get(author)||0)+t.seconds)
+ }
+ if(ranked.length){
+   const lists=text('div','','dGrid two'),top=card('Top titles'),people=card('Top authors');
+   for(const t of ranked.slice(0,6)){
+     const item=collection.find(i=>i.id===t.id);
+     let cover=null;
+     if(item){cover=text('span','','dCover');paint(cover,item);cover.append(art(item))}
+     const row=meter(t.title,t.seconds,ranked[0].seconds,duration(t.seconds)+(t.pages?' · '+t.pages+' pages':''),cover);
+     if(item)row.onclick=()=>openItem(item);
+     top.append(row)
+   }
+   const best=[...authors].sort((a,b)=>b[1]-a[1]).slice(0,6);
+   for(const [author,s] of best)people.append(meter(author,s,best[0][1],duration(s)));
+   if(!best.length)people.append(text('p','No author information yet.','dNote'));
+   lists.append(top,people);root.append(lists)
+ }
+ const year=card('Last 52 weeks','wide'),scroller=text('div','','dYear'),months=text('div','','dMonths'),heat=text('div','','dHeat');
+ const all=lastDays(364+(startOfDay(0).getDay()+6)%7-6);
+ const peak=Math.max(1,...all.map(d=>d.seconds));
+ all.forEach((d,i)=>{
+   const cell=text('button','','l'+(d.seconds?Math.min(4,1+Math.floor(d.seconds/peak*3.99)):0));cell.type='button';
+   hover(cell,shortDate(d.d)+' · '+duration(d.seconds)+' · '+d.rows.length+' titles');heat.append(cell);
+   if(i%7===0){const first=d.d.getDate()<=7;months.append(text('span',first?d.d.toLocaleDateString('en',{month:'short'}):''))}
  });
- root.replaceChildren(text('div','AIOBooks  /  '+by('user').textContent,'mKicker'),text('h1',view));
- function row(item,label,hero=false){
-   const b=text('button','','dashRow'+(hero?' dashHero':''));paint(b,item);
-   const info=text('span');info.append(text('small',label),text('strong',item.title),text('small',item.author));
-   const arrow=text('span',item.kind==='audio'?'▶':'↗');b.append(art(item),info,arrow);b.onclick=()=>openItem(item);root.append(b)
- }
- if(view==='History'){
-   for(const [key,day] of Object.entries(stats).reverse()){
-     root.append(text('h3',new Date(Object.values(day)[0].at).toLocaleDateString('en',{dateStyle:'long'})));
-     for(const [id,r] of Object.entries(day).sort((a,b)=>b[1].at-a[1].at)){
-       const item=collection.find(i=>i.id===id);
-       const label=new Date(r.at).toLocaleTimeString('en',{hour:'numeric',minute:'2-digit'})+' · '+duration(r.seconds)+(r.pages?' · '+r.pages+' pages':'');
-       if(item)row(item,label);else root.append(text('p',r.title+' · '+label))
-     }
-   }
-   if(!entries.length)root.append(text('p','Your reading and listening history will appear here.'));
-   return
- }
- if(view==='Overview'){
-   if(recent.length){
-     const item=recent[0],mark=saved(item);
-     row(item,item.kind==='audio'?'Continue listening · Track '+(mark.file+1)+' · '+clock(mark.value):'Continue reading · Page '+(mark.value+1),true)
-   }else{
-     const b=text('button','','dashHero dashRow');
-     b.append(text('strong',collection.length?'Explore your library →':'Find your first title in Discovery →'));
-     if(collection.length){
-       const stack=text('span','','dashStack');
-       for(const item of collection.slice(0,3)){const cover=art(item);paint(cover,item);stack.append(cover)}
-       b.append(stack)
-     }
-     b.onclick=()=>navigate(collection.length?'My Library':'Discovery');root.append(b)
+ scroller.append(months,heat);
+ const key=text('div','Less','dKey');for(let i=0;i<5;i++)key.append(text('i','','l'+i));key.append(text('span','More'));
+ year.append(scroller,key);root.append(year,text('p','Activity on this device. Reading pauses after five idle minutes. Pages include repeat views.','small'));
+ scroller.scrollLeft=scroller.scrollWidth
+}
+function historyView(root){
+ root.replaceChildren(text('div','On this device','mKicker'),text('h1','History'));
+ for(const [,day] of Object.entries(stats).reverse()){
+   root.append(text('h3',new Date(Object.values(day)[0].at).toLocaleDateString('en',{dateStyle:'long'})));
+   for(const [id,r] of Object.entries(day).sort((a,b)=>b[1].at-a[1].at)){
+     const item=collection.find(i=>i.id===id);
+     const label=new Date(r.at).toLocaleTimeString('en',{hour:'numeric',minute:'2-digit'})+' · '+duration(r.seconds)+(r.pages?' · '+r.pages+' pages':'');
+     if(item){
+       const b=text('button','','dashRow');paint(b,item);
+       const info=text('span');info.append(text('small',label),text('strong',item.title),text('small',item.author));
+       b.append(art(item),info,text('span',item.kind==='audio'?'▶':'↗'));b.onclick=()=>openItem(item);root.append(b)
+     }else root.append(text('p',r.title+' · '+label))
    }
  }
- const grid=text('div','','metrics');
- const metrics=[[duration(total('read')),'Reading'],[duration(total('audio')),'Listening'],[sum(entries,'pages'),'Pages viewed'],[collection.length,'Library titles']];
- if(view==='Statistics')metrics.push([Object.keys(stats).length,'Active days'],[streak,'Current streak'],[best,'Best streak · 52 weeks'],[duration(daily.slice(-7).reduce((a,d)=>a+d.seconds,0)),'Past 7 days']);
- for(const [value,name] of metrics){const tile=text('div');tile.append(text('strong',value),text('small',name));grid.append(tile)}
- root.append(grid);
- if(view==='Statistics'){
-   const graph=text('div','','heat'),label=text('p','Select a day to see its activity.','small');
-   for(const {d,seconds,rows} of daily){
-     const cell=text('button'),title=d.toLocaleDateString('en',{dateStyle:'medium'})+' · '+duration(seconds)+' · '+rows.length+' titles';
-     cell.title=title;cell.setAttribute('aria-label',title);cell.onclick=()=>label.textContent=title;
-     if(rows.length)cell.style.background='hsl(160 60% '+(24+Math.min(50,seconds/60))+'%)';
-     graph.append(cell)
-   }
-   root.append(text('h2','Last 52 weeks'),graph,label,text('h2','By format'));
-   graph.scrollLeft=graph.scrollWidth;
-   for(const [kind,name] of Object.entries(kinds)){
-     const part=entries.filter(e=>e.kind===kind);
-     const line=text('div','','statLine');line.append(text('strong',name),text('span',collection.filter(i=>i.kind===kind).length+' titles · '+duration(sum(part,'seconds'))));root.append(line)
-   }
-   const leaders=new Map();
-   for(const day of Object.values(stats))for(const [id,r] of Object.entries(day))leaders.set(id,(leaders.get(id)||0)+r.seconds);
-   const titles=collection.filter(i=>leaders.has(i.id)).sort((a,b)=>leaders.get(b.id)-leaders.get(a.id));
-   if(titles.length)root.append(text('h2','Most time spent'));
-   for(const i of titles.slice(0,5))row(i,duration(leaders.get(i.id)));
-   root.append(text('p','Activity on this device. Reading pauses after five idle minutes. Pages include repeat views.','small'));
-   return
- }
- const list=recent.length?recent.slice(1,6):collection.slice(0,5);
- if(list.length)root.append(text('h2',recent.length?'Recently opened':'From your library'));
- for(const item of list)row(item,kinds[item.kind]);
- const cta=text('button','Browse Discovery →','dashLink');cta.onclick=()=>navigate('Discovery');root.append(cta)
+ if(!Object.keys(stats).length)root.append(text('p','Your reading and listening history will appear here.'))
 }
 if(by('user').textContent)window.mediaHome();
 })();

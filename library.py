@@ -179,6 +179,7 @@ def _library_items(kind='', query=''):
             'title': title,
             'author': author,
             'kind': media_kind,
+            'added': int(entry.stat(follow_symlinks=False).st_mtime),
             'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series')},
             'cover': url_for('aio_library_cover', item_id=_item_id(directory)) if cover else '',
             'files': [{'name': name, 'url': url_for('aio_library_media', item_id=_item_id(directory), file_index=i),
