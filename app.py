@@ -470,6 +470,14 @@ def aidoku():
     except Exception:return jsonify(error='Cannot reach the Aidoku index or source. Check the HTTPS address and format.'),400
 
 
+@app.post('/chapterlist')
+def all_chapters():
+    book=request.user.get('catalog',{}).get(request.json.get('id'))
+    if not book or book['kind']!='manga':abort(400)
+    detail=catalog.detail(book)
+    return jsonify(numbers=chapters.known_numbers(detail))
+
+
 @app.post('/chapters')
 def chapter_list():
     d=request.json

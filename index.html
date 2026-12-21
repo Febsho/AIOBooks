@@ -74,10 +74,8 @@ dialog[open]{animation:unfold .34s cubic-bezier(.16,1,.3,1)}
 .manga .offlineCover{background:linear-gradient(145deg,#502637,#171322 65%,#613529);writing-mode:vertical-rl;letter-spacing:.15em;color:#ffddbe;font-size:20px;padding:12px}
 #searchTabs{display:flex;flex-wrap:wrap}
 @media(max-width:520px){.tabs{gap:2px;max-width:100%;overflow:auto}.tabs .tab{font-size:13px;padding:9px 10px}}
-#chapterSection,#aidokuPanel{margin:18px 0;padding:16px;border:1px solid #ffffff20;background:linear-gradient(130deg,#ffb7950e,transparent);border-radius:18px}
-#chapterSection h2,#aidokuPanel summary{color:#ffcca9;font-weight:650;cursor:pointer}
-#chapterSection .top{flex-wrap:wrap}
-#chapterSection select{width:auto}
+#aidokuPanel{margin:18px 0;padding:16px;border:1px solid #ffffff20;background:linear-gradient(130deg,#ffb7950e,transparent);border-radius:18px}
+#aidokuPanel summary{color:#ffcca9;font-weight:650;cursor:pointer}
 #aidokuPanel label{display:block;margin:12px 0}
 #aidokuPanel input,#aidokuPanel select{width:100%}
 .shelf{content-visibility:auto;contain-intrinsic-size:auto 350px}
@@ -183,7 +181,7 @@ header{background:#0e0e11e8}
  #detailDialog>.top:first-child .eyebrow{letter-spacing:.03em}
 }
 #detailDialog{height:min(88svh,920px);max-height:88svh;padding:0;border:0;background:transparent;overflow:visible;outline:none}
-#detailPanel{height:100%;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-gutter:stable;border:1px solid #ffffff24;border-radius:22px;padding:0 24px 24px;background:radial-gradient(ellipse at 0 0,color-mix(in srgb,var(--accent) 12%,#17171b),#131317 55%)}
+#detailPanel{height:100%;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-gutter:stable;border:1px solid #ffffff24;border-radius:22px;padding:0 24px 24px;background:radial-gradient(ellipse at 0 0,var(--c1,color-mix(in srgb,var(--accent) 12%,#17171b)),transparent 62%),linear-gradient(180deg,var(--c3,#131317),#131317 60%)}
 #detailPanel>.top:first-child{position:sticky;top:0;background:#151519f5;z-index:4;padding:12px 24px;margin:0 -24px}
 #detailDialog.waiting #detailPanel{visibility:hidden}
 #detailPanel>.top,#chapterSection{scroll-margin-top:74px}
@@ -287,21 +285,17 @@ header{background:#0e0e11e8}
 @media(prefers-reduced-motion:no-preference){
  .cdCase .disc{animation:slideDisc .85s .1s cubic-bezier(.16,.76,.22,1) both}
 }
-#chapterForm{margin:12px 0}
-#chapterForm label{font-size:13px;font-weight:600}
-.chapterControls{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap}
-#chapterNumbers{flex:1 1 124px;width:0;min-width:0;font-size:16px}
-#chapterBrowser{margin:12px 0}
-#chapterBrowser summary{cursor:pointer;color:var(--accent);font-weight:600}
-#chapterQuery{width:100%;margin:12px 0;font-size:16px}
-.chapterTools select{flex:1 1 125px;width:0;min-width:0}.chapterTools button{flex:auto}
-#chapterChoices{max-height:32svh;overflow:auto;overscroll-behavior:contain}
-.chapterOption{display:grid;width:100%;padding:10px 12px;border-radius:12px;text-align:left;background:#ffffff06;border:1px solid var(--line);margin:5px 0}
-.chapterOption small{color:var(--muted)}
-.chapterOption[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#ffffff14}
-.chapterOption[aria-pressed=true] strong:before{content:'✓ '}
-#chapterGo{background:var(--accent);color:#171519;flex:1}
-#chapterSelection{color:var(--accent);overflow-wrap:anywhere}
+#chapterSection{margin:22px 0}
+#chapterRanges{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-bottom:12px}
+#chapterRanges:empty{display:none}
+#chapterRanges button,#chapterSort{white-space:nowrap;border:0;border-radius:30px;padding:7px 13px;background:#ffffff10;color:inherit;font:600 13px system-ui;cursor:pointer}
+#chapterRanges button[aria-pressed=true]{background:#fafafa;color:#101013}
+#chapterChoices{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;max-height:44svh;overflow:auto;overscroll-behavior:contain}
+.chapterOption{display:grid;place-items:center;min-height:48px;padding:6px;border:0;border-radius:13px;background:#ffffff0f;color:inherit;font:600 16px system-ui;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .15s,transform .15s}
+.chapterOption:hover{background:#ffffff20}
+.chapterOption:active{transform:scale(.95)}
+.chapterOption[aria-pressed=true]{background:#fafafa;color:#101013}
+.chapterOption.special{grid-column:1/-1;font-size:14px;place-items:start;text-align:left}
 #detailPanel .extraInfo{height:clamp(140px,22svh,198px);width:100%;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;margin-top:8px;grid-column:1/-1}
 #detailPanel .extraInfo .description{overflow:visible;max-height:none;white-space:pre-line;margin-top:0}
 #detailPanel .extraInfo .facts{margin-top:14px}
@@ -374,32 +368,10 @@ header{background:#0e0e11e8}
 <dialog id="searchDialog"><div class="top"><h2>Search titles</h2><button class="btn" data-close="searchDialog">×</button></div><form class="searchbar" id="searchForm"><input id="query" placeholder="Title or author …" autocomplete="off" minlength="2" required><button class="btn primary">Search</button></form><label class="field">Preferred source language<select id="searchLang"></select></label><div class="filters" id="searchTabs" aria-label="Search categories"></div><div id="searchResults"></div></dialog>
 <dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><span class="eyebrow">Title details</span><button class="btn" id="toDownloads">Downloads ↓</button><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
 <section id="chapterSection" hidden>
-<div class="top"><h2>Chapters</h2></div>
-<form id="chapterForm">
- <label for="chapterNumbers">Select chapters</label>
- <div class="chapterControls">
-  <input id="chapterNumbers" type="text" autocomplete="off" maxlength="600" placeholder="e.g. 3, 5–8, 12.5" aria-describedby="chapterHelp">
-
- </div>
- <details id="chapterBrowser">
-  <summary>Browse available chapters</summary>
-  <input id="chapterQuery" type="search" placeholder="Number, title or source" aria-label="Filter available chapters">
-  <div class="chapterControls chapterTools">
-   <select id="chapterSort" aria-label="Chapter order"><option value="-1">Highest number first</option><option value="1">Lowest number first</option></select>
-   <select id="chapterSource" aria-label="Chapter source"></select>
-   <select id="chapterGroup" aria-label="Translation group"></select>
-   <button type="button" class="btn" id="selectVisible">Select visible</button>
-   <button type="button" class="btn" id="clearVisible">Clear selection</button>
-  </div>
-  <p id="chapterCount" class="small" role="status"></p><div id="chapterChoices"></div>
- </details>
- <p class="small" id="chapterHelp">Choose up to 100 chapters. All sources use this selection. MangaDex defaults to English when language is set to All.</p>
- <div class="chapterControls">
-  <button class="btn" type="button" id="chapterAll">All</button>
-  <button class="btn" type="submit" id="chapterGo">Search chapters</button>
- </div>
- <p id="chapterSelection" class="small" role="status"></p>
-</form>
+<div class="top"><h2>Chapters</h2><button type="button" class="chip" id="chapterSort">Newest first</button></div>
+<div id="chapterRanges"></div>
+<div id="chapterChoices"></div>
+<p id="chapterCount" class="small" role="status"></p>
 </section><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
 <div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">All quality levels</option></select></label></div><label class="small"><input type="checkbox" id="uncertain"> Show uncertain matches</label><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div><button id="chapterMore" class="btn" hidden>Load more chapters</button></div>
 <section hidden id="compare" aria-labelledby="compareTitle" aria-describedby="matchNote">
@@ -887,6 +859,7 @@ async function openDetail(b,origin,source){
  selectedChapters='';
  if(b.kind==='manga')setupChapters(b);
  findSources();
+ if(b.kind==='manga')browseChapters();
  let enriched=null;
  const pending=prepareDetail(b).then(data=>{enriched=data});
  if(stage){
@@ -921,7 +894,11 @@ function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.repla
  const more=text('div','','extraInfo');
  info.append(more);fillExtra(more,b,loading);
  let rating=text('div','','ratingDetail small');info.append(rating);queueRating(b,rating);
- hero.append(cover,info);box.append(hero)}
+ hero.append(cover,info);box.append(hero);
+ const panel=$('detailPanel'),shade=img=>{if(img&&current===b)window.tintFrom?.(panel,img.currentSrc||img.src)};
+ window.tintFrom?.(panel,'');
+ poster.addEventListener('load',e=>shade(e.target),true);
+ shade(poster.querySelector('img'))}
 function fillExtra(info,b,loading){
  info.replaceChildren();
  info.setAttribute('aria-busy',String(loading));
@@ -1193,102 +1170,75 @@ function bindDownload(btn,r){
    btn.closest('.source').querySelector('.transferDetail').textContent=error.message
  })
 }
-let selectedChapters='';
+let selectedChapters='',chapterOrder=1,chapterRange=0;
 function setupChapters(book){
  selectedChapters='';
- $('chapterNumbers').value='';
  for(const [id,label] of [['formatFilter','All formats'],['qualityFilter','All quality levels']])$(id).replaceChildren(new Option(label,''));
- $('chapterNumbers').setCustomValidity('');
- $('chapterSelection').textContent='';
  clearChapterMenu();
  $('rescan').disabled=false;
- $('sources').replaceChildren();$('sourceStatus').textContent='Your selection also applies to the source search.'
+ $('sources').replaceChildren();$('sourceStatus').textContent=''
 }
-let chapterChoices=new Map(),menuRevision=0,menuBusy=false,menuNote='';
+let chapterChoices=new Map(),knownChapters=new Set(),menuRevision=0,menuBusy=false,menuNote='';
 function clearChapterMenu(){
- ++menuRevision;chapterChoices.clear();$('chapterGroup').replaceChildren();$('chapterSource').replaceChildren();menuBusy=false;menuNote='';
- $('chapterBrowser').open=false;$('chapterQuery').value='';$('chapterChoices').replaceChildren()
+ ++menuRevision;chapterChoices.clear();knownChapters.clear();chapterRange=0;menuBusy=false;menuNote='';
+ $('chapterRanges').replaceChildren();$('chapterChoices').replaceChildren();$('chapterCount').textContent=''
 }
 function rememberChapters(rows){
  for(const r of rows){
    const number=String(r.chapterNumber??''),numeric=/^\d{1,6}(?:\.\d{1,3})?$/.test(number);
    if(!numeric&&!(r.pages!=null&&r.id))continue;
    const key=numeric?String(Number(number)):'special:'+r.source+':'+r.title;
-   if(!chapterChoices.has(key))chapterChoices.set(key,new Map());
-   chapterChoices.get(key).set(JSON.stringify([r.source,r.group,r.label]),r)
+   if(!chapterChoices.has(key))chapterChoices.set(key,r)
  }
- if($('chapterBrowser').open&&!menuBusy)drawChapters()
+ if(!menuBusy)drawChapters()
 }
-function chapterFilter(id,label,values){
- const el=$(id),old=el.value;
- el.replaceChildren(new Option(label,''),...[...values].filter(Boolean).sort().map(v=>new Option(v,v)));
- if(old&&values.has(old))el.value=old;
- el.hidden=el.options.length<2;
- return el.value
-}
-function pickedChapters(){
- const values=new Set();
- for(const token of $('chapterNumbers').value.split(',')){
-   const match=token.trim().match(/^(\d{1,6}(?:\.\d{1,3})?)(?:\s*[-–]\s*(\d{1,6}))?$/);
-   if(!match)continue;
-   const last=Number(match[2]||match[1]);
-   for(let i=Number(match[1]);i<=last&&values.size<=100;i++)values.add(String(i))
- }
- return values
-}
+// Every chapter of the series as one tile; picking a tile looks up its downloads.
 function drawChapters(){
- const query=$('chapterQuery').value.trim().toLowerCase(),list=$('chapterChoices');
- const all=[...chapterChoices.values()].flatMap(m=>[...m.values()]);
- const source=chapterFilter('chapterSource','All sources',new Set(all.map(r=>r.source)));
- const group=chapterFilter('chapterGroup','All groups',new Set(all.filter(r=>!source||r.source===source).map(r=>r.group)));
- const selected=pickedChapters(),visible=[],fragment=document.createDocumentFragment();
- const order=Number($('chapterSort').value);
- const report=()=>{$('chapterCount').textContent=[list.childElementCount+' chapters',selected.size+' selected',menuBusy?'Loading …':menuNote].filter(Boolean).join(' · ')};
- function commit(values){
-   const input=$('chapterNumbers'),raw=[...values].join(', ');
-   if(values.size>100||raw.length>600){$('chapterCount').textContent='Choose up to 100 chapters. Narrow the filter first.';return}
-   input.value=raw;input.setCustomValidity('');drawChapters()
+ const numbers=[...new Set([...knownChapters,...[...chapterChoices.keys()].filter(k=>!isNaN(k))])].sort((a,b)=>chapterOrder*(a-b));
+ const size=100,pages=Math.ceil(numbers.length/size);
+ chapterRange=Math.min(chapterRange,Math.max(0,pages-1));
+ $('chapterRanges').replaceChildren(...(pages>1?Array.from({length:pages},(_,i)=>{
+   const slice=numbers.slice(i*size,(i+1)*size),tab=text('button',slice[0]+'–'+slice.at(-1));
+   tab.type='button';tab.setAttribute('aria-pressed',String(i===chapterRange));
+   tab.onclick=()=>{chapterRange=i;drawChapters();$('chapterChoices').scrollTop=0};
+   return tab
+ }):[]));
+ const tiles=numbers.slice(chapterRange*size,(chapterRange+1)*size).map(number=>{
+   const tile=text('button',number,'chapterOption');tile.type='button';
+   tile.setAttribute('aria-pressed',String(selectedChapters===number));
+   tile.setAttribute('aria-label','Chapter '+number);
+   tile.onclick=()=>pickChapter(number);
+   return tile
+ });
+ for(const [key,row] of chapterChoices)if(isNaN(key)){
+   const tile=text('button',row.title,'chapterOption special transfer');tile.type='button';tile.dataset.source=row.id;
+   tile.onclick=()=>reviewDownload(tile,row);tiles.push(tile)
  }
- for(const [number,map] of [...chapterChoices].sort(([a],[b])=>isNaN(a)||isNaN(b)?Number(isNaN(a))-Number(isNaN(b)):order*(a-b))){
-   const rows=[...map.values()].filter(r=>(!source||source===r.source)&&(!group||group===r.group));
-   if(!rows.length)continue;
-   const special=isNaN(number)?rows[0]:null;
-   const name=special?.title||['Chapter '+number,...new Set(rows.map(r=>r.label).filter(Boolean))].join(' · ');
-   const detail=[...new Set(rows.map(r=>[r.source,r.group].filter(Boolean).join(' · ')))].join(', ');
-   if(query&&!(name+' '+detail).toLowerCase().includes(query))continue;
-   const btn=text('button','','chapterOption');btn.type='button';
-   btn.append(text('strong',name),text('small',detail));
-   if(special){
-     btn.classList.add('transfer');btn.dataset.source=special.id;
-     btn.onclick=()=>reviewDownload(btn,special);
-     btn.append(text('small','Review special ↗'))
-   }else{
-     visible.push(number);btn.setAttribute('aria-pressed',String(selected.has(number)));
-     btn.onclick=()=>{
-       const values=pickedChapters();
-       if(values.has(number))values.delete(number);else values.add(number);
-       commit(values)
-     }
-   }
-   fragment.append(btn)
- }
- list.replaceChildren(fragment);report();
- $('selectVisible').disabled=!visible.length;
- $('selectVisible').onclick=()=>commit(new Set([...selected,...visible]));
- $('clearVisible').onclick=()=>commit(new Set())
+ const top=$('chapterChoices').scrollTop;
+ $('chapterChoices').replaceChildren(...tiles);$('chapterChoices').scrollTop=top;
+ $('chapterSort').textContent=chapterOrder>0?'Oldest first':'Newest first';
+ $('chapterCount').textContent=[numbers.length?numbers.length+' chapters':menuBusy?'':'No chapter list available yet.',menuBusy?'Loading …':menuNote].filter(Boolean).join(' · ')
 }
-for(const id of ['chapterSort','chapterGroup','chapterSource'])$(id).onchange=drawChapters;
+function pickChapter(number){
+ selectedChapters=selectedChapters===number?'':number;
+ drawChapters();findSources();
+ if(selectedChapters)$('rescan').parentElement.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'auto'})
+}
+$('chapterSort').onclick=()=>{chapterOrder*=-1;chapterRange=0;drawChapters();$('chapterChoices').scrollTop=0};
 async function chapterRequests(entries,run,valid){
  const queue=entries.slice();
  async function next(){while(queue.length&&valid())await run(queue.shift())}
  await Promise.all(Array.from({length:Math.min(3,queue.length)},next))
 }
 async function browseChapters(){
- drawChapters();
- if(menuBusy)return;
  const revision=++menuRevision,id=current.id,lang=$('sourceLang').value;
  const valid=()=>revision===menuRevision&&dialog.open&&current?.id===id;
  const errors=new Set();menuBusy=true;drawChapters();
+ const catalogue=api('/chapterlist',{id}).then(data=>{
+   if(!valid())return;
+   for(const n of data.numbers)knownChapters.add(String(Number(n)));
+   drawChapters()
+ }).catch(()=>errors.add('chapter list'));
  try{
    const {entries=[]}=await api('/aidoku',{action:'list'});
    await chapterRequests(entries,async source=>{
@@ -1297,46 +1247,16 @@ async function browseChapters(){
          const data=await api('/chapters',{id,lang,offset,sourceId:source.id,menu:true});
          if(!valid())return;
          rememberChapters(data.rows);
-         if(!offset)drawChapters();
+         drawChapters();
          for(const warning of data.warnings||[])errors.add(warning);
          if(!data.more)break
        }
      }catch{errors.add(source.name)}
    },valid)
  }catch(e){errors.add(e.message)}
- finally{
-   if(valid()){menuBusy=false;menuNote=errors.size?'Unavailable: '+[...errors].join(', '):'';drawChapters()}
- }
+ await catalogue;
+ if(valid()){menuBusy=false;menuNote=errors.size?'Unavailable: '+[...errors].join(', '):'';drawChapters()}
 }
-$('chapterBrowser').ontoggle=()=>{if($('chapterBrowser').open)browseChapters()};
-$('chapterQuery').oninput=drawChapters;
-$('chapterQuery').onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
-$('chapterNumbers').oninput=e=>{e.target.setCustomValidity('');if($('chapterBrowser').open)drawChapters()};
-function searchChapters(all=false){
- const input=$('chapterNumbers'),raw=all?'':input.value.trim();
- const numbers=new Set();
- if(!all){
-   try{
-     for(let token of raw.split(',')){
-       const m=token.trim().match(/^(\d{1,6}(?:\.\d{1,3})?)(?:\s*[-–]\s*(\d{1,6}))?$/);
-       if(!m)throw Error();
-       const start=Number(m[1]),last=Number(m[2]||m[1]);
-       if(last<start||last-start>=100||(m[2]&&m[1].includes('.')))throw Error();
-       for(let i=start;i<=last;i++)numbers.add(String(i));
-       if(numbers.size>100)throw Error()
-     }
-     if([...numbers].join(',').length>600)throw Error()
-   }catch{
-     input.setCustomValidity('Enter up to 100 chapters, for example 1, 3-5 or 7.5.');input.reportValidity();return
-   }
- }
- input.setCustomValidity('');if(all)input.value='';
- selectedChapters=[...numbers].join(',');$('chapterBrowser').open=false;
- $('chapterSelection').textContent=all?'Searching all chapters':'Searching chapters '+raw;
- findSources()
-}
-$('chapterForm').onsubmit=e=>{e.preventDefault();searchChapters(!$('chapterNumbers').value.trim())};
-$('chapterAll').onclick=()=>searchChapters(true);
 $('chapterMore').onclick=()=>loadSources(true,chapterOffset);
 function renderSources(){let box=$('sources'),rows=sourceRows.filter(r=>($('uncertain').checked||trustedSource(r))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));box.replaceChildren();if(!rows.length){message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.');return}
  for(let r of rows){let row=text('div','','source'),info=text('div');info.append(text('strong',[r.title,r.label].filter(Boolean).join(' · ')),text('div',[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small'));let m=r.match;info.append(text('div',m.status==='chapter'?['Aidoku',r.group!==r.lang?r.group:'',r.pages?r.pages+' pages':''].filter(Boolean).join(' · '):m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
@@ -1346,7 +1266,7 @@ function renderSources(){let box=$('sources'),rows=sourceRows.filter(r=>($('unce
  paintDownload(btn);
  bindDownload(btn,r);
  }box.append(row)}}
-$('uncertain').onchange=renderSources;$('rescan').onclick=()=>current.kind==='manga'?searchChapters(!$('chapterNumbers').value.trim()):findSources();$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
+$('uncertain').onchange=renderSources;$('rescan').onclick=findSources;$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources();if(current.kind==='manga')browseChapters()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
 let previous='',jobsRevision=0;async function refreshJobs(){let revision=++jobsRevision;try{let d=await api('/jobs'),sig=JSON.stringify(d);if(revision!==jobsRevision)return;for(let [source,state] of transfers){
  if(!state.id)continue;
  let job=d.jobs.find(j=>j.id===state.id);
@@ -1507,7 +1427,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 </section>
 <dialog id="editBook" class="mediaSheet">
 <div class="mRow"><h2>Edit metadata</h2><button class="mIcon" data-symbol="close" aria-label="Close editor" data-dismiss></button></div>
-<div class="mRow"><input id="metaQuery" type="search" aria-label="Title to match"><select id="metaProvider" aria-label="Provider"><option>Audible</option><option>Audible DE</option><option>Open Library</option><option>Apple Books</option><option>AniList</option></select><button id="matchBook">Match</button></div>
+<div class="mRow"><input id="metaQuery" type="search" aria-label="Title to match"><select id="metaProvider" aria-label="Provider"><option>Auto</option><option>Audible</option><option>Audible DE</option><option>Open Library</option><option>Apple Books</option><option>AniList</option></select><button id="matchBook">Match</button></div>
 <select hidden id="metaEdition" aria-label="Matching edition"></select><div id="fieldRows"></div>
 <div class="mRow"><span role="status" id="editStatus"></span><button id="saveBook">Save changes</button></div>
 </dialog>
@@ -1515,9 +1435,10 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
  <div class="mRow"><button class="mIcon" aria-label="Minimize player" data-dismiss data-symbol="down"></button><span class="mKicker">Now playing</span><button class="mIcon" id="playerStop" aria-label="Stop and close" data-symbol="close"></button></div>
  <div id="albumStage"><div id="albumArt"></div></div>
  <div id="playerInfo"><h2 id="playerTitle"></h2><p id="playerAuthor"></p></div>
- <select id="trackSelect" aria-label="Audio track"></select>
- <div id="trackRail"><div id="divisions"></div><input id="trackPosition" type="range" min="0" max="1" step=".1" value="0" aria-label="Playback position"></div>
- <div class="mRow mTime"><span id="trackTime">0:00</span><span id="trackLeft"></span></div>
+ <select id="trackSelect" aria-label="Audio track" hidden></select>
+ <button type="button" id="chapterButton" aria-label="Show chapters"><span id="chapterName"></span><span aria-hidden="true">⌄</span></button>
+ <input id="trackPosition" type="range" min="0" max="1" step=".1" value="0" aria-label="Position in chapter">
+ <div class="mRow mTime"><span id="trackTime">0:00</span><span id="bookLeft"></span><span id="trackLeft"></span></div>
  <div class="transport">
   <button class="mIcon" id="previousTrack" data-symbol="prev" aria-label="Previous track"></button>
   <button class="mIcon jump" id="back15" aria-label="Back 15 seconds" data-symbol="rewind"></button>
@@ -1525,6 +1446,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
   <button class="mIcon jump" id="forward15" aria-label="Forward 15 seconds" data-symbol="forward"></button>
   <button class="mIcon" id="nextTrack" aria-label="Next track" data-symbol="next"></button>
  </div>
+ <div id="chapterSheet" hidden><div class="mRow"><h3>Chapters</h3><button type="button" class="mIcon" id="chapterSheetClose" aria-label="Close chapters">×</button></div><div id="chapterSheetList"></div></div>
  <div class="mRow mOptions"><select id="listenRate" aria-label="Playback speed"></select>
  <div id="playerStatus" role="status"></div>
  <select id="sleepTimer" aria-label="Sleep timer"><option value="0">Sleep timer</option><option value="10">10 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="60">60 min</option><option value="-1">End of track</option></select></div>
@@ -1544,7 +1466,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
  </div>
  <div id="readSettings" hidden>
   <label>Layout<select id="spread"><option value="1">Single page</option><option value="2">Two pages</option><option value="cover">Cover then pairs</option></select></label>
-  <label>Page turn<select id="turn"><option value="none">Instant</option><option value="flip">Page curl</option><option value="fade">Fade</option></select></label>
+  <label>Page turn<select id="turn"><option value="flip">Page curl</option><option value="none">Instant</option><option value="fade">Fade</option></select></label>
   <label>Paper<select id="paperTone"><option value="original">Original</option><option value="warm">Warm</option><option value="night">Night</option></select></label>
   <label>Preload pages<select id="preload"><option value="on">On</option><option value="off">Off</option></select></label>
   <label>Tap edges<select id="tapEdges"><option value="yes">Turn pages</option><option value="no">Off</option></select></label>
@@ -1565,5 +1487,6 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
   </div>
  </div>
 </dialog>
+<script src="/static/pageturn.js"></script>
 <script src="/static/media.js"></script>
 </body></html>

@@ -63,6 +63,39 @@ function paint(el,item){
  const hue=Array.from(item.title).reduce((v,c)=>(v*31+c.codePointAt(0))%360,11);
  el.style.setProperty('--tone',hue)
 }
+// Pick the dominant colours of the poster; dark enough for white text on top.
+const palettes=new Map();
+function pickColours(img){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=32;
+ const g=canvas.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0,32,32);
+ const pixels=g.getImageData(0,0,32,32).data,buckets=new Map();
+ for(let i=0;i<pixels.length;i+=4){
+   const r=pixels[i]/255,gr=pixels[i+1]/255,b=pixels[i+2]/255,max=Math.max(r,gr,b),min=Math.min(r,gr,b),d=max-min;
+   const l=(max+min)/2,s=d?d/(1-Math.abs(2*l-1)):0;
+   const h=!d?0:60*(max===r?((gr-b)/d+6)%6:max===gr?(b-r)/d+2:(r-gr)/d+4);
+   const key=s<.14?'grey':Math.round(h/30)%12,e=buckets.get(key)||{h:0,x:0,s:0,l:0,n:0,score:0};
+   e.h+=Math.sin(h*Math.PI/180);e.x+=Math.cos(h*Math.PI/180);e.s+=s;e.l+=l;e.n++;
+   e.score+=s<.14?.15:.3+s*(1-Math.abs(l-.5));
+   buckets.set(key,e)
+ }
+ const best=[...buckets.values()].sort((a,b)=>b.score-a.score).slice(0,3);
+ while(best.length<3)best.push(best[0]);
+ return best.map((e,i)=>'hsl('+Math.round((Math.atan2(e.h,e.x)*180/Math.PI+360)%360)+' '+
+   Math.round(Math.min(.72,e.s/e.n)*100)+'% '+Math.round(Math.max(.16,Math.min([.4,.32,.22][i],e.l/e.n))*100)+'%)')
+}
+window.tintFrom=function(el,url){
+ el.dataset.tint=url||'';
+ const apply=colours=>{
+   if(el.dataset.tint!==(url||''))return;
+   for(let i=0;i<3;i++)if(colours)el.style.setProperty('--c'+(i+1),colours[i]);else el.style.removeProperty('--c'+(i+1))
+ };
+ if(!url)return apply();
+ if(palettes.has(url))return apply(palettes.get(url));
+ apply();
+ const img=new Image();
+ img.onload=()=>{try{const colours=pickColours(img);palettes.set(url,colours);apply(colours)}catch{}};
+ img.src=url
+};
 function clock(value){
  const t=Math.max(0,Math.floor(value||0)),hours=Math.floor(t/3600);
  return (hours?hours+':':'')+String(Math.floor(t/60)%60).padStart(hours?2:1,'0')+':'+String(t%60).padStart(2,'0')
@@ -174,12 +207,12 @@ function startTrack(item,n,offset=0,autoplay=true){
  if(active!==item)inspectAudio(item);
  active=item;track=n;lastSaved=0;
  const file=item.files[n];
- paint(player,item);paint(mini,item);
+ paint(player,item);paint(mini,item);tintFrom(player,item.cover);tintFrom(mini,item.cover);
  by('albumArt').replaceChildren(art(item));by('miniArt').replaceChildren(art(item));
  by('miniLabel').textContent=item.title;by('playerTitle').textContent=item.title;by('playerAuthor').textContent=item.author;
  if(!timeline)by('trackSelect').value=String(n);
  by('previousTrack').disabled=n===0;by('nextTrack').disabled=n===item.files.length-1;
- by('playerStatus').textContent='Loading …';by('trackTime').textContent=clock(offset);by('trackLeft').textContent='';
+ by('playerStatus').textContent='Loading …';if(!timeline)by('chapterName').textContent='Part '+(n+1);by('bookLeft').textContent='';by('trackTime').textContent=clock(offset);by('trackLeft').textContent='';
  slider(by('trackPosition'),0,1);
  audio.onloadedmetadata=()=>{
    if(offset>0&&offset<audio.duration)audio.currentTime=offset;
@@ -208,9 +241,33 @@ function chapterTitle(title,i){
  if(name.length>55||name.toLowerCase()===active.title.toLowerCase())name='';
  return 'Chapter '+(i+1)+(name?' · '+name:'')
 }
+let scrubbing=null;
+// Start and length of the chapter (or single track) that the scrubber shows.
+function section(index){
+ if(!timeline)return {start:0,length:audio.duration||0};
+ const start=timeline.cuts[index]?.at||0;
+ return {start,length:(timeline.cuts[index+1]?.at??timeline.length)-start}
+}
+function span(seconds){
+ const mins=Math.round(seconds/60);
+ return mins>=60?Math.floor(mins/60)+'h '+mins%60+'m':mins+'m'
+}
+function drawChapterList(){
+ const list=by('chapterSheetList'),select=by('trackSelect'),now=+select.value;
+ list.replaceChildren(...[...select.options].map((option,i)=>{
+   const row=text('button'),label=option.textContent.replace(/^Chapter \d+ · /,'');
+   row.type='button';row.setAttribute('aria-current',String(i===now));
+   row.append(text('span',i+1),text('strong',label),text('small',timeline?clock(section(i).length):''));
+   row.onclick=()=>{by('chapterSheet').hidden=true;changeChapter(i)};
+   return row
+ }));
+ list.children[now]?.scrollIntoView({block:'center'})
+}
+by('chapterButton').onclick=()=>{by('chapterSheet').hidden=false;drawChapterList()};
+by('chapterSheetClose').onclick=()=>by('chapterSheet').hidden=true;
 async function inspectAudio(item){
- timeline=null;by('divisions').replaceChildren();const tracks=by('trackSelect');
- tracks.replaceChildren(...item.files.map((f,i)=>new Option('Part '+(i+1),i)));tracks.hidden=item.files.length===1;
+ timeline=null;by('chapterSheet').hidden=true;const tracks=by('trackSelect');
+ tracks.replaceChildren(...item.files.map((f,i)=>new Option('Part '+(i+1),i)));by('chapterButton').hidden=item.files.length===1;
  try{
    const r=await fetch('/timeline/'+item.id);if(!r.ok)return;
    const {tracks:parts}=await r.json();if(active!==item)return;
@@ -222,12 +279,7 @@ async function inspectAudio(item){
      length+=p.duration
    });
    timeline={length,cuts,offsets};
-   tracks.replaceChildren(...cuts.map((c,i)=>new Option(chapterTitle(c.title,i),i)));tracks.hidden=cuts.length<2;
-   let last=0;
-   for(const c of cuts.slice(1)){
-     const x=c.at/length*100;if(x-last<.35)continue;
-     const tick=text('i');tick.style.left=x+'%';by('divisions').append(tick);last=x
-   }
+   tracks.replaceChildren(...cuts.map((c,i)=>new Option(chapterTitle(c.title,i),i)));by('chapterButton').hidden=cuts.length<2;
    audio.ontimeupdate()
  }catch{}
 }
@@ -245,13 +297,16 @@ function seek(delta){if(active)jumpTo((timeline?.offsets[track]||0)+audio.curren
 audio.ontimeupdate=()=>{
  if(!active||!Number.isFinite(audio.duration))return;
  const t=(timeline?.offsets[track]||0)+audio.currentTime,max=timeline?.length||audio.duration;
- slider(by('trackPosition'),t,max);
  const index=timeline?timeline.cuts.findLastIndex(c=>c.at<=t):track;
+ const shown=scrubbing??index,part=section(shown),inside=Math.max(0,Math.min(part.length,t-part.start));
+ slider(by('trackPosition'),inside,part.length);
  by('trackSelect').value=String(index);
+ by('chapterName').textContent=by('trackSelect').selectedOptions[0]?.textContent||'';
  by('previousTrack').disabled=index<=0;by('nextTrack').disabled=index>=by('trackSelect').length-1;
- mini.style.setProperty('--played',by('trackPosition').style.getPropertyValue('--played'));
- by('trackTime').textContent=clock(t);
- by('trackLeft').textContent='−'+clock(max-t);
+ mini.style.setProperty('--played',(100*t/max)+'%');
+ by('trackTime').textContent=clock(inside);
+ by('trackLeft').textContent='−'+clock(part.length-inside);
+ by('bookLeft').textContent=timeline?span(max-t)+' left':'';
  if(Date.now()-lastSaved>3000){rememberAudio();lastSaved=Date.now()}
 };
 audio.onplaying=()=>{lastTick=Date.now();syncAudio();by('playerStatus').textContent=''};
@@ -265,7 +320,14 @@ audio.onerror=()=>{if(active)by('playerStatus').textContent='Audio unavailable. 
 by('toggleAudio').onclick=by('miniToggle').onclick=toggle;
 by('miniStop').onclick=by('playerStop').onclick=stop;
 by('trackSelect').onchange=e=>changeChapter(Number(e.target.value));
-by('trackPosition').oninput=e=>jumpTo(Number(e.target.value));
+by('trackPosition').oninput=e=>{
+ if(!active)return;
+ scrubbing??=+by('trackSelect').value;
+ const part=section(scrubbing);
+ slider(e.target,+e.target.value,part.length);
+ jumpTo(part.start+Math.min(+e.target.value,Math.max(0,part.length-.3)))
+};
+for(const name of ['change','pointerup','pointercancel','blur'])by('trackPosition').addEventListener(name,()=>scrubbing=null);
 by('listenRate').onchange=e=>audio.playbackRate=Number(e.target.value);
 by('sleepTimer').onchange=setTimer;
 by('previousTrack').onclick=()=>changeChapter(+by('trackSelect').value-1);
@@ -301,16 +363,16 @@ function controls(){
    const b=by(id);
    b.disabled=!data||page+delta<0||page+delta*widthAt(page)>=total;
    b.setAttribute('aria-label',delta>0?'Next page':'Previous page');
-   b.onclick=()=>loadPage(page+(delta>0?widthAt(page):-1))
+   b.onclick=()=>turnPage(delta>0?1:-1)
  }
- position.dir=backwards?'rtl':'ltr';position.disabled=voice.disabled=!data;
- slider(position,page+1,total);
+ position.dir='ltr';position.disabled=voice.disabled=!data;
+ slider(position,page+1,total);position.style.setProperty('--played',(total>1?100*page/(total-1):0)+'%');
  by('pageCount').textContent=data?(page+1)+(data.spread.length>1?'–'+(page+2):'')+' / '+total:'—'
 }
 function openReader(item,index,n){
  reader.classList.remove('focusMode');
- by('miniReader').hidden=true;cache.clear();reading=item;part=index;page=total=0;data=null;controls();
- by('readTitle').textContent=item.title;
+ by('miniReader').hidden=true;cancelTurn();cache.clear();raw.clear();rawBytes=0;reading=item;part=index;page=total=0;data=null;controls();
+ by('readTitle').textContent=item.title;tintFrom(reader,item.cover);
  by('readFiles').replaceChildren(...item.files.map((file,i)=>new Option(file.name,i)));
  by('readFiles').value=String(index);
  by('readDirection').value=item.kind==='manga'?'rtl':'ltr';
@@ -331,7 +393,28 @@ async function getPage(url){
  if(!response.ok)throw Error(response.status===401?'Sign in again.':'Unable to read this page.');
  return response.json()
 }
-const cache=new Map();
+const cache=new Map(),raw=new Map();
+let rawBytes=0,prerendering=0;
+const RAW_LIMIT=350e6;
+function fetchPage(n){
+ const url=pageUrl(n);
+ if(raw.has(url))return raw.get(url);
+ const task=getPage(url+'?inline=1').then(result=>{rawBytes+=(result.image||'').length;return result})
+   .catch(e=>{raw.delete(url);throw e});
+ raw.set(url,task);return task
+}
+// Render the whole file in the background, one page at a time, nearest pages first.
+async function prerender(){
+ const run=++prerendering,item=reading,file=part;
+ if(by('preload').value!=='on')return;
+ const order=[];
+ for(let i=page;i<total;i++)order.push(i);
+ for(let i=page-1;i>=0;i--)order.push(i);
+ for(const n of order){
+   if(run!==prerendering||reading!==item||part!==file||rawBytes>RAW_LIMIT)return;
+   try{await fetchPage(n)}catch{return}
+ }
+}
 const paired=()=>by('spread').value!=='1';
 function firstPage(n){
  if(!paired())return n;
@@ -341,19 +424,59 @@ function widthAt(n){return paired()&&(n!==0||by('spread').value!=='cover')?2:1}
 function prepare(n){
  const url=pageUrl(n);
  if(cache.has(url))return cache.get(url);
- const task=getPage(url+'?inline=1').then(async result=>{
+ const task=fetchPage(n).then(async source=>{
+   const result={...source};
    let node;
    if(result.image){
-     node=new Image();node.alt='Page '+(n+1);node.src=result.image;await node.decode();delete result.image;result.scanned=true
+     node=new Image();node.alt='Page '+(n+1);node.draggable=false;node.src=result.image;await node.decode();delete result.image;result.scanned=true
    }else node=text('article',result.text);
    return {node,result,n}
  }).catch(e=>{cache.delete(url);throw e});
  cache.set(url,task);return task
 }
-async function loadPage(n,continueVoice=false){
+let turn=null,turning=false,turnRun=0;
+function cancelTurn(){++turnRun;turn?.remove();turn=null;turning=false}
+const curl=()=>by('turn').value==='flip'&&paper.dataset.zoom==='fit'&&motionOK();
+const target=delta=>delta>0?page+widthAt(page):firstPage(Math.max(0,page-1));
+const canTurn=delta=>data&&(delta>0?page+widthAt(page)<total:page>0);
+async function spreadAt(n){
+ const spread=[await prepare(n)];
+ if(widthAt(n)===2&&n+1<spread[0].result.count)spread.push(await prepare(n+1));
+ const nodes=spread.map(v=>v.node);
+ return rtl()?nodes.reverse():nodes
+}
+async function startTurn(delta,clientY){
+ const run=++turnRun,next=await spreadAt(target(delta));
+ if(run!==turnRun||!data)return null;
+ turn?.remove();
+ const side=(delta>0)!==rtl()?'right':'left',pairedTurn=paper.childElementCount===2&&next.length===2;
+ // A single page is always bound on the reading start edge; going back unfolds it from there.
+ const leaf=pairedTurn?side:rtl()?'left':'right';
+ turn=PageTurn.create(paper,{old:[...paper.children],next,side:leaf,unfold:!pairedTurn&&delta<0});
+ turn.grab(clientY??paper.getBoundingClientRect().bottom-paper.clientHeight*.2);turn.rest();
+ return turn
+}
+async function endTurn(delta,complete){
+ const active=turn;if(!active)return;
+ turning=true;
+ const n=target(delta);
+ await active.settle(complete);
+ if(turn!==active)return;
+ if(complete)await loadPage(n,false,true);
+ cancelTurn()
+}
+async function turnPage(delta,clientY){
+ if(turning||!canTurn(delta))return;
+ if(!curl())return loadPage(target(delta));
+ turning=true;
+ try{if(await startTurn(delta,clientY))await endTurn(delta,true);else turning=false}
+ catch{cancelTurn();loadPage(target(delta))}
+}
+async function loadPage(n,continueVoice=false,turned=false){
  n=firstPage(n);
  const samePage=data&&page===n&&data.file===part;
- const rev=++revision,forward=n>=page,dir=forward!==rtl()?1:-1;
+ const rev=++revision,forward=n>=page;
+ if(!turned)cancelTurn();
  stopSpeech();
  const loading=setTimeout(()=>{if(rev===revision)status.textContent='Loading page …'},180);
  try{
@@ -361,31 +484,23 @@ async function loadPage(n,continueVoice=false){
    const count=first.result.count,spread=[first];
    if(widthAt(n)===2&&n+1<count)spread.push(await prepare(n+1));
    if(rev!==revision)return;
-   paper.querySelector('.turnLeaf')?.remove();
-   const old=paper.children[dir>0?paper.childElementCount-1:0];
-   const leaf=old&&by('turn').value==='flip'&&motionOK()?old.cloneNode(true):null;
+   const fresh=data?.file!==part;
    const viewed=spread.filter(p=>!samePage||!data.spread.some(old=>old.n===p.n));
    total=count;page=n;data={spread,file:part};controls();save(reading,part,page);
    lastRead=Date.now();record(reading,0,viewed.length);
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
+   for(const node of nodes)node.style.visibility='';
    paper.replaceChildren(...nodes);by('paperView').scrollTo(0,0);
-   if(leaf){
-     leaf.classList.add('turnLeaf');leaf.style[dir>0?'right':'left']='0';
-     leaf.style.transformOrigin=dir>0?'left center':'right center';
-     paper.append(leaf);
-     const anim=animate(leaf,[{transform:'perspective(1200px) rotateY(0)'},{transform:'perspective(1200px) rotateY('+(-dir*165)+'deg)',filter:'brightness(.6)'}],165);
-     if(anim)anim.finished.finally(()=>leaf.remove());else leaf.remove()
-   }else if(by('turn').value==='fade')animate(paper,[{opacity:.55},{opacity:1}],100);
+   if(!turned&&by('turn').value==='fade')animate(paper,[{opacity:.55},{opacity:1}],100);
    status.textContent='';
-   const nearby=[n-1,n-2,n+spread.length,n+spread.length+1].filter(i=>i>=0&&i<count);
-   const keep=new Set([...nearby,...spread.map(p=>p.n)].map(pageUrl));
+   // Keep the neighbouring spreads decoded so a turn starts without delay.
+   const nearby=[];
+   for(let i=n-4;i<n+spread.length+4;i++)if(i>=0&&i<count)nearby.push(i);
+   const keep=new Set(nearby.map(pageUrl));
    for(const key of cache.keys())if(!keep.has(key))cache.delete(key);
-   if(by('preload').value==='on'){
-     const next=n+spread.length;
-     const order=forward?[next,next+1,n-1,n-2]:[n-1,n-2,next,next+1];
-     for(const i of order)if(nearby.includes(i))prepare(i).catch(()=>{})
-   }
+   if(by('preload').value==='on')for(const i of nearby.sort((a,b)=>Math.abs(a-n-(forward?1:-1))-Math.abs(b-n-(forward?1:-1))))prepare(i).catch(()=>{});
+   if(fresh||!samePage)prerender();
    if(continueVoice)readAloud()
  }catch(e){
    if(rev!==revision)return;
@@ -437,41 +552,73 @@ async function readAloud(){
 voice.onclick=readAloud;
 by('readLanguage').onchange=stopSpeech;
 by('spread').onchange=by('readDirection').onchange=()=>loadPage(page);
+by('preload').addEventListener('change',prerender);
 by('paperTone').onchange=e=>paper.dataset.tone=e.target.value;
-paper.onclick=e=>{
- if(reader.classList.contains('focusMode')){reader.classList.remove('focusMode');return}
- if(by('tapEdges').value==='no'||paper.dataset.zoom!=='fit'||window.getSelection()?.toString())return;
- const x=e.clientX/window.innerWidth;
- if(x<.25||x>.75)by(x<.25?'pageLeft':'pageRight').click();
- else reader.classList.toggle('focusMode')
-};
 by('readZoom').onchange=e=>paper.dataset.zoom=e.target.value;
 by('readOptions').onclick=()=>{
  const settings=by('readSettings');settings.hidden=!settings.hidden;
  by('readOptions').setAttribute('aria-expanded',String(!settings.hidden))
 };
-by('readFiles').onchange=e=>{part=Number(e.target.value);paper.replaceChildren();data=null;controls();loadPage(0)};
-position.oninput=()=>{slider(position,position.value,total);by('pageCount').textContent=position.value+' / '+total};
+by('readFiles').onchange=e=>{cancelTurn();part=Number(e.target.value);paper.replaceChildren();data=null;controls();loadPage(0)};
+position.oninput=()=>{slider(position,position.value,total);position.style.setProperty('--played',(total>1?100*(position.value-1)/(total-1):0)+'%');by('pageCount').textContent=position.value+' / '+total};
 position.onchange=()=>loadPage(Number(position.value)-1);
 reader.onkeydown=e=>{
  if(e.target.matches('select,input'))return;
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();by('page'+e.key.slice(5)).click()}
 };
-let touch;
-paper.ontouchstart=e=>touch=e.touches.length===1?e.touches[0]:null;
-paper.ontouchend=e=>{
- if(!touch||paper.dataset.zoom!=='fit')return;
- const p=e.changedTouches[0],x=p.clientX-touch.clientX;
- if(Math.abs(x)>Math.max(48,2*Math.abs(p.clientY-touch.clientY)))by(x<0?'pageRight':'pageLeft').click();
- touch=null
+const stageView=by('paperView');
+let drag=null;
+stageView.onpointerdown=e=>{
+ if(!e.isPrimary||e.button||!data||turning||e.target.closest('a'))return;
+ drag={id:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,time:e.timeStamp,speed:0,delta:0}
 };
+stageView.onpointermove=async e=>{
+ const d=drag;
+ if(!d||e.pointerId!==d.id)return;
+ const dx=e.clientX-d.x,dy=e.clientY-d.y;
+ d.speed=(e.clientX-d.lastX)/Math.max(1,e.timeStamp-d.time);d.lastX=e.clientX;d.time=e.timeStamp;d.now={dx,dy};
+ if(paper.dataset.zoom!=='fit')return;
+ if(!d.delta){
+   if(Math.abs(dx)<8||Math.abs(dx)<Math.abs(dy))return;
+   const delta=(dx<0)!==rtl()?1:-1;
+   if(!canTurn(delta))return;
+   d.delta=delta;d.sign=Math.sign(dx);stageView.setPointerCapture(d.id);
+   if(curl())d.ready=startTurn(delta,d.y).then(t=>{if(t&&drag===d)t.drag(d.now.dx,d.now.dy);return t}).catch(()=>null);
+   return
+ }
+ if(turn&&d.ready)turn.drag(dx,dy)
+};
+stageView.onpointerup=stageView.onpointercancel=async e=>{
+ const d=drag;
+ if(!d||e.pointerId!==d.id)return;
+ drag=null;
+ const dx=e.clientX-d.x,cancelled=e.type==='pointercancel';
+ if(d.delta){
+   const flung=d.speed*d.sign>.35,back=d.speed*d.sign<-.2;
+   if(d.ready){
+     turning=true;
+     if(!await d.ready){turning=false;return}
+     turn.drag(dx,e.clientY-d.y);
+     turning=false;
+     endTurn(d.delta,!cancelled&&!back&&(flung||Math.abs(dx)>turn.width*.3))
+   }else if(!cancelled&&!back&&(flung||Math.abs(dx)>48))loadPage(target(d.delta));
+   return
+ }
+ if(cancelled||Math.hypot(dx,e.clientY-d.y)>8)return;
+ if(reader.classList.contains('focusMode')){reader.classList.remove('focusMode');return}
+ if(by('tapEdges').value==='no'||paper.dataset.zoom!=='fit'||window.getSelection()?.toString())return;
+ const x=e.clientX/window.innerWidth;
+ if(x<.3||x>.7)turnPage((x>.5)!==rtl()?1:-1,e.clientY);
+ else reader.classList.toggle('focusMode')
+};
+window.addEventListener('resize',()=>{if(turn)cancelTurn()});
 reader.onclose=()=>{
  tick();
- revision++;stopSpeech();cache.clear();paper.replaceChildren();reader.classList.remove('focusMode');
+ revision++;++prerendering;cancelTurn();stopSpeech();cache.clear();raw.clear();rawBytes=0;paper.replaceChildren();reader.classList.remove('focusMode');
  if(reading&&collection.length){
    const item=reading,b=by('backReader');
    b.replaceChildren(art(item),text('strong',item.title),text('small','Page '+(page+1)+' ↗'));
-   paint(by('miniReader'),item);by('miniReader').hidden=false;b.onclick=()=>openItem(item)
+   paint(by('miniReader'),item);tintFrom(by('miniReader'),item.cover);by('miniReader').hidden=false;b.onclick=()=>openItem(item)
  }
  reading=data=null;if(!library.hidden)drawLibrary();dashboard()
 };
@@ -492,7 +639,7 @@ async function edit(item){
  rows.replaceChildren();editions.hidden=true;msg.textContent='Loading …';show(editor);
  by('saveBook').disabled=by('matchBook').disabled=true;
  by('metaQuery').value=item.title;
- by('metaProvider').value=item.kind==='audio'?'Audible':item.kind==='manga'?'AniList':'Open Library';
+ by('metaProvider').value='Auto';
  try{
    const local=await api(endpoint,{action:'read'});if(rev!==editId)return;
    Object.assign(original,local.values)
@@ -548,10 +695,10 @@ async function edit(item){
    msg.textContent='Looking for editions …';by('matchBook').disabled=true;
    try{
      const provider=by('metaProvider').value;
-     const response=await api(endpoint,{action:'lookup',provider,query:by('metaQuery').value});
+     const response=await api(endpoint,{action:'lookup',provider,query:by('metaQuery').value,kind:item.kind});
      if(rev!==editId)return;
      results=response.rows;
-     editions.replaceChildren(...results.map(({values:v},i)=>new Option([provider,v.title,v.authors,v.publishedYear].filter(Boolean).join(' · '),i)));
+     editions.replaceChildren(...results.map(({values:v,provider:from},i)=>new Option([from||provider,v.title,v.authors,v.publishedYear].filter(Boolean).join(' · '),i)));
      editions.hidden=!results.length;editions.onchange();msg.textContent=results.length?'Compare each field before saving.':'No matches. Try another title or provider.'
    }catch(e){if(rev===editId)msg.textContent=e.message}
    finally{if(rev===editId)by('matchBook').disabled=false}
@@ -565,6 +712,7 @@ async function edit(item){
      if(rev===editId){editor.close();window.openLibrary()}
    }catch(e){if(rev===editId){msg.textContent=e.message;by('saveBook').disabled=false}}
  }
+ by('matchBook').onclick()
 }
 let view='Overview',stats={},lastTick=Date.now(),lastRead=0;
 const accountKey=key=>'aio.'+key+'.'+by('user').textContent;

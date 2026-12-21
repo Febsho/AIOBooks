@@ -124,6 +124,25 @@ def dex_id(book):
     return None
 
 
+def known_numbers(book):
+    """Every chapter number the series is known to have, also while it is still running."""
+    found=set()
+    total=(book.get('metadata') or {}).get('Chapters')
+    if str(total or '').isdigit() and int(total)<=5000:
+        found.update(str(i) for i in range(1,int(total)+1))
+    try:
+        series=cached(('id',book['id']),lambda:dex_id(book),86400)
+        if series:
+            volumes=cached(('aggregate',series),lambda:dex('/manga/'+series+'/aggregate'),3600).get('volumes') or {}
+            for volume in (volumes.values() if isinstance(volumes,dict) else volumes):
+                chapters=volume.get('chapters') or {}
+                for row in (chapters.values() if isinstance(chapters,dict) else chapters):
+                    n=number(row.get('chapter'))
+                    if n is not None:found.add(n)
+    except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):pass
+    return sorted(found,key=float)
+
+
 def number(value):
     raw=str(value)
     if not re.fullmatch(r'\d{1,6}(?:\.\d{1,3})?',raw):return None

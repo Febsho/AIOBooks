@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from threading import RLock
@@ -53,10 +54,18 @@ def probe(path,mtime,size):
     return dict(duration=duration,chapters=chapters)
 
 
-def audible(query,region):
-    data = ratings.request_json('https://api.audible.'+region+'/1.0/catalog/products',
-        dict(title=query,num_results=10,image_sizes='500',response_groups='contributors,product_desc,series,product_attrs,category_ladders,media'))
-    for p in data.get('products',[]):
+def audible(query,region,author=''):
+    params=dict(num_results=10,image_sizes='500',response_groups='contributors,product_desc,series,product_attrs,category_ladders,media')
+    searches=[dict(title=query)]
+    if author:searches.insert(0,dict(title=query,author=author))
+    searches.append(dict(keywords=(query+' '+author).strip()))
+    products={}
+    for search in searches:
+        data=ratings.request_json('https://api.audible.'+region+'/1.0/catalog/products',dict(params,**search))
+        for p in data.get('products',[]):
+            products.setdefault(p.get('asin') or p.get('title'),p)
+        if len(products)>=10:break
+    for p in products.values():
         genres = [g['name'] for ladder in p.get('category_ladders') or []
                   for g in ladder.get('ladder',[]) if g.get('name')]
         yield dict(title=p.get('title'),subtitle=p.get('subtitle'),authors=p.get('authors'),
@@ -67,9 +76,9 @@ def audible(query,region):
                    description=html.unescape(re.sub('<[^>]+>',' ',p.get('publisher_summary') or '')))
 
 
-def lookup(provider,q):
+def lookup(provider,q,author=''):
     if provider in ('Audible','Audible DE'):
-        yield from audible(q,'com' if provider=='Audible' else 'de')
+        yield from audible(q,'com' if provider=='Audible' else 'de',author)
     elif provider=='Open Library':
         data=ratings.request_json('https://openlibrary.org/search.json',dict(q=q,limit=10,
             fields='title,subtitle,author_name,first_publish_year,number_of_pages_median,subject,cover_i,series'))
@@ -84,6 +93,68 @@ def lookup(provider,q):
             yield dict(title=b['title'],authors=b.get('author'),publishedYear=b.get('year'),
                        genres=b.get('subjects'),description=b.get('description'),cover=b.get('cover'))
     else:abort(400)
+
+
+def _words(value):
+    value=str(value or '').casefold().replace('ä','ae').replace('ö','oe').replace('ü','ue').replace('ß','ss')
+    return re.findall('[a-z0-9]+',unicodedata.normalize('NFKD',value).encode('ascii','ignore').decode())
+
+
+def _core(title):
+    """Drop edition noise such as brackets, so only the work title is compared."""
+    return _words(re.sub(r'[\(\[\{].*?[\)\]\}]|\b(un)?abridged\b|\b(un)?gek(ü|ue)rzte?\b',' ',str(title or ''),flags=re.I))
+
+
+def relevance(row,query,author=''):
+    """0..1 score of how well a catalog row describes the requested work."""
+    wanted=_core(query)
+    title=_core(row.get('title'))
+    if not wanted or not title:return 0
+    names=[x.get('name','') if isinstance(x,dict) else x for x in
+           (row['authors'] if isinstance(row.get('authors'),list) else [row.get('authors')])]
+    mine,theirs=set(_words(author)),set(_words(' '.join(str(n or '') for n in names)))
+    extra=_words(row.get('subtitle'))+[w for s in (row.get('series') or []) for w in _words(s)]
+    # "Dune – Der Wüstenplanet" may be listed under either half of its name.
+    parts=[_core(p) for p in re.split(r'\s[–—-]\s|:',str(query)) if _core(p)]
+    best=0
+    for part in [wanted,*parts]:
+        a,b=set(part),set(title)
+        score=len(a&b)/len(a|b)
+        if part==title:score=1 if part==wanted else .9
+        elif a and a<=b|set(extra):score=max(score,.6)
+        best=max(best,score)
+    covered=len(set(wanted)&(set(title)|set(extra)))/len(set(wanted))
+    score=.65*best+.15*covered
+    if mine and theirs:score+=.2 if mine&theirs else -.3
+    return max(0,min(1,score))
+
+
+def _german(text):
+    return bool(re.search(r'[äöüß]|\b(der|die|das|und|ein|eine)\b',str(text).casefold()))
+
+
+def search_auto(query,author,kind,language):
+    """Audible first (matching region first); other catalogs only when it has nothing convincing."""
+    if kind=='manga':order=['AniList']
+    else:
+        german=str(language).casefold()[:2] in ('de','ge') or _german(query)
+        order=['Audible DE','Audible'] if german else ['Audible','Audible DE']
+        order+=['Open Library']
+    found=[]
+    for provider in order:
+        if provider=='Open Library' and any(r[0]>=.6 for r in found):break
+        try:
+            for position,row in enumerate(lookup(provider,query,author)):
+                score=relevance(row,query,author)
+                wanted={'de':'german','en':'english'}.get(str(language).casefold()[:2])
+                if wanted and row.get('language'):
+                    score+=.08 if str(row['language']).casefold() in (wanted,wanted[:2]) else -.08
+                score-=.002*position+.04*order.index(provider)
+                found.append((score,provider,row))
+        except Exception:
+            if kind=='manga':raise
+    found.sort(key=lambda r:-r[0])
+    return found[:12]
 
 
 def provider_image(url):
@@ -138,9 +209,21 @@ def install(app,sessions,lib):
         if d.get('action')=='lookup':
             try:
                 rows=[]
-                for b in lookup(d['provider'],str(d['query'])[:180]):
+                query=str(d['query'])[:180]
+                local=lib._metadata(directory)
+                inferred=lib._title_from_folder(directory.name)[1]
+                known=local.get('authors') or local.get('author') or inferred
+                author=', '.join(str(a) for a in known) if isinstance(known,list) else str(known or '')
+                author=author.split(',')[0][:80]
+                if d['provider']=='Auto':
+                    kind=d.get('kind') if d.get('kind') in ('audio','ebook','comic','manga') else 'audio'
+                    matches=search_auto(query,author,kind,local.get('language') or '')
+                else:
+                    matches=[(relevance(b,query,author),d['provider'],b) for b in lookup(d['provider'],query,author)]
+                    matches.sort(key=lambda m:-m[0])
+                for _,provider,b in matches:
                     url=b.get('cover') or ''
-                    rows.append(dict(values=values(b),cover=url if url.startswith('https://') else ''))
+                    rows.append(dict(values=values(b),cover=url if url.startswith('https://') else '',provider=provider))
                 user.setdefault('editorCovers',{})[item_id]=[r['cover'] for r in rows]
                 return jsonify(rows=rows)
             except Exception:return jsonify(error='Provider unavailable. Try another source.'),502

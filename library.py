@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
+import zipfile
 import sys
 import library_tools
 import hashlib
@@ -25,6 +27,40 @@ _IMAGE = {'avif', 'gif', 'jpeg', 'jpg', 'png', 'webp'}
 _LOCK = threading.RLock()
 _MAX_PAGES = 100_000
 _MAX_RENDER = 16 << 20
+_PAGE_CACHE = OrderedDict()
+_PAGE_CACHE_LIMIT = 128 << 20
+_CACHE_LOCK = threading.Lock()
+
+
+def _mime(image):
+    if image.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if image.startswith(b'RIFF') and image[8:12] == b'WEBP':
+        return 'image/webp'
+    return 'image/png'
+
+
+def _zip_page(path, page_number):
+    """Comic pages are already images: hand them out without rasterising again."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = sorted((n for n in archive.namelist()
+                            if n.rsplit('.', 1)[-1].lower() in ('jpg', 'jpeg', 'png', 'webp')
+                            and not n.startswith('__MACOSX/') and not Path(n).name.startswith('.')),
+                           key=natural_key)
+            if not names:
+                return None
+            if len(names) > _MAX_PAGES or not 0 <= page_number < len(names):
+                abort(404)
+            info = archive.getinfo(names[page_number])
+            if info.file_size > _MAX_RENDER:
+                return None
+            image = archive.read(info)
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError):
+        return None
+    if not image.startswith((b'\xff\xd8\xff', b'\x89PNG', b'RIFF')):
+        return None
+    return len(names), image, ''
 
 
 def natural_key(value):
@@ -215,9 +251,23 @@ def _fitz():
 
 
 def _page_data(path, suffix, page_number, render=True, compact=False):
-    # MuPDF's document API must not be used concurrently by Gunicorn threads.
-    with _LOCK:
-        return _read_page(path, suffix, page_number, render, compact)
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, page_number, render, compact)
+    with _CACHE_LOCK:
+        if key in _PAGE_CACHE:
+            _PAGE_CACHE.move_to_end(key)
+            return _PAGE_CACHE[key]
+    result = _zip_page(path, page_number) if suffix == 'cbz' else None
+    if result is None:
+        # MuPDF's document API must not be used concurrently by Gunicorn threads.
+        with _LOCK:
+            result = _read_page(path, suffix, page_number, render, compact)
+    with _CACHE_LOCK:
+        _PAGE_CACHE[key] = result
+        total = sum(len(v[1] or b'') for v in _PAGE_CACHE.values())
+        while _PAGE_CACHE and (total > _PAGE_CACHE_LIMIT or len(_PAGE_CACHE) > 2000):
+            total -= len(_PAGE_CACHE.popitem(last=False)[1][1] or b'')
+    return result
 
 
 def _read_page(path, suffix, page_number, render, compact):
@@ -339,7 +389,7 @@ def install(app, sessions):
         image_url = url_for('aio_library_page_image', item_id=item_id, file_index=file_index,
                             page_number=page_number) if suffix != 'txt' else ''
         if image and inline:
-            image_url='data:image/jpeg;base64,'+base64.b64encode(image).decode()
+            image_url='data:'+_mime(image)+';base64,'+base64.b64encode(image).decode()
         response = jsonify(count=count, image=image_url, text=text)
         response.headers['Cache-Control'] = 'private, no-store'
         return response
@@ -352,7 +402,7 @@ def install(app, sessions):
         if suffix not in _READER or suffix == 'txt':
             abort(415)
         _, image, _ = _page_data(path, suffix, page_number)
-        response = app.response_class(image, mimetype='image/png')
+        response = app.response_class(image, mimetype=_mime(image))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 
