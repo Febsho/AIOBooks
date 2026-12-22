@@ -11,6 +11,8 @@ from flask import Flask, request
 import library
 import sync
 
+real_call = sync.call
+
 
 class Remotes:
     """In-memory stand-ins that answer like Audiobookshelf and BookOrbit."""
@@ -130,6 +132,25 @@ class SyncTests(unittest.TestCase):
         sync.run('reader')
         self.assertEqual(self.remotes.abs['a1']['ebookProgress'], 0)
         self.assertEqual(self.remotes.orbit['percentage'], 0)
+
+    def test_expired_sign_in_is_renewed(self):
+        class Reply:
+            def __init__(self, status, data):
+                self.status_code, self.ok, self.content, self.data = status, status < 300, b'x', data
+
+            def json(self):
+                return self.data
+        connection = dict(url='http://abs', token='old', refresh='r1', signed='1')
+        sync.change('reader', lambda a: a.setdefault('connections', {}).__setitem__('audiobookshelf', dict(connection)))
+
+        def request(method, url, headers, **kwargs):
+            return Reply(200, {'ok': 1}) if headers['Authorization'] == 'Bearer new' else Reply(401, {})
+        renewed = Reply(200, {'user': {'accessToken': 'new', 'refreshToken': 'r2'}})
+        with patch.object(sync.requests, 'request', request), \
+                patch.object(sync.requests, 'post', return_value=renewed), \
+                patch.object(sync, 'call', real_call):
+            self.assertEqual(real_call('audiobookshelf', connection, 'GET', '/api/me'), {'ok': 1})
+        self.assertEqual(sync.account('reader')['connections']['audiobookshelf']['refresh'], 'r2')
 
     def test_connect_rejects_unusable_addresses(self):
         response = self.client.post('/progress', json={'action': 'connect', 'service': 'bookorbit', 'url': 'file:///etc', 'token': 'x'})

@@ -182,7 +182,44 @@ def normalise_url(url, service):
     return url.removesuffix('/api/v1') if service == 'bookorbit' else url
 
 
-def call(service, connection, method, path, **kwargs):
+_refreshing = threading.Lock()
+
+
+def refresh(connection):
+    """Audiobookshelf sign-ins last an hour. Trade the refresh token for new ones; it changes every time."""
+    old = connection.get('refresh')
+    if not old:
+        return False
+    with _refreshing:
+        stored = [c for a in read().values() for c in [a.get('connections', {}).get('audiobookshelf') or {}]
+                  if c.get('url') == connection['url'] and c.get('signed') == connection.get('signed')]
+        if stored and stored[0].get('refresh') != old:
+            # Another request renewed it meanwhile.
+            connection.update(token=stored[0]['token'], refresh=stored[0].get('refresh'))
+            return True
+        try:
+            response = requests.post(connection['url'] + '/auth/refresh', headers={'x-refresh-token': old},
+                                     timeout=(5, 15), allow_redirects=False)
+            user = response.json().get('user', {}) if response.ok else {}
+        except (requests.RequestException, ValueError):
+            return False
+        if not user.get('accessToken'):
+            return False
+        connection.update(token=user['accessToken'], refresh=user.get('refreshToken') or old)
+        with lock:
+            data = read()
+            for account_ in data.values():
+                saved = account_.get('connections', {}).get('audiobookshelf') or {}
+                if saved.get('url') == connection['url'] and saved.get('signed') == connection.get('signed'):
+                    saved.update(token=connection['token'], refresh=connection['refresh'])
+                    temp = store.with_suffix('.tmp')
+                    temp.touch(mode=0o600)
+                    temp.write_text(json.dumps(data))
+                    os.replace(temp, store)
+        return True
+
+
+def call(service, connection, method, path, retried=False, **kwargs):
     name = SERVICES[service]
     key = connection['token']
     # BookOrbit accepts an API key in either header; Audiobookshelf only as a bearer token.
@@ -192,6 +229,8 @@ def call(service, connection, method, path, **kwargs):
                                     allow_redirects=False, **kwargs)
     except requests.RequestException:
         raise SyncError('The server cannot reach ' + name + '.')
+    if response.status_code == 401 and service == 'audiobookshelf' and not retried and refresh(connection):
+        return call(service, connection, method, path, True, **kwargs)
     if response.status_code == 401:
         raise SyncError(name + ' rejected the key. Connect it again.')
     if response.status_code == 403:
@@ -612,16 +651,19 @@ def connect(user, service, data):
     url = normalise_url(data.get('url'), service)
     token = str(data.get('token') or '').strip()
     label = ''
+    renew = {}
     if service == 'audiobookshelf':
         username, password = str(data.get('username') or '').strip(), str(data.get('password') or '')
         if username and password:
             try:
                 response = requests.post(url + '/login', json={'username': username, 'password': password},
-                                         timeout=(5, 15), allow_redirects=False)
+                                         headers={'x-return-tokens': 'true'}, timeout=(5, 15), allow_redirects=False)
                 found = response.json().get('user', {}) if response.ok else {}
             except (requests.RequestException, ValueError):
                 raise SyncError('The server cannot reach Audiobookshelf.')
-            token = found.get('accessToken') if not found.get('token') else found['token']
+            token = found.get('accessToken') or found.get('token')
+            if found.get('refreshToken'):
+                renew = dict(refresh=found['refreshToken'], signed=str(int(time.time() * 1000)))
             if not token:
                 raise SyncError('Audiobookshelf rejected that sign-in.')
     elif not token:
@@ -632,7 +674,7 @@ def connect(user, service, data):
             pass
     if not token or len(token) > 4000 or not token.isascii() or any(c.isspace() for c in token):
         raise SyncError('Enter an API key.' if service == 'bookorbit' else 'Enter an API key or your sign-in.')
-    connection = dict(url=url, token=token)
+    connection = dict(url=url, token=token, **renew)
     if service == 'audiobookshelf':
         me = call(service, connection, 'GET', '/api/me') or {}
         label = me.get('username') or ''
@@ -643,6 +685,8 @@ def connect(user, service, data):
             raise SyncError('That address does not answer like BookOrbit.')
     connection['name'] = label
     change(user, lambda a: a.setdefault('connections', {}).__setitem__(service, connection))
+    # An error from the previous connection says nothing about this one.
+    change(user, lambda a: a.get('status', {}).pop(service, None))
     # Another account there holds other positions.
     change(user, lambda a: [r.get('seen', {}).pop(service, None) for r in a.get('items', {}).values()])
 
