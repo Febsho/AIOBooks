@@ -1,7 +1,7 @@
 from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
-import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming
+import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releasefmt
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -347,6 +347,9 @@ def search():
         except Exception as e:
             print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
     data=judge()
+    data,hidden,problem=releasefmt.apply(request.user['username'],data,target)
+    if hidden:warnings.append(f'{hidden} release{"" if hidden==1 else "s"} hidden by your filters')
+    if problem:warnings.append(problem)
     if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
     if request.user.get('searching')!=marker:return jsonify(error='A new search has started'),409
     request.user.update(books=books,matchedCatalog=request.json.get('catalogId') if target else None,results={x['id']:dict(x,requested=lang) for x in data})
@@ -855,6 +858,7 @@ def status():
     with gate:return jsonify(jobs=[dict(j) for j in reversed(jobs.values())])
 
 connections.install(app)
+releasefmt.install(app)
 import library
 library.install(app,sessions)
 sync.install(app)

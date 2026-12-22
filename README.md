@@ -31,6 +31,16 @@ For private services set INDEXER_ORIGINS in .env to a comma-separated list of ex
 
 Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Missing author and description fields can also be filled from Open Library author records, Google Books (matching ISBN and title), and the German National Library. External lookups send catalog identifiers to those services. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
 
+## Release list: formatter, regex and expressions
+
+**Settings → Release list** changes how search results look and which ones appear, per account. The syntax follows AIOStreams where it fits books.
+
+- **Formatter:** name and description templates such as `{release.format} · {release.size::bytes}{? · {release.year}?}`, with modifiers, conditions like `{release.language::=de["German"||"Other"]}`, `{tools.newLine}` and `{tools.removeLine}`.
+- **Regex:** exclude, require or prefer releases by title, case-insensitive.
+- **Expressions:** a subset of the Stream Expression Language, for example `size(streams, '0B', '20MB')` or `count(language(streams,'de')) > 0 ? language(streams,'de') : streams`.
+
+`/* Name */` before a rule names it; `{release.preferred}` shows the name of the preferred rule that matched. Rules apply to title search, not to the chapter list or titles already in BookOrbit. AIOStreams configurations cannot be imported.
+
 ## Streaming from Usenet
 
 A Usenet release can be played without downloading it: review a release and choose **Stream**. It is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).

@@ -592,3 +592,11 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
 .tracker form.serverForm{display:grid;gap:8px;margin-top:10px}
 .serverForm input{width:100%;min-width:0;border:1px solid #ffffff19;background:#ffffff10;color:#fff;border-radius:12px;padding:10px 12px;font:inherit}
 .tracker.audiobookshelf .avatar{background:linear-gradient(140deg,#b7791f,#5a3b0c)}.tracker.bookorbit .avatar{background:linear-gradient(140deg,#0f9d8a,#12343a)}
+
+.ruleForm{display:flex;flex-wrap:wrap;gap:10px}
+.ruleForm>label,.ruleForm>details,.ruleForm>select,.ruleForm>p,.ruleForm>.rulePreview{flex:1 0 100%;margin:0}
+.ruleForm label{display:grid;gap:5px;font-size:13px}
+.ruleForm textarea{width:100%;box-sizing:border-box;resize:vertical;font:12px/1.5 ui-monospace,monospace;color:inherit;background:#0006;border:1px solid #ffffff1f;border-radius:10px;padding:9px}
+.ruleForm pre{white-space:pre-wrap;font-size:11px;line-height:1.5;margin:8px 0 0;color:#ffffffb0}
+.ruleRow{display:grid;gap:3px;padding:9px 0;border-top:1px solid #ffffff0f;white-space:pre-line;overflow-wrap:anywhere}
+.ruleRow small{color:#ffffff99}

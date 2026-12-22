@@ -92,7 +92,7 @@ function backup(){
 }
 
 // Trackers
-let tracking=null,trackingUser='';
+let tracking=null,trackingUser='',rules=null,rulesUser='';
 async function call(data){
  const user=by('user').textContent,result=await api('/tracking',data);
  if(result.accounts){tracking=result;trackingUser=user;window.updateTrackerTabs?.(result.accounts)}
@@ -237,11 +237,75 @@ function servers(){
  content.append(text('p','Loading …','prefLabel'));
  return {box,load:()=>api('/progress',{action:'status'}).then(result=>{syncing=result;fill()}).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
 }
+// How releases are shown, filtered and ordered, stored on the server for this account.
+const PRESETS={
+ 'Standard':['',''],
+ 'Compact':['{release.format::default(\'?\')} · {release.size::bytes}{? · {release.language::upper}?}','{release.title::truncate(80)}{tools.newLine}{release.indexer}'],
+ 'Detailed':['{release.preferred::exists["★ {release.preferred} · "||""]}{release.title}',
+   '{release.format::exists["{release.format}"||"Unknown format"]} · {release.size::bytes}{? · {release.quality}?}\n{? Language {release.language::upper}?}{? · {release.year}?}\n{release.source}{? · {release.indexer}?}']
+};
+const RULES=[
+ ['excludedRegex','Exclude (regex)','sample|\\babridged\\b'],
+ ['requiredRegex','Require (regex)','m4b|mp3'],
+ ['preferredRegex','Prefer (regex), best first','/* Unabridged */ unabridged|ungek'],
+ ['excludedExpressions','Exclude (expressions)',"size(streams, '0B', '20MB')"],
+ ['requiredExpressions','Require (expressions)',"language(streams, 'de', 'en')"],
+ ['preferredExpressions','Prefer (expressions), best first',"/* German M4B */ format(language(streams, 'de'), 'M4B')"]
+];
+function releases(){
+ const box=group('Release list',text('p','Design how search results look and which ones you see. Works like the formatter, regex filters and stream expressions of AIOStreams. One rule per line; /* a name */ before a rule names it.','prefLabel'));
+ const form=text('form','','ruleForm'),message=text('p','','prefLabel'),preview=text('div','','rulePreview'),inputs={};
+ const area=(key,label,placeholder,rows)=>{
+   const wrap=text('label'),input=text('textarea');input.rows=rows;input.placeholder=placeholder;input.spellcheck=false;
+   wrap.append(text('span',label),input);inputs[key]=input;return wrap
+ };
+ const preset=choose([['','Choose a preset …'],...Object.keys(PRESETS).map(n=>[n,n])],'',name=>{
+   if(PRESETS[name])[inputs.name.value,inputs.description.value]=PRESETS[name]
+ });
+ form.append(preset,area('name','Name template','{release.title}',3),area('description','Description template','{release.format} · {release.size::bytes}',4));
+ const help=text('details'),list=text('pre');help.append(text('summary','Variables and functions'),list);
+ list.textContent=`{release.title} .size .format .quality .language .source .indexer
+.year .author .match .preferred .kind .assumed
+{book.title} .author .year .kind
+{release.size::bytes}  ::upper ::lower ::title ::truncate(40)
+::replace('a','b') ::default('?')
+{release.language::=de["German"||"Other"]}
+also ::exists ::~text ::>500MB ::in('a','b') ::and:: ::or::
+{? · {release.year}?}  shown only when filled
+{tools.newLine}  {tools.removeLine}
+
+streams, language() format() quality() service() indexer()
+title() author() match() size(s,'1MB','2GB') regex()
+negate(remove, s) merge() slice() sort(s,'size') count()
+count(language(streams,'de')) > 0 ? language(streams,'de') : streams`;
+ form.append(help);
+ for(const [key,label,placeholder] of RULES)form.append(area(key,label,placeholder,2));
+ const values=()=>Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,k==='name'||k==='description'?i.value:i.value.split('\n')]));
+ const send=async action=>{
+   message.textContent='Checking …';
+   try{
+     const result=await api('/rules',{action,rules:values()});
+     message.textContent=(action==='save'?'Saved. Search again to apply. ':'')+result.hidden+' of '+result.total+' sample releases hidden.';
+     preview.replaceChildren(...result.preview.map(p=>{
+       const row=text('div','','ruleRow');row.append(text('strong',p.name||p.title),text('small',p.description));return row
+     }))
+   }catch(e){message.textContent=e.message;preview.replaceChildren()}
+ };
+ const save=text('button','Save','primary');form.append(button('Preview',()=>send('preview')),save,message,preview);
+ form.onsubmit=e=>{e.preventDefault();send('save')};
+ box.append(form);
+ const load=()=>api('/rules',{action:'load'}).then(({rules})=>{
+   for(const [k,i] of Object.entries(inputs))i.value=Array.isArray(rules[k])?rules[k].join('\n'):rules[k]
+ }).catch(e=>message.textContent=e.message);
+ return {box,load}
+}
 function draw(){
  const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers(),sync=servers();
+ // Kept across redraws, so unsaved rules survive a change of appearance.
+ if(!rules||rulesUser!==by('user').textContent){rules=releases();rulesUser=by('user').textContent;rules.load()}
  const close=button('×',()=>dialog.close());close.setAttribute('data-close','');close.setAttribute('aria-label','Close');
  head.append(text('h2','Settings'),close);
- dialog.replaceChildren(head,appearance(),general(),playback(),sync.box,track.box,backup());
+ dialog.replaceChildren(head,appearance(),general(),playback(),rules.box,sync.box,track.box,backup());
  dialog.scrollTop=top;
  // Redrawn after a change of appearance, so both lists load again.
  sync.load();return track
