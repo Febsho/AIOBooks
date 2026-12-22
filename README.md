@@ -75,7 +75,7 @@ Under **Settings → Server**:
 
 - Sign-in no longer goes through Audiobookshelf. Create your account with the setup code, and **use the same username as before** so your reading positions stay.
 - To keep Audiobookshelf updated after downloads, enter its address and API key under **Settings → Server**.
-- If `SAB_KEY` is set, SABnzbd stays in use. To switch to the built-in downloader, change it under **Settings → Server** and enter your Usenet password once under **Connections**.
+- The built-in downloader is now the default: enter your Usenet password once under **Connections**. To keep SABnzbd, choose it under **Settings → Server**.
 
 ## Optional
 

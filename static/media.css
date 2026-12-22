@@ -171,8 +171,9 @@ header .nav{grid-template-columns:1fr auto}
 #paperView:has(#paper[data-zoom=fit]){touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
 #paperView:has(#paper[data-zoom=fit] article){touch-action:pan-y pinch-zoom;overflow:auto}
 /* Player: chapter scrubber, chapter list and poster colours */
-.mediaSheet input#trackPosition{height:30px;background:linear-gradient(to right,#fff var(--played,0%),#ffffff38 var(--played,0%)) center/100% 7px no-repeat;border-radius:8px;transition:background-size .18s;touch-action:none}
-.mediaSheet input#trackPosition:is(:active,:focus-visible){background-size:100% 12px}
+.mediaSheet input#trackPosition{height:30px;background:linear-gradient(to right,#fff var(--played,0%),#0000 var(--played,0%)) center/100% 7px no-repeat,linear-gradient(to right,#0000 var(--from,0%),#ffffff55 var(--from,0%) var(--to,0%),#0000 var(--to,0%)) center/100% 7px no-repeat,linear-gradient(#ffffff30,#ffffff30) center/100% 7px no-repeat;border-radius:8px;transition:background-size .18s;touch-action:none}
+.mediaSheet input#trackPosition:is(:active,:focus-visible){background-size:100% 12px,100% 12px,100% 12px}
+#listenSheet input#trackPosition:is(:active,:focus-visible){background-size:100% 12px,100% 12px,100% 12px}
 .mediaSheet input#trackPosition::-webkit-slider-thumb{width:2px;height:12px;opacity:0;box-shadow:none}
 .mediaSheet input#trackPosition::-moz-range-thumb{opacity:0;border:0;width:2px}
 #bookLeft{opacity:.75}
@@ -583,7 +584,7 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
  #listenSheet.playing #albumArt{transform:none}
  #listenSheet #playerInfo{text-align:center}
  #listenSheet #playerTitle{font-size:clamp(22px,6.4vw,28px)}
- #listenSheet input#trackPosition{background-size:100% 6px}
+ #listenSheet input#trackPosition{background-size:100% 6px,100% 6px,100% 6px}
  #listenSheet .transport{margin:14px 0 20px}
  #listenSheet .transport #toggleAudio{width:76px;height:76px}
  #listenSheet .mOptions select{min-height:44px;font-size:14px;padding-inline:16px}
@@ -600,3 +601,19 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
 .ruleForm pre{white-space:pre-wrap;font-size:11px;line-height:1.5;margin:8px 0 0;color:#ffffffb0}
 .ruleRow{display:grid;gap:3px;padding:9px 0;border-top:1px solid #ffffff0f;white-space:pre-line;overflow-wrap:anywhere}
 .ruleRow small{color:#ffffff99}
+
+/* Settings: room to breathe */
+#prefsDialog .prefGroup{margin-top:18px;padding:20px}
+#prefsDialog .serverForm{display:grid;gap:12px;margin:14px 0 6px}
+#prefsDialog .serverForm input{padding:12px 14px}
+#prefsDialog .serverForm button{justify-self:start;margin-bottom:8px}
+#prefsDialog .prefLabel{margin:16px 0 10px;line-height:1.55}
+#prefsDialog .prefRow{padding:14px 0;gap:18px;flex-wrap:wrap}
+#prefsDialog .prefRow>span{flex:1 1 180px}
+#prefsDialog .prefRow.stack{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#prefsDialog .prefRow.stack input{width:100%;box-sizing:border-box}
+#prefsDialog .tracker{padding:18px;margin-top:14px}
+#prefsDialog .tracker form:not(.serverForm){flex-wrap:wrap;gap:10px;margin-top:10px}
+#prefsDialog .ruleForm{gap:14px}
+#prefsDialog .prefGroup>div>button{margin-top:14px}
+@media(max-width:520px){#prefsDialog{padding:0 12px 18px}#prefsDialog .prefHead{margin:0 -12px;padding-inline:14px}#prefsDialog .prefGroup{padding:16px 14px}}

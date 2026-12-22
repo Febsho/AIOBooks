@@ -34,7 +34,7 @@ def _store(path, data):
 
 def get():
     stored = _load(SETTINGS)
-    values = dict(downloader='sabnzbd' if os.getenv('SAB_KEY') else 'builtin', download_dir='/downloads',
+    values = dict(downloader='builtin', download_dir='/downloads',
                   sab_url='http://aiobooks-sab:8080', sab_key=os.getenv('SAB_KEY', ''),
                   abs_url=os.getenv('ABS_URL', ''), abs_key='', abs_library='')
     values.update({k: v for k, v in stored.items() if k in values})

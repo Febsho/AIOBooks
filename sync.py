@@ -253,7 +253,8 @@ class Audiobookshelf:
                 if media.get('ebookFormat'):
                     kinds |= {'ebook', 'comic', 'manga'}
                 entries.append(dict(id=row['id'], folder=Path(row.get('path') or row.get('relPath') or '').name,
-                                    title=meta.get('title') or '', authors=names(meta.get('authorName')), kinds=kinds))
+                                    title=meta.get('title') or '', authors=names(meta.get('authorName')), kinds=kinds,
+                                    library=lib['id'], media=media.get('id')))
         return entries
 
     def positions(self, matches, items):
@@ -524,6 +525,34 @@ def run(user, only=None, fresh=False):
 
 # ---- background work ----
 
+_running = set()
+
+
+def start(user):
+    """A full pass without keeping the browser waiting; a large library takes minutes."""
+    with lock:
+        if user in _running:
+            return None
+        _running.add(user)
+
+    def work():
+        try:
+            run(user, fresh=True)
+        except Exception as error:
+            print('sync', type(error).__name__, error, flush=True)
+        finally:
+            with lock:
+                _running.discard(user)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
+
+
+def busy(user):
+    guard = _passes.get(user)
+    return user in _running or bool(guard and guard.locked())
+
+
 def _loop():
     last_full = 0
     while True:
@@ -576,7 +605,7 @@ def overview(user):
                               url=(connection or stored.get(name, {})).get('url') or DEFAULT_URLS[name],
                               name=(connection or {}).get('name', ''), signin=bool((connection or {}).get('signin')),
                               status=data.get('status', {}).get(name) if connection else None)
-    return dict(services=services, serverKey=Path('/settings/orbit.key').exists())
+    return dict(services=services, syncing=busy(user), serverKey=Path('/settings/orbit.key').exists())
 
 
 def connect(user, service, data):
@@ -646,24 +675,28 @@ def install(app):
                 status = account(user).get('status', {})
                 last = max([s.get('at', 0) for s in status.values()] or [0])
                 if connections(user):
-                    # Opening a title waits for its latest position; lists refresh at most twice a minute.
+                    # Opening a title waits for its latest position, unless a long pass is running.
                     if re.fullmatch('[0-9a-f]{32}', item_id):
-                        run(user, {item_id})
+                        if not busy(user):
+                            run(user, {item_id})
                     elif now - last > 30_000:
-                        run(user)
+                        # Usually quick; a long pass carries on without the browser.
+                        thread = start(user)
+                        if thread:
+                            thread.join(8)
                     wake(user, item_id)
                 return jsonify(items=positions(user), now=int(time.time() * 1000))
             if action == 'status':
                 return jsonify(overview(user))
             service = data.get('service')
             if action == 'syncnow':
-                run(user, fresh=True)
+                start(user)
                 return jsonify(overview(user))
             if service not in SERVICES:
                 abort(400)
             if action == 'connect':
                 connect(user, service, data)
-                run(user, fresh=True)
+                start(user)
                 wake(user, '')
             elif action == 'disconnect':
                 change(user, lambda a: a.setdefault('connections', {}).__setitem__(service, {'off': True}))

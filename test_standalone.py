@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import downloader
 import server
+import stats
 import streaming
 
 
@@ -57,6 +58,13 @@ class DownloaderTests(unittest.TestCase):
             self.assertEqual([f.name for f in files], ['00000 book.pdf'])
             self.assertEqual(files[0].read_bytes(), book)
             self.assertEqual(list(Path(work).iterdir()), [])
+
+class StatsTests(unittest.TestCase):
+    def test_devices_add_up_without_counting_the_caller(self):
+        row = dict(seconds=60, pages=1, at=5, kind='audio', title='T', hours={'3': 60})
+        account = dict(devices={name: {'2026-1-2': stats.clean({'a' * 32: row})} for name in ('one', 'two', 'me')})
+        total = stats.others(account, 'me')['2026-1-2']['a' * 32]
+        self.assertEqual((total['seconds'], total['pages'], total['hours']['3']), (120, 2, 120))
 
 
 if __name__ == '__main__':

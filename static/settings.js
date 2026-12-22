@@ -85,10 +85,10 @@ function backup(){
    }catch{notify('This is not an AIOBooks backup.')}
  };
  const clear=button('Clear',async()=>{
-   if(!await ask('Clear history?','Statistics and history on this device are deleted. Your reading positions stay.','Clear'))return;
-   localStorage.removeItem('aio.history.'+by('user').textContent);location.reload()
+   if(!await ask('Clear history?','Statistics and history are deleted on all your devices. Your reading positions stay.','Clear'))return;
+   try{await window.clearHistory();location.reload()}catch(e){notify(e.message)}
  },'danger');
- return group('Data on this device',row('Backup',save,'Progress, history and settings'),row('Restore',button('Import',()=>file.click())),file,row('History and statistics',clear))
+ return group('Your data',row('Backup',save,'Progress, history and settings'),row('Restore',button('Import',()=>file.click())),file,row('History and statistics',clear))
 }
 
 // Trackers
@@ -224,6 +224,11 @@ function server(service,redraw){
 function servers(){
  const box=group('Sync',text('p','Reading and listening positions are the same on all your devices. Connect your servers to share them both ways; the newest position wins.','prefLabel'));
  const content=text('div');box.append(content);
+ const poll=()=>setTimeout(async()=>{
+   if(!dialog.open||!content.isConnected)return;
+   try{syncing=await api('/progress',{action:'status'})}catch{}
+   if(syncing.syncing)poll();else fill()
+ },3000);
  const fill=()=>{
    content.replaceChildren(...Object.keys(SERVERS).map(s=>server(s,fill)));
    if(Object.values(syncing.services).some(s=>s.connected)){
@@ -231,7 +236,8 @@ function servers(){
        now.disabled=true;now.textContent='Syncing …';
        try{syncing=await api('/progress',{action:'syncnow'});fill()}catch(err){notify(err.message);fill()}
      });
-     content.append(now)
+     content.append(now);
+     if(syncing.syncing){now.disabled=true;now.textContent='Syncing …';poll()}
    }
  };
  content.append(text('p','Loading …','prefLabel'));
@@ -239,6 +245,7 @@ function servers(){
 }
 // Downloader, folders, the optional Audiobookshelf server and user accounts.
 let serverData=null;
+const stacked=line=>{line.classList.add('stack');return line};
 function serverSettings(){
  const box=group('Server',text('p','Applies to everyone on this server.','prefLabel')),content=text('div');box.append(content);
  const fill=()=>{
@@ -252,7 +259,7 @@ function serverSettings(){
    const show=()=>{sab.hidden=downloader.value!=='sabnzbd'};show();
    const save=text('button','Save','primary');
    form.append(row('Downloader',downloader,'Built in needs your Usenet server under Connections'),
-     row('Download folder',folder,'A folder inside the container'),sab,
+     stacked(row('Download folder',folder,'A folder inside the container')),sab,
      text('p','Audiobookshelf (optional)','prefLabel'),absUrl,absKey,absLib,save,message);
    form.onsubmit=async e=>{
      e.preventDefault();save.disabled=true;message.textContent='Checking …';

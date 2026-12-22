@@ -89,7 +89,7 @@ Book pages are rendered for the pixels of your screen, and EPUB, MOBI and FB2 te
 
 ### Overview, reader and activity
 
-**Overview** opens on sign-in. Use **Discovery** for the four catalogs. **History** groups activity by local day and title. **Statistics** includes a 52-week calendar, reading and listening time, streaks and page views. These estimates start with this version, live in browser storage per account and do not sync across devices. Revisited pages count again. Reading time pauses after five idle minutes or when the tab is hidden, except during read-aloud.
+**Overview** opens on sign-in. Use **Discovery** for the four catalogs. **History** groups activity by local day and title. **Statistics** includes a 52-week calendar, reading and listening time, streaks and page views. These estimates are stored per account on the server and add up across your devices. Listening time is also sent to a connected Audiobookshelf; BookOrbit has no documented interface for it, so only positions are exchanged there. Revisited pages count again. Reading time pauses after five idle minutes or when the tab is hidden, except during read-aloud.
 
 In the reader, open settings to choose single pages, spreads, or a separate front cover followed by spreads. Instant turns are the default. Page curl, fade, tint, preloading, direction, edge taps and zoom are saved per format. Tap the middle to hide controls. Minimize to return from the bottom bar.
 

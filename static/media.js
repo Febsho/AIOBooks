@@ -331,7 +331,8 @@ function startTrack(item,n,offset=0,autoplay=true){
  if(!timeline)by('trackSelect').value=String(n);
  by('previousTrack').disabled=n===0;by('nextTrack').disabled=n===item.files.length-1;
  by('playerStatus').textContent='Loading …';if(!timeline)by('chapterName').textContent='Part '+(n+1);by('bookLeft').textContent='';by('trackTime').textContent=clock(offset);by('trackLeft').textContent='';
- slider(by('trackPosition'),0,1);
+ scrubbing=null;
+ if(!timeline){slider(by('trackPosition'),0,1);drawChapterMarks(by('trackPosition'))}
  audio.onloadedmetadata=()=>{
    if(offset>0&&offset<audio.duration)audio.currentTime=offset;
    audio.playbackRate=Number(by('listenRate').value);
@@ -360,6 +361,33 @@ function chapterTitle(title,i){
  return 'Chapter '+(i+1)+(name?' · '+name:'')
 }
 let scrubbing=null;
+// One bar for the whole book, cut into its chapters. Where chapters are too close to tell
+// apart, the bar stays solid and only the current one is lit.
+function drawChapterMarks(bar){
+ const width=bar.clientWidth,cuts=timeline?.cuts||[],key=width+':'+cuts.length+':'+(timeline?.length||0);
+ if(bar.dataset.marks===key)return;
+ bar.dataset.marks=key;
+ let mask='';
+ if(width&&cuts.length>1&&width/cuts.length>=10){
+   const stops=['#000 0'];let last=0;
+   for(const cut of cuts.slice(1)){
+     const x=cut.at/timeline.length*width;
+     if(x-last<6||width-x<4)continue;
+     last=x;const p=(cut.at/timeline.length*100).toFixed(3)+'%';
+     stops.push('#000 calc('+p+' - 1.5px)','#0000 calc('+p+' - 1.5px)','#0000 calc('+p+' + 1.5px)','#000 calc('+p+' + 1.5px)')
+   }
+   if(stops.length>1)mask='linear-gradient(to right,'+stops.join(',')+',#000 100%)'
+ }
+ bar.style.webkitMaskImage=bar.style.maskImage=mask
+}
+function paintTimeline(t,total,part){
+ for(const id of ['trackPosition','miniPosition']){
+   const bar=by(id);
+   slider(bar,t,total);drawChapterMarks(bar);
+   bar.style.setProperty('--from',(timeline?part.start/total*100:0)+'%');
+   bar.style.setProperty('--to',(timeline?(part.start+part.length)/total*100:0)+'%')
+ }
+}
 // Start and length of the chapter (or single track) that the scrubber shows.
 function section(index){
  if(!timeline)return {start:0,length:audio.duration||0};
@@ -412,21 +440,25 @@ function changeChapter(i){
  const cut=timeline.cuts[i];if(cut)jumpTo(cut.at)
 }
 function seek(delta){if(active)jumpTo((timeline?.offsets[track]||0)+audio.currentTime+delta)}
+function showPosition(t,total){
+ const index=timeline?Math.max(0,timeline.cuts.findLastIndex(c=>c.at<=t)):track,part=section(index);
+ const inside=Math.max(0,Math.min(part.length,t-part.start)),count=by('trackSelect').length;
+ paintTimeline(t,total,part);
+ by('chapterName').textContent=by('trackSelect').options[index]?.textContent||'';
+ by('miniChapter').textContent=by('chapterName').textContent+' · −'+clock(total-t);
+ by('trackTime').textContent=clock(t);
+ by('trackLeft').textContent='−'+clock(total-t);
+ by('bookLeft').textContent=timeline&&count>1?clock(part.length-inside)+' left in chapter':''
+}
 audio.ontimeupdate=()=>{
  if(!active||!Number.isFinite(audio.duration))return;
  const t=(timeline?.offsets[track]||0)+audio.currentTime,max=timeline?.length||audio.duration;
  const index=timeline?timeline.cuts.findLastIndex(c=>c.at<=t):track;
- const shown=scrubbing??index,part=section(shown),inside=Math.max(0,Math.min(part.length,t-part.start));
- slider(by('trackPosition'),inside,part.length);
  by('trackSelect').value=String(index);
- by('chapterName').textContent=by('trackSelect').selectedOptions[0]?.textContent||'';
  by('previousTrack').disabled=index<=0;by('nextTrack').disabled=index>=by('trackSelect').length-1;
- slider(by('miniPosition'),inside,part.length);
- by('miniChapter').textContent=by('chapterName').textContent+' · −'+clock(part.length-inside);
  by('miniPrevious').disabled=by('previousTrack').disabled;by('miniNext').disabled=by('nextTrack').disabled;
- by('trackTime').textContent=clock(inside);
- by('trackLeft').textContent='−'+clock(part.length-inside);
- by('bookLeft').textContent=timeline?span(max-t)+' left':'';
+ // While a finger is on the bar, it shows where letting go will land.
+ showPosition(scrubbing??t,max);
  if(Date.now()-lastSaved>3000){rememberAudio();lastSaved=Date.now()}
 };
 audio.onplaying=()=>{lastTick=Date.now();syncAudio();by('playerStatus').textContent=''};
@@ -455,12 +487,16 @@ by('miniStop').onclick=by('playerStop').onclick=stop;
 by('trackSelect').onchange=e=>changeChapter(Number(e.target.value));
 by('trackPosition').oninput=by('miniPosition').oninput=e=>{
  if(!active)return;
- scrubbing??=+by('trackSelect').value;
- const part=section(scrubbing);
- slider(e.target,+e.target.value,part.length);
- jumpTo(part.start+Math.min(+e.target.value,Math.max(0,part.length-.3)))
+ scrubbing=+e.target.value;
+ showPosition(scrubbing,timeline?.length||audio.duration||1)
 };
-for(const id of ['trackPosition','miniPosition'])for(const name of ['change','pointerup','pointercancel','blur'])by(id).addEventListener(name,()=>scrubbing=null);
+// Jump once on release: dragging across a long book must not load every file on the way.
+function release(){
+ if(scrubbing===null)return;
+ const t=scrubbing;scrubbing=null;jumpTo(t)
+}
+for(const id of ['trackPosition','miniPosition'])for(const name of ['change','pointerup','pointercancel','blur'])by(id).addEventListener(name,release);
+addEventListener('resize',()=>{if(active)audio.ontimeupdate()});
 by('listenRate').onchange=by('miniRate').onchange=e=>{
  by('listenRate').value=by('miniRate').value=e.target.value;audio.playbackRate=Number(e.target.value)
 };
@@ -947,7 +983,7 @@ reader.onclose=()=>{
 by('dropReader').onclick=()=>by('miniReader').hidden=true;
 window.addEventListener('pagehide',()=>{tick();rememberAudio();flush();window.stopSpeech?.()});
 window.addEventListener('mediaLogout',()=>{
- ++loadId;++revision;++editId;stop();outbox.clear();reading=null;stats={};by('miniReader').hidden=true;by('dashboard').replaceChildren();collection=[];
+ ++loadId;++revision;++editId;stop();outbox.clear();reading=null;stats={};own={};remote={};dirty=new Set();by('miniReader').hidden=true;by('dashboard').replaceChildren();collection=[];
  for(const sheet of [reader,player,editor])if(sheet.open)sheet.close();
  by('libSearch').value='';by('libFilters').firstChild.click()
 });
@@ -1041,12 +1077,68 @@ const accountKey=key=>'aio.'+key+'.'+by('user').textContent;
 const dayKey=date=>[date.getFullYear(),date.getMonth()+1,date.getDate()].join('-');
 function record(item,seconds=0,pages=0){
  if(!item||!by('user').textContent)return;
- const day=stats[dayKey(new Date())]??={};
+ const day=own[dayKey(new Date())]??={};
  const entry=day[item.id]??={seconds:0,pages:0,kind:item.kind,title:item.title};
  entry.seconds+=seconds;entry.pages+=pages;entry.at=Date.now();
  if(seconds){const hour=new Date().getHours(),hours=entry.hours??={};hours[hour]=(hours[hour]||0)+seconds}
- try{localStorage.setItem(accountKey('history'),JSON.stringify(stats))}catch{}
+ dirty.add(dayKey(new Date()));saveOwn();merge()
 }
+// `own` is what this device recorded, `remote` the sum of the others; `stats` shows both.
+let own={},remote={},dirty=new Set(),syncingStats=false;
+const saveOwn=()=>{try{localStorage.setItem(accountKey('history'),JSON.stringify(own));localStorage.setItem(accountKey('unsent'),JSON.stringify([...dirty]))}catch{}};
+function merge(){
+ stats={};
+ for(const source of [remote,own])for(const [day,rows] of Object.entries(source))for(const [id,r] of Object.entries(rows)){
+   const target=(stats[day]??={}),sum=target[id];
+   if(!sum){target[id]={...r,hours:{...r.hours}};continue}
+   sum.seconds+=r.seconds;sum.pages+=r.pages;sum.at=Math.max(sum.at,r.at);
+   for(const [h,s] of Object.entries(r.hours||{}))sum.hours[h]=(sum.hours[h]||0)+s
+ }
+ // Oldest day first, as the history view expects.
+ stats=Object.fromEntries(Object.entries(stats).sort((a,b)=>new Date(a[0].replace(/-/g,'/'))-new Date(b[0].replace(/-/g,'/'))))
+}
+function device(){
+ let id=localStorage.getItem('aio.device');
+ if(!id){id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem('aio.device',id)}
+ return id
+}
+async function syncStats(){
+ const user=by('user').textContent;
+ if(!user||syncingStats)return;
+ syncingStats=true;
+ try{
+   let result;
+   do{
+     // A few days per request keeps it below the server's size limit.
+     const batch=[...dirty].slice(0,3),days=Object.fromEntries(batch.filter(d=>own[d]).map(d=>[d,own[d]]));
+     const sent=JSON.stringify(days);
+     result=await api('/stats',{device:device(),days});
+     if(by('user').textContent!==user)return;
+     for(const d of batch)if(!own[d]||JSON.stringify(own[d])===JSON.stringify(JSON.parse(sent)[d]))dirty.delete(d);
+     if(batch.length<3)break
+   }while(dirty.size);
+   for(const [day,rows] of Object.entries(own)){
+     for(const [id,r] of Object.entries(rows))if(r.at<=result.cleared)delete rows[id];
+     if(!Object.keys(rows).length)delete own[day]
+   }
+   const before=JSON.stringify(stats);
+   remote=result.others;saveOwn();merge();
+   if(JSON.stringify(stats)!==before)dashboard()
+ }catch{}finally{syncingStats=false}
+}
+function loadStats(){
+ try{own=JSON.parse(localStorage.getItem(accountKey('history')))||{}}catch{own={}}
+ const unsent=localStorage.getItem(accountKey('unsent'));
+ // History from before this version is uploaded once.
+ try{dirty=new Set(unsent===null?Object.keys(own):JSON.parse(unsent))}catch{dirty=new Set(Object.keys(own))}
+ remote={};merge();syncStats()
+}
+window.clearHistory=async()=>{
+ await api('/stats',{device:device(),action:'clear'});
+ own={};remote={};dirty.clear();saveOwn();merge()
+};
+setInterval(syncStats,60000);
+document.addEventListener('visibilitychange',syncStats);
 function tick(){
  const now=Date.now(),seconds=Math.min(60,(now-lastTick)/1000);lastTick=now;
  if(active&&!audio.paused&&!audio.seeking&&audio.readyState>=3)record(active,seconds);
@@ -1078,7 +1170,7 @@ for(const btn of by('sections').children)btn.onclick=()=>navigate(btn.dataset.vi
 window.refreshDashboard=()=>dashboard();
 let started=false;
 window.mediaHome=async()=>{
- try{stats=JSON.parse(localStorage.getItem(accountKey('history')))||{}}catch{stats={}}
+ loadStats();
  setView('Overview');dashboard();
  const first=!started;started=true;
  const id=++loadId;
@@ -1360,7 +1452,7 @@ function overviewView(root){
 }
 let range='30';
 function statisticsView(root){
- root.append(text('div','On this device','mKicker'),text('h1','Statistics'));
+ root.append(text('div','All devices','mKicker'),text('h1','Statistics'));
  const tabs=text('div','','dTabs');
  for(const [key,name] of [['7','7 days'],['30','30 days'],['365','12 months'],['all','All time']]){
    const b=text('button',name);b.type='button';b.setAttribute('aria-pressed',String(range===key));
@@ -1451,11 +1543,11 @@ function statisticsView(root){
  });
  scroller.append(months,heat);
  const key=text('div','Less','dKey');for(let i=0;i<5;i++)key.append(text('i','','l'+i));key.append(text('span','More'));
- year.append(scroller,key);root.append(year,text('p','Activity on this device. Reading pauses after five idle minutes. Pages include repeat views.','small'));
+ year.append(scroller,key);root.append(year,text('p','Activity on all your devices. Reading pauses after five idle minutes. Pages include repeat views.','small'));
  scroller.scrollLeft=scroller.scrollWidth
 }
 function historyView(root){
- root.replaceChildren(text('div','On this device','mKicker'),text('h1','History'));
+ root.replaceChildren(text('div','All devices','mKicker'),text('h1','History'));
  for(const [,day] of Object.entries(stats).reverse()){
    root.append(text('h3',new Date(Object.values(day)[0].at).toLocaleDateString('en',{dateStyle:'long'})));
    for(const [id,r] of Object.entries(day).sort((a,b)=>b[1].at-a[1].at)){
