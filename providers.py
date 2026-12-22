@@ -1,5 +1,6 @@
 """TorBox library and Newznab through a trusted, local NZBHydra2 instance."""
 import connections as conn
+import server
 import os
 import shutil
 from pathlib import Path
@@ -142,7 +143,8 @@ def _newznab(q,kind='audio',broad=False,indexer=None):
             yield _result(x['title'],x['size'],'Usenet · '+names.get(x['indexerId'],x['indexer']),('nzb',url),kind)
 
 def sab(mode,files=None,**params):
-    r=requests.post('http://aiobooks-sab:8080/api',params=dict(mode=mode,output='json',apikey=os.environ['SAB_KEY'],**params),files=files,timeout=40)
+    s=server.get()
+    r=requests.post(s['sab_url']+'/api',params=dict(mode=mode,output='json',apikey=s['sab_key'],**params),files=files,timeout=40)
     r.raise_for_status()
     return r.json()
 
@@ -157,6 +159,10 @@ def usenet(url,folder,ext,update,direct=False):
 
 def usenet_data(data,folder,ext,update):
     if b'<nzb' not in data[:65536]:raise UsenetFailed('Invalid NZB file')
+    if server.get()['downloader']=='builtin':
+        import downloader,streaming
+        try:return downloader.download(data,folder,ext,update)
+        except (downloader.DownloadError,streaming.StreamError) as e:raise UsenetFailed(str(e)) from None
     update(None,'Sending to SABnzbd')
     response=sab('addfile',{'name':('book.nzb',data)},nzbname='book-'+secrets.token_hex(8))
     if not response.get('nzo_ids'):raise UsenetFailed('SABnzbd rejected the NZB')
@@ -189,7 +195,8 @@ def receive(jid,folder,ext,update):
                 reason=(missing[1]+' Missing articles on Usenet servers' if missing else 'SABnzbd could not finish this NZB')
                 raise UsenetFailed(reason)
             root=Path(job['storage']).resolve()
-            if not root.is_relative_to('/downloads/complete') or root==Path('/downloads/complete'):raise RuntimeError('Invalid storage path')
+            complete=(server.download_dir()/'complete').resolve()
+            if not root.is_relative_to(complete) or root==complete:raise RuntimeError('Invalid storage path')
             for i,f in enumerate(sorted(root.rglob('*') if root.is_dir() else [root])):
                 if f.is_file() and f.resolve().is_relative_to(root) and f.suffix.lower() in ext:
                     update.check()

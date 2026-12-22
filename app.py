@@ -2,13 +2,12 @@ from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releasefmt
+import server
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
 app.config['MAX_CONTENT_LENGTH']=65536
-absurl='http://audiobookshelf'
-lib='/api/libraries/5a586c18-596b-46ea-a5ea-e4ae2aa3863a'
 sessions={}
 import threading,unicodedata
 gate=threading.RLock()
@@ -84,28 +83,62 @@ def home():
     response=send_file('index.html',conditional=False)
     response.headers['Cache-Control']='no-store'
     return response
+def same_origin():
+    origin=request.headers.get('Origin')
+    if origin is None:return True
+    host=os.getenv('AIOBOOKS_HOSTNAME')
+    return origin.partition('://')[2]==request.host or bool(host) and origin=='https://'+host
 @app.before_request
 def check():
     if request.method=='GET':return
-    if not request.is_json or request.headers.get('Origin') not in (None,'https://'+os.getenv('AIOBOOKS_HOSTNAME','aiobooks.febsho.me')):abort(403)
+    if not request.is_json or not same_origin():abort(403)
     if not isinstance(request.json,dict):abort(400)
     request.sid=request.cookies.get('sid','')
     request.user=sessions.get(request.sid)
-    if request.path!='/login' and (not request.user or request.user['until']<time.time()):return jsonify(error='Please sign in'),401
-@app.post('/login')
-def login():
+    if request.path not in ('/login','/setup') and (not request.user or request.user['until']<time.time()):
+        return jsonify(error='Please sign in',setup=not server.users()),401
+def start_session(username,token=''):
     for key,v in list(sessions.items()):
         if v['until']<time.time():sessions.pop(key,None)
-    d=request.json
-    r=requests.post(absurl+'/login',json={'username':d['username'],'password':d['password']},timeout=12)
-    u=r.json().get('user',{}) if r.ok else {}
-    if u.get('type') not in ('root','admin'):return jsonify(error='Administrator sign-in failed'),401
     sid=secrets.token_urlsafe(32)
-    sessions[sid]=dict(username=u['username'],token=u.get('token') or u.get('accessToken'),until=time.time()+43200,books=[],results={})
-    sync.signed_in(u['username'],sessions[sid]['token'])
-    res=jsonify(username=u['username'])
-    res.set_cookie('sid',sid,secure=True,httponly=True,samesite='Strict',max_age=43200)
+    sessions[sid]=dict(username=username,token=token,until=time.time()+43200,books=[],results={})
+    if token:sync.signed_in(username,token)
+    res=jsonify(username=username)
+    # Plain HTTP is only used when the app is opened that way, e.g. inside a home network.
+    res.set_cookie('sid',sid,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=43200)
     return res
+failed=[]
+def throttled():
+    failed[:]=[t for t in failed if t>time.time()-300]
+    return len(failed)>=20
+@app.post('/setup')
+def setup():
+    d=request.json
+    if throttled():return jsonify(error='Too many attempts. Wait a few minutes.'),429
+    with server.lock:
+        if server.users():return jsonify(error='Setup is already done. Sign in.'),409
+        if not secrets.compare_digest(str(d.get('code','')).strip().encode(),server.setup_code.encode()):
+            failed.append(time.time())
+            return jsonify(error='Wrong setup code. It is printed in the server log.'),403
+        try:server.add_user(d.get('username'),d.get('password'))
+        except ValueError as e:return jsonify(error=str(e)),400
+    return start_session(d['username'])
+@app.post('/login')
+def login():
+    d=request.json
+    if throttled():return jsonify(error='Too many attempts. Wait a few minutes.'),429
+    username,password=str(d.get('username','')),str(d.get('password',''))
+    if server.check(username,password):return start_session(username)
+    # Audiobookshelf administrators may still sign in when that server is configured.
+    url=server.get()['abs_url']
+    if url and username not in server.users():
+        try:
+            r=requests.post(url+'/login',json={'username':username,'password':password},timeout=12,allow_redirects=False)
+            u=r.json().get('user',{}) if r.ok else {}
+        except (requests.RequestException,ValueError):u={}
+        if u.get('type') in ('root','admin'):return start_session(u['username'],u.get('token') or u.get('accessToken'))
+    failed.append(time.time())
+    return jsonify(error='Wrong username or password'),401
 @app.post('/session')
 def session():return jsonify(username=request.user['username'])
 @app.post('/logout')
@@ -282,9 +315,10 @@ def search():
         """(name, key, work) for every source that can answer this term."""
         jobs=[]
         def add(name,key,work):jobs.append((name,key+(term.casefold(),),work))
-        if libraries:
+        if libraries and torbox:
             add('TorBox Cache',('cache',kind),lambda:p.cached(term,kind))
             add('TorBox Cloud',('cloud',),lambda:p._cloud(term))
+        if libraries:
             if kind in ('','audio'):add('LibriVox',('librivox',lang),lambda:p.librivox(term,lang))
             if kind in ('','ebook'):add('Gutenberg',('gutenberg',lang),lambda:p.gutenberg(term,lang))
         for k in ([kind] if kind else ['audio','ebook','comic']):
@@ -295,6 +329,7 @@ def search():
                 add(src['name'],('own',src['id'],src['url'],k,broad),lambda k=k,src=src:connections.direct(src,term,k,broad))
         return jobs
     own=connections.read()['sources']
+    torbox=connections.read().get('torbox') or os.getenv('TORBOX_API_KEY')
     try:prowlarr=p.prowlarr_ids()
     except Exception:
         prowlarr={};warnings.append('Default Prowlarr unavailable')
@@ -453,7 +488,7 @@ def repair_run(directory,j):
         errors=[]
         for n,path in enumerate(x for x in saved if x.is_file()):
             j.update(status='Repairing',detail='Downloading release '+str(n+1))
-            with tempfile.TemporaryDirectory(dir='/downloads') as tmp:
+            with tempfile.TemporaryDirectory(dir=server.download_dir()) as tmp:
                 try:p.usenet_data(path.read_bytes(),Path(tmp),suffixes,update)
                 except p.Cancelled:raise
                 except RuntimeError as e:
@@ -488,7 +523,7 @@ def repair(directory):
         worker.submit(repair_run,directory,j)
 streaming.on_broken=repair
 
-def stream_run(x,b,j,token,alternatives=()):
+def stream_run(x,b,j,alternatives=()):
     """Add a title to the library without downloading its files."""
     try:
         def check():
@@ -530,7 +565,7 @@ def stream_run(x,b,j,token,alternatives=()):
             j['active']=False
             persist()
 
-def run(x,b,j,token,alternatives=()):
+def run(x,b,j,alternatives=()):
     try:
         def check():
             if j.get('cancel'):raise p.Cancelled('Canceled')
@@ -540,7 +575,7 @@ def run(x,b,j,token,alternatives=()):
             check()
             j.update(progress=percent,detail=detail)
         update.check=check
-        with tempfile.TemporaryDirectory(dir='/downloads') as tmp:
+        with tempfile.TemporaryDirectory(dir=server.download_dir()) as tmp:
             download_sources(x,alternatives,tmp,update)
             update(92,'Checking files')
             files=list(Path(tmp).iterdir())
@@ -565,12 +600,18 @@ def run(x,b,j,token,alternatives=()):
                     stage.rename(dest)
                     j.update(committed=True,ino=dest.stat().st_ino)
             finally:shutil.rmtree(stage,ignore_errors=True)
+        connected=server.audiobookshelf()
+        if not connected:
+            j.update(status='Saved',progress=100,detail='Available in My Library')
+            return
+        absurl,headers,library_id=connected
         update(98,'Updating Audiobookshelf')
-        r=requests.post(absurl+lib+'/scan',headers={'Authorization':'Bearer '+token},timeout=30)
+        lib='/api/libraries/'+library_id
+        r=requests.post(absurl+lib+'/scan',headers=headers,timeout=30)
         if r.ok:
             for _ in range(15):
                 time.sleep(2)
-                res=requests.get(absurl+lib+'/items?limit=0',headers={'Authorization':'Bearer '+token},timeout=15)
+                res=requests.get(absurl+lib+'/items?limit=0',headers=headers,timeout=15)
                 if res.ok and any(i.get('path')==str(dest) and not i.get('isMissing') for i in res.json()['results']):
                     j.update(status='Import complete',progress=100,detail='Available in Audiobookshelf')
                     return
@@ -586,27 +627,35 @@ def run(x,b,j,token,alternatives=()):
             j['active']=False
             persist()
 
+def remove_folder(directory):
+    """Delete a title, and its entry in Audiobookshelf when one is connected. Returns an error text."""
+    connected=server.audiobookshelf()
+    item=None
+    if connected:
+        absurl,h,library_id=connected
+        try:
+            res=requests.get(absurl+'/api/libraries/'+library_id+'/items?limit=0',headers=h,timeout=12)
+            res.raise_for_status()
+            item=next((x for x in res.json()['results'] if x['path']==str(directory)),None)
+        except Exception:return 'Audiobookshelf is not reachable, so nothing was deleted.'
+    trash=directory.with_name('.delete-'+secrets.token_hex(12))
+    try:directory.rename(trash)
+    except OSError:return 'The server may not change this folder.'
+    if item:
+        try:requests.delete(absurl+'/api/items/'+item['id'],headers=h,timeout=15).raise_for_status()
+        except Exception:
+            trash.rename(directory)
+            return 'Audiobookshelf refused, so nothing was deleted.'
+    shutil.rmtree(trash,ignore_errors=True)
+
 @app.post('/library/<item_id>/delete')
 def delete_title(item_id):
     directory=library._locate(item_id)[0]
     with gate:
         if any(j.get('active') and j.get('title')==directory.name for j in jobs.values()):
             return jsonify(error='This title is still being imported.'),409
-        h={'Authorization':'Bearer '+request.user['token']}
-        try:
-            res=requests.get(absurl+lib+'/items?limit=0',headers=h,timeout=12)
-            res.raise_for_status()
-            item=next((x for x in res.json()['results'] if x['path']==str(directory)),None)
-        except Exception:return jsonify(error='Audiobookshelf is not reachable, so nothing was deleted.'),409
-        trash=directory.with_name('.delete-'+secrets.token_hex(12))
-        try:directory.rename(trash)
-        except OSError:return jsonify(error='The server may not change this folder.'),409
-        if item:
-            try:requests.delete(absurl+'/api/items/'+item['id'],headers=h,timeout=15).raise_for_status()
-            except Exception:
-                trash.rename(directory)
-                return jsonify(error='Audiobookshelf refused, so nothing was deleted.'),409
-        shutil.rmtree(trash,ignore_errors=True)
+        problem=remove_folder(directory)
+    if problem:return jsonify(error=problem),409
     return jsonify(ok=True)
 
 @app.post('/job')
@@ -623,19 +672,8 @@ def job_action():
             dest=Path('/local')/j['title']
             if dest.parent!=Path('/local') or dest.is_symlink() or not dest.is_dir() or dest.stat().st_ino!=j['ino']:
                 return jsonify(error='Folder changed. Deletion refused.'),409
-            h={'Authorization':'Bearer '+request.user['token']}
-            res=requests.get(absurl+lib+'/items?limit=0',headers=h,timeout=12)
-            res.raise_for_status()
-            item=next((x for x in res.json()['results'] if x['path']==str(dest)),None)
-            if not item:return jsonify(error='Library entry not found'),409
-            trash=Path('/local/.delete-'+secrets.token_hex(12))
-            dest.rename(trash)
-            try:
-                requests.delete(absurl+'/api/items/'+item['id'],headers=h,timeout=15).raise_for_status()
-            except Exception:
-                trash.rename(dest)
-                return jsonify(error='Could not delete files'),409
-            shutil.rmtree(trash)
+            problem=remove_folder(dest)
+            if problem:return jsonify(error=problem),409
         elif action!='dismiss':abort(400)
         del jobs[k]
         persist()
@@ -853,12 +891,13 @@ def download():
                     and (not years or not other or bool(years & other))):
                     alternatives.append(candidate);seen.add(key)
                     if len(alternatives)==2:break
-        worker.submit(stream_run if stream else run,x,b,j,u['token'],alternatives)
+        worker.submit(stream_run if stream else run,x,b,j,alternatives)
     return jsonify(ok=True,jobId=j['id'])
 @app.post('/jobs')
 def status():
     with gate:return jsonify(jobs=[dict(j) for j in reversed(jobs.values())])
 
+server.install(app,sessions)
 connections.install(app)
 releasefmt.install(app)
 import library

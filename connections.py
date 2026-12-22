@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import urlsplit,urljoin,urlencode
 import xml.etree.ElementTree as ET
 from flask import request,jsonify
+import server
 
 cfg=Path('/settings/connections.json')
 lock=threading.Lock()
@@ -101,11 +102,15 @@ def nntp(host,port,user,password):
             if code==b'281':return
             if code!=b'381':break
         raise RuntimeError('Usenet authentication failed')
+def builtin():return server.get()['downloader']=='builtin'
 def sabservers():
+    if builtin():
+        return [dict(x,enable=1) for x in sorted(read().get('nntp',[]),key=lambda x:x.get('priority',0))]
     import providers as p
     return sorted(p.sab('get_config',section='servers')['config']['servers'],key=lambda x:x['priority'])
 def sabpost(**kw):
-    r=requests.post('http://aiobooks-sab:8080/api',data=dict(output='json',apikey=os.environ['SAB_KEY'],**kw),timeout=25)
+    s=server.get()
+    r=requests.post(s['sab_url']+'/api',data=dict(output='json',apikey=s['sab_key'],**kw),timeout=25)
     r.raise_for_status()
     result=r.json()
     if result.get('status') is False:raise RuntimeError('SABnzbd rejected the change.')
@@ -132,6 +137,7 @@ def server_action(d,editing,action,key):
     if not 1<=count<=100 or not 0<=priority<=len(entries):raise ValueError()
     if not user or any(c in user for c in '\r\n'):raise RuntimeError('Username required')
     if key:nntp(host,port,user,key)
+    elif builtin():nntp(host,port,user,old['password'])
     else:
         tested=sabpost(mode='config',name='test_server',server=editing,host=host,port=port,ssl=1,ssl_verify=2,username=user,password='********')['value']
         if not tested['result']:raise RuntimeError('SABnzbd authentication failed.')
@@ -140,6 +146,12 @@ def server_action(d,editing,action,key):
     name=editing or host
     order=[x['name'] for x in entries if x['name']!=editing]
     order.insert(priority,name)
+    if builtin():
+        with lock:
+            # Renaming the host keeps one entry per server.
+            c=read();c['nntp']=[x for x in c.get('nntp',[]) if x['name']!=name];save(c)
+            remember_server(name,host,port,user,key or old['password'],count,order)
+        return
     with lock:
         options=dict(host=host,port=port,username=user,ssl=1,ssl_verify=2,connections=count,priority=order.index(name),enable=1,optional=1,required=0,timeout=20)
         if key:options['password']=key

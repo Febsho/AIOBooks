@@ -237,6 +237,57 @@ function servers(){
  content.append(text('p','Loading …','prefLabel'));
  return {box,load:()=>api('/progress',{action:'status'}).then(result=>{syncing=result;fill()}).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
 }
+// Downloader, folders, the optional Audiobookshelf server and user accounts.
+let serverData=null;
+function serverSettings(){
+ const box=group('Server',text('p','Applies to everyone on this server.','prefLabel')),content=text('div');box.append(content);
+ const fill=()=>{
+   const s=serverData.settings,form=text('form','','serverForm'),message=text('p','','prefLabel');
+   const downloader=choose([['builtin','Built in'],['sabnzbd','SABnzbd']],s.downloader,()=>show());
+   const folder=field('Download folder','text',s.download_dir);
+   const sabUrl=field('SABnzbd address','url',s.sab_url),sabKey=field(s.sab_key_set?'SABnzbd API key (saved)':'SABnzbd API key','password');
+   const absUrl=field('Audiobookshelf address (empty: not used)','url',s.abs_url),absKey=field(s.abs_key_set?'API key (saved)':'Audiobookshelf API key','password');
+   const absLib=field('Library ID (empty: first book library)','text',s.abs_library);
+   const sab=text('div');sab.append(sabUrl,sabKey);
+   const show=()=>{sab.hidden=downloader.value!=='sabnzbd'};show();
+   const save=text('button','Save','primary');
+   form.append(row('Downloader',downloader,'Built in needs your Usenet server under Connections'),
+     row('Download folder',folder,'A folder inside the container'),sab,
+     text('p','Audiobookshelf (optional)','prefLabel'),absUrl,absKey,absLib,save,message);
+   form.onsubmit=async e=>{
+     e.preventDefault();save.disabled=true;message.textContent='Checking …';
+     try{serverData=await api('/server',{action:'save',downloader:downloader.value,download_dir:folder.value,sab_url:sabUrl.value,sab_key:sabKey.value,abs_url:absUrl.value,abs_key:absKey.value,abs_library:absLib.value});fill();notify('Server settings saved.')}
+     catch(err){message.textContent=err.message;save.disabled=false}
+   };
+   content.replaceChildren(form,accounts(fill))
+ };
+ content.append(text('p','Loading …','prefLabel'));
+ return {box,load:()=>api('/server').then(r=>{serverData=r;fill()}).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
+}
+function accounts(redraw){
+ const box=text('div'),message=text('p','','prefLabel');
+ const send=async(data,done)=>{
+   try{serverData=await api('/server',data);redraw();notify(done)}catch(err){message.textContent=err.message}
+ };
+ box.append(text('p','Users','prefLabel'));
+ for(const name of serverData.users){
+   const control=name===serverData.me?text('span','You'):button('Remove',async()=>{
+     if(await ask('Remove '+name+'?','This account can no longer sign in.','Remove'))send({action:'removeuser',username:name},'User removed.')
+   },'danger');
+   box.append(row(name,control))
+ }
+ const add=text('form','','serverForm'),name=field('New username','text'),pass=field('Password (8+ characters)','password');
+ add.append(name,pass,text('button','Add user','primary'));
+ add.onsubmit=e=>{e.preventDefault();send({action:'adduser',username:name.value,password:pass.value},'User added.')};
+ box.append(add);
+ if(serverData.users.includes(serverData.me)){
+   const change=text('form','','serverForm'),old=field('Current password','password'),next=field('New password','password');
+   change.append(old,next,text('button','Change my password','primary'));
+   change.onsubmit=e=>{e.preventDefault();send({action:'password',current:old.value,password:next.value},'Password changed.')};
+   box.append(change)
+ }
+ box.append(message);return box
+}
 // How releases are shown, filtered and ordered, stored on the server for this account.
 const PRESETS={
  // Empty means the built-in clean layout.
@@ -303,15 +354,15 @@ count(language(streams,'de')) > 0 ? language(streams,'de') : streams`;
  return {box,load}
 }
 function draw(){
- const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers(),sync=servers();
+ const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers(),sync=servers(),host=serverSettings();
  // Kept across redraws, so unsaved rules survive a change of appearance.
  if(!rules||rulesUser!==by('user').textContent){rules=releases();rulesUser=by('user').textContent;rules.load()}
  const close=button('×',()=>dialog.close());close.setAttribute('data-close','');close.setAttribute('aria-label','Close');
  head.append(text('h2','Settings'),close);
- dialog.replaceChildren(head,appearance(),general(),playback(),rules.box,sync.box,track.box,backup());
+ dialog.replaceChildren(head,appearance(),general(),playback(),rules.box,host.box,sync.box,track.box,backup());
  dialog.scrollTop=top;
  // Redrawn after a change of appearance, so both lists load again.
- sync.load();return track
+ sync.load();host.load();return track
 }
 by('prefsBtn').onclick=()=>{const track=draw();dialog.showModal();dialog.scrollTop=0;track.load()};
 

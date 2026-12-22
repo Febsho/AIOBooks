@@ -4,7 +4,7 @@ The details behind each feature. For an introduction and setup, see the [README]
 
 ## Indexers and daily catalogs
 
-Under **Connections**, choose Prowlarr or NZBHydra2, enter the service base URL and API key, then select **Test & save**. Prowlarr uses the v1 API and enabled Usenet indexers. Hydra uses the Newznab API. The existing NEWZNAB_URL and NEWZNAB_API_KEY pair is optional for installations configured through the UI. SABnzbd still requires SAB_KEY.
+Under **Connections**, choose Prowlarr or NZBHydra2, enter the service base URL and API key, then select **Test & save**. Prowlarr uses the v1 API and enabled Usenet indexers. Hydra uses the Newznab API. The existing NEWZNAB_URL and NEWZNAB_API_KEY pair is optional for installations configured through the UI. SABnzbd is optional, see below.
 
 For private services set INDEXER_ORIGINS in .env to a comma-separated list of exact trusted origins, for example `http://prowlarr:9696,http://nzbhydra2:5076`. Use reachable Docker hostnames on the shared network. HTTP carries keys in clear text, so use HTTPS outside an isolated network. Recreate the application container after environment changes. Configure each service to generate download links using its reachable address.
 
@@ -22,13 +22,17 @@ Release names are shown cleaned up: the catalog title for sure matches, then for
 
 `/* Name */` before a rule names it; `{release.preferred}` shows the name of the preferred rule that matched. Rules apply to title search, not to the chapter list or titles already in BookOrbit. AIOStreams configurations cannot be imported.
 
+## Downloader
+
+The built-in downloader uses the Usenet servers under **Connections**. It fetches up to 10 articles at a time, repairs damaged releases with PAR2 and unpacks RAR, ZIP and 7z archives, including the password named in the NZB. It works in the download folder and moves finished titles to the library. To use SABnzbd instead, choose it under **Settings → Server**; its completed folder has to be `complete` inside the download folder.
+
 ## Streaming from Usenet
 
 A Usenet release can be played without downloading it: review a release and choose **Stream**. It is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
 
 AIOBooks connects to your Usenet server itself, so no extra service is needed. SABnzbd hides stored passwords, so after updating, open **Connections**, edit each download server, enter its password again and save. The password is stored in `/settings/connections.json` (readable by the app user only). Streaming uses up to 10 connections per server, which count against your account limit together with SABnzbd.
 
-Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases need **Download**. If articles disappear later, AIOBooks switches to another saved release with identical content (tick *try up to two other matching Usenet releases* when streaming). Otherwise SABnzbd downloads the title with PAR2 repair in the background, and it becomes a normal library title. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
+Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases need **Download**. If articles disappear later, AIOBooks switches to another saved release with identical content (tick *try up to two other matching Usenet releases* when streaming). Otherwise the downloader fetches the title with PAR2 repair in the background, and it becomes a normal library title. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
 
 ## How release search works
 

@@ -3,6 +3,7 @@ import requests
 import languages
 
 def search(q,kind,lang):
+    if not Path('/settings/orbit.key').exists():return []
     key=Path('/settings/orbit.key').read_text().strip()
     r=requests.post('http://bookorbit-app:3000/api/v1/libraries/1/books',
         headers={'X-API-Key':key},json={'q':q,'pagination':{'page':0,'size':50},'collapseSeries':False,'collapseLinked':False},timeout=5)

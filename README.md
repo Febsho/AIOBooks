@@ -8,7 +8,7 @@ Your own web app for books, audiobooks, comics and manga. Discover titles, find 
 
 - **Discover** charts, curated lists and genres.
 - **Search** your Usenet indexers and connected sources for a title.
-- **Download or stream** a release. Streaming starts without downloading the whole file.
+- **Download or stream** a release with the built-in Usenet downloader. Streaming starts without downloading the whole file.
 - **Read and listen** in the browser, on a phone or a computer.
 - **Sync** your position with Audiobookshelf and BookOrbit.
 
@@ -16,16 +16,13 @@ Your own web app for books, audiobooks, comics and manga. Discover titles, find 
 | --- | --- |
 | ![The shared library](docs/screenshots/library.png) | ![The built-in reader](docs/screenshots/reader.png) |
 
-## What you need
+AIOBooks runs on its own: it has its own accounts, library, players, readers and Usenet downloader. Audiobookshelf and SABnzbd are optional.
 
-- Docker with Docker Compose
-- [Audiobookshelf](https://www.audiobookshelf.org/). You sign in with its administrator account.
-- [Traefik](https://traefik.io/) for HTTPS, on a Docker network called `aio_network`
-- Optional: BookOrbit, Prowlarr or NZBHydra2, a Usenet server, TorBox
+## Quick start
 
-## Setup
+You need Docker with Docker Compose.
 
-**1. Get the code and create your settings file.**
+**1. Get the code.**
 
 ```bash
 git clone https://github.com/Febsho/AIOBooks-Server.git
@@ -35,39 +32,56 @@ git clone https://github.com/Febsho/AIOBooks-Server.git
 cd AIOBooks-Server
 ```
 
-```bash
-cp .env.example .env
-```
-
-**2. Fill in `.env`.**
-
-| Setting | What it is |
-| --- | --- |
-| `AIOBOOKS_HOSTNAME` | The address you will open, for example `books.example.org` |
-| `SAB_KEY` | API key of SABnzbd (needed for downloads) |
-| `NEWZNAB_URL`, `NEWZNAB_API_KEY` | Your indexer. Optional, you can also add it in the app |
-| `TORBOX_API_KEY` | Optional, for TorBox |
-| `INDEXER_ORIGINS` | Addresses of local indexers, for example `http://prowlarr:9696` |
-
-**3. Adjust the code to your server.** Some values are not settings yet:
-
-- `app.py`: the Audiobookshelf address (`absurl`) and library ID (`lib`)
-- `orbit.py`: the BookOrbit address
-
-**4. Optional files** in `data/settings`:
-
-- `orbit.key`: your BookOrbit API key
-- `tiny.bin`: the Whisper model, used to check the language of audiobooks
-
-The app runs as user `1001`, so the folders under `data` must be writable for that user.
-
-**5. Start it.**
+**2. Prepare the folders.** The app runs as user `1001`.
 
 ```bash
-docker compose up -d --build
+mkdir -p data/library data/settings data/downloads
 ```
 
-Then open your address, sign in, and add your indexer and Usenet server under **Connections**.
+```bash
+sudo chown -R 1001:1001 data
+```
+
+**3. Start it.**
+
+```bash
+docker compose -f compose.standalone.yaml up -d --build
+```
+
+**4. Create your account.** Read the setup code from the log, then open `http://your-server:8000`.
+
+```bash
+docker compose -f compose.standalone.yaml logs aiobooks
+```
+
+**5. Add your sources.** Under **Connections**, add your indexer and your Usenet server.
+
+Plain HTTP is meant for your home network only. Use HTTPS if the app is reachable from the internet.
+
+## Settings in the app
+
+Under **Settings → Server**:
+
+- **Downloader:** built in (default) or your own SABnzbd
+- **Download folder:** where downloads are unpacked. It must be a folder mounted into the container.
+- **Audiobookshelf:** optional. With an address and API key, AIOBooks also updates that library.
+- **Users:** add or remove accounts and change your password
+
+## Behind Traefik
+
+`compose.yaml` is for a server with [Traefik](https://traefik.io/) and an existing `aio_network`. Copy `.env.example` to `.env` and set `AIOBOOKS_HOSTNAME`.
+
+## Updating from an older version
+
+- Sign-in no longer goes through Audiobookshelf. Create your account with the setup code, and **use the same username as before** so your reading positions stay.
+- To keep Audiobookshelf updated after downloads, enter its address and API key under **Settings → Server**.
+- If `SAB_KEY` is set, SABnzbd stays in use. To switch to the built-in downloader, change it under **Settings → Server** and enter your Usenet password once under **Connections**.
+
+## Optional
+
+- `data/settings/orbit.key`: BookOrbit API key. The BookOrbit address is set in `orbit.py`.
+- `data/settings/tiny.bin`: Whisper model, checks the language of audiobooks
+- `.env` values such as `NEWZNAB_URL`, `TORBOX_API_KEY` and `INDEXER_ORIGINS` (local indexer addresses), see `.env.example`
 
 Never commit `.env` or the settings folder. They contain your keys.
 

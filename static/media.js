@@ -1573,7 +1573,7 @@ function forget(item){
 }
 function redraw(){if(!by('mediaLibrary').hidden)drawLibrary();window.refreshDashboard?.()}
 async function removeTitle(item){
- if(!await ask('Delete “'+item.title+'”?','Its files are removed from the server and from Audiobookshelf. This cannot be undone.','Delete'))return;
+ if(!await ask('Delete “'+item.title+'”?','Its files are removed from the server, and from Audiobookshelf if connected. This cannot be undone.','Delete'))return;
  try{
    await api('/library/'+item.id+'/delete');
    forget(item);collection=collection.filter(i=>i.id!==item.id);redraw()

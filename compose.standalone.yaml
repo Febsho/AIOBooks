@@ -1,0 +1,13 @@
+# AIOBooks on its own: no Traefik, SABnzbd or Audiobookshelf needed.
+services:
+  aiobooks:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DAILY_CATALOG_REFRESH: "true"
+    volumes:
+      - ./data/library:/local
+      - ./data/settings:/settings
+      - ./data/downloads:/downloads
