@@ -1,0 +1,96 @@
+# AIOBooks guide
+
+The details behind each feature. For an introduction and setup, see the [README](../README.md).
+
+## Indexers and daily catalogs
+
+Under **Connections**, choose Prowlarr or NZBHydra2, enter the service base URL and API key, then select **Test & save**. Prowlarr uses the v1 API and enabled Usenet indexers. Hydra uses the Newznab API. The existing NEWZNAB_URL and NEWZNAB_API_KEY pair is optional for installations configured through the UI. SABnzbd still requires SAB_KEY.
+
+For private services set INDEXER_ORIGINS in .env to a comma-separated list of exact trusted origins, for example `http://prowlarr:9696,http://nzbhydra2:5076`. Use reachable Docker hostnames on the shared network. HTTP carries keys in clear text, so use HTTPS outside an isolated network. Recreate the application container after environment changes. Configure each service to generate download links using its reachable address.
+
+Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Missing author and description fields can also be filled from Open Library author records, Google Books (matching ISBN and title), and the German National Library. External lookups send catalog identifiers to those services. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
+
+## Release list: formatter, regex and expressions
+
+Release names are shown cleaned up: the catalog title for sure matches, then format, bitrate, language, year and narrator read from the name. Usenet results have **Stream** next to **Download**.
+
+**Settings → Release list** changes how search results look and which ones appear, per account. The syntax follows AIOStreams where it fits books.
+
+- **Formatter:** name and description templates such as `{release.format} · {release.size::bytes}{? · {release.year}?}`, with modifiers, conditions like `{release.language::=de["German"||"Other"]}`, `{tools.newLine}` and `{tools.removeLine}`.
+- **Regex:** exclude, require or prefer releases by title, case-insensitive.
+- **Expressions:** a subset of the Stream Expression Language, for example `size(streams, '0B', '20MB')` or `count(language(streams,'de')) > 0 ? language(streams,'de') : streams`.
+
+`/* Name */` before a rule names it; `{release.preferred}` shows the name of the preferred rule that matched. Rules apply to title search, not to the chapter list or titles already in BookOrbit. AIOStreams configurations cannot be imported.
+
+## Streaming from Usenet
+
+A Usenet release can be played without downloading it: review a release and choose **Stream**. It is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
+
+AIOBooks connects to your Usenet server itself, so no extra service is needed. SABnzbd hides stored passwords, so after updating, open **Connections**, edit each download server, enter its password again and save. The password is stored in `/settings/connections.json` (readable by the app user only). Streaming uses up to 10 connections per server, which count against your account limit together with SABnzbd.
+
+Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases need **Download**. If articles disappear later, AIOBooks switches to another saved release with identical content (tick *try up to two other matching Usenet releases* when streaming). Otherwise SABnzbd downloads the title with PAR2 repair in the background, and it becomes a normal library title. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
+
+## How release search works
+
+A search first asks every source for the plain main title, the localized title and author plus title. Only if nothing convincing comes back does it try other spellings and the parent categories. Each indexer is asked separately and the page does not wait longer than about 40 seconds; an answer that arrives later is kept for ten minutes, so searching again shows it. A search uses at most about six requests per indexer, which counts against indexer limits.
+
+With a language selected, releases that name no language stay in the list, because most posts name none. For languages other than English they are marked **Language not stated**. Audio samples and EPUB metadata are still checked before import.
+
+## Manga chapters and Aidoku
+
+Comic titles search the connected sources too. A source is matched by the series name, so a volume in the catalog lists all chapters of that series. Audiobooks and books are not searched: Aidoku sources deliver pages to read, not audio, and web-novel text is not supported.
+
+In **Connections → Aidoku**, paste an HTTPS source-list URL that you chose, load it, search by name or source ID, then connect individual sources. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
+
+Community WASM packages are third-party extensions with network access, including the container's local network. Connect only sources you trust. Disconnecting stops future searches but leaves the package cached. Website changes, account requirements, locked chapters, source settings, unavailable translations and non-image formats can limit results. AIOBooks does not import cookies or credentials from another app. Source package paths are restricted to relative paths on the host of the source list you entered.
+
+In **Connections → Aidoku**, use **Update** to reload a package from your manually configured list. For Madokami, use **Sign in** with your existing account. Only enter credentials if you trust the installed extension. Sumidoku stores the account in its server settings, shared by this installation. Use **Sign out** to remove the login.
+
+Comix v29 can fail with a JavaScript error on Sumidoku 1.24's embedded WebView. **Reset cache** clears the provider session. It cannot fix incompatible JavaScript. If you already operate a compatible browser backend, the runtime accepts its URL through `SUMIDOKU_NET_BROWSER_TRAWL`. This is optional and has not been verified with Comix. Interactive provider checks may still require the native app.
+
+Open a manga and choose **Browse available chapters**. Filter the list by source or translation group and sort by chapter number. **Select visible** adds the filtered numbers to your selection. These filters only narrow the chapter picker. The resulting number selection is shared across download sources. Search by number, title or source, then select chapters and press **Search chapters**. You can also enter up to 100 numbers or ranges, such as 2, 4–6, 8.5. **All** restores the series search. The menu fetches chapter lists in pages of 100 per connected source. Unnumbered specials can be reviewed directly. Indexer and Aidoku results share the Sources list. MangaDex defaults to English when All is selected. Downloads use CBZ for image chapters, limited to 600 pages, 24 MiB per image and 1 GiB total.
+
+The four catalogs warm concurrently. Daily snapshots use /settings/daily-v6-*.json. Existing v5 shelves remain available during the first refresh. Use the **All titles** button to filter and sort an entire category or a single shelf. The browser reuses category results and their rendered shelves for up to 30 minutes or until the UTC date changes.
+
+Open Library previews are cached in /settings/covers with a periodic 512 MiB cleanup. Only IDs returned in the signed-in catalog can be requested. If the medium preview fails, the server also checks Google Books by ISBN when available. If no server preview is found, the browser can fall back to the original cover host and finally a typographic card. Comic discovery prefers English metadata while retaining international releases.
+
+## Discover
+
+Curated lists and genre cards use the daily catalog for each media type. Community Prompts are local to this server. Each signed-in account can recommend one catalog title per prompt and media type. Choose another title to replace a pick or select the same pick again to remove it. Only totals and your own picks appear in the app. Usernames and title IDs are stored in `/settings/discover.sqlite3`. Keep that volume writable and persistent.
+
+## Comic discovery
+
+The image includes a starter catalog of bibliographic records from [Open Library](https://openlibrary.org/developers/dumps), with work IDs and cover references in `comic-shelves.json`. Cover images are fetched separately. Publisher and genre shelves refresh daily into `/settings/daily-v7-comic.json` and merge with the starter selection. Counts refer to catalog works, not available download releases or individual issues.
+
+## International charts
+
+Books, audiobooks and comics include daily Apple Books chart feeds from the US, UK, Germany and France. Comics use the Graphic Novels feed. The combined selection alternates markets and limits repeated authors or publishers per market. Each market keeps its last successful results in `/settings/apple-charts-*.json`. No Apple account is required. The source link in title details opens the Apple Books listing. Chart presence does not indicate download availability.
+
+### My Library
+
+Open **My Library** to browse the shared library under `/local` (one folder per title, with optional `metadata.json` and `cover.jpg`). All signed-in users can access these files. Reading and listening positions are stored per account on the server, so every device continues at the same place.
+
+- Play browser-compatible audio with speed controls, a sleep timer and a mini-player. Multiple tracks are sorted by filename.
+- Read DRM-free EPUB, PDF, CBZ, TXT and compatible MOBI/FB2 files. Manga starts right-to-left. CBR and AZW files require an external reader.
+
+### Sync with Audiobookshelf and BookOrbit
+
+Positions are exchanged in both directions and the newest one wins. Open **Settings → Sync**. Audiobookshelf works through your sign-in; to keep syncing after a server restart, connect it with an API key or your username and password. BookOrbit needs an API key with read and write access (left empty, `/settings/orbit.key` is used). Titles are matched by folder name, otherwise by exact title and author. A background pass runs about every 90 seconds while the server is up, and opening a title fetches its latest position first. Keys are stored in `/settings/progress.json`.
+
+Comics, manga and PDFs sync by page, audiobooks by second. EPUB page numbers differ between readers, so those sync as a percentage. The Audiobookshelf EPUB reader keeps its own location and may not jump to that percentage.
+
+### Reading
+
+Book pages are rendered for the pixels of your screen, and EPUB, MOBI and FB2 text is laid out for its shape; choose the size under **Text size**. Zoom with two fingers or a double tap on a phone, and with Ctrl + wheel, the trackpad, a double click, the buttons or +/- on a computer.
+
+### Overview, reader and activity
+
+**Overview** opens on sign-in. Use **Discovery** for the four catalogs. **History** groups activity by local day and title. **Statistics** includes a 52-week calendar, reading and listening time, streaks and page views. These estimates start with this version, live in browser storage per account and do not sync across devices. Revisited pages count again. Reading time pauses after five idle minutes or when the tab is hidden, except during read-aloud.
+
+In the reader, open settings to choose single pages, spreads, or a separate front cover followed by spreads. Instant turns are the default. Page curl, fade, tint, preloading, direction, edge taps and zoom are saved per format. Tap the middle to hide controls. Minimize to return from the bottom bar.
+
+The audio player probes file durations and embedded chapters with FFprobe. It starts playing while preparing the combined timeline. If duration information is missing, it falls back to individual tracks.
+
+### Editing shared metadata
+
+Right-click a library card or use **•••**. Compare individual editions from Audible, Open Library, Apple Books or AniList. **Match** sends the search text to the selected provider. Use individual fields, merge lists, keep your data or choose a cover from your device. Save writes the selected changes to the shared title folder under `/local`. All signed-in users can edit shared library metadata. Audio files and embedded tags are unchanged. Page count is descriptive and does not change reader pagination. Series grouping uses metadata and infers numbered chapters or volumes when possible.
