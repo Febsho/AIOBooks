@@ -240,6 +240,38 @@ class StreamingTests(unittest.TestCase):
         self.assertIn('Once upon a time', page.json['text'])
         self.assertEqual(sorted(p.name for p in folder.iterdir()), [streaming.MANIFEST])
 
+    def test_switches_to_an_identical_release_when_articles_vanish(self):
+        data = os.urandom(PART * 40)
+        first, second = self.usenet.post([('01.mp3', data)]), self.usenet.post([('copy.mp3', data)])
+        found = streaming.prepare(first, {'.mp3'}, self.update)
+        _, client, folder = self._library(found)
+        (folder / (streaming.BACKUP % 1)).write_bytes(second)
+        for key in [k for k in self.usenet.articles if k.startswith('0-2') and k.encode() in first]:
+            del self.usenet.articles[key]
+        streaming._cache.clear()
+        url = client.post('/library', json={}).json['items'][0]['files'][0]['url']
+        with patch.object(streaming, 'on_broken', lambda d: self.fail('should not repair')):
+            self.assertEqual(client.get(url).data, data)
+        self.usenet.fetched.clear()
+        streaming._cache.clear()
+        self.assertEqual(client.get(url).data, data)
+        self.assertFalse([k for k in self.usenet.fetched if k.encode() in first])
+
+    def test_reports_a_title_it_cannot_play_anymore(self):
+        data = os.urandom(PART * 30)
+        found = streaming.prepare(self.usenet.post([('01.mp3', data)]), {'.mp3'}, self.update)
+        _, client, folder = self._library(found)
+        # Same size, other content: must not be spliced into the running file.
+        (folder / (streaming.BACKUP % 1)).write_bytes(self.usenet.post([('01.mp3', os.urandom(PART * 30))]))
+        self.usenet.articles = {k: v for k, v in self.usenet.articles.items() if k.encode() not in
+                                [x.encode() for x in found['volumes'][0]['ids']]}
+        streaming._cache.clear()
+        broken = []
+        url = client.post('/library', json={}).json['items'][0]['files'][0]['url']
+        with patch.object(streaming, 'on_broken', broken.append):
+            self.assertEqual(client.get(url).status_code, 502)
+        self.assertEqual(broken, [folder])
+
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'ffmpeg is not installed')
     def test_chapters_of_a_streamed_audiobook(self):
         from werkzeug.serving import make_server
@@ -255,12 +287,15 @@ class StreamingTests(unittest.TestCase):
         server = make_server('127.0.0.1', 0, app, threaded=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        library_tools._streamed.clear()
         with patch.object(streaming, 'PROBE_BASE', f'http://127.0.0.1:{server.server_port}/stream-probe/'):
             item = client.post('/library', json={}).json['items'][0]
             track = client.get('/timeline/' + item['id']).json['tracks'][0]
         self.assertAlmostEqual(track['duration'], 30, delta=1)
         self.assertEqual([c['title'] for c in track['chapters']], ['Part 0', 'Part 10', 'Part 20'])
+        # Kept with the title: a restart reads nothing from Usenet again.
+        self.usenet.articles.clear()
+        streaming._cache.clear()
+        self.assertEqual(client.get('/timeline/' + item['id']).json['tracks'][0], track)
 
 
 if __name__ == '__main__':

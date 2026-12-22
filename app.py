@@ -396,13 +396,94 @@ def add_cover(b,folder):
         except requests.RequestException:pass
 
 def stream_sources(x,alternatives,update):
-    errors=[]
+    """The first release that can be streamed, and the NZBs kept as a way back."""
+    errors=[];found=None;nzbs=[]
     for n,source in enumerate([x]+alternatives):
         update(None,'Source '+str(n+1)+' is opening')
-        try:return streaming.prepare(p.nzb(source['id']),p.extensions(source['kind']),update)
+        try:
+            data=p.nzb(source['id'])
+            if not found:found=streaming.prepare(data,p.extensions(source['kind']),update)
+            nzbs.append(data)
         except p.Cancelled:raise
         except (p.UsenetFailed,streaming.StreamError) as e:errors.append(str(e))
-    raise RuntimeError(' · '.join(dict.fromkeys(errors))+' · '+str(len(errors))+' sources tried')
+    if not found:raise RuntimeError(' · '.join(dict.fromkeys(errors))+' · '+str(len(errors))+' sources tried')
+    return found,nzbs
+
+def warm(directory):
+    """Read durations and chapters now, so the player does not wait for them later."""
+    for name,suffix in library._find_files(directory)[0]:
+        if suffix not in library._AUDIO:continue
+        try:library_tools.probe_file(directory/name)
+        except Exception as e:print('probe',type(e).__name__,flush=True)
+
+def place(tmp,directory,virtual):
+    """Put downloaded files where the streamed ones were, keeping their names and order."""
+    new=sorted((f for f in Path(tmp).iterdir() if f.is_file()),key=lambda f:library.natural_key(f.name))
+    old=sorted(virtual['files'],key=lambda f:library.natural_key(f['name']))
+    names={}
+    for f in new:
+        same=[r for r in old if r['size']==f.stat().st_size and Path(r['name']).suffix.lower()==f.suffix.lower()]
+        if len(same)==1 and same[0]['name'] not in names.values():names[f]=same[0]['name']
+    if len(new)==len(old):
+        for f,r in zip(new,old):
+            if f not in names:names[f]=Path(r['name']).stem+f.suffix.lower()
+    for f in new:
+        partial=directory/('.aio-new-'+secrets.token_hex(8))
+        shutil.copyfile(f,partial)
+        partial.replace(directory/names.get(f,f.name))
+    (directory/streaming.MANIFEST).unlink()
+    for n in range(streaming.BACKUPS):(directory/(streaming.BACKUP%n)).unlink(missing_ok=True)
+
+def repair_run(directory,j):
+    try:
+        def check():
+            if j.get('cancel'):raise p.Cancelled('Canceled')
+        def update(percent,detail):
+            check()
+            j.update(progress=percent,detail=detail)
+        update.check=check
+        virtual=streaming.manifest(directory)
+        if not virtual:raise RuntimeError('This title is not streamed anymore')
+        if shutil.disk_usage('/local').free<sum(f['size'] for f in virtual['files'])*3+8*1024**3:raise RuntimeError('Insufficient space to download a repaired copy')
+        suffixes={Path(f['name']).suffix.lower() for f in virtual['files']}
+        saved=[directory/(streaming.BACKUP%n) for n in range(streaming.BACKUPS)]
+        errors=[]
+        for n,path in enumerate(x for x in saved if x.is_file()):
+            j.update(status='Repairing',detail='Downloading release '+str(n+1))
+            with tempfile.TemporaryDirectory(dir='/downloads') as tmp:
+                try:p.usenet_data(path.read_bytes(),Path(tmp),suffixes,update)
+                except p.Cancelled:raise
+                except RuntimeError as e:
+                    errors.append(str(e));continue
+                update(95,'Copying to library')
+                with gate:
+                    check()
+                    place(tmp,directory,virtual)
+            j.update(status='Repaired',progress=100,detail='Now saved in My Library')
+            return
+        raise RuntimeError(' · '.join(dict.fromkeys(errors)) or 'No saved release to download')
+    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Repair stopped')
+    except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
+    except Exception as e:
+        print('repair',type(e).__name__,flush=True)
+        j.update(status='Error',progress=0,detail='Repair failed during: '+j.get('detail','start'))
+    finally:
+        with gate:
+            j['active']=False
+            persist()
+
+_repaired={}
+def repair(directory):
+    """A streamed title lost articles: fetch it completely, with SABnzbd's PAR2 repair."""
+    with gate:
+        title=directory.name
+        if any(v.get('title')==title and v.get('active') for v in jobs.values()):return
+        if _repaired.get(title,0)>time.time()-3600:return
+        _repaired[title]=time.time()
+        key=secrets.token_hex(16)
+        j=jobs[key]=dict(id=key,active=True,repair=True,title=title,kind='audio',progress=None,detail='Parts are missing on Usenet',status='Queued')
+        worker.submit(repair_run,directory,j)
+streaming.on_broken=repair
 
 def stream_run(x,b,j,token,alternatives=()):
     """Add a title to the library without downloading its files."""
@@ -415,7 +496,7 @@ def stream_run(x,b,j,token,alternatives=()):
             check()
             j.update(progress=percent,detail=detail)
         update.check=check
-        found=stream_sources(x,list(alternatives),update)
+        found,nzbs=stream_sources(x,list(alternatives),update)
         if b and len(found['files'])==1:
             found['files'][0]['name']=j['title']+Path(found['files'][0]['name']).suffix.lower()
         update(95,'Adding to library')
@@ -425,6 +506,7 @@ def stream_run(x,b,j,token,alternatives=()):
         try:
             stage.mkdir()
             (stage/streaming.MANIFEST).write_text(json.dumps(found))
+            for n,data in enumerate(nzbs[:streaming.BACKUPS]):(stage/(streaming.BACKUP%n)).write_bytes(data)
             if b or x['requested']:
                 (stage/'metadata.json').write_text(json.dumps(import_metadata(b,x.get('chapterLang') or x['requested']),ensure_ascii=False))
             if b:add_cover(b,stage)
@@ -434,6 +516,7 @@ def stream_run(x,b,j,token,alternatives=()):
                 j.update(committed=True,ino=dest.stat().st_ino)
         finally:shutil.rmtree(stage,ignore_errors=True)
         j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was downloaded')
+        threading.Thread(target=warm,args=(dest,),daemon=True).start()
     except p.Cancelled:j.update(status='Canceled',progress=0,detail='Stopped')
     except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
     except Exception as e:
@@ -749,7 +832,7 @@ def download():
     with gate:
         if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started'),409
         key=secrets.token_hex(16)
-        j=dict(id=key,active=True,title=title,kind=x['kind'],progress=None,detail='Waiting for download',status='Queued')
+        j=dict(id=key,active=True,title=title,kind=x['kind'],stream=stream,progress=None,detail='Waiting for download',status='Queued')
         jobs[key]=j
         alternatives=[]
         if request.json.get('allowFallback') is True and x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):

@@ -436,7 +436,20 @@ audio.onended=()=>{
  if(active?.files[track+1])startTrack(active,track+1);
  else by('playerStatus').textContent='Finished'
 };
-audio.onerror=()=>{if(active)by('playerStatus').textContent='Audio unavailable. Check your session or file format.'};
+audio.onerror=()=>{if(active)by('playerStatus').textContent=active.stream?'Parts are missing. A repaired copy is downloading · see Activity.':'Audio unavailable. Check your session or file format.'};
+// Phones only let sound start from a tap, so claim the player while the stream is still being prepared.
+window.primeAudio=()=>{
+ if(active)return;
+ audio.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+ audio.play().catch(()=>{})
+};
+// A repaired title has real files under the same addresses; continue where it stopped.
+window.reloadTitle=folder=>{
+ if(active?.folder!==folder)return;
+ const playing=!audio.paused||!!audio.error,at=saved(active).value||0;
+ active.stream=false;timeline=null;inspectAudio(active);
+ startTrack(active,track,at,playing)
+};
 by('toggleAudio').onclick=by('miniToggle').onclick=toggle;
 by('miniStop').onclick=by('playerStop').onclick=stop;
 by('trackSelect').onchange=e=>changeChapter(Number(e.target.value));

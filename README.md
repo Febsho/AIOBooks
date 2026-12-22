@@ -33,11 +33,11 @@ Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at s
 
 ## Streaming from Usenet
 
-A Usenet release can be played without downloading it: review a release and choose **Stream**. The title appears in My Library. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
+A Usenet release can be played without downloading it: review a release and choose **Stream**. It is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
 
 AIOBooks connects to your Usenet server itself, so no extra service is needed. SABnzbd hides stored passwords, so after updating, open **Connections**, edit each download server, enter its password again and save. The password is stored in `/settings/connections.json` (readable by the app user only). Streaming uses up to 10 connections per server, which count against your account limit together with SABnzbd.
 
-Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases need **Download**. There is no PAR2 repair, so a release with missing articles fails; **Download** may still repair it. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
+Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases need **Download**. If articles disappear later, AIOBooks switches to another saved release with identical content (tick *try up to two other matching Usenet releases* when streaming). Otherwise SABnzbd downloads the title with PAR2 repair in the background, and it becomes a normal library title. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
 
 ## How release search works
 

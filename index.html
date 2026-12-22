@@ -1192,9 +1192,11 @@ async function reviewDownload(btn,r){
    payload.stream=stream;
    payload.allowFallback=!!canFallback&&$('fallbackChoice').checked;
    transfers.set(r.id,{active:true});paintDownload(btn);
+   if(stream)window.primeAudio?.();
    leaveReview();
    try{
      const result=await api('/download',payload);
+     if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()
    }catch(e){transfers.delete(r.id);paintDownload(btn);notify(e.message)}
@@ -1310,12 +1312,25 @@ function renderSources(){let box=$('sources'),all=$('uncertain').checked||!sourc
  bindDownload(btn,r);
  }box.append(row)}}
 $('uncertain').onchange=renderSources;$('rescan').onclick=findSources;$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources();if(current.kind==='manga')browseChapters()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
+const playWhenReady=new Set(),repairs=new Set();
+function followStreams(jobs){
+ for(const job of jobs){
+   if(playWhenReady.has(job.id)&&!job.active){
+     playWhenReady.delete(job.id);
+     if(job.committed){if(dialog.open)dialog.close();window.openLibrary?.(job.title)}
+     else if(job.status==='Error')notify(job.detail)
+   }
+   if(job.repair&&job.active)repairs.add(job.id);
+   else if(repairs.delete(job.id)&&job.status==='Repaired')window.reloadTitle?.(job.title)
+ }
+}
 let previous='',jobsRevision=0;async function refreshJobs(){let revision=++jobsRevision;try{let d=await api('/jobs'),sig=JSON.stringify(d);if(revision!==jobsRevision)return;for(let [source,state] of transfers){
  if(!state.id)continue;
  let job=d.jobs.find(j=>j.id===state.id);
  if(job)transfers.set(source,job);else transfers.delete(source);
 }
 document.querySelectorAll('.transfer').forEach(paintDownload);
+followStreams(d.jobs||[]);
 if(sig===previous)return;previous=sig;let box=$('jobs'),widths=new Map([...box.children].map(r=>[r.dataset.job,r.querySelector('.progress span')?.style.width]));box.replaceChildren();for(let j of d.jobs||[]){let row=text('div','','job'),info=text('div','','info'),act=text('div','','actions');info.append(text('strong',j.title),text('div',[j.status,j.detail,j.progress!=null?Math.round(j.progress)+'%':''].filter(Boolean).join(' · '),'small'));row.dataset.job=j.id;const state=j.active?'run':/fail|error|cancel|interrupt/i.test(j.status||'')?'fail':'done';row.classList.add(state);row.append(text('span',{run:'↓',fail:'!',done:'✓'}[state],'jobIcon'));if(j.active){let p=text('div','','progress'),s=text('span');p.classList.toggle('pending',j.progress==null);s.style.width=(j.progress||0)+'%';if(widths.get(j.id)&&j.progress!=null){s.style.width=widths.get(j.id);requestAnimationFrame(()=>requestAnimationFrame(()=>s.style.width=j.progress+'%'))}p.append(s);info.append(p)}
  function action(label,a){let b=text('button',label,'btn');b.onclick=async()=>{if(a==='delete'&&!await ask('Delete files?','“'+j.title+'” is removed from the server. This cannot be undone.','Delete'))return;try{await api('/job',{id:j.id,action:a});await refreshJobs()}catch(e){notify(e.message)}};act.append(b)}
  if(j.committed){let open=text('button','Open in Library','btn');open.onclick=()=>window.openLibrary?.(j.title);act.append(open)}

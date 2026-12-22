@@ -56,19 +56,17 @@ def probe(path,mtime,size):
     return dict(duration=duration,chapters=chapters)
 
 
-_streamed = {}
-
-
 def probe_file(path):
     """Duration and chapters of a library file, whether it is on disk or streamed."""
     found = streaming.entry(path.parent, path.name) if not path.exists() else None
     if not found:
         st = path.stat()
         return probe(path, st.st_mtime_ns, st.st_size)
-    key = str(path), found[1]['size']
-    if key not in _streamed:
-        _streamed[key] = probe.__wrapped__(streaming.probe_url(*found), 0, 0)
-    return _streamed[key]
+    if not found[1].get('probe'):
+        result = probe.__wrapped__(streaming.probe_url(*found), 0, 0)
+        streaming.remember(path.parent, path.name, 'probe', result)
+        return result
+    return found[1]['probe']
 
 
 def audible(query,region,author=''):

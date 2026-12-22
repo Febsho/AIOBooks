@@ -153,6 +153,9 @@ def usenet(url,folder,ext,update,direct=False):
     update(None,'Fetching NZB')
     try:data=conn.fetch(url,64<<20) if direct else _fetch(url,64<<20)
     except Exception:raise UsenetFailed('NZB download failed · Check indexer or TLS') from None
+    usenet_data(data,folder,ext,update)
+
+def usenet_data(data,folder,ext,update):
     if b'<nzb' not in data[:65536]:raise UsenetFailed('Invalid NZB file')
     update(None,'Sending to SABnzbd')
     response=sab('addfile',{'name':('book.nzb',data)},nzbname='book-'+secrets.token_hex(8))

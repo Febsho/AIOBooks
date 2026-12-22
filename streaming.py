@@ -26,6 +26,8 @@ from flask import Response, abort, request
 import connections
 
 MANIFEST = '.aio-stream.json'
+BACKUP = '.aio-stream-%d.nzb'
+BACKUPS = 3
 CACHE_DIR = Path('/tmp/aiobooks-stream')
 CACHE_LIMIT = 96 << 20
 BOOK_LIMIT = 512 << 20
@@ -193,7 +195,7 @@ def ydecode(article):
     data = b''.join(out)
     crc = _field(lines[end], b'pcrc32')
     if crc and int(crc, 16) != zlib.crc32(data):
-        raise StreamError('Damaged article')
+        raise Missing('Damaged article on Usenet server')
     name = begin.partition(b' name=')[2].strip()
     try:
         name = name.decode()
@@ -608,15 +610,35 @@ def prepare(nzb, extensions, update):
 
 # ---- serving ----
 
+_manifests = {}
+_manifest_lock = threading.RLock()
+# Called with a title folder when its posted articles can no longer be played.
+on_broken = None
+
+
 def manifest(directory):
+    """The stream description of a title folder. Treat the result as read-only."""
     path = Path(directory) / MANIFEST
     try:
-        if path.is_symlink() or path.stat().st_size > 64 << 20:
+        if path.is_symlink():
             return None
+        stat = path.stat()
+        if stat.st_size > 64 << 20:
+            return None
+        stamp = stat.st_mtime_ns, stat.st_size, stat.st_ino
+        cached = _manifests.get(path)
+        if cached and cached[0] == stamp:
+            return cached[1]
         value = json.loads(path.read_text(encoding='utf-8'))
-        return value if isinstance(value.get('files'), list) else None
+        if not isinstance(value.get('files'), list):
+            return None
     except (OSError, ValueError, AttributeError):
         return None
+    value['directory'] = str(directory)
+    if len(_manifests) >= 64:
+        _manifests.clear()
+    _manifests[path] = stamp, value
+    return value
 
 
 def entry(directory, name):
@@ -629,13 +651,115 @@ def entry(directory, name):
     return None
 
 
-def chunks(value, record, start, stop):
+def _rewrite(directory, change):
+    with _manifest_lock:
+        path = Path(directory) / MANIFEST
+        try:
+            value = json.loads(path.read_text(encoding='utf-8'))
+            change(value)
+            partial = path.with_name(MANIFEST + '.partial')
+            partial.write_text(json.dumps(value), encoding='utf-8')
+            partial.replace(path)
+        except (OSError, ValueError):
+            pass
+
+
+def remember(directory, name, key, data):
+    """Keep something learned about a streamed file, so it is not fetched again."""
+    def change(value):
+        for record in value['files']:
+            if record['name'] == name:
+                record[key] = data
+    _rewrite(directory, change)
+
+
+def _bytes(value, record, start, stop):
     position = 0
     for number, offset, length in record['parts']:
         low, high = max(start, position), min(stop, position + length)
         if low < high:
             yield from blocks(value['volumes'][number], offset + low - position, high - low)
         position += length
+
+
+_candidates = {}
+
+
+def _candidate(path):
+    stamp = str(path), path.stat().st_mtime_ns
+    if stamp not in _candidates:
+        if len(_candidates) >= 16:
+            _candidates.clear()
+        try:
+            suffixes = {Path(x['name']).suffix.lower() for x in json.loads(
+                (path.parent / MANIFEST).read_text(encoding='utf-8'))['files']}
+            _candidates[stamp] = prepare(path.read_bytes(), suffixes, lambda *a: None)
+        except (StreamError, OSError, ValueError, KeyError):
+            _candidates[stamp] = None
+    return _candidates[stamp]
+
+
+def _posted(value, record):
+    """Where the bytes of a file come from."""
+    return [(value['volumes'][n]['ids'][0], offset, length) for n, offset, length in record['parts']]
+
+
+def replacement(value, record, position):
+    """The same file from another saved release, proven by comparing content."""
+    directory = value.get('directory')
+    if not directory:
+        return None
+    start = max(0, position - 2048)
+    window = (start, position) if position else (0, min(2048, record['size']))
+    try:
+        expected = b''.join(_bytes(value, record, *window))
+    except StreamError:
+        return None
+    for number in range(1, BACKUPS):
+        path = Path(directory) / (BACKUP % number)
+        other = _candidate(path) if path.is_file() else None
+        for candidate in other['files'] if other else []:
+            if candidate['size'] != record['size'] or _posted(other, candidate) == _posted(value, record):
+                continue
+            try:
+                if b''.join(_bytes(other, candidate, *window)) != expected:
+                    continue
+            except StreamError:
+                continue
+            return other, candidate
+    return None
+
+
+def _adopt(value, record, other, candidate):
+    """Point the title at the replacement from now on."""
+    def change(stored):
+        first = len(stored['volumes'])
+        stored['volumes'] += other['volumes']
+        for item in stored['files']:
+            if item['name'] == record['name']:
+                item['parts'] = [[first + n, offset, length] for n, offset, length in candidate['parts']]
+    _rewrite(value['directory'], change)
+
+
+def chunks(value, record, start, stop):
+    position, tried = start, []
+    while position < stop:
+        try:
+            for piece in _bytes(value, record, position, stop):
+                yield piece
+                position += len(piece)
+            return
+        except Missing:
+            found = replacement(value, record, position)
+            source = _posted(*found) if found else None
+            if not found or source in tried:
+                if on_broken and value.get('directory'):
+                    on_broken(Path(value['directory']))
+                raise
+            tried.append(source)
+            other, candidate = found
+            _adopt(value, record, other, candidate)
+            value, record = dict(other, directory=value['directory']), dict(candidate, name=record['name'])
 
 
 def respond(value, record, mime=None):
