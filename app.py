@@ -831,6 +831,8 @@ def download():
             return jsonify(error='Review this release again before downloading.'),409
     stream=request.json.get('stream') is True
     if stream and (not x['source'].startswith('Usenet') or x['kind']=='manga'):return jsonify(error='This source cannot be streamed.'),400
+    if stream and request.path=='/download' and not streaming.servers():
+        return jsonify(error='Streaming needs your Usenet password once: open Connections, edit the download server, enter the password and save.'),400
     if not title or Path('/local',title).exists() or (not stream and shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3):return jsonify(error='Already in the library or insufficient space'),409
     with gate:
         if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started'),409

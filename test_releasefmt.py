@@ -46,6 +46,30 @@ class FormatterTests(unittest.TestCase):
                 self.show(template)
 
 
+class CleanNameTests(unittest.TestCase):
+    def test_release_names_become_readable(self):
+        for raw, name, extra in (
+                ('Brandon.Sanderson.-.Mistborn.01.-.The.Final.Empire.2006.UNABRIDGED.M4B-GRP',
+                 'Brandon Sanderson – Mistborn 01 – The Final Empire', dict(year='2006', edition='Ungekürzt')),
+                ('Frank Herbert - Der Wüstenplanet - gelesen von Jürgen Holdorf (2015) Hörbuch German 128kbps MP3',
+                 'Frank Herbert – Der Wüstenplanet', dict(narrator='Jürgen Holdorf', bitrate='128 kbps', year='2015')),
+                ('Frank Herbert - Dune (2015) gelesen von Jürgen Holdorf German 128kbps MP3',
+                 'Frank Herbert – Dune', dict(narrator='Jürgen Holdorf', year='2015')),
+                ('[1/12] - "George Orwell - 1984.part01.rar" yEnc (1/99)', 'George Orwell – 1984', dict(year=''))):
+            parsed = releasefmt.parse(raw)
+            self.assertEqual(parsed['clean'], name)
+            for key, value in extra.items():
+                self.assertEqual(parsed[key], value, raw)
+
+    def test_default_layout(self):
+        row = dict(title='Frank.Herbert.-.Dune.UNABRIDGED.M4B.64kbps-GRP', size=610_000_000, source='Usenet · SceneNZBs',
+                   lang='de', kind='audio', match=dict(status='confirmed', sourceYears=[]))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(releasefmt, 'PATH', Path(tmp) / 'r.json'):
+            shown = releasefmt.apply('me', [row], dict(title='Dune', author='Frank Herbert', kind='audio'))[0][0]['display']
+        self.assertEqual(shown, dict(name='Dune – Frank Herbert',
+                                     description='M4B · 64 kbps · Ungekürzt · 610.0 MB\n🇩🇪 Deutsch\nSceneNZBs'))
+
+
 class FilterTests(unittest.TestCase):
     def test_regex_filters_and_preference(self):
         self.assertEqual(titles(releasefmt.select(rules(excludedRegex=['sample']), ROWS))[-1], ROWS[1]['title'])
@@ -90,7 +114,9 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(client.post('/rules', json={'action': 'save', 'rules': {'excludedRegex': ['(']}}).status_code, 400)
             found, hidden, warning = releasefmt.apply('me', [dict(r) for r in ROWS])
             self.assertEqual((found[0]['display']['name'], hidden, warning), ('M4B', 1, ''))
-            self.assertEqual(releasefmt.apply('other', ROWS), (ROWS, 0, ''))
+            plain = releasefmt.apply('other', ROWS)
+            self.assertEqual((len(plain[0]), plain[1], plain[2]), (3, 0, ''))
+            self.assertNotIn('Unabridged', plain[0][0]['display']['name'])
             releasefmt.save('me', rules(name='{release.nope}'))
             self.assertIn('ignored', releasefmt.apply('me', ROWS)[2])
 

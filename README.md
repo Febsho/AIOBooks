@@ -33,6 +33,8 @@ Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at s
 
 ## Release list: formatter, regex and expressions
 
+Release names are shown cleaned up: the catalog title for sure matches, then format, bitrate, language, year and narrator read from the name. Usenet results have **Stream** next to **Download**.
+
 **Settings → Release list** changes how search results look and which ones appear, per account. The syntax follows AIOStreams where it fits books.
 
 - **Formatter:** name and description templates such as `{release.format} · {release.size::bytes}{? · {release.year}?}`, with modifiers, conditions like `{release.language::=de["German"||"Other"]}`, `{tools.newLine}` and `{tools.removeLine}`.

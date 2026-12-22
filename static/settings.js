@@ -239,10 +239,12 @@ function servers(){
 }
 // How releases are shown, filtered and ordered, stored on the server for this account.
 const PRESETS={
- 'Standard':['',''],
- 'Compact':['{release.format::default(\'?\')} · {release.size::bytes}{? · {release.language::upper}?}','{release.title::truncate(80)}{tools.newLine}{release.indexer}'],
- 'Detailed':['{release.preferred::exists["★ {release.preferred} · "||""]}{release.title}',
-   '{release.format::exists["{release.format}"||"Unknown format"]} · {release.size::bytes}{? · {release.quality}?}\n{? Language {release.language::upper}?}{? · {release.year}?}\n{release.source}{? · {release.indexer}?}']
+ // Empty means the built-in clean layout.
+ 'Clean (default)':['',''],
+ 'Compact':['{release.name}','{release.format}{? · {release.bitrate}?} · {release.size::bytes}{? · {release.flag}?}'],
+ 'Format first':['{release.format::default(\'?\')}{? · {release.bitrate}?}{? · {release.edition}?}',
+   '{release.name}\n{release.size::bytes}{? · {release.flag} {release.languageName}?}{? · {release.indexer}?}'],
+ 'Raw release name':['{release.title}','{release.source} · {release.size::bytes}']
 };
 const RULES=[
  ['excludedRegex','Exclude (regex)','sample|\\babridged\\b'],
@@ -262,9 +264,10 @@ function releases(){
  const preset=choose([['','Choose a preset …'],...Object.keys(PRESETS).map(n=>[n,n])],'',name=>{
    if(PRESETS[name])[inputs.name.value,inputs.description.value]=PRESETS[name]
  });
- form.append(preset,area('name','Name template','{release.title}',3),area('description','Description template','{release.format} · {release.size::bytes}',4));
+ form.append(preset,area('name','Name template','empty = clean default',3),area('description','Description template','empty = clean default',6));
  const help=text('details'),list=text('pre');help.append(text('summary','Variables and functions'),list);
- list.textContent=`{release.title} .size .format .quality .language .source .indexer
+ list.textContent=`{release.name} .clean .title (raw) .bitrate .edition .narrator .flag .languageName
+{release.title} .size .format .quality .language .source .indexer
 .year .author .match .preferred .kind .assumed
 {book.title} .author .year .kind
 {release.size::bytes}  ::upper ::lower ::title ::truncate(40)

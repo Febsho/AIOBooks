@@ -70,15 +70,68 @@ _FORMAT = re.compile(r'\b(m4b|mp3|m4a|flac|opus|epub|pdf|mobi|azw3|cbz|cbr)\b', 
 _QUALITY = re.compile(r'\b(320\s?kbps|256\s?kbps|192\s?kbps|128\s?kbps|64\s?kbps|lossless|hi.?res|retail|abridged|unabridged|1080p|4k)\b', re.I)
 
 
+# Words in a release name that describe the file, not the book.
+_NOISE = re.compile(r'\b(?:m4b|mp3|m4a|aac|flac|opus|ogg|epub|pdf|mobi|azw3|cbz|cbr|\d{2,3}\s?k(?:bps|bit)?|vbr|cbr|'
+                    r'unabridged|abridged|ungek(?:ü|ue)rzte?|gek(?:ü|ue)rzte?|ungek|audiobooks?|h(?:ö|oe)rb(?:u|ü|ue)ch(?:er)?|hoerspiel|hörspiel|'
+                    r'e-?books?|german|deutsch(?:e[rs]?)?|ger|english|eng|french|spanish|italian|retail|repost|repack|proper|complete|web-?rip|'
+                    r'digital|lossless|hi-?res|nfo|par2|yenc)\b', re.I)
+_BITRATE = re.compile(r'(?<!\d)(32|48|56|62|64|80|96|112|128|160|192|224|256|320)\s?k(?:bps|bit)?(?![a-z])', re.I)
+_YEAR = re.compile(r'(?<!\d)(19\d\d|20\d\d)(?!\d)')
+_NARRATOR = re.compile(r'\b(?:gelesen von|gesprochen von|read by|narrated by)\s+([^-–()\[\]{}|,]{3,40}?)(?=\s*(?:[-–()\[\]{}|,]|$|\b(?:19|20)\d\d\b))', re.I)
+_LANGUAGES = {'de': ('🇩🇪', 'Deutsch'), 'en': ('🇬🇧', 'English'), 'fr': ('🇫🇷', 'Français'), 'es': ('🇪🇸', 'Español'),
+              'it': ('🇮🇹', 'Italiano'), 'nl': ('🇳🇱', 'Nederlands'), 'ja': ('🇯🇵', '日本語'), 'pl': ('🇵🇱', 'Polski'),
+              'pt': ('🇵🇹', 'Português')}
+
+
+def parse(title):
+    """A readable name and the details hidden in a release name."""
+    text = re.sub(r'\byEnc\b.*$|[\[(]\s*\d+\s*/\s*\d+\s*[\])]|\.(?:nzb|rar|par2|zip|r\d\d)\b|\.part\d+\b|["\x00-\x1f]', ' ', str(title)[:300], flags=re.I)
+    if text.count(' ') < 2:
+        # Scene style: dots for spaces and the group at the end.
+        text = re.sub(r'-[A-Za-z0-9]{2,12}\s*$', ' ', text.strip()) if re.search(r'[._]', text) else text
+        text = re.sub(r'[._]+', ' ', text)
+    else:
+        text = text.replace('_', ' ')
+    narrator = _NARRATOR.search(text)
+    bitrate = _BITRATE.search(text)
+    reader = ''
+    if narrator:
+        # The reader's name ends where the file details begin.
+        reader = _NOISE.split(_BITRATE.split(narrator[1])[0])[0].strip(' .')
+    years = _YEAR.findall(text)
+    edition = 'Ungekürzt' if re.search(r'\b(unabridged|ungek\w*)', text, re.I) else (
+        'Gekürzt' if re.search(r'\b(abridged|gek(?:ü|ue)rzt\w*)', text, re.I) else '')
+    name = text if not reader else re.sub(r'\b(?:gelesen von|gesprochen von|read by|narrated by)\s+' + re.escape(reader), ' ', text, flags=re.I)
+    name = _BITRATE.sub(' ', _NOISE.sub(' ', name))
+    name = re.sub(r'[\[({]\s*(?:19|20)\d\d\s*[\])}]', ' ', name)
+    bracketed = re.findall(r'[\[({]\s*((?:19|20)\d\d)\s*[\])}]', text)
+    year = bracketed[-1] if bracketed else ''
+    if not year and len(years) == 1:
+        # A number standing alone after a dash is the title, as in "Orwell - 1984".
+        name, found = re.subn(r'(?<=[^-–|\s])\s+' + years[0] + r'(?=\s*(?:$|[-–|\[({]))', ' ', name)
+        year = years[0] if found else ''
+    name = re.sub(r'[\[({][\W_]*[\])}]', ' ', name)
+    name = re.sub(r'\s*[-–|]+(?:\s*[-–|]+)+\s*', ' – ', name)
+    name = re.sub(r'\s+[-–|]\s+', ' – ', re.sub(r'\s+', ' ', name)).strip(' -–|.,_+')
+    return dict(clean=name or str(title)[:120], bitrate=f'{bitrate[1]} kbps' if bitrate else '',
+                year=year, edition=edition,
+                narrator=reader)
+
+
 def facts(row):
     title = str(row.get('title', ''))[:300]
     service, _, indexer = str(row.get('source', '')).partition(' · ')
     fmt, quality = _FORMAT.search(title), _QUALITY.search(title)
     match = row.get('match') or {}
-    return dict(title=title, size=int(row.get('size') or 0), language=row.get('lang') or '',
+    parsed = parse(title)
+    # A language that was only assumed from the search is not shown as fact.
+    flag, language_name = _LANGUAGES.get('' if row.get('assumed') else row.get('lang') or '', ('', ''))
+    return dict(clean=parsed['clean'], bitrate=parsed['bitrate'], edition=parsed['edition'], narrator=parsed['narrator'],
+                flag=flag, languageName=language_name,
+                title=title, size=int(row.get('size') or 0), language=row.get('lang') or '',
                 format=fmt[1].upper() if fmt else '', quality=quality[1].upper() if quality else '',
                 source=service, indexer=indexer, match=match.get('status', ''), author=row.get('sourceAuthor') or '',
-                year=', '.join(str(x) for x in match.get('sourceYears', [])), assumed=bool(row.get('assumed')),
+                year=', '.join(str(x) for x in match.get('sourceYears', [])) or parsed['year'], assumed=bool(row.get('assumed')),
                 kind=row.get('kind') or '')
 
 
@@ -550,22 +603,43 @@ def render(template, data):
     return '\n'.join(line for line in text.split('\n') if _REMOVE not in line and line.strip())
 
 
+DEFAULTS = dict(
+    name='{release.preferred::exists["★ "||""]}{release.name}',
+    description='{release.format}{? · {release.bitrate}?}{? · {release.edition}?}{? · {release.size::>0["{release.size::bytes}"||""]}?}\n'
+                '{? {release.flag} {release.languageName}?}{? · {release.year}?}{? · 🎙 {release.narrator}?}\n'
+                '{release.indexer::exists["{release.indexer}"||"{release.source}"]}')
+
+
+def _data(stream, book):
+    info = dict(stream['facts'], preferred=stream['preferred'])
+    book = {k: str((book or {}).get(k, '') or '') for k in ('title', 'author', 'year', 'kind')}
+    # A sure match is named like the catalog; anything else keeps its own, cleaned up name.
+    sure = info['match'] in ('confirmed', 'plausible', 'title') and book['kind'] in ('audio', 'ebook')
+    info['name'] = ' – '.join(x for x in (book['title'], book['author']) if x) if sure and book['title'] else info['clean']
+    return dict(release=info, book=book)
+
+
+def _shown(rules, data):
+    out = {}
+    for key in TEMPLATES:
+        text = render(rules[key].strip() and rules[key] or DEFAULTS[key], data)
+        # Separators left over where a value was missing.
+        out[key] = '\n'.join(filter(None, (line.strip(' ·') for line in text.split('\n'))))
+    return out
+
+
 def apply(user, rows, book=None):
     """The account's rules applied to search results. Returns (rows, hidden, warning)."""
     rules = load(user)
-    if not any(rules.values()):
-        return rows, 0, ''
+    warning = ''
     try:
         streams, hidden = select(rules, rows, book)
-        out = []
-        for stream in streams:
-            data = dict(release={**stream['facts'], 'preferred': stream['preferred']},
-                        book={k: str((book or {}).get(k, '') or '') for k in ('title', 'author', 'year', 'kind')})
-            display = {k: render(rules[k], data) for k in TEMPLATES if rules[k].strip()}
-            out.append(dict(stream['row'], display=display) if display else stream['row'])
-        return out, hidden, ''
+        return [dict(s['row'], display=_shown(rules, _data(s, book))) for s in streams], hidden, ''
     except RuleError as e:
-        return rows, 0, f'Release list rules were ignored: {e}'
+        warning = f'Release list rules were ignored: {e}'
+    plain = {**load(''), 'name': '', 'description': ''}
+    streams, _ = select(plain, rows, book)
+    return [dict(s['row'], display=_shown(plain, _data(s, book))) for s in streams], 0, warning
 
 
 SAMPLES = [
@@ -583,7 +657,8 @@ def install(app):
         user = request.user['username']
         action = request.json.get('action', 'load')
         if action == 'load':
-            return jsonify(rules=load(user))
+            stored = load(user)
+            return jsonify(rules={**stored, **{k: stored[k] or DEFAULTS[k] for k in TEMPLATES}})
         try:
             rules = clean(request.json.get('rules'))
             rows = list(request.user.get('results', {}).values())[:40] or SAMPLES
@@ -591,10 +666,8 @@ def install(app):
             streams, hidden = select(rules, rows)
             preview = []
             for stream in streams[:5] or [dict(facts=facts(SAMPLES[0]), preferred='')]:
-                data = dict(release={**stream['facts'], 'preferred': stream['preferred']},
-                            book=dict(title='Mistborn', author='Brandon Sanderson', year='2006', kind='audio'))
-                preview.append({k: render(rules[k], data) if rules[k].strip() else '' for k in TEMPLATES})
-                preview[-1]['title'] = stream['facts']['title']
+                book = dict(title='Mistborn', author='Brandon Sanderson', year='2006', kind='audio')
+                preview.append(dict(_shown(rules, _data(stream, book)), title=stream['facts']['title']))
         except RuleError as e:
             return jsonify(error=str(e)), 400
         if action == 'save':

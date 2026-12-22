@@ -252,6 +252,8 @@ header{background:#0e0e11e8}
 #compare .reviewActions{padding:16px 24px;margin:0;border-top:1px solid var(--line);background:#151519}
 #startTransfer{background:var(--accent);color:#161316;border:0}
 #sources .formatted,#sources .source strong{white-space:pre-line}
+.sourceActions{display:flex;flex-wrap:wrap;gap:8px;flex:none}
+.sourceActions .btn{min-height:44px;touch-action:manipulation}
 #startStream{margin-left:auto;min-height:44px;touch-action:manipulation}
 @keyframes compareIn{from{opacity:0;transform:translateX(var(--from)) scale(.96)}}
 @keyframes verdictIn{from{opacity:0;transform:translateY(8px)}}
@@ -1029,7 +1031,7 @@ function paintDownload(btn){
  const job=transfers.get(btn.dataset.source);
  const busy=!!job?.active;
  btn.disabled=busy||!!job?.committed;
- let detail=btn.parentElement?.querySelector('.transferDetail');
+ let detail=btn.closest('.source')?.querySelector('.transferDetail');
  if(detail)detail.textContent=job?[job.status,job.detail].filter(Boolean).join(' · '):'';
  btn.classList.toggle('running',busy);
  btn.setAttribute('aria-busy',String(busy));
@@ -1205,6 +1207,24 @@ async function reviewDownload(btn,r){
  start.onclick=()=>begin(false);
  streamBtn.hidden=!canFallback;streamBtn.onclick=()=>begin(true);
 }
+// One tap: a release that clearly matches starts at once, a doubtful one is shown for review first.
+async function streamNow(play,r){
+ const download=play.parentElement.querySelector('.transfer');
+ if(!['confirmed','plausible','title'].includes(r.match?.status))return reviewDownload(download,r);
+ if(play.disabled||transfers.get(r.id)?.active)return;
+ play.disabled=true;play.textContent='Preparing …';
+ window.primeAudio?.();
+ try{
+   const payload={id:r.id,lang:$('sourceLang').value,catalogId:current.id};
+   const checked=await api('/download/review',payload);
+   if(checked.fields.some(x=>x.verdict==='mismatch'))return reviewDownload(download,r);
+   const result=await api('/download',{...payload,reviewId:checked.reviewId,stream:true,allowFallback:true});
+   playWhenReady.add(result.jobId);transfers.set(r.id,{active:true,id:result.jobId});
+   notify('Preparing stream · it starts by itself');
+   await refreshJobs()
+ }catch(e){notify(e.message)}
+ finally{play.disabled=false;play.textContent='Stream ▶'}
+}
 function bindDownload(btn,r){
  btn.type='button';
  btn.onclick=()=>reviewDownload(btn,r).catch(error=>{
@@ -1305,10 +1325,15 @@ async function browseChapters(){
 }
 $('chapterMore').onclick=()=>loadSources(true,chapterOffset);
 function renderSources(){let box=$('sources'),all=$('uncertain').checked||!sourcePending&&!sourceRows.some(trustedSource),rows=sourceRows.filter(r=>(all||trustedSource(r))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));box.replaceChildren();if(!rows.length){message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.');return}
- for(let r of rows){let row=text('div','','source'),info=text('div');info.append(text('strong',r.display?.name||[r.title,r.label].filter(Boolean).join(' · ')),text('div',r.display?.description||[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small formatted'));let m=r.match;info.append(text('div',m.status==='chapter'?['Aidoku',r.group!==r.lang?r.group:'',r.pages?r.pages+' pages':''].filter(Boolean).join(' · '):m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
+ for(let r of rows){let row=text('div','','source'),info=text('div');const shownName=text('strong',r.display?.name||[r.title,r.label].filter(Boolean).join(' · '));shownName.title=r.title;info.append(shownName,text('div',r.display?.description||[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small formatted'));let m=r.match;info.append(text('div',m.status==='chapter'?['Aidoku',r.group!==r.lang?r.group:'',r.pages?r.pages+' pages':''].filter(Boolean).join(' · '):m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
  if(r.orbit){let a=text('a','Open in BookOrbit ↗','btn');a.href='https://bookorbit.febsho.me/book/'+r.orbit;a.target='_blank';a.rel='noopener';row.append(a)}else{let btn=text('button','Download','btn primary transfer');
  let note=text('div','','small transferDetail');note.setAttribute('role','status');info.append(note);
- btn.dataset.source=r.id;row.append(btn);
+ btn.dataset.source=r.id;
+ if(current.kind!=='manga'&&r.source?.startsWith('Usenet')){
+   const actions=text('div','','sourceActions'),play=text('button','Stream ▶','btn streamNow');
+   play.type='button';play.onclick=()=>streamNow(play,r);
+   actions.append(play,btn);row.append(actions)
+ }else row.append(btn);
  paintDownload(btn);
  bindDownload(btn,r);
  }box.append(row)}}
