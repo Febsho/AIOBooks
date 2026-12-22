@@ -16,6 +16,7 @@ from urllib.parse import urlsplit, urljoin
 import requests
 import connections
 import ratings
+import streaming
 
 FIELDS = ('title','subtitle','authors','narrators','series','genres','tags','description',
           'publisher','publishedYear','pages','language','isbn','asin')
@@ -37,9 +38,10 @@ def values(data):
 
 @lru_cache(maxsize=4096)
 def probe(path,mtime,size):
-    raw = subprocess.check_output(['ffprobe','-v','error','-protocol_whitelist','file',
+    remote = str(path).startswith(streaming.PROBE_BASE)
+    raw = subprocess.check_output(['ffprobe','-v','error','-protocol_whitelist','http,tcp' if remote else 'file',
         '-show_entries','format=duration:format_tags=title:chapter=start_time,end_time:chapter_tags=title',
-        '-of','json',str(path)],timeout=12,stderr=subprocess.DEVNULL)
+        '-of','json',str(path)],timeout=60 if remote else 12,stderr=subprocess.DEVNULL)
     obj = json.loads(raw)
     duration = float(obj['format']['duration'])
     if not math.isfinite(duration) or duration<=0:raise ValueError()
@@ -52,6 +54,21 @@ def probe(path,mtime,size):
     if not chapters or chapters[0]['start']>0:
         chapters.insert(0,dict(start=0,title=obj['format'].get('tags',{}).get('title','')))
     return dict(duration=duration,chapters=chapters)
+
+
+_streamed = {}
+
+
+def probe_file(path):
+    """Duration and chapters of a library file, whether it is on disk or streamed."""
+    found = streaming.entry(path.parent, path.name) if not path.exists() else None
+    if not found:
+        st = path.stat()
+        return probe(path, st.st_mtime_ns, st.st_size)
+    key = str(path), found[1]['size']
+    if key not in _streamed:
+        _streamed[key] = probe.__wrapped__(streaming.probe_url(*found), 0, 0)
+    return _streamed[key]
 
 
 def audible(query,region,author=''):
@@ -203,9 +220,8 @@ def install(app,sessions,lib):
             path,ext=lib._file(directory,files,i)
             if ext not in lib._AUDIO:return None
             try:
-                st=path.stat()
-                return probe(path,st.st_mtime_ns,st.st_size)
-            except (OSError,ValueError,KeyError,subprocess.SubprocessError):return None
+                return probe_file(path)
+            except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError):return None
         return jsonify(tracks=list(_pool.map(inspect,range(len(files)))))
 
     @app.post('/library/<item_id>/metadata')

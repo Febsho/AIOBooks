@@ -31,6 +31,14 @@ For private services set INDEXER_ORIGINS in .env to a comma-separated list of ex
 
 Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Missing author and description fields can also be filled from Open Library author records, Google Books (matching ISBN and title), and the German National Library. External lookups send catalog identifiers to those services. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
 
+## Streaming from Usenet
+
+A Usenet release can be played without downloading it: review a release and choose **Stream**. The title appears in My Library. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
+
+AIOBooks connects to your Usenet server itself, so no extra service is needed. SABnzbd hides stored passwords, so after updating, open **Connections**, edit each download server, enter its password again and save. The password is stored in `/settings/connections.json` (readable by the app user only). Streaming uses up to 10 connections per server, which count against your account limit together with SABnzbd.
+
+Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases need **Download**. There is no PAR2 repair, so a release with missing articles fails; **Download** may still repair it. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
+
 ## How release search works
 
 A search first asks every source for the plain main title, the localized title and author plus title. Only if nothing convincing comes back does it try other spellings and the parent categories. Each indexer is asked separately and the page does not wait longer than about 40 seconds; an answer that arrives later is kept for ten minutes, so searching again shows it. A search uses at most about six requests per indexer, which counts against indexer limits.

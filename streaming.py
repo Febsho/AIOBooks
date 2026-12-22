@@ -1,0 +1,722 @@
+"""Play Usenet releases without downloading them.
+
+Only the articles behind the requested bytes are fetched. A streamed title is a
+library folder holding `.aio-stream.json`, which maps each file to byte ranges of
+the posted volumes. Plain media files and RAR sets packed without compression can
+be mapped that way. Compressed or encrypted archives cannot.
+"""
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import threading
+import xml.etree.ElementTree as ET
+import zlib
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+
+from flask import Response, abort, request
+
+import connections
+
+MANIFEST = '.aio-stream.json'
+CACHE_DIR = Path('/tmp/aiobooks-stream')
+CACHE_LIMIT = 96 << 20
+BOOK_LIMIT = 512 << 20
+READ_AHEAD = 8
+CONNECTIONS = 10
+
+
+class StreamError(RuntimeError):
+    pass
+
+
+class Missing(StreamError):
+    pass
+
+
+# ---- NNTP ----
+
+def servers():
+    return sorted(connections.read().get('nntp', []), key=lambda s: s.get('priority', 0))
+
+
+def open_socket(server):
+    host, port = server['host'], server['port']
+    raw = socket.create_connection((connections.public(host, port), port), timeout=20)
+    return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+
+
+class Connection:
+    def __init__(self, server):
+        self.sock = open_socket(server)
+        try:
+            if self.line()[:3] not in (b'200', b'201'):
+                raise StreamError('Usenet server refused the connection')
+            code = self.command('AUTHINFO USER ' + server['username'])[:3]
+            if code == b'381':
+                code = self.command('AUTHINFO PASS ' + server['password'])[:3]
+            if code != b'281':
+                raise StreamError('Usenet authentication failed')
+        except Exception:
+            self.close()
+            raise
+
+    def line(self):
+        data = bytearray()
+        while not data.endswith(b'\r\n'):
+            block = self.sock.recv(1)
+            if not block or len(data) > 4096:
+                raise OSError('Usenet connection closed')
+            data += block
+        return bytes(data)
+
+    def command(self, text):
+        if '\r' in text or '\n' in text:
+            raise StreamError('Invalid Usenet command')
+        self.sock.sendall(text.encode() + b'\r\n')
+        return self.line()
+
+    def body(self, message_id):
+        status = self.command('BODY <' + message_id + '>')
+        if status[:3] in (b'430', b'423'):
+            raise Missing('Article missing on Usenet server')
+        if status[:3] != b'222':
+            raise OSError('Unexpected Usenet reply')
+        data = bytearray(b'\r\n')
+        while not data.endswith(b'\r\n.\r\n'):
+            block = self.sock.recv(1 << 16)
+            if not block or len(data) > 32 << 20:
+                raise OSError('Usenet connection closed')
+            data += block
+        return bytes(data[:-5]).replace(b'\r\n..', b'\r\n.')[2:]
+
+    def exists(self, message_id):
+        status = self.command('STAT <' + message_id + '>')[:3]
+        if status not in (b'223', b'430', b'423'):
+            raise OSError('Unexpected Usenet reply')
+        return status == b'223'
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class Pool:
+    def __init__(self, server):
+        self.server = server
+        self.idle = []
+        self.lock = threading.Lock()
+        self.slots = threading.BoundedSemaphore(max(1, min(int(server.get('connections', 4)), CONNECTIONS)))
+
+    def run(self, action):
+        with self.slots:
+            for attempt in (1, 2):
+                with self.lock:
+                    conn = self.idle.pop() if self.idle else None
+                try:
+                    conn = conn or Connection(self.server)
+                    result = action(conn)
+                except Missing:
+                    with self.lock:
+                        self.idle.append(conn)
+                    raise
+                except (OSError, ValueError):
+                    # Idle connections are often closed by the server.
+                    if conn:
+                        conn.close()
+                    if attempt == 2:
+                        raise StreamError('Usenet server not reachable') from None
+                    continue
+                with self.lock:
+                    self.idle.append(conn)
+                return result
+
+
+_pools = {}
+_pool_lock = threading.Lock()
+
+
+def pools():
+    found = []
+    with _pool_lock:
+        for server in servers():
+            key = json.dumps(server, sort_keys=True)
+            if key not in _pools:
+                _pools[key] = Pool(server)
+            found.append(_pools[key])
+    if not found:
+        raise StreamError('Streaming needs your Usenet password once: open Connections, '
+                          'edit the download server, enter the password and save.')
+    return found
+
+
+# ---- yEnc ----
+
+_DECODE = bytes((i - 42) % 256 for i in range(256))
+
+
+def _field(line, name):
+    found = re.search(rb'\b' + name + rb'=(\S+)', line)
+    return found[1] if found else None
+
+
+def ydecode(article):
+    """Return (data, offset in the posted file, posted file size, posted name)."""
+    lines = article.split(b'\r\n')
+    start = next((i for i, x in enumerate(lines) if x.startswith(b'=ybegin ')), None)
+    if start is None:
+        raise StreamError('Article is not yEnc encoded')
+    begin = lines[start]
+    offset = 0
+    first = start + 1
+    if first < len(lines) and lines[first].startswith(b'=ypart '):
+        offset = int(_field(lines[first], b'begin')) - 1
+        first += 1
+    end = next((i for i in range(len(lines) - 1, first - 1, -1) if lines[i].startswith(b'=yend ')), None)
+    if end is None:
+        raise StreamError('Incomplete article')
+    pieces = b''.join(lines[first:end]).split(b'=')
+    out = [pieces[0].translate(_DECODE)]
+    for piece in pieces[1:]:
+        if piece:
+            out.append(bytes(((piece[0] - 106) % 256,)))
+            out.append(piece[1:].translate(_DECODE))
+    data = b''.join(out)
+    crc = _field(lines[end], b'pcrc32')
+    if crc and int(crc, 16) != zlib.crc32(data):
+        raise StreamError('Damaged article')
+    name = begin.partition(b' name=')[2].strip()
+    try:
+        name = name.decode()
+    except UnicodeDecodeError:
+        name = name.decode('latin-1')
+    return data, offset, int(_field(begin, b'size') or len(data)), name
+
+
+# ---- articles ----
+
+_cache = OrderedDict()
+_cached = 0
+_inflight = {}
+_cache_lock = threading.Lock()
+_ahead = ThreadPoolExecutor(READ_AHEAD)
+
+
+def _download(message_id):
+    error = Missing('Article missing on Usenet server')
+    for pool in pools():
+        try:
+            return ydecode(pool.run(lambda c: c.body(message_id)))
+        except StreamError as e:
+            error = e
+    raise error
+
+
+def article(message_id):
+    global _cached
+    with _cache_lock:
+        if message_id in _cache:
+            _cache.move_to_end(message_id)
+            return _cache[message_id]
+        future = _inflight.get(message_id)
+        mine = future is None
+        if mine:
+            future = _inflight[message_id] = Future()
+    if not mine:
+        return future.result()
+    try:
+        value = _download(message_id)
+    except BaseException as e:
+        with _cache_lock:
+            _inflight.pop(message_id, None)
+        future.set_exception(e)
+        raise
+    with _cache_lock:
+        _inflight.pop(message_id, None)
+        _cache[message_id] = value
+        _cached += len(value[0])
+        while _cached > CACHE_LIMIT and len(_cache) > 1:
+            _cached -= len(_cache.popitem(last=False)[1][0])
+    future.set_result(value)
+    return value
+
+
+def _prefetch(message_id):
+    try:
+        article(message_id)
+    except Exception:
+        pass
+
+
+def blocks(volume, offset, length, ahead=True):
+    """Yield the bytes [offset, offset+length) of one posted file."""
+    ids, part = volume['ids'], volume['part']
+    end = offset + length
+    index = min(offset // part, len(ids) - 1)
+    steps = 0
+    while offset < end:
+        data, begin = article(ids[index])[:2]
+        if ahead:
+            for upcoming in ids[index + 1:index + 1 + READ_AHEAD]:
+                with _cache_lock:
+                    wanted = upcoming not in _cache and upcoming not in _inflight
+                if wanted:
+                    _ahead.submit(_prefetch, upcoming)
+        if not begin <= offset < begin + len(data):
+            # Part sizes are normally equal. Walk when a post is uneven.
+            index += 1 if offset >= begin + len(data) else -1
+            steps += 1
+            if not 0 <= index < len(ids) or steps > len(ids):
+                raise StreamError('Release is incomplete')
+            continue
+        piece = data[offset - begin:end - begin]
+        yield piece
+        offset += len(piece)
+        index = min(index + 1, len(ids) - 1)
+
+
+def read(volume, offset, length):
+    length = max(0, min(length, volume['size'] - offset))
+    return b''.join(blocks(volume, offset, length, ahead=False))
+
+
+# ---- NZB ----
+
+def parse_nzb(data):
+    if b'<!ENTITY' in data:
+        raise StreamError('Invalid NZB file')
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        raise StreamError('Invalid NZB file') from None
+    files = []
+    for node in root.findall('{*}file'):
+        segments = {}
+        for segment in node.findall('{*}segments/{*}segment'):
+            message_id = (segment.text or '').strip()
+            number = segment.get('number', '')
+            if number.isdigit() and re.fullmatch(r'[^\s<>]{3,250}', message_id):
+                segments[int(number)] = message_id
+        if not segments:
+            continue
+        numbers = sorted(segments)
+        files.append(dict(subject=node.get('subject', ''), ids=[segments[n] for n in numbers],
+                          gaps=numbers[-1] - numbers[0] + 1 != len(numbers)))
+    return files
+
+
+_SKIP = re.compile(r'\.(?:par2|nfo|sfv|srr|jpe?g|png|gif|txt\.nzb|nzb|url|m3u8?|cue|log)(?![a-z0-9])', re.I)
+
+
+def _volume(entry):
+    data, _, size, name = article(entry['ids'][0])
+    return dict(name=name, size=size, part=len(data) or 1, ids=entry['ids'], head=data[:64], gaps=entry['gaps'])
+
+
+def _sniff(head):
+    if head[4:8] == b'ftyp':
+        return '.m4b'
+    if head[:3] == b'ID3' or head[:2] in (b'\xff\xfb', b'\xff\xf3', b'\xff\xf2'):
+        return '.mp3'
+    if head[:4] == b'OggS':
+        return '.ogg'
+    if head[:4] == b'fLaC':
+        return '.flac'
+    if head[:4] == b'%PDF':
+        return '.pdf'
+    if head[:2] == b'PK' and b'application/epub+zip' in head:
+        return '.epub'
+    return ''
+
+
+# ---- RAR, store method only ----
+
+_RAR4 = b'Rar!\x1a\x07\x00'
+_RAR5 = b'Rar!\x1a\x07\x01\x00'
+
+
+def _vint(data, pos):
+    value = shift = 0
+    while True:
+        if pos >= len(data) or shift > 63:
+            raise StreamError('Damaged RAR header')
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7f) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+
+
+def _le(data):
+    return int.from_bytes(data, 'little')
+
+
+def _check_stored(stored, encrypted):
+    if encrypted:
+        raise StreamError('Password protected archive cannot be streamed · Use Download')
+    if not stored:
+        raise StreamError('Compressed archive cannot be streamed · Use Download')
+
+
+def _rar4_entries(volume):
+    pos = len(_RAR4)
+    for _ in range(10000):
+        head = read(volume, pos, 7)
+        if len(head) < 7:
+            return
+        kind, flags, size = head[2], _le(head[3:5]), _le(head[5:7])
+        if size < 7:
+            return
+        block = read(volume, pos, size)
+        extra = _le(block[7:11]) if flags & 0x8000 and len(block) >= 11 else 0
+        if kind == 0x73 and flags & 0x80:
+            _check_stored(True, True)
+        if kind == 0x7b:
+            return
+        if kind == 0x74:
+            packed, unpacked = _le(block[7:11]), _le(block[11:15])
+            length, at = _le(block[26:28]), 32
+            if flags & 0x100:
+                packed |= _le(block[32:36]) << 32
+                unpacked |= _le(block[36:40]) << 32
+                at = 40
+            name = block[at:at + length].split(b'\0')[0].decode('utf-8', 'replace')
+            extra = packed
+            if flags & 0xe0 != 0xe0:
+                yield dict(name=name, size=unpacked, offset=pos + size, length=packed,
+                           before=bool(flags & 1), after=bool(flags & 2),
+                           stored=block[25] == 0x30, encrypted=bool(flags & 4))
+                if flags & 2:
+                    return
+        pos += size + extra
+
+
+def _rar5_header(volume, pos):
+    head = read(volume, pos, 16)
+    if len(head) < 7:
+        return None
+    size, at = _vint(head, 4)
+    if size > 1 << 20:
+        raise StreamError('Damaged RAR header')
+    block = read(volume, pos + at, size)
+    kind, i = _vint(block, 0)
+    flags, i = _vint(block, i)
+    extra = data = 0
+    if flags & 1:
+        extra, i = _vint(block, i)
+    if flags & 2:
+        data, i = _vint(block, i)
+    return dict(kind=kind, flags=flags, body=block, at=i, extra=extra, data=data, start=pos + at + size)
+
+
+def _rar5_number(volume):
+    header = _rar5_header(volume, len(_RAR5))
+    if header and header['kind'] == 4:
+        _check_stored(True, True)
+    if not header or header['kind'] != 1:
+        return None
+    flags, i = _vint(header['body'], header['at'])
+    if not flags & 1:
+        return None
+    return _vint(header['body'], i)[0] if flags & 2 else 0
+
+
+def _rar5_entries(volume):
+    pos = len(_RAR5)
+    for _ in range(10000):
+        header = _rar5_header(volume, pos)
+        if not header or header['kind'] == 5:
+            return
+        if header['kind'] == 4:
+            _check_stored(True, True)
+        if header['kind'] == 2:
+            body = header['body']
+            flags, i = _vint(body, header['at'])
+            unpacked, i = _vint(body, i)
+            _, i = _vint(body, i)
+            i += (4 if flags & 2 else 0) + (4 if flags & 4 else 0)
+            info, i = _vint(body, i)
+            _, i = _vint(body, i)
+            length, i = _vint(body, i)
+            name = body[i:i + length].decode('utf-8', 'replace')
+            encrypted, at = False, len(body) - header['extra']
+            while header['extra'] and at < len(body):
+                size, at = _vint(body, at)
+                encrypted = encrypted or _vint(body, at)[0] == 1
+                at += size
+            if not flags & 1:
+                split = bool(header['flags'] & 0x10)
+                yield dict(name=name, size=unpacked, offset=header['start'], length=header['data'],
+                           before=bool(header['flags'] & 8), after=split,
+                           stored=not (info >> 7) & 7, encrypted=encrypted)
+                if split:
+                    return
+        pos = header['start'] + header['data']
+
+
+def _set_key(name):
+    """(set name, position) of a RAR volume, from its file name."""
+    lower = name.lower()
+    found = re.match(r'(.*)\.part(\d+)\.rar$', lower)
+    if found:
+        return found[1], int(found[2])
+    if lower.endswith('.rar'):
+        return lower[:-4], -1
+    found = re.match(r'(.*)\.([r-z])(\d\d)$', lower)
+    if found:
+        return found[1], (ord(found[2]) - ord('r')) * 100 + int(found[3])
+    return lower, -1
+
+
+def _rar_sets(volumes):
+    numbers = [_rar5_number(v) if v['head'].startswith(_RAR5) else None for v in volumes]
+    if all(n is not None for n in numbers) and len(set(numbers)) == len(numbers):
+        # Obfuscated names still carry their volume number inside.
+        return [[v for _, v in sorted(zip(numbers, volumes), key=lambda pair: pair[0])]]
+    sets = {}
+    for volume, number in zip(volumes, numbers):
+        name, position = _set_key(volume['name'])
+        sets.setdefault(name, []).append((position if number is None else number, volume['name'], volume))
+    return [[x[2] for x in sorted(group, key=lambda x: x[:2])] for group in sets.values()]
+
+
+def _archived(volumes, extensions):
+    found = []
+    for group in _rar_sets(volumes):
+        open_files = {}
+        for volume in group:
+            if volume['head'].startswith(_RAR5):
+                entries = _rar5_entries(volume)
+            elif volume['head'].startswith(_RAR4):
+                entries = _rar4_entries(volume)
+            else:
+                raise StreamError('Release is missing an archive volume')
+            for entry in entries:
+                if Path(entry['name'].replace('\\', '/')).suffix.lower() not in extensions:
+                    continue
+                _check_stored(entry['stored'], entry['encrypted'])
+                if not entry['before']:
+                    open_files[entry['name']] = dict(name=entry['name'], size=entry['size'], parts=[])
+                target = open_files.get(entry['name'])
+                if not target:
+                    raise StreamError('Release is missing an archive volume')
+                target['parts'].append([volume, entry['offset'], entry['length']])
+                if not entry['after']:
+                    if sum(p[2] for p in target['parts']) != target['size']:
+                        raise StreamError('Release is missing an archive volume')
+                    found.append(open_files.pop(entry['name']))
+        if open_files:
+            raise StreamError('Release is missing an archive volume')
+    return found
+
+
+# ---- preparing a release ----
+
+def _safe_name(name, used):
+    name = name.replace('\\', '/').split('/')[-1]
+    name = re.sub(r'[\x00-\x1f]+', ' ', name).strip().lstrip('.')[-180:] or 'file'
+    stem, suffix = os.path.splitext(name)
+    count = 2
+    while name.casefold() in used:
+        name = f'{stem} {count}{suffix}'
+        count += 1
+    used.add(name.casefold())
+    return name
+
+
+def healthy(volumes):
+    """Ask for a sample of articles, so a broken release fails before it is added."""
+    ids = [i for v in volumes for i in v['ids']]
+    step = max(1, len(ids) // 40)
+    sample = ids[::step] + ids[-1:]
+
+    def present(message_id):
+        for pool in pools():
+            try:
+                if pool.run(lambda c: c.exists(message_id)):
+                    return True
+            except StreamError:
+                pass
+        return False
+
+    with ThreadPoolExecutor(8) as workers:
+        missing = sum(not ok for ok in workers.map(present, sample))
+    if missing:
+        raise Missing(f'{missing} of {len(sample)} checked articles are missing on your Usenet servers')
+
+
+def prepare(nzb, extensions, update):
+    """Map an NZB to the files it contains. Returns the manifest."""
+    pools()
+    entries = [x for x in parse_nzb(nzb) if not _SKIP.search(x['subject'])]
+    if not entries:
+        raise StreamError('No supported book files found')
+    if len(entries) > 2000:
+        raise StreamError('Release has too many files to stream')
+    update(10, 'Reading release')
+    volumes = []
+    with ThreadPoolExecutor(8) as workers:
+        for i, volume in enumerate(workers.map(_volume, entries), 1):
+            update(10 + int(60 * i / len(entries)), 'Reading release')
+            volumes.append(volume)
+    direct, archives, used_volumes = [], [], []
+    for volume in volumes:
+        suffix = Path(volume['name']).suffix.lower()
+        if _SKIP.fullmatch(suffix):
+            continue
+        if volume['head'].startswith((_RAR4, _RAR5)) or suffix == '.rar' or re.fullmatch(r'\.[r-z]\d\d', suffix):
+            archives.append(volume)
+            continue
+        if suffix not in extensions:
+            guess = _sniff(volume['head'])
+            if guess not in extensions:
+                continue
+            volume['name'] += guess
+        direct.append(dict(name=volume['name'], size=volume['size'], parts=[[volume, 0, volume['size']]]))
+    update(75, 'Opening archive')
+    files = direct + (_archived(archives, extensions) if archives else [])
+    files = [f for f in files if f['size'] > 0]
+    if not files:
+        if any(re.search(r'\.(?:7z|zip)(?:\.\d+)?$', v['name'], re.I) for v in volumes):
+            raise StreamError('This archive type cannot be streamed · Use Download')
+        raise StreamError('No supported book files found')
+    for f in files:
+        for part in f['parts']:
+            if part[0]['gaps']:
+                raise Missing('NZB lists an incomplete file')
+            if not any(part[0] is v for v in used_volumes):
+                used_volumes.append(part[0])
+    update(80, 'Checking availability')
+    healthy(used_volumes)
+    used = set()
+    return dict(
+        volumes=[{k: v[k] for k in ('size', 'part', 'ids')} for v in used_volumes],
+        files=[dict(name=_safe_name(f['name'], used), size=f['size'],
+                    parts=[[next(n for n, v in enumerate(used_volumes) if v is p[0]), p[1], p[2]]
+                           for p in f['parts']]) for f in files])
+
+
+# ---- serving ----
+
+def manifest(directory):
+    path = Path(directory) / MANIFEST
+    try:
+        if path.is_symlink() or path.stat().st_size > 64 << 20:
+            return None
+        value = json.loads(path.read_text(encoding='utf-8'))
+        return value if isinstance(value.get('files'), list) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def entry(directory, name):
+    """The manifest and file record for a streamed file, or None."""
+    value = manifest(directory)
+    if value:
+        for record in value['files']:
+            if record['name'] == name:
+                return value, record
+    return None
+
+
+def chunks(value, record, start, stop):
+    position = 0
+    for number, offset, length in record['parts']:
+        low, high = max(start, position), min(stop, position + length)
+        if low < high:
+            yield from blocks(value['volumes'][number], offset + low - position, high - low)
+        position += length
+
+
+def respond(value, record, mime=None):
+    size = record['size']
+    start, stop, status = 0, size, 200
+    if request.range and request.range.units == 'bytes' and len(request.range.ranges) == 1:
+        span = request.range.range_for_length(size)
+        if span is None:
+            return Response(status=416, headers={'Content-Range': f'bytes */{size}'})
+        start, stop = span
+        status = 206
+    headers = {'Accept-Ranges': 'bytes', 'Content-Length': str(stop - start), 'Cache-Control': 'private, no-store'}
+    if status == 206:
+        headers['Content-Range'] = f'bytes {start}-{stop - 1}/{size}'
+    body = []
+    if request.method != 'HEAD':
+        source = chunks(value, record, start, stop)
+        # Fetch the first piece now, so a dead release answers with an error, not a cut-off file.
+        try:
+            first = next(source, b'')
+        except StreamError as e:
+            abort(502, description=str(e))
+
+        def stream():
+            yield first
+            yield from source
+
+        body = stream()
+    mime = mime or mimetypes.guess_type(record['name'])[0] or 'application/octet-stream'
+    return Response(body, status=status, headers=headers, mimetype=mime, direct_passthrough=True)
+
+
+# Readers need a real file. Books are small, so keep a temporary copy.
+_book_lock = threading.Lock()
+
+
+def local_copy(value, record):
+    if record['size'] > BOOK_LIMIT:
+        abort(413, description='Too large to open while streaming · Use Download')
+    key = hashlib.sha256(json.dumps([record, value['volumes']], sort_keys=True).encode()).hexdigest()[:32]
+    folder = CACHE_DIR / key
+    path = folder / record['name']
+    with _book_lock:
+        if not path.is_file():
+            CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            kept = sorted((p for p in CACHE_DIR.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+            total = {p: sum(f.stat().st_size for f in p.iterdir()) for p in kept}
+            while kept and sum(total[p] for p in kept) + record['size'] > BOOK_LIMIT:
+                shutil.rmtree(kept.pop(0), ignore_errors=True)
+            folder.mkdir(exist_ok=True)
+            partial = folder / '.partial'
+            try:
+                with partial.open('wb') as out:
+                    for block in chunks(value, record, 0, record['size']):
+                        out.write(block)
+                partial.rename(path)
+            except StreamError as e:
+                shutil.rmtree(folder, ignore_errors=True)
+                abort(502, description=str(e))
+        os.utime(folder)
+    return path
+
+
+# ---- ffprobe access ----
+
+_probes = {}
+PROBE_BASE = 'http://127.0.0.1:8000/stream-probe/'
+
+
+def probe_url(value, record):
+    token = secrets.token_urlsafe(24)
+    _probes[token] = value, record
+    while len(_probes) > 256:
+        _probes.pop(next(iter(_probes)), None)
+    return PROBE_BASE + token
+
+
+def install(app):
+    @app.get('/stream-probe/<token>')
+    def stream_probe(token):
+        found = _probes.get(token)
+        if request.remote_addr != '127.0.0.1' or not found:
+            abort(404)
+        return respond(*found)

@@ -6,6 +6,7 @@ from collections import OrderedDict
 import zipfile
 import sys
 import library_tools
+import streaming
 import hashlib
 import json
 import mimetypes
@@ -115,6 +116,14 @@ def _find_files(directory):
         except OSError:
             continue
         files.append((entry.name, suffix))
+    virtual = streaming.manifest(directory)
+    if virtual:
+        names = {name for name, _ in files}
+        for record in virtual['files']:
+            name = record.get('name', '')
+            suffix = Path(name).suffix.lower().lstrip('.')
+            if name and name == Path(name).name and name not in names and suffix in _AUDIO | _READER | _DOWNLOAD_ONLY:
+                files.append((name, suffix))
     return files, cover
 
 
@@ -185,6 +194,7 @@ def _library_items(kind='', query=''):
             'author': author,
             'kind': media_kind,
             'added': int(entry.stat(follow_symlinks=False).st_mtime),
+            'stream': (directory/streaming.MANIFEST).is_file(),
             'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series')},
             'cover': url_for('aio_library_cover', item_id=_item_id(directory)) if cover else '',
             'files': [{'name': name, 'url': url_for('aio_library_media', item_id=_item_id(directory), file_index=i),
@@ -236,6 +246,11 @@ def _file(directory, files, file_index):
         abort(404)
     name, suffix = files[file_index]
     path = directory / name
+    if not path.exists() and not path.is_symlink():
+        found = streaming.entry(directory, name)
+        if found:
+            # Audio is read in ranges by the media route; readers need a real file.
+            return (path if suffix in _AUDIO else streaming.local_copy(*found)), suffix
     try:
         if path.is_symlink() or not path.is_file():
             abort(404)
@@ -383,6 +398,7 @@ def install(app, sessions):
     """Attach authenticated local library routes to the main Flask app."""
 
     library_tools.install(app,sessions,sys.modules[__name__])
+    streaming.install(app)
 
     @app.post('/library')
     def aio_library_list():
@@ -410,11 +426,19 @@ def install(app, sessions):
     def aio_library_media(item_id, file_index):
         _authenticated(sessions)
         directory, files, _ = _locate(item_id)
-        path, suffix = _file(directory, files, file_index)
+        if not 0 <= file_index < len(files):
+            abort(404)
+        name, suffix = files[file_index]
+        virtual = None
+        if not (directory / name).exists():
+            virtual = streaming.entry(directory, name)
+        path = directory / name if virtual else _file(directory, files, file_index)[0]
         mime = {'m4b': 'audio/mp4', 'm4a': 'audio/mp4', 'm4v': 'video/mp4',
                 'cbr': 'application/vnd.comicbook-rar',
                 'opus': 'audio/ogg', 'oga': 'audio/ogg'}.get(suffix)
         mime = mime or mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
+        if virtual:
+            return streaming.respond(*virtual, mime=mime)
         response = send_file(path, mimetype=mime, conditional=True, etag=True)
         response.headers['Accept-Ranges'] = 'bytes'
         response.headers['Cache-Control'] = 'private, no-store'

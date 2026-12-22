@@ -251,6 +251,7 @@ header{background:#0e0e11e8}
 #fallbackChoice{width:17px;height:17px;flex:none;accent-color:var(--accent)}
 #compare .reviewActions{padding:16px 24px;margin:0;border-top:1px solid var(--line);background:#151519}
 #startTransfer{background:var(--accent);color:#161316;border:0}
+#startStream{margin-left:auto;min-height:44px;touch-action:manipulation}
 @keyframes compareIn{from{opacity:0;transform:translateX(var(--from)) scale(.96)}}
 @keyframes verdictIn{from{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:no-preference){
@@ -401,6 +402,7 @@ header{background:#0e0e11e8}
  </div>
  <footer class="reviewActions">
   <button class="btn" data-back>Back</button>
+  <button class="btn" id="startStream" hidden>Stream ▶</button>
   <button class="btn" id="startTransfer">Start download ↓</button>
  </footer>
 </section></dialog>
@@ -1106,6 +1108,7 @@ async function reviewDownload(btn,r){
  const review=$('compare'),book=current,match=r.match||{},chapter=r.pages!=null;
  const start=$('startTransfer'),revision=++reviewRevision;
  $('allowOther').hidden=true;$('fallbackChoice').checked=false;
+ const streamBtn=$('startStream');streamBtn.hidden=true;streamBtn.onclick=null;
  $('sourceSummary').replaceChildren();$('reviewFacts').replaceChildren();
  start.disabled=true;start.textContent='Checking release …';start.onclick=null;
  $('fieldReview').replaceChildren(text('p','Comparing release details …','small'));
@@ -1183,9 +1186,10 @@ async function reviewDownload(btn,r){
    }
    return
  }
- start.onclick=async()=>{
+ const begin=async stream=>{
    if(review.hidden||start.disabled||transfers.get(r.id)?.active)return;
    start.disabled=true;
+   payload.stream=stream;
    payload.allowFallback=!!canFallback&&$('fallbackChoice').checked;
    transfers.set(r.id,{active:true});paintDownload(btn);
    leaveReview();
@@ -1195,6 +1199,8 @@ async function reviewDownload(btn,r){
      await refreshJobs()
    }catch(e){transfers.delete(r.id);paintDownload(btn);notify(e.message)}
  };
+ start.onclick=()=>begin(false);
+ streamBtn.hidden=!canFallback;streamBtn.onclick=()=>begin(true);
 }
 function bindDownload(btn,r){
  btn.type='button';

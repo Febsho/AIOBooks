@@ -110,6 +110,15 @@ def sabpost(**kw):
     result=r.json()
     if result.get('status') is False:raise RuntimeError('SABnzbd rejected the change.')
     return result
+def remember_server(name,host,port,user,key,count,order):
+    """SABnzbd hides stored passwords, so streaming keeps its own copy. Call with the lock held."""
+    c=read()
+    stored={x['name']:x for x in c.get('nntp',[])}
+    password=key or stored.get(name,{}).get('password')
+    if password:stored[name]=dict(name=name,host=host,port=port,username=user,password=password,connections=count)
+    for n,x in stored.items():x['priority']=order.index(n) if n in order else len(order)
+    c['nntp']=list(stored.values())
+    save(c)
 def server_action(d,editing,action,key):
     entries=sabservers()
     old=next((x for x in entries if x['name']==editing),None)
@@ -139,6 +148,7 @@ def server_action(d,editing,action,key):
             if x['name']!=name and order.index(x['name'])!=x['priority']:
                 sabpost(mode='set_config',section='servers',keyword=x['name'],priority=order.index(x['name']))
         if [x['name'] for x in sabservers()]!=order:raise RuntimeError('Could not save priorities')
+        remember_server(name,host,port,user,key,count,order)
 def install(app):
     import providers as p
     @app.post('/connections')

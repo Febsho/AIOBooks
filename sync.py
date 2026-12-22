@@ -100,8 +100,7 @@ def durations(item):
             continue
         path = item['directory'] / name
         try:
-            stat = path.stat()
-            lengths.append(library_tools.probe(str(path), stat.st_mtime_ns, stat.st_size)['duration'])
+            lengths.append(library_tools.probe_file(path)['duration'])
         except Exception:
             return None
     return lengths or None

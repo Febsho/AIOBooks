@@ -252,6 +252,22 @@ def _stage(kind, ident, folder, ext, update):
                     raise RuntimeError('File size mismatch.')
 
 
+def nzb(id):
+    """The NZB behind a Usenet search result, for streaming."""
+    with _lock:
+        expiry, ref = _refs.get(id, (0, None))
+    if expiry <= time.monotonic():
+        raise RuntimeError('Result expired. Search again.')
+    if ref[0] not in ('nzb','direct'):
+        raise UsenetFailed('Only Usenet releases can be streamed')
+    try:data=conn.fetch(ref[1],64<<20) if ref[0]=='direct' else _fetch(ref[1],64<<20)
+    except Exception:raise UsenetFailed('NZB download failed · Check indexer or TLS') from None
+    if b'<nzb' not in data[:65536]:raise UsenetFailed('Invalid NZB file')
+    return data
+
+def extensions(kind):
+    return AUDIO if kind=='audio' else COMIC|{'.pdf'} if kind=='comic' else EBOOK-COMIC
+
 def download(id, folder,kind,update):
     with _lock:
         expiry, ref = _refs.get(id, (0, None))
@@ -262,7 +278,7 @@ def download(id, folder,kind,update):
     if folder.is_symlink() or any(folder.iterdir()):
         raise RuntimeError('Destination folder must be empty.')
     try:
-        _stage(*ref, folder,AUDIO if kind=='audio' else COMIC|{'.pdf'} if kind=='comic' else EBOOK-COMIC,update)
+        _stage(*ref, folder,extensions(kind),update)
     except RuntimeError:
         raise
     except Exception:

@@ -1,7 +1,7 @@
 from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
-import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching
+import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -388,6 +388,62 @@ def import_metadata(book,language):
         except Exception:pass
     return {k:v for k,v in data.items() if v and v!=['']}
 
+def add_cover(b,folder):
+    if (b.get('cover') or '').startswith('https://'):
+        try:
+            r=requests.get(b['cover'],timeout=10)
+            if r.ok and r.content.startswith(b'\xff\xd8'):Path(folder,'cover.jpg').write_bytes(r.content)
+        except requests.RequestException:pass
+
+def stream_sources(x,alternatives,update):
+    errors=[]
+    for n,source in enumerate([x]+alternatives):
+        update(None,'Source '+str(n+1)+' is opening')
+        try:return streaming.prepare(p.nzb(source['id']),p.extensions(source['kind']),update)
+        except p.Cancelled:raise
+        except (p.UsenetFailed,streaming.StreamError) as e:errors.append(str(e))
+    raise RuntimeError(' · '.join(dict.fromkeys(errors))+' · '+str(len(errors))+' sources tried')
+
+def stream_run(x,b,j,token,alternatives=()):
+    """Add a title to the library without downloading its files."""
+    try:
+        def check():
+            if j.get('cancel'):raise p.Cancelled('Canceled')
+        check()
+        j.update(status='Preparing stream',detail='Fetching NZB')
+        def update(percent,detail):
+            check()
+            j.update(progress=percent,detail=detail)
+        update.check=check
+        found=stream_sources(x,list(alternatives),update)
+        if b and len(found['files'])==1:
+            found['files'][0]['name']=j['title']+Path(found['files'][0]['name']).suffix.lower()
+        update(95,'Adding to library')
+        dest=Path('/local')/j['title']
+        if dest.exists():raise RuntimeError('Already exists')
+        stage=Path('/local/.import-'+secrets.token_hex(8))
+        try:
+            stage.mkdir()
+            (stage/streaming.MANIFEST).write_text(json.dumps(found))
+            if b or x['requested']:
+                (stage/'metadata.json').write_text(json.dumps(import_metadata(b,x.get('chapterLang') or x['requested']),ensure_ascii=False))
+            if b:add_cover(b,stage)
+            with gate:
+                check()
+                stage.rename(dest)
+                j.update(committed=True,ino=dest.stat().st_ino)
+        finally:shutil.rmtree(stage,ignore_errors=True)
+        j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was downloaded')
+    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Stopped')
+    except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
+    except Exception as e:
+        print('stream',type(e).__name__,flush=True)
+        j.update(status='Error',progress=0,detail='Streaming setup failed during: '+j.get('detail','start'))
+    finally:
+        with gate:
+            j['active']=False
+            persist()
+
 def run(x,b,j,token,alternatives=()):
     try:
         def check():
@@ -411,11 +467,7 @@ def run(x,b,j,token,alternatives=()):
             if b:
                 if len(files)==1 and files[0].is_file():
                     files[0].rename(Path(tmp,j['title']+files[0].suffix.lower()))
-                if (b.get('cover') or '').startswith('https://'):
-                    try:
-                        r=requests.get(b['cover'],timeout=10)
-                        if r.ok and r.content.startswith(b'\xff\xd8'):Path(tmp,'cover.jpg').write_bytes(r.content)
-                    except requests.RequestException:pass
+                add_cover(b,tmp)
             update(95,'Copying to library')
             dest=Path('/local')/j['title']
             if dest.exists():raise RuntimeError('Already exists')
@@ -691,7 +743,9 @@ def download():
         ticket=u.get('reviews',{}).pop(review_id,None) if isinstance(review_id,str) else None
         if not ticket or ticket[0]<time.monotonic() or ticket[1]!=binding:
             return jsonify(error='Review this release again before downloading.'),409
-    if not title or Path('/local',title).exists() or shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3:return jsonify(error='Already in the library or insufficient space'),409
+    stream=request.json.get('stream') is True
+    if stream and (not x['source'].startswith('Usenet') or x['kind']=='manga'):return jsonify(error='This source cannot be streamed.'),400
+    if not title or Path('/local',title).exists() or (not stream and shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3):return jsonify(error='Already in the library or insufficient space'),409
     with gate:
         if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started'),409
         key=secrets.token_hex(16)
@@ -711,7 +765,7 @@ def download():
                     and (not years or not other or bool(years & other))):
                     alternatives.append(candidate);seen.add(key)
                     if len(alternatives)==2:break
-        worker.submit(run,x,b,j,u['token'],alternatives)
+        worker.submit(stream_run if stream else run,x,b,j,u['token'],alternatives)
     return jsonify(ok=True,jobId=j['id'])
 @app.post('/jobs')
 def status():

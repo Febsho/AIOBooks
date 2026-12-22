@@ -23,4 +23,4 @@ COPY static/ ./static/
 COPY *.py comic-shelves.json index.html ./
 ENV HOME=/tmp
 USER 1001:1001
-CMD ["gunicorn","--threads","12","--timeout","120","--bind","0.0.0.0:8000","app:app"]
+CMD ["gunicorn","--threads","32","--timeout","120","--bind","0.0.0.0:8000","app:app"]
