@@ -1373,9 +1373,10 @@ api('/session').then(signedIn).catch(()=>$('overlay').classList.remove('hidden')
 <dialog id="drawer"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small">Changes apply to all administrators on this server.</p>
 <details id="mangaPanel"><summary>Manga and comic sources</summary>
-<p class="small">Paste a link: a source list (Aidoku format), a MangaDex title or a Cubari series. Only sources you connect are searched. Extensions can make network requests and may require sign-in.</p>
+<p class="small">Paste a link: a source list or .aix package (Aidoku format), a MangaDex title, a Cubari series or an OPDS catalog (Komga, Kavita). Only sources you connect are searched. Extensions can make network requests and may require sign-in.</p>
 <div id="mangaActive"></div>
 <label>Link<input id="mangaLink" inputmode="url" autocapitalize="off" autocomplete="url" spellcheck="false" placeholder="https://…"></label>
+<form id="mangaLogin" hidden><label>Username<input id="mangaUser" autocomplete="off"></label><label>Password<input id="mangaPass" type="password" autocomplete="new-password"></label></form>
 <button class="btn" id="mangaAdd">Add link</button>
 <div id="mangaPicker" hidden>
 <label>Find a source<input type="search" id="mangaFilter" placeholder="Name, language or ID"></label><label>Source<select id="mangaChoice"></select></label>
@@ -1409,6 +1410,14 @@ async function manageSources(action,params={}){
  const msg=$('mangaMsg');msg.textContent='Please wait …';
  try{
   let d=await api('/sources',{action,...params});
+  if(d.login){$('mangaLogin').hidden=false;msg.textContent=d.message;$('mangaUser').focus();return}
+  if(d.confirm){
+   msg.textContent='';
+   const {name,id,host,token}=d.confirm;
+   if(await ask('Install extension?','“'+name+'” ('+id+') from '+host+' is third-party code with network access, including your local network. It replaces a source with the same ID.','Install'))await manageSources(action,{...params,confirm:token});
+   return
+  }
+  if(d.added){$('mangaLogin').hidden=true;$('mangaPass').value=''}
   if(d.sources){
    mangaOptions=d.sources;mangaList=d.index;$('mangaPicker').hidden=false;filterSources();return
   }
@@ -1423,7 +1432,7 @@ async function manageSources(action,params={}){
    function action(label,key){
      const b=text('button',label,'btn');b.type='button';b.onclick=()=>manageSources(key,{id});row.append(b)
    }
-   if(!['multi.mangadex','multi.cubari'].includes(entry.adapter))action('Update','update');
+   if(!['multi.mangadex','multi.cubari','opds'].includes(entry.adapter))action('Update','update');
    if(entry.adapter==='en.comix')action('Reset cache','reset');
    if(entry.adapter==='en.madokami'){
      const form=text('form'),user=text('input'),pass=text('input'),submit=text('button','Sign in','btn primary');
@@ -1444,9 +1453,11 @@ async function manageSources(action,params={}){
  }catch(e){msg.textContent=e.message}
 }
 $('mangaChoice').onchange=()=>{const value=$('mangaChoice').value;$('mangaSave').disabled=!value;$('cubariRow').hidden=value!=='multi.cubari'};
-$('mangaAdd').onclick=()=>manageSources('link',{url:$('mangaLink').value.trim()});
+$('mangaAdd').onclick=()=>manageSources('link',{url:$('mangaLink').value.trim(),username:$('mangaUser').value.trim(),password:$('mangaPass').value});
+$('mangaLogin').onsubmit=e=>{e.preventDefault();$('mangaAdd').click()};
+$('mangaPass').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('mangaAdd').click()}};
 $('mangaLink').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('mangaAdd').click()}};
-$('mangaLink').oninput=()=>{mangaOptions={};$('mangaPicker').hidden=true};
+$('mangaLink').oninput=()=>{mangaOptions={};$('mangaPicker').hidden=true;$('mangaLogin').hidden=true;$('mangaUser').value=$('mangaPass').value=''};
 $('mangaSave').onclick=()=>manageSources('connect',{adapter:$('mangaChoice').value,index:mangaList,series:$('cubariSeries').value.trim()});
 
 function showFields(){resetEditing();

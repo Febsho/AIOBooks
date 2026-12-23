@@ -90,14 +90,23 @@ def install(source, index_url):
     if origin.scheme!='https' or not origin.hostname or origin.username or origin.password or origin.fragment:
         raise ValueError('Source lists must use a valid HTTPS URL.')
     root=urlunsplit((origin.scheme,origin.netloc,origin.path.rsplit('/',1)[0]+'/','',''))
-    url=root+package
+    install_data(key,connections.fetch(root+package,16<<20,depth=1))
+
+
+def manifest(data):
+    """The description inside a source package."""
+    if not data.startswith(b'PK') or len(data)>16<<20:raise ValueError('Invalid source archive')
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        inside=archive.getinfo('Payload/source.json')
+        if inside.file_size>262144:raise ValueError('Invalid source archive')
+        info=json.loads(archive.read(inside))['info']
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,120}',str(info.get('id'))):raise ValueError('Invalid source archive')
+    return info
+
+
+def install_data(key,data):
     with _guard:
-        data=connections.fetch(url,16<<20,depth=1)
-        if not data.startswith(b'PK') or len(data)>16<<20:raise ValueError('Invalid source archive')
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            manifest=archive.getinfo('Payload/source.json')
-            if manifest.file_size>262144 or json.loads(archive.read(manifest))['info']['id']!=key:
-                raise ValueError('Source ID mismatch')
+        if manifest(data)['id']!=key:raise ValueError('Source ID mismatch')
         path=ROOT/'sources'/(key+'.aix')
         path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         temp=path.with_suffix('.tmp')

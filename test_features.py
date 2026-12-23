@@ -155,7 +155,7 @@ class Chapters(unittest.TestCase):
         self.assertEqual(chapters.link('aidoku://addSourceList?url=https://example.org/a.json')[0],'list')
         with patch('chapters.public_bytes',return_value=b'[{"pkg":"x"}]'),self.assertRaisesRegex(ValueError,'Mihon'):
             chapters.link('https://example.org/index.min.json')
-        for bad in ('http://example.org/a.json','https://example.org/a.aix','https://mangadex.org/user/x',''):
+        for bad in ('http://example.org/a.json','https://mangadex.org/user/x',''):
             with self.assertRaises(ValueError):chapters.link(bad)
 
     def test_mangadex_title_link_serves_only_that_series(self):

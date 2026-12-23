@@ -1,6 +1,7 @@
 from flask import Flask,request,send_file,jsonify,abort
 import covers
 import chapters
+from urllib.parse import urlsplit
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releasefmt
 import server
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
@@ -687,8 +688,15 @@ def manga_sources():
     try:
         kind=None
         if d['action']=='link':
-            kind,found=chapters.link(d.get('url'))
+            try:kind,found=chapters.link(d.get('url'),str(d.get('username') or '')[:200],str(d.get('password') or '')[:500])
+            except connections.Unauthorized:
+                message='Wrong username or password.' if d.get('password') else 'This catalog needs a sign-in.'
+                return jsonify(login=True,message=message)
             if kind=='list':d=dict(d,action='index',index=found)
+            if kind=='package':
+                if d.get('confirm')!=found['sha']:
+                    return jsonify(confirm=dict(name=found['name'],id=found['key'],host=urlsplit(found['url']).hostname,token=found['sha']))
+                kind,found='entry',chapters.package_entry(found)
         if d['action']=='index':
             sources=chapters.index(d.get('index'))
             try:
@@ -709,10 +717,8 @@ def manga_sources():
             entry=next(e for e in connections.read().get('aidoku',[]) if e['id']==d.get('id'))
             key=entry['adapter']
             if d['action']=='update':
-                if key in chapters.SUPPORTED:abort(400)
-                url=entry['index']
-                chapters.invalidate(key,url)
-                chapters.runtime.install(chapters.repository(url)[key],url)
+                if key in chapters.SUPPORTED or key=='opds':abort(400)
+                chapters.reinstall(entry)
             else:
                 try:chapters.runtime.source_account(key,d['action'],d.get('username'),d.get('password'))
                 except Exception:
@@ -738,7 +744,9 @@ def manga_sources():
         elif d['action']!='list':abort(400)
         cfg=connections.read()
         entries=cfg.get('aidoku',[])
-        index=cfg.get('aidoku_index') or next((e['index'] for e in reversed(entries) if e.get('index')),'')
+        index=cfg.get('aidoku_index') or next((e['index'] for e in reversed(entries) if e.get('index') and not urlsplit(e['index']).path.lower().endswith('.aix')),'')
+        # Catalog addresses and sign-ins stay on the server.
+        entries=[{k:v for k,v in e.items() if k not in ('feed','auth','titles')} for e in entries]
         return jsonify(entries=entries,index=index,**({'added':added} if added else {}))
     except Exception as error:
         print('source',d.get('action'),type(error).__name__,error,flush=True)

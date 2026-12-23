@@ -1,5 +1,6 @@
 import os,json,ipaddress,socket,ssl,secrets,re,threading,time,urllib3,requests
 from pathlib import Path
+from contextlib import contextmanager
 from urllib.parse import urlsplit,urljoin,urlencode
 import xml.etree.ElementTree as ET
 from flask import request,jsonify
@@ -19,8 +20,38 @@ def public(host,port):
     return sorted(ips,key=lambda i:':' in i)[0]
 def trusted(url):
     u=urlsplit(url)
-    origins={x.strip().rstrip('/') for x in os.getenv('INDEXER_ORIGINS','').split(',')}
+    origins={x.strip().rstrip('/') for name in ('INDEXER_ORIGINS','SOURCE_ORIGINS') for x in os.getenv(name,'').split(',')}
     return u.scheme in ('http','https') and f'{u.scheme}://{u.netloc}' in origins
+
+class Unauthorized(RuntimeError):pass
+
+@contextmanager
+def stream(url,headers=None,depth=0):
+    """A response read in pieces, under the same address rules as fetch. Sign-in headers stay on the first host."""
+    u=urlsplit(url)
+    if depth>4 or not u.hostname or u.username or u.password or '\\' in url:raise ValueError('This address cannot be used.')
+    agent={'User-Agent':'AIOBooks/1.1',**(headers or {})}
+    path=(u.path or '/')+('?'+u.query if u.query else '')
+    if trusted(url):
+        kind=urllib3.HTTPSConnectionPool if u.scheme=='https' else urllib3.HTTPConnectionPool
+        pool=kind(u.hostname,u.port,timeout=urllib3.Timeout(connect=5,read=45))
+    else:
+        if u.scheme!='https':raise ValueError('Links must start with https://.')
+        ip=public(u.hostname,u.port or 443)
+        pool=urllib3.HTTPSConnectionPool(ip,u.port or 443,server_hostname=u.hostname,assert_hostname=u.hostname,cert_reqs='CERT_REQUIRED',timeout=urllib3.Timeout(connect=5,read=45))
+        agent['Host']=u.netloc
+    with pool:
+        r=pool.urlopen('GET',path,headers=agent,redirect=False,retries=False,preload_content=False)
+        try:
+            if r.status in (301,302,303,307,308):
+                target=urljoin(url,r.headers['Location'])
+                same=urlsplit(target)[:2]==u[:2]
+                with stream(target,headers if same else None,depth+1) as final:yield final
+                return
+            if r.status==401:raise Unauthorized('The server asks for a username and password.')
+            if r.status!=200:raise RuntimeError('Address returned HTTP '+str(r.status))
+            yield r
+        finally:r.release_conn()
 
 def fetch(url,limit,depth=0,headers=None):
     if trusted(url) and not depth:

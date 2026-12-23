@@ -51,9 +51,13 @@ In **Connections → Manga and comic sources**, paste a link and press **Add lin
 | A source list in the Aidoku format (`.json`, its folder, or an `aidoku://` link) | Load it, search by name or source ID, then connect individual sources |
 | A MangaDex title (`mangadex.org/title/…`) | That series is connected, also when the automatic matching misses it |
 | `mangadex.org` | MangaDex is searched for every title |
+| A single `.aix` package | Installed after you confirm it |
+| An OPDS catalog: Komga (`/opds/v1.2/catalog`), Kavita (the OPDS link in your profile), Calibre-Web (`/opds`) | Its books are searched and downloaded; you are asked for a username and password if needed |
 | A Cubari series (`cubari.moe/read/gist/…` or its series JSON) with direct image links | That series is connected |
 
-Mihon (Tachiyomi) lists, single `.aix` packages and ordinary manga websites are not supported. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
+Mihon (Tachiyomi) lists and ordinary manga websites are not supported.
+
+A catalog in your home network must be allowed first: set `SOURCE_ORIGINS` to its exact origin, for example `SOURCE_ORIGINS=http://192.168.1.10:25600` in `.env`, and recreate the container. The catalog address and sign-in are stored in `/settings` on the server and are not sent back to the browser. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
 
 Community WASM packages are third-party extensions with network access, including the container's local network. Connect only sources you trust. Disconnecting stops future searches but leaves the package cached. Website changes, account requirements, locked chapters, source settings, unavailable translations and non-image formats can limit results. AIOBooks does not import cookies or credentials from another app. Source package paths are restricted to relative paths on the host of the source list you entered.
 

@@ -1,5 +1,6 @@
 """Manga and comic sources: pasted links, source lists, MangaDex and Cubari."""
 import base64
+import hashlib
 import json
 import re
 import time
@@ -11,6 +12,7 @@ import requests
 import connections
 import matching
 import aidoku_runtime as runtime
+import opds
 
 API='https://api.mangadex.org'
 SUPPORTED={'multi.mangadex':'MangaDex','multi.cubari':'Cubari'}
@@ -145,15 +147,47 @@ def cubari_reader(path):
     raise ValueError('This Cubari link is not supported. Paste the link of the series JSON.')
 
 
-def link(value):
-    """Work out what a pasted link is: ('list', address) or ('entry', source)."""
+def package(url):
+    """A single source package behind a link."""
+    data=public_bytes(url,16<<20)
+    info=runtime.manifest(data)
+    return dict(key=info['id'],name=str(info.get('name') or info['id'])[:80],languages=info.get('languages') or [],
+                url=url,data=data,sha=hashlib.sha256(data).hexdigest())
+
+
+def package_entry(found):
+    """Install a package and return its source entry."""
+    if found['key'] in SUPPORTED:
+        if found['key']!='multi.mangadex':raise ValueError('Paste the link of the series instead of this package.')
+        return dict(adapter=found['key'],index='',name=SUPPORTED[found['key']])
+    runtime.install_data(found['key'],found['data'])
+    invalidate(found['key'])
+    return dict(adapter=found['key'],index=found['url'],languages=found['languages'],
+                name=found['name']+' · '+found['key'])
+
+
+def reinstall(entry):
+    """Load a connected extension again from where it came from."""
+    key,url=entry['adapter'],entry['index']
+    invalidate(key,url)
+    if urlsplit(url).path.lower().endswith('.aix'):
+        found=package(url)
+        if found['key']!=key:raise ValueError('The link now holds a different source.')
+        runtime.install_data(key,found['data'])
+    else:runtime.install(repository(url)[key],url)
+
+
+def link(value,username='',password=''):
+    """Work out what a pasted link is: ('list', address), ('entry', source) or ('package', details)."""
     if not isinstance(value,str) or not value.strip() or len(value)>2000:raise ValueError('Paste a link to add.')
     url=value.strip()
     if url.lower().startswith('aidoku://'):return 'list',list_url(url)
     url=url.split('#')[0]
     if '://' not in url:url='https://'+url
-    if not url.lower().startswith('https://'):raise ValueError('Links must start with https://.')
     u=urlsplit(url)
+    if re.search(r'(^|/)opds(/|\.|$)',u.path,re.I) and not u.path.lower().endswith(('.json','.aix')) and u.scheme.lower() in ('http','https'):
+        return 'entry',opds.configure(url,username,password)
+    if not url.lower().startswith('https://'):raise ValueError('Links must start with https://.')
     host=(u.hostname or '').removeprefix('www.')
     if host=='mangadex.org':
         found=re.match(r'/title'+UUID_PATH,u.path)
@@ -170,7 +204,7 @@ def link(value):
         # The page of a file is not the file.
         url=re.sub(r'^https://(?:www\.)?github\.com/([^/]+/[^/]+)/(?:blob|raw)/',r'https://raw.githubusercontent.com/\1/',url,flags=re.I)
     path=urlsplit(url).path.lower()
-    if path.endswith('.aix'):raise ValueError('Single packages cannot be added yet. Paste the source list that contains it.')
+    if path.endswith('.aix'):return 'package',package(url)
     if not path.endswith('.json'):return 'list',list_url(url)
     data=json.loads(public_bytes(url,8<<20))
     if isinstance(data,dict) and isinstance(data.get('chapters'),dict):return 'entry',series_entry(url,data)
@@ -290,6 +324,7 @@ def feed(entry,book,lang,offset,selected=()):
         # "Saga (2012)" is the series the catalog dates 2012; other years stay different series.
         if year:title=str(title or '').replace('('+year+')','')
         return tuple(matching.tokens(title))
+    if entry['adapter']=='opds':return opds_feed(entry,book,lang,offset,selected,normalize)
     if entry['adapter'] not in SUPPORTED:
         key=entry['adapter']
         queries=list(dict.fromkeys([book['title'],*book.get('aliases',[])]))[:3]
@@ -351,8 +386,29 @@ def feed(entry,book,lang,offset,selected=()):
     return rows,offset+100<min(data['total'],10000)
 
 
+def opds_feed(entry,book,lang,offset,selected,normalize):
+    queries=list(dict.fromkeys([book['title'],*book.get('aliases',[])]))[:3]
+    found=cached(('opds',entry.get('id'),book.get('id')),lambda:opds.books(entry,queries,titles(book),normalize))
+    rows=[]
+    for title,address,kind in found:
+        chapter,volume=opds.numbers(title,CHAPTER)
+        n=number(chapter) if chapter else None
+        if selected and n not in selected:continue
+        label='Vol. '+volume+' · '+title if volume and not n else title
+        rows.append((n or 'Special',label,'',0,('opds',(entry.get('id'),address,kind))))
+    rows.sort(key=lambda r:float(r[0]) if number(r[0]) else float('inf'))
+    return rows[offset:offset+100],len(rows)>offset+100
+
+
 def download(ref,folder,update):
     kind,value=ref
+    if kind=='opds':
+        ident,address,extension=value
+        entry=next((e for e in connections.read().get('aidoku',[]) if e.get('id')==ident),None)
+        if not entry:raise RuntimeError('This source was disconnected.')
+        opds.download(entry,address,extension,folder,update)
+        update(90,'Download complete')
+        return
     if kind=='dex':
         info=dex('/at-home/server/'+value)
         chapter=info['chapter']
