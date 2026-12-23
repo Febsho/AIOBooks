@@ -1,0 +1,30 @@
+{
+  "name": "AIOBooks",
+  "identifier": "me.febsho.aiobooks.source",
+  "apps": [
+    {
+      "name": "AIOBooks",
+      "bundleIdentifier": "me.febsho.aiobooks",
+      "developerName": "Febsho",
+      "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
+      "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks-Server/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-23",
+          "localizedDescription": "Erste Version der iOS- und Android-App. Android: AIOBooks-Android.apk installieren, Updates kommen in der App. iOS: AIOBooks-iOS.ipa \u00fcber SideStore installieren.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks-Server/releases/download/apps-v1.0.0/AIOBooks-iOS.ipa",
+          "size": 4984660,
+          "minOSVersion": "26.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSPhotoLibraryAddUsageDescription": "Save comic and manga panels to your photo library."
+        }
+      }
+    }
+  ],
+  "news": []
+}
