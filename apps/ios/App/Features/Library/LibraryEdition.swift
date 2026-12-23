@@ -56,7 +56,7 @@ struct MetadataEditorView: View {
           }
         }
       } footer: {
-        Text("Changes apply to the shared library.")
+        Text("Changes apply to everyone who has this title.")
       }
       if loaded, let item {
         Section {

@@ -249,6 +249,10 @@ const stacked=line=>{line.classList.add('stack');return line};
 function serverSettings(){
  const box=group('Server',text('p','Applies to everyone on this server.','prefLabel')),content=text('div');box.append(content);
  const fill=()=>{
+   if(!serverData.host){
+     box.querySelector('h3').textContent='Your account';box.querySelector('p').textContent='Your library, connections and progress are your own.';
+     const message=text('p','','prefLabel');content.replaceChildren(passwordForm(message,fill),message);return
+   }
    const s=serverData.settings,form=text('form','','serverForm'),message=text('p','','prefLabel');
    const downloader=choose([['builtin','Built in'],['sabnzbd','SABnzbd']],s.downloader,()=>show());
    const folder=field('Download folder','text',s.download_dir);
@@ -271,28 +275,42 @@ function serverSettings(){
  content.append(text('p','Loading …','prefLabel'));
  return {box,load:()=>api('/server').then(r=>{serverData=r;fill()}).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
 }
-function accounts(redraw){
- const box=text('div'),message=text('p','','prefLabel');
- const send=async(data,done)=>{
+function sender(message,redraw){
+ return async(data,done)=>{
    try{serverData=await api('/server',data);redraw();notify(done)}catch(err){message.textContent=err.message}
- };
- box.append(text('p','Users','prefLabel'));
- for(const name of serverData.users){
-   const control=name===serverData.me?text('span','You'):button('Remove',async()=>{
-     if(await ask('Remove '+name+'?','This account can no longer sign in.','Remove'))send({action:'removeuser',username:name},'User removed.')
-   },'danger');
-   box.append(row(name,control))
  }
- const add=text('form','','serverForm'),name=field('New username','text'),pass=field('Password (8+ characters)','password');
- add.append(name,pass,text('button','Add user','primary'));
- add.onsubmit=e=>{e.preventDefault();send({action:'adduser',username:name.value,password:pass.value},'User added.')};
+}
+function passwordForm(message,redraw){
+ const send=sender(message,redraw),change=text('form','','serverForm'),old=field('Current password','password'),next=field('New password','password');
+ change.append(old,next,text('button','Change my password','primary'));
+ change.onsubmit=e=>{e.preventDefault();send({action:'password',current:old.value,password:next.value},'Password changed.')};
+ return change
+}
+function toggle(checked,label,change){
+ const line=text('label','','toggle'),input=text('input');input.type='checkbox';input.checked=checked;if(change)input.onchange=()=>change(input.checked);
+ line.append(input,' '+label);return [line,input]
+}
+function accounts(redraw){
+ const box=text('div'),message=text('p','','prefLabel'),send=sender(message,redraw);
+ box.append(text('p','Profiles','prefLabel'),text('p','Each profile has its own library, progress, trackers and connections.','prefLabel'));
+ for(const profile of serverData.profiles){
+   const name=profile.name,control=text('span');
+   if(name===serverData.me)control.append('You');
+   else{
+     if(!profile.host)control.append(toggle(profile.shared,'Uses my connections',share=>send({action:'share',username:name,share},'Profile updated.'))[0]);
+     control.append(' ',button('Remove',async()=>{
+       if(await ask('Remove '+name+'?','Its sign-in, connections, trackers and progress are deleted. Titles only this profile has move to your library.','Remove'))send({action:'removeuser',username:name},'Profile removed.')
+     },'danger'))
+   }
+   // Not a label: clicking the name must not toggle anything.
+   const line=text('div','','prefRow');line.append(text('span',name),control);box.append(line)
+ }
+ const add=text('form','','serverForm'),name=field('New profile name','text'),pass=field('Password (8+ characters)','password');
+ const [shareLine,share]=toggle(true,'Uses my Usenet, indexers and sources');
+ add.append(name,pass,shareLine,text('button','Add profile','primary'));
+ add.onsubmit=e=>{e.preventDefault();send({action:'adduser',username:name.value,password:pass.value,share:share.checked},'Profile added.')};
  box.append(add);
- if(serverData.users.includes(serverData.me)){
-   const change=text('form','','serverForm'),old=field('Current password','password'),next=field('New password','password');
-   change.append(old,next,text('button','Change my password','primary'));
-   change.onsubmit=e=>{e.preventDefault();send({action:'password',current:old.value,password:next.value},'Password changed.')};
-   box.append(change)
- }
+ if(serverData.users.includes(serverData.me))box.append(passwordForm(message,redraw));
  box.append(message);return box
 }
 // How releases are shown, filtered and ordered, stored on the server for this account.

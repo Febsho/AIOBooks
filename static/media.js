@@ -1012,7 +1012,7 @@ async function edit(item){
    const local=await api(endpoint,{action:'read'});if(rev!==editId)return;
    Object.assign(original,local.values)
  }catch(e){if(rev===editId)msg.textContent=e.message;return}
- msg.textContent='Changes apply to the shared library.';
+ msg.textContent='Changes apply to everyone who has this title.';
  by('saveBook').disabled=by('matchBook').disabled=false;
  const cover=text('div','','compareField'),currentArt=art(item),candidate=text('img'),use=text('button','Use cover'),keep=text('button','Keep mine');
  candidate.referrerPolicy='no-referrer';candidate.hidden=use.hidden=true;
@@ -1675,7 +1675,7 @@ function forget(item){
 }
 function redraw(){if(!by('mediaLibrary').hidden)drawLibrary();window.refreshDashboard?.()}
 async function removeTitle(item){
- if(!await ask('Delete “'+item.title+'”?','Its files are removed from the server, and from Audiobookshelf if connected. This cannot be undone.','Delete'))return;
+ if(!await ask('Delete “'+item.title+'”?','It is removed from your library. Files no other profile has are deleted from the server, and from Audiobookshelf if connected. This cannot be undone.','Delete'))return;
  try{
    await api('/library/'+item.id+'/delete');
    forget(item);collection=collection.filter(i=>i.id!==item.id);redraw()

@@ -1,10 +1,12 @@
 """Ask all sources at once, never wait for a slow one, and remember answers for a moment."""
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
+
+import profiles
 
 # Separate from the pool for metadata, so slow indexers cannot hold anything else up.
-_pool = ThreadPoolExecutor(32)
+_pool = profiles.Pool(32)
 _lock = threading.Lock()
 _tasks = {}
 KEEP = 600

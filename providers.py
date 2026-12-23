@@ -1,6 +1,7 @@
 """TorBox library and Newznab through a trusted, local NZBHydra2 instance."""
 import connections as conn
 import server
+import profiles
 import os
 import shutil
 from pathlib import Path
@@ -99,14 +100,14 @@ def _fetch(url, limit, params=None):
 
 AUDIO={'.mp3','.m4b','.m4a','.opus','.ogg','.flac','.aac','.wav'}
 def indexers():
-    if not os.getenv('NEWZNAB_API_KEY') or not os.getenv('NEWZNAB_URL'):return []
+    if not os.getenv('NEWZNAB_API_KEY') or not os.getenv('NEWZNAB_URL') or not profiles.uses_host():return []
     return _indexers(int(time.monotonic()//20))
 
 @lru_cache(maxsize=4)
 def _indexers(bucket):
     r=requests.get(os.environ['NEWZNAB_URL']+'/api/v1/indexer',headers={'X-Api-Key':os.environ['NEWZNAB_API_KEY']},timeout=8)
     r.raise_for_status()
-    labels=conn.read().get('labels',{})
+    labels=conn.host_config().get('labels',{})
     result=[]
     for x in r.json():
         if x['protocol']!='usenet' or not x['enable']:continue
@@ -159,7 +160,7 @@ def usenet(url,folder,ext,update,direct=False):
 
 def usenet_data(data,folder,ext,update):
     if b'<nzb' not in data[:65536]:raise UsenetFailed('Invalid NZB file')
-    if server.get()['downloader']=='builtin':
+    if conn.use_builtin_downloader():
         import downloader,streaming
         try:return downloader.download(data,folder,ext,update)
         except (downloader.DownloadError,streaming.StreamError) as e:raise UsenetFailed(str(e)) from None
@@ -317,7 +318,6 @@ def archive(ident,folder,update):
                 for block in r.iter_content(262144):
                     update.check();out.write(block)
                 if out.tell()!=int(f['size']):raise RuntimeError('Incomplete recording')
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(3) as pool:
+    with profiles.Pool(3) as pool:
         for i,_ in enumerate(pool.map(transfer,enumerate(files)),1):
             update(int(90*i/len(files)),f'{i} of {len(files)} files')

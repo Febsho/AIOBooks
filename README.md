@@ -1,6 +1,6 @@
 # AIOBooks
 
-Your own library for books, audiobooks, comics and manga: a server you host, a web app, and native apps for **iOS** and **Android**. Discover titles, find releases, add them to a shared library, and read or listen on any device.
+Your own library for books, audiobooks, comics and manga: a server you host, a web app, and native apps for **iOS** and **Android**. Discover titles, find releases, add them to your library, and read or listen on any device.
 
 **[Download the apps](https://github.com/Febsho/AIOBooks-Server/releases)** · [Install](#install-the-apps) · [Host your own server](#host-your-own-server)
 
@@ -46,7 +46,7 @@ Recaps need Apple Intelligence on iOS or Gemini Nano on Android. Format switchin
 
 | My Library | Reader |
 | --- | --- |
-| ![The shared library](docs/screenshots/library.png) | ![The built-in reader](docs/screenshots/reader.png) |
+| ![The library](docs/screenshots/library.png) | ![The built-in reader](docs/screenshots/reader.png) |
 
 ## What would still be nice
 
@@ -122,7 +122,7 @@ Under **Settings → Server**:
 - **Downloader:** built in (default) or your own SABnzbd
 - **Download folder:** where downloads are unpacked. It must be a folder mounted into the container.
 - **Audiobookshelf:** optional. With an address and API key, AIOBooks also updates that library.
-- **Users:** add or remove accounts and change your password
+- **Profiles:** add or remove profiles, decide who uses your connections, change your password
 
 ### Behind Traefik
 

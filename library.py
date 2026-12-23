@@ -6,6 +6,7 @@ from collections import OrderedDict
 import zipfile
 import sys
 import library_tools
+import profiles
 import streaming
 import hashlib
 import json
@@ -168,6 +169,8 @@ def _library_items(kind='', query=''):
         if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
             continue
         directory = ROOT / entry.name
+        if not profiles.visible(directory):
+            continue
         files, cover = _find_files(directory)
         if not files:
             continue
@@ -231,7 +234,7 @@ def _locate(item_id):
                 if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
                     continue
                 directory = ROOT / entry.name
-                if _item_id(directory) == item_id:
+                if _item_id(directory) == item_id and profiles.visible(directory):
                     files, cover = _find_files(directory)
                     files.sort(key=lambda pair: natural_key(pair[0]))
                     if files:

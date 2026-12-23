@@ -13,6 +13,7 @@ from flask import abort, jsonify, request
 
 import library
 import library_tools
+import profiles
 from trackers import plain
 
 store = Path('/settings/progress.json')
@@ -71,6 +72,8 @@ def titles():
         if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
             continue
         directory = library.ROOT / entry.name
+        if not profiles.visible(directory):
+            continue
         files, _ = library._find_files(directory)
         if not files:
             continue
@@ -477,6 +480,15 @@ def catalog(user, adapter, fresh=False):
 
 
 def run(user, only=None, fresh=False):
+    """One pass for a profile, over the titles in its library."""
+    before = profiles.current.set(user)
+    try:
+        return _run(user, only, fresh)
+    finally:
+        profiles.current.reset(before)
+
+
+def _run(user, only, fresh):
     """Bring this app, Audiobookshelf and BookOrbit to the same position. Newest change wins."""
     with lock:
         guard = _passes.setdefault(user, threading.Lock())

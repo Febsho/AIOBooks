@@ -18,12 +18,13 @@ import threading
 import xml.etree.ElementTree as ET
 import zlib
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from pathlib import Path
 
 from flask import Response, abort, request
 
 import connections
+import profiles
 
 MANIFEST = '.aio-stream.json'
 BACKUP = '.aio-stream-%d.nzb'
@@ -161,6 +162,8 @@ def pools():
                 _pools[key] = Pool(server)
             found.append(_pools[key])
     if not found:
+        if not profiles.is_host():
+            raise StreamError('Add your Usenet server under Connections first.')
         raise StreamError('Streaming needs your Usenet password once: open Connections, '
                           'edit the download server, enter the password and save.')
     return found
@@ -215,7 +218,7 @@ _cache = OrderedDict()
 _cached = 0
 _inflight = {}
 _cache_lock = threading.Lock()
-_ahead = ThreadPoolExecutor(READ_AHEAD)
+_ahead = profiles.Pool(READ_AHEAD)
 
 
 def _download(message_id):
@@ -562,7 +565,7 @@ def healthy(volumes):
             raise failed
         return False
 
-    with ThreadPoolExecutor(8) as workers:
+    with profiles.Pool(8) as workers:
         missing = sum(not ok for ok in workers.map(present, sample))
     if missing:
         raise Missing(f'{missing} of {len(sample)} checked articles are missing on your Usenet servers')
@@ -578,7 +581,7 @@ def prepare(nzb, extensions, update):
         raise StreamError('Release has too many files to stream')
     update(10, 'Reading release')
     volumes = []
-    with ThreadPoolExecutor(8) as workers:
+    with profiles.Pool(8) as workers:
         for i, volume in enumerate(workers.map(_volume, entries), 1):
             update(10 + int(60 * i / len(entries)), 'Reading release')
             volumes.append(volume)
@@ -842,7 +845,7 @@ PROBE_BASE = 'http://127.0.0.1:8000/stream-probe/'
 
 def probe_url(value, record):
     token = secrets.token_urlsafe(24)
-    _probes[token] = value, record
+    _probes[token] = value, record, profiles.current.get()
     while len(_probes) > 256:
         _probes.pop(next(iter(_probes)), None)
     return PROBE_BASE + token
@@ -854,4 +857,5 @@ def install(app):
         found = _probes.get(token)
         if request.remote_addr != '127.0.0.1' or not found:
             abort(404)
-        return respond(*found)
+        profiles.current.set(found[2])
+        return respond(*found[:2])

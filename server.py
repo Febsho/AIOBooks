@@ -89,6 +89,10 @@ def abs_libraries(url, headers):
     return [x for x in r.json()['libraries'] if x.get('mediaType') == 'book']
 
 
+# Called with the name of an account that is about to be removed.
+removal_hooks = []
+
+
 # ---- settings ----
 
 def _address(value):
@@ -163,22 +167,34 @@ def install(app, sessions):
     if not users():
         print('AIOBooks setup code:', setup_code, flush=True)
 
+    import profiles
+
     @app.post('/server')
     def server_settings():
         data, user = request.json, request.user['username']
         action = data.get('action', 'load')
+        host = profiles.is_host(user)
         try:
+            if action in ('save', 'adduser', 'removeuser', 'share') and not host:
+                return jsonify(error='Only the host can do this.'), 403
             if action == 'save':
                 save(data)
             elif action == 'adduser':
                 add_user(data.get('username'), data.get('password'))
+                profiles.set_sharing(data['username'], data.get('share') is not False)
+            elif action == 'share':
+                if data.get('username') not in users():
+                    raise ValueError('Unknown profile.')
+                profiles.set_sharing(data['username'], data.get('share') is True)
             elif action in ('removeuser', 'password'):
                 with lock:
                     stored = users()
                     name = data.get('username') if action == 'removeuser' else user
                     if action == 'removeuser':
-                        if name == user or name not in stored:
+                        if name == user or name not in stored or name == profiles.host_name():
                             raise ValueError('You cannot remove this account.')
+                        for hook in removal_hooks:
+                            hook(name)
                         del stored[name]
                     else:
                         if not check(user, data.get('current')):
@@ -193,7 +209,12 @@ def install(app, sessions):
                         sessions.pop(key, None)
             elif action != 'load':
                 abort(400)
-            return jsonify(settings=public(), users=sorted(users()), me=user)
+            # Other profiles see who there is, not how the server is set up.
+            settings = public() if host else dict(public(), sab_url='', abs_url='', download_dir='', abs_library='',
+                                                  sab_key_set=False, abs_key_set=False)
+            return jsonify(settings=settings, users=sorted(users()), me=user, host=host,
+                           profiles=[dict(name=n, host=profiles.is_host(n), shared=profiles.uses_host(n))
+                                     for n in sorted(users())])
         except ValueError as error:
             return jsonify(error=str(error)), 400
         except OSError as error:

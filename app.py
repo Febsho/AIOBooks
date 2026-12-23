@@ -4,13 +4,14 @@ import chapters
 from urllib.parse import urlsplit
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releasefmt
 import server
+import profiles
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
 app.config['MAX_CONTENT_LENGTH']=65536
 sessions={}
-import threading,unicodedata
+import threading,unicodedata,contextvars
 gate=threading.RLock()
 history=Path('/settings/jobs.json')
 jobs=json.loads(history.read_text()) if history.exists() else {}
@@ -78,7 +79,7 @@ def rank(data,books,q):
     return [x for _,x in sorted(matches,key=lambda item:-item[0])]
 
 pool=ThreadPoolExecutor(8)
-worker=ThreadPoolExecutor(1)
+worker=profiles.Pool(1)
 @app.get('/')
 def home():
     response=send_file('index.html',conditional=False)
@@ -91,6 +92,8 @@ def same_origin():
     return origin.partition('://')[2]==request.host or bool(host) and origin=='https://'+host
 @app.before_request
 def check():
+    signed=sessions.get(request.cookies.get('sid',''))
+    profiles.current.set(signed.get('username') if signed and signed['until']>=time.time() else profiles.NOBODY)
     if request.method=='GET':return
     if not request.is_json or not same_origin():abort(403)
     if not isinstance(request.json,dict):abort(400)
@@ -103,11 +106,24 @@ def start_session(username,token=''):
         if v['until']<time.time():sessions.pop(key,None)
     sid=secrets.token_urlsafe(32)
     sessions[sid]=dict(username=username,token=token,until=time.time()+43200,books=[],results={})
-    if token:sync.signed_in(username,token)
+    if token:
+        profiles.add_admin(username)
+        sync.signed_in(username,token)
     res=jsonify(username=username)
-    # Plain HTTP is only used when the app is opened that way, e.g. inside a home network.
-    res.set_cookie('sid',sid,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=43200)
+    # A browser keeps the other profiles it signed in to, so switching needs no password again.
+    kept=[s for s,u in browser_sessions() if u!=username]+[sid]
+    set_session_cookie(res,'sid',sid)
+    set_session_cookie(res,'sids','.'.join(kept[-8:]))
     return res
+def set_session_cookie(res,name,value):
+    # Plain HTTP is only used when the app is opened that way, e.g. inside a home network.
+    res.set_cookie(name,value,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=43200)
+def browser_sessions():
+    found=[]
+    for sid in request.cookies.get('sids','').split('.'):
+        u=sessions.get(sid)
+        if u and u['until']>=time.time():found.append((sid,u['username']))
+    return found
 failed=[]
 def throttled():
     failed[:]=[t for t in failed if t>time.time()-300]
@@ -141,11 +157,25 @@ def login():
     failed.append(time.time())
     return jsonify(error='Wrong username or password'),401
 @app.post('/session')
-def session():return jsonify(username=request.user['username'])
+def session():
+    name=request.user['username']
+    signed={u for _,u in browser_sessions()}|{name}
+    return jsonify(username=name,host=profiles.is_host(name),
+                   profiles=[dict(name=n,signedIn=n in signed) for n in sorted(signed|set(server.users()))])
+@app.post('/switch')
+def switch():
+    name=request.json.get('username')
+    sid=next((s for s,u in browser_sessions() if u==name),None)
+    if not sid:return jsonify(error='Enter the password of this profile.'),409
+    res=jsonify(username=name)
+    set_session_cookie(res,'sid',sid)
+    return res
 @app.post('/logout')
 def logout():
     sessions.pop(request.sid,None)
-    return jsonify(ok=True)
+    res=jsonify(ok=True)
+    set_session_cookie(res,'sids','.'.join(s for s,_ in browser_sessions()))
+    return res
 picks_db=Path('/settings/discover.sqlite3')
 
 @app.post('/recommendations')
@@ -294,7 +324,8 @@ def search():
         q=target['title']
     selected=requested_chapters()
     if selected and (not target or target['kind']!='manga'):abort(400)
-    local=pool.submit(orbit.search,q,kind,lang)
+    # BookOrbit search uses the server's own key, so it follows the host's connections.
+    local=pool.submit(orbit.search if profiles.uses_host() else lambda *_:[],q,kind,lang)
     localized=[]
     for code in languages.SUPPORTED.get(lang,())[:2]:
         localized.extend((target or {}).get('localizedTitles',{}).get(code,[]))
@@ -317,8 +348,8 @@ def search():
         jobs=[]
         def add(name,key,work):jobs.append((name,key+(term.casefold(),),work))
         if libraries and torbox:
-            add('TorBox Cache',('cache',kind),lambda:p.cached(term,kind))
-            add('TorBox Cloud',('cloud',),lambda:p._cloud(term))
+            add('TorBox Cache',('cache',torbox,kind),lambda:p.cached(term,kind))
+            add('TorBox Cloud',('cloud',torbox),lambda:p._cloud(term))
         if libraries:
             if kind in ('','audio'):add('LibriVox',('librivox',lang),lambda:p.librivox(term,lang))
             if kind in ('','ebook'):add('Gutenberg',('gutenberg',lang),lambda:p.gutenberg(term,lang))
@@ -330,7 +361,7 @@ def search():
                 add(src['name'],('own',src['id'],src['url'],k,broad),lambda k=k,src=src:connections.direct(src,term,k,broad))
         return jobs
     own=connections.read()['sources']
-    torbox=connections.read().get('torbox') or os.getenv('TORBOX_API_KEY')
+    torbox=connections.read().get('torbox') or (profiles.uses_host() and os.getenv('TORBOX_API_KEY'))
     try:prowlarr=p.prowlarr_ids()
     except Exception:
         prowlarr={};warnings.append('Default Prowlarr unavailable')
@@ -520,7 +551,7 @@ def repair(directory):
         if _repaired.get(title,0)>time.time()-3600:return
         _repaired[title]=time.time()
         key=secrets.token_hex(16)
-        j=jobs[key]=dict(id=key,active=True,repair=True,title=title,kind='audio',progress=None,detail='Parts are missing on Usenet',status='Queued')
+        j=jobs[key]=dict(id=key,user=profiles.key(),active=True,repair=True,title=title,kind='audio',progress=None,detail='Parts are missing on Usenet',status='Queued')
         worker.submit(repair_run,directory,j)
 streaming.on_broken=repair
 
@@ -549,13 +580,14 @@ def stream_run(x,b,j,alternatives=()):
             if b or x['requested']:
                 (stage/'metadata.json').write_text(json.dumps(import_metadata(b,x.get('chapterLang') or x['requested']),ensure_ascii=False))
             if b:add_cover(b,stage)
+            if j.get('user'):profiles.set_owners(stage,[j['user']])
             with gate:
                 check()
                 stage.rename(dest)
                 j.update(committed=True,ino=dest.stat().st_ino)
         finally:shutil.rmtree(stage,ignore_errors=True)
         j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was downloaded')
-        threading.Thread(target=warm,args=(dest,),daemon=True).start()
+        threading.Thread(target=contextvars.copy_context().run,args=(warm,dest),daemon=True).start()
     except p.Cancelled:j.update(status='Canceled',progress=0,detail='Stopped')
     except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
     except Exception as e:
@@ -596,6 +628,7 @@ def run(x,b,j,alternatives=()):
             stage=Path('/local/.import-'+secrets.token_hex(8))
             try:
                 shutil.copytree(tmp,stage)
+                if j.get('user'):profiles.set_owners(stage,[j['user']])
                 with gate:
                     check()
                     stage.rename(dest)
@@ -629,7 +662,9 @@ def run(x,b,j,alternatives=()):
             persist()
 
 def remove_folder(directory):
-    """Delete a title, and its entry in Audiobookshelf when one is connected. Returns an error text."""
+    """Take a title out of this library. The files and the Audiobookshelf entry go with
+    its last owner. Returns an error text."""
+    if profiles.release(directory):return
     connected=server.audiobookshelf()
     item=None
     if connected:
@@ -664,14 +699,14 @@ def job_action():
     k=request.json.get('id');action=request.json.get('action')
     with gate:
         j=jobs.get(k)
-        if not j:return jsonify(error='Entry no longer available'),404
+        if not j or j.get('user','')!=profiles.key():return jsonify(error='Entry no longer available'),404
         if j.get('active'):
             if action!='cancel' or j.get('committed'):return jsonify(error='Finishing import'),409
             j.update(cancel=True,status='Canceling')
             return jsonify(ok=True)
         if action=='delete' and j.get('committed'):
             dest=Path('/local')/j['title']
-            if dest.parent!=Path('/local') or dest.is_symlink() or not dest.is_dir() or dest.stat().st_ino!=j['ino']:
+            if dest.parent!=Path('/local') or dest.is_symlink() or not dest.is_dir() or dest.stat().st_ino!=j['ino'] or not profiles.visible(dest):
                 return jsonify(error='Folder changed. Deletion refused.'),409
             problem=remove_folder(dest)
             if problem:return jsonify(error=problem),409
@@ -680,6 +715,7 @@ def job_action():
         persist()
         return jsonify(ok=True)
 
+HOST_ONLY_SOURCE='Only the host can manage extensions.'
 @app.post('/sources')
 @app.post('/aidoku')  # Older apps.
 def manga_sources():
@@ -694,6 +730,7 @@ def manga_sources():
                 return jsonify(login=True,message=message)
             if kind=='list':d=dict(d,action='index',index=found)
             if kind=='package':
+                if not profiles.is_host():return jsonify(error=HOST_ONLY_SOURCE),403
                 if d.get('confirm')!=found['sha']:
                     return jsonify(confirm=dict(name=found['name'],id=found['key'],host=urlsplit(found['url']).hostname,token=found['sha']))
                 kind,found='entry',chapters.package_entry(found)
@@ -701,19 +738,21 @@ def manga_sources():
             sources=chapters.index(d.get('index'))
             try:
                 with connections.lock:
-                    cfg=connections.read()
+                    cfg=connections.own()
                     cfg['aidoku_index']=d['index'].strip()
                     connections.save(cfg)
             except OSError as error:print('aidoku index not saved',error,flush=True)
             return jsonify(sources=sources,index=d['index'].strip())
         if kind=='entry':
             with connections.lock:
-                cfg=connections.read()
+                cfg=connections.own()
                 cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if (e['adapter'],e.get('series'))!=(found['adapter'],found.get('series'))]
                 cfg['aidoku'].append(dict(found,id=secrets.token_hex(8)))
                 connections.save(cfg)
             added=found['name']
         elif d['action'] in ('login','logout','reset','update'):
+            # Extensions run on the server and share one sign-in.
+            if not profiles.is_host():return jsonify(error=HOST_ONLY_SOURCE),403
             entry=next(e for e in connections.read().get('aidoku',[]) if e['id']==d.get('id'))
             key=entry['adapter']
             if d['action']=='update':
@@ -725,19 +764,20 @@ def manga_sources():
                     return jsonify(error='Sign-in failed. Check your account and server connection.' if d['action']=='login' else 'Source action failed.'),400
             chapters.invalidate(key)
         elif d['action']=='connect':
+            if d.get('adapter') not in chapters.SUPPORTED and not profiles.is_host():return jsonify(error=HOST_ONLY_SOURCE),403
             entry=chapters.configure(d)
             with connections.lock:
-                cfg=connections.read()
+                cfg=connections.own()
                 entries=cfg.setdefault('aidoku',[])
                 cfg['aidoku']=[e for e in entries if (e['adapter'],e.get('series'))!=(entry['adapter'],entry.get('series'))]
                 cfg['aidoku'].append(dict(entry,id=secrets.token_hex(8)))
                 connections.save(cfg)
         elif d['action']=='remove':
             with connections.lock:
-                cfg=connections.read()
+                cfg=connections.own()
                 for entry in cfg.get('aidoku',[]):
                     if entry['id']==d['id'] and entry['adapter']=='en.madokami':
-                        chapters.runtime.source_account(entry['adapter'],'logout')
+                        if profiles.is_host():chapters.runtime.source_account(entry['adapter'],'logout')
                         chapters.invalidate(entry['adapter'])
                 cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if e['id']!=d['id']]
                 connections.save(cfg)
@@ -747,7 +787,7 @@ def manga_sources():
         index=cfg.get('aidoku_index') or next((e['index'] for e in reversed(entries) if e.get('index') and not urlsplit(e['index']).path.lower().endswith('.aix')),'')
         # Catalog addresses and sign-ins stay on the server.
         entries=[{k:v for k,v in e.items() if k not in ('feed','auth','titles')} for e in entries]
-        return jsonify(entries=entries,index=index,**({'added':added} if added else {}))
+        return jsonify(entries=entries,index=index,host=profiles.is_host(),**({'added':added} if added else {}))
     except Exception as error:
         print('source',d.get('action'),type(error).__name__,error,flush=True)
         return jsonify(error=source_problem(error)),400
@@ -893,11 +933,21 @@ def download():
     if stream and (not x['source'].startswith('Usenet') or x['kind']=='manga'):return jsonify(error='This source cannot be streamed.'),400
     if stream and request.path=='/download' and not streaming.servers():
         return jsonify(error='Streaming needs your Usenet password once: open Connections, edit the download server, enter the password and save.'),400
-    if not title or Path('/local',title).exists() or (not stream and shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3):return jsonify(error='Already in the library or insufficient space'),409
+    dest=Path('/local',title) if title else None
+    if dest and dest.is_dir() and not dest.is_symlink() and not profiles.visible(dest):
+        # Another profile has these files already: nothing to download again.
+        with gate:
+            profiles.claim(dest)
+            key=secrets.token_hex(16)
+            jobs[key]=dict(id=key,user=profiles.key(),active=False,committed=True,ino=dest.stat().st_ino,title=title,
+                           kind=x['kind'],progress=100,status='Saved',detail='Added to your library')
+            persist()
+        return jsonify(ok=True,jobId=key)
+    if not title or dest.exists() or (not stream and shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3):return jsonify(error='Already in the library or insufficient space'),409
     with gate:
-        if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started'),409
+        if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started. Try again when it is done.'),409
         key=secrets.token_hex(16)
-        j=dict(id=key,active=True,title=title,kind=x['kind'],stream=stream,progress=None,detail='Waiting for download',status='Queued')
+        j=dict(id=key,user=profiles.key(),active=True,title=title,kind=x['kind'],stream=stream,progress=None,detail='Waiting for download',status='Queued')
         jobs[key]=j
         alternatives=[]
         if request.json.get('allowFallback') is True and x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):
@@ -917,8 +967,23 @@ def download():
     return jsonify(ok=True,jobId=j['id'])
 @app.post('/jobs')
 def status():
-    with gate:return jsonify(jobs=[dict(j) for j in reversed(jobs.values())])
+    mine=profiles.key()
+    with gate:return jsonify(jobs=[{k:v for k,v in j.items() if k!='user'} for j in reversed(jobs.values()) if j.get('user','')==mine])
 
+def forget_profile(name):
+    with gate:
+        for key,j in list(jobs.items()):
+            if j.get('user')!=name:continue
+            if j.get('active'):j['cancel']=True
+            else:del jobs[key]
+        persist()
+    profiles.forget(name,Path('/local'))
+    for module,store_lock,path in ((sync,sync.lock,sync.store),(stats,stats.lock,stats.store),
+                                   (trackers,trackers.lock,trackers.store),(releasefmt,releasefmt._lock,releasefmt.PATH)):
+        with store_lock:
+            data=server._load(path)
+            if data.pop(name,None) is not None:server._store(path,data)
+server.removal_hooks.append(forget_profile)
 server.install(app,sessions)
 connections.install(app)
 releasefmt.install(app)

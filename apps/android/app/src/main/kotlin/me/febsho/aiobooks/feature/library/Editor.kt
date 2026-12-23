@@ -147,7 +147,7 @@ fun MetadataEditorView(model: AppModel, itemID: String, insets: PaddingValues) {
                             .filter { it.isNotEmpty() }.joinToString(" · ")
                     }) { index = it.toInt(); chosen = null; upload = null }
                 }
-                Secondary("Changes apply to the shared library.")
+                Secondary("Changes apply to everyone who has this title.")
             }
         }
         if (loaded && item != null) {

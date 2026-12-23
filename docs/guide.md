@@ -85,7 +85,7 @@ Books, audiobooks and comics include daily Apple Books chart feeds from the US, 
 
 ### My Library
 
-Open **My Library** to browse the shared library under `/local` (one folder per title, with optional `metadata.json` and `cover.jpg`). All signed-in users can access these files. Reading and listening positions are stored per account on the server, so every device continues at the same place.
+Open **My Library** to browse your library. The files are under `/local` (one folder per title, with optional `metadata.json` and `cover.jpg`), and each profile sees only the titles it added. See [Profiles](#profiles).
 
 - Play browser-compatible audio with speed controls, a sleep timer and a mini-player. Multiple tracks are sorted by filename.
 - Read DRM-free EPUB, PDF, CBZ, TXT and compatible MOBI/FB2 files. Manga starts right-to-left. CBR and AZW files require an external reader.
@@ -110,4 +110,21 @@ The audio player probes file durations and embedded chapters with FFprobe. It st
 
 ### Editing shared metadata
 
-Right-click a library card or use **•••**. Compare individual editions from Audible, Open Library, Apple Books or AniList. **Match** sends the search text to the selected provider. Use individual fields, merge lists, keep your data or choose a cover from your device. Save writes the selected changes to the shared title folder under `/local`. All signed-in users can edit shared library metadata. Audio files and embedded tags are unchanged. Page count is descriptive and does not change reader pagination. Series grouping uses metadata and infers numbered chapters or volumes when possible.
+Right-click a library card or use **•••**. Compare individual editions from Audible, Open Library, Apple Books or AniList. **Match** sends the search text to the selected provider. Use individual fields, merge lists, keep your data or choose a cover from your device. Save writes the selected changes to the title folder under `/local`, so they apply to every profile that has this title. Audio files and embedded tags are unchanged. Page count is descriptive and does not change reader pagination. Series grouping uses metadata and infers numbered chapters or volumes when possible.
+
+## Profiles
+
+Every account is a profile of its own, switched at the top right of the web app. A browser asks for a profile's password once and then switches without it until the sign-in expires.
+
+The first account is the **host**. Only the host changes the server settings and adds or removes profiles (**Settings → Server**).
+
+| Per profile | |
+| --- | --- |
+| Library | Only the titles the profile downloaded or streamed. A title that another profile already has is added without a second download. Its files are deleted when the last profile removes it. |
+| Activity, progress, statistics, history | Own |
+| AniList, Hardcover, Audiobookshelf, BookOrbit, release list | Own |
+| Usenet servers, indexers, TorBox, manga and comic sources | Own. With **Uses my connections** the profile can also use the host's, without seeing their keys or passwords, and still add its own. |
+
+A profile with a Usenet server of its own downloads with the built-in downloader, because SABnzbd belongs to the host. Only the host installs, updates or signs in to source extensions, which run as code on the server.
+
+Titles that were on the server before, or copied into `/local` by hand, belong to the host. Audiobookshelf itself shows its whole library to whoever can open it there.

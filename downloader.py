@@ -6,9 +6,10 @@ import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, wait
 from pathlib import Path
 
+import profiles
 import server
 import streaming
 
@@ -136,7 +137,7 @@ def download(nzb, folder, extensions, update):
         raw, out = Path(work, 'raw'), Path(work, 'out')
         raw.mkdir()
         out.mkdir()
-        with ThreadPoolExecutor(WORKERS) as pool:
+        with profiles.Pool(WORKERS) as pool:
             missing = sum(_fetch(e, i, raw, pool, progress) for i, e in enumerate(main))
             if missing:
                 if not recovery:

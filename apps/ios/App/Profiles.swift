@@ -84,7 +84,7 @@ struct ProfilesView: View {
       } header: {
         Text("On this device")
       } footer: {
-        Text("Each profile has its own positions, history and downloads. The library is shared. Swiping removes a profile from this device only.")
+        Text("Each profile has its own library, progress and connections. Swiping removes a profile from this device only.")
       }
       if !others.isEmpty {
         Section("Also on the server") {

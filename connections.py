@@ -5,15 +5,38 @@ from urllib.parse import urlsplit,urljoin,urlencode
 import xml.etree.ElementTree as ET
 from flask import request,jsonify
 import server
+import profiles
 
 cfg=Path('/settings/connections.json')
 lock=threading.Lock()
 presets={'SceneNZBs':'treasure-maps.com','NZBgeek':'api.nzbgeek.info','altHUB':'api.althub.co.za','NinjaCentral':'ninjacentral.co.za','DrunkenSlug':'drunkenslug.com','NZBFinder':'nzbfinder.ws','NzbPlanet':'api.nzbplanet.net','DOGnzb':'api.dognzb.cr','abNZB':'abnzb.com','Tabula Rasa':'www.tabula-rasa.pw/api/v1'}
 presets={k:'https://'+v+'/api' for k,v in presets.items()}
 servers={'Easynews':'news.easynews.com','Newshosting':'news.newshosting.com','Eweka':'news.eweka.nl','UsenetServer':'news.usenetserver.com','Frugal Usenet':'news.frugalusenet.com','NewsDemon':'news.newsdemon.com'}
+def _load(path):
+    return json.loads(path.read_text()) if path.exists() else {'sources':[]}
+def path():return cfg if profiles.is_host() else profiles.connections_file(profiles.current.get())
+def host_config():return _load(cfg)
+def own():
+    """What this profile added itself. Changes are made here only."""
+    return _load(path())
+def _ordered(entries):return sorted(entries,key=lambda x:x.get('priority',0))
 def read():
-    return json.loads(cfg.read_text()) if cfg.exists() else {'sources':[]}
-def token():return read().get('torbox') or os.environ['TORBOX_API_KEY']
+    """Everything this profile may use: its own connections, then the host's when shared."""
+    mine=own()
+    if profiles.is_host() or not profiles.uses_host():return mine
+    host=host_config()
+    merged=dict(host,**{k:v for k,v in mine.items() if v})
+    merged['labels']=host.get('labels',{})
+    for name in ('sources','aidoku'):
+        merged[name]=mine.get(name,[])+[dict(x,shared=True) for x in host.get(name,[])]
+    nntp=_ordered(mine.get('nntp',[]))
+    nntp+=[dict(x,shared=True) for x in _ordered(host.get('nntp',[]))]
+    merged['nntp']=[dict(x,priority=i) for i,x in enumerate(nntp)]
+    return merged
+def token():
+    key=read().get('torbox') or (os.getenv('TORBOX_API_KEY') if profiles.uses_host() else None)
+    if not key:raise RuntimeError('Add a TorBox key under Connections.')
+    return key
 def public(host,port):
     ips=[i[4][0] for i in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)]
     if not ips or not all(ipaddress.ip_address(i).is_global and not ipaddress.ip_address(i).is_multicast for i in ips):raise ValueError()
@@ -82,11 +105,11 @@ def prowlarr(src,path,params=None):
 
 _enabled={}
 def enabled(src):
-    cached=_enabled.get(src['url'])
+    cached=_enabled.get((src['url'],src['key']))
     if cached and cached[0]>time.monotonic():return cached[1]
     ids=[i['id'] for i in prowlarr(src,'indexer') if i.get('enable') and i.get('protocol')=='usenet']
     if not ids:raise RuntimeError('No active Usenet indexers in Prowlarr')
-    _enabled[src['url']]=(time.monotonic()+300,ids)
+    _enabled[src['url'],src['key']]=(time.monotonic()+300,ids)
     return ids
 
 def download_link(src,link):
@@ -133,12 +156,25 @@ def nntp(host,port,user,password):
             if code==b'281':return
             if code!=b'381':break
         raise RuntimeError('Usenet authentication failed')
-def builtin():return server.get()['downloader']=='builtin'
-def sabservers():
-    if builtin():
-        return [dict(x,enable=1) for x in sorted(read().get('nntp',[]),key=lambda x:x.get('priority',0))]
+def builtin():
+    """Whether this profile's servers are kept here. SABnzbd belongs to the host."""
+    return not profiles.is_host() or server.get()['downloader']=='builtin'
+def use_builtin_downloader():
+    if server.get()['downloader']=='builtin':return True
+    # A profile with servers of its own cannot download through the host's SABnzbd.
+    return not profiles.is_host() and (bool(own().get('nntp')) or not profiles.uses_host())
+def _host_servers():
+    if server.get()['downloader']=='builtin':
+        return [dict(x,enable=1) for x in _ordered(host_config().get('nntp',[]))]
     import providers as p
     return sorted(p.sab('get_config',section='servers')['config']['servers'],key=lambda x:x['priority'])
+def sabservers():
+    if profiles.is_host():return _host_servers()
+    mine=[dict(x,enable=1) for x in _ordered(own().get('nntp',[]))]
+    if not profiles.uses_host():return mine
+    try:shared=[dict(x,shared=True) for x in _host_servers()]
+    except Exception:shared=[]
+    return mine+shared
 def sabpost(**kw):
     s=server.get()
     r=requests.post(s['sab_url']+'/api',data=dict(output='json',apikey=s['sab_key'],**kw),timeout=25)
@@ -148,7 +184,7 @@ def sabpost(**kw):
     return result
 def remember_server(name,host,port,user,key,count,order):
     """SABnzbd hides stored passwords, so streaming keeps its own copy. Call with the lock held."""
-    c=read()
+    c=own()
     stored={x['name']:x for x in c.get('nntp',[])}
     password=key or stored.get(name,{}).get('password')
     if password:stored[name]=dict(name=name,host=host,port=port,username=user,password=password,connections=count)
@@ -156,7 +192,7 @@ def remember_server(name,host,port,user,key,count,order):
     c['nntp']=list(stored.values())
     save(c)
 def server_action(d,editing,action,key):
-    entries=sabservers()
+    entries=[x for x in sabservers() if not x.get('shared')]
     old=next((x for x in entries if x['name']==editing),None)
     if editing and not old:raise ValueError()
     host=d.get('host','').strip().lower();port=int(d.get('port',563));user=d.get('username','').strip()
@@ -180,7 +216,7 @@ def server_action(d,editing,action,key):
     if builtin():
         with lock:
             # Renaming the host keeps one entry per server.
-            c=read();c['nntp']=[x for x in c.get('nntp',[]) if x['name']!=name];save(c)
+            c=own();c['nntp']=[x for x in c.get('nntp',[]) if x['name']!=name];save(c)
             remember_server(name,host,port,user,key or old['password'],count,order)
         return
     with lock:
@@ -190,7 +226,7 @@ def server_action(d,editing,action,key):
         for x in entries:
             if x['name']!=name and order.index(x['name'])!=x['priority']:
                 sabpost(mode='set_config',section='servers',keyword=x['name'],priority=order.index(x['name']))
-        if [x['name'] for x in sabservers()]!=order:raise RuntimeError('Could not save priorities')
+        if [x['name'] for x in _host_servers()]!=order:raise RuntimeError('Could not save priorities')
         remember_server(name,host,port,user,key,count,order)
 def install(app):
     import providers as p
@@ -198,11 +234,16 @@ def install(app):
     def connections():
         d=request.json;action=d.get('action','list');kind=d.get('type')
         try:
-            c=read()
+            c=own()
             if action=='list':
                 warnings=[]
                 existing=[dict(id=x['id'],name=x['name'],url=x['url'],type=x.get('type','indexer')) for x in c['sources']]
-                try:names=[{k:x[k] for k in ('host','port','name','priority','username','connections')} for x in sabservers() if x['enable']]
+                # The host's connections are listed by name only; their addresses and logins stay private.
+                for x in read()['sources']:
+                    if x.get('shared'):
+                        u=urlsplit(x['url'])
+                        existing.append(dict(id=x['id'],name=x['name'],url=u.scheme+'://'+u.netloc.rpartition('@')[2],type=x.get('type','indexer'),shared=True))
+                try:names=[dict({k:x[k] for k in ('host','port','name','priority','username','connections')},**({'username':'','shared':True} if x.get('shared') else {})) for x in sabservers() if x['enable']]
                 except Exception:
                     names=[]
                     warnings.append('SABnzbd unavailable')
@@ -210,10 +251,10 @@ def install(app):
                 except Exception:
                     builtins=[]
                     warnings.append('Default Prowlarr unavailable')
-                return jsonify(warnings=warnings,presets=presets,servers=servers,active=names,sources=existing,custom=bool(c.get('torbox')),builtins=builtins)
+                return jsonify(warnings=warnings,presets=presets,servers=servers,active=names,sources=existing,custom=bool(c.get('torbox')),builtins=builtins,host=profiles.is_host(),shared=profiles.uses_host())
             if action in ('remove','reset'):
                 with lock:
-                    c=read()
+                    c=own()
                     if action=='reset':c.pop('torbox',None)
                     else:c['sources']=[x for x in c['sources'] if x['id']!=d['id']]
                     save(c)
@@ -236,6 +277,7 @@ def install(app):
                 old=next((x for x in c['sources'] if x['id']==editing),None)
                 if not key and old and old['url']==url and old.get('type','indexer')==kind:key=old['key']
                 if not key and editing.startswith('prowlarr-'):
+                    if not profiles.is_host():raise RuntimeError('The host manages this connection.')
                     idx=int(editing.split('-')[1])
                     if idx not in [x['id'] for x in p.indexers()]:raise ValueError()
                     base=os.environ['NEWZNAB_URL']+'/api/v1/indexer'
@@ -248,7 +290,7 @@ def install(app):
                     if not r.ok:raise RuntimeError('Prowlarr connection test failed')
                     if action=='save':
                         with lock:
-                            c=read();c.setdefault('labels',{})[str(idx)]=d['name'][:60];save(c)
+                            c=own();c.setdefault('labels',{})[str(idx)]=d['name'][:60];save(c)
                     return jsonify(ok=True)
                 if not key:raise RuntimeError('Enter an API key.')
                 src=dict(type=kind,name=d['name'].strip()[:60] or u.hostname,url=url,key=key,id=old['id'] if old else secrets.token_hex(8))
@@ -260,7 +302,7 @@ def install(app):
             else:raise ValueError()
             if action=='save':
                 with lock:
-                    c=read()
+                    c=own()
                     if kind=='torbox':c['torbox']=key
                     else:c['sources']=[x for x in c['sources'] if x['url']!=url and x['id']!=editing]+[src]
                     save(c)
@@ -268,6 +310,8 @@ def install(app):
         except RuntimeError as e:return jsonify(error=str(e)),400
         except Exception:return jsonify(error='Connection failed. Check address, TLS and credentials.'),400
 def save(c):
-    tmp=cfg.with_suffix('.tmp')
-    with open(tmp,'w',opener=lambda path,flags:os.open(path,flags,0o600)) as f:json.dump(c,f)
-    tmp.replace(cfg)
+    target=path()
+    target.parent.mkdir(exist_ok=True)
+    tmp=target.with_suffix('.tmp')
+    with open(tmp,'w',opener=lambda p,flags:os.open(p,flags,0o600)) as f:json.dump(c,f)
+    tmp.replace(target)

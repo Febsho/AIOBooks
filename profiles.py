@@ -1,0 +1,144 @@
+"""Profiles: every account has its own library, connections and downloads.
+
+The first account is the host. The others may use the host's connections when the
+host allows it, and always add their own.
+"""
+import contextvars
+import hashlib
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import server
+
+STATE = Path('/settings/profiles.json')
+FOLDER = Path('/settings/profiles')
+# Who has a title in their library. A title without this file belongs to the host.
+OWNERS = '.aio-owners'
+HOST = ''
+NOBODY = '\0'
+# The profile a request or a background job acts for. None: the server itself.
+current = contextvars.ContextVar('profile', default=None)
+lock = threading.RLock()
+_ACTIVE = object()
+
+
+class Pool(ThreadPoolExecutor):
+    """Work started for a profile keeps using that profile's connections."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        return super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
+def state():
+    return server._load(STATE)
+
+
+def _change(edit):
+    with lock:
+        data = state()
+        edit(data)
+        server._store(STATE, data)
+
+
+def host_name():
+    return next(iter(server.users()), None)
+
+
+def is_host(name=_ACTIVE):
+    name = current.get() if name is _ACTIVE else name
+    if name is None:
+        return True
+    users = server.users()
+    # Without local accounts there are no profiles to keep apart.
+    if not users:
+        return True
+    if name in users:
+        return name == next(iter(users))
+    # Audiobookshelf administrators run the server too.
+    return name in state().get('admins', [])
+
+
+def uses_host(name=_ACTIVE):
+    """Whether the host's Usenet servers, indexers and sources are available."""
+    name = current.get() if name is _ACTIVE else name
+    return is_host(name) or name in server.users() and name not in state().get('private', [])
+
+
+def set_sharing(name, shared):
+    def edit(data):
+        private = set(data.get('private', [])) - {name}
+        if not shared:
+            private.add(name)
+        data['private'] = sorted(private)
+    _change(edit)
+
+
+def add_admin(name):
+    if name not in state().get('admins', []):
+        _change(lambda data: data.setdefault('admins', []).append(name))
+
+
+def key(name=_ACTIVE):
+    """The name a profile is filed under. All hosts share one."""
+    name = current.get() if name is _ACTIVE else name
+    return HOST if is_host(name) else name
+
+
+def connections_file(name):
+    return FOLDER / (hashlib.sha256(name.encode()).hexdigest()[:32] + '.json')
+
+
+# ---- who has which title ----
+
+def owners(directory):
+    try:
+        stored = json.loads((directory / OWNERS).read_text())
+    except (OSError, ValueError):
+        return [HOST]
+    users = server.users()
+    return [x for x in stored if x == HOST or x in users] or [HOST]
+
+
+def set_owners(directory, names):
+    server._store(directory / OWNERS, names)
+
+
+def visible(directory):
+    return key() in owners(directory)
+
+
+def claim(directory):
+    """Put a title that is already on the server into this library too."""
+    with lock:
+        names = owners(directory)
+        if key() not in names:
+            set_owners(directory, names + [key()])
+
+
+def release(directory):
+    """Take a title out of this library. False when nobody else has it, so the files can go."""
+    with lock:
+        rest = [x for x in owners(directory) if x != key()]
+        if rest:
+            set_owners(directory, rest)
+        return bool(rest)
+
+
+def forget(name, library):
+    """Remove everything filed for a deleted profile, so a new one of that name starts empty."""
+    with lock:
+        set_sharing(name, True)
+        connections_file(name).unlink(missing_ok=True)
+        if not library.is_dir():
+            return
+        for directory in library.iterdir():
+            if directory.is_symlink() or not (directory / OWNERS).is_file():
+                continue
+            try:
+                stored = json.loads((directory / OWNERS).read_text())
+                if name in stored:
+                    set_owners(directory, [x for x in stored if x != name] or [HOST])
+            except (OSError, ValueError):
+                pass

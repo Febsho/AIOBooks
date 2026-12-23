@@ -8,20 +8,20 @@ import re
 import subprocess
 import tempfile
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from threading import RLock
 from flask import abort, jsonify, request
 from urllib.parse import urlsplit, urljoin
 import requests
 import connections
+import profiles
 import ratings
 import streaming
 
 FIELDS = ('title','subtitle','authors','narrators','series','genres','tags','description',
           'publisher','publishedYear','pages','language','isbn','asin')
 LISTS = {'authors','narrators','series','genres','tags'}
-_pool = ThreadPoolExecutor(4)
+_pool = profiles.Pool(4)
 _edit = RLock()
 
 
