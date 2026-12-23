@@ -10,6 +10,14 @@
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks-Server/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
       "versions": [
         {
+          "version": "1.1.0",
+          "date": "2026-12-23",
+          "localizedDescription": "Neuer Look, t\u00e4gliche Empfehlungen, Random-Shuffle, Wunschliste, Jahresziel und viele neue Einstellungen. Android sieht jetzt aus wie die iPhone-App.\n\nNEU\n\u2022 Discovery wird jeden Tag aktualisiert, mit gro\u00dfem Banner der beliebtesten Titel\n\u2022 Random: mischt beliebte Titel und schl\u00e4gt dir einen vor, auch nach Genre. \u201eNot interested\u201c blendet Titel aus\n\u2022 Wunschliste und Jahresziel\n\u2022 Autoren folgen und neue B\u00fccher von ihnen sehen, auf Wunsch mit Benachrichtigung\n\u2022 Sprachfilter in Discovery und Suche, Hinweis \u201eIn your library\u201c\n\u2022 H\u00f6rbuch-Player: Stille \u00fcberspringen und automatischer Sleep-Timer am Abend\n\u2022 iPhone: Siri-Kurzbefehle\n\u2022 Android: App-Shortcuts und Unterst\u00fctzung f\u00fcr Android Auto\n\nNEUE EINSTELLUNGEN\n\u2022 Cover-Gr\u00f6\u00dfe, kurze Titel, Vibration, Textgr\u00f6\u00dfe, Bildschirm beim Lesen anlassen\n\u2022 Bereiche der Startseite ein- und ausblenden\n\u2022 Startkategorie und Sprache f\u00fcr Discovery, eigene Titel ausblenden\n\nBEHOBEN\n\u2022 iPhone: falsche blaue Farbe in Dialogen\n\u2022 Android: Tastatur verdeckte das Passwortfeld, Enter meldete nicht an\n\u2022 Android: \u00dcberschriften schienen beim Scrollen durch die Titelleiste\n\u2022 Viele Abst\u00e4nde, abgeschnittene Texte und uneinheitliche Kn\u00f6pfe\n\nHINWEIS\nWunschliste, Jahresziel und Autoren brauchen den Server in Version 1.1.0. Siri, Android Auto und Benachrichtigungen sind noch nicht auf echten Ger\u00e4ten getestet.\n\nINSTALLATION\nAndroid: AIOBooks-Android.apk installieren oder in der App aktualisieren. iPhone: \u00fcber SideStore aktualisieren oder AIOBooks-iOS.ipa installieren.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks-Server/releases/download/apps-v1.1.0/AIOBooks-iOS.ipa",
+          "size": 5328279,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.0.0",
           "date": "2026-12-23",
           "localizedDescription": "Erste Version der iOS- und Android-App. Android: AIOBooks-Android.apk installieren, Updates kommen in der App. iOS: AIOBooks-iOS.ipa \u00fcber SideStore installieren.",
