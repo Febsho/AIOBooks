@@ -461,14 +461,24 @@ audio.ontimeupdate=()=>{
  showPosition(scrubbing??t,max);
  if(Date.now()-lastSaved>3000){rememberAudio();lastSaved=Date.now()}
 };
-audio.onplaying=()=>{lastTick=Date.now();syncAudio();by('playerStatus').textContent=''};
+audio.onplaying=()=>{retries=0;lastTick=Date.now();syncAudio();by('playerStatus').textContent=''};
 audio.onpause=()=>{if(active&&audio.readyState)record(active,Math.max(0,Math.min(5,(Date.now()-lastTick)/1000)));lastTick=Date.now();syncAudio();rememberAudio()};
 audio.onended=()=>{
  if(by('sleepTimer').value==='-1'){by('sleepTimer').value=by('miniSleep').value='0';return}
  if(active?.files[track+1])startTrack(active,track+1);
  else by('playerStatus').textContent='Finished'
 };
-audio.onerror=()=>{if(active)by('playerStatus').textContent=active.stream?'Parts are missing. A repaired copy is downloading · see Activity.':'Audio unavailable. Check your session or file format.'};
+// A stream can drop for a moment, so try again from the same place before giving up.
+let retries=0,retryTimer;
+audio.onerror=()=>{
+ if(!active)return;
+ if(!active.stream){by('playerStatus').textContent='Audio unavailable. Check your session or file format.';return}
+ if(retries>=2){by('playerStatus').textContent='Stream interrupted. If parts are missing, a repaired copy downloads · see Activity.';return}
+ const item=active,index=track,last=saved(item),at=audio.currentTime||(last.file===index&&last.value)||0;
+ by('playerStatus').textContent='Reconnecting …';
+ clearTimeout(retryTimer);
+ retryTimer=setTimeout(()=>{if(active===item&&track===index&&audio.error)startTrack(item,index,at,true)},1500*++retries)
+};
 // Phones only let sound start from a tap, so claim the player while the stream is still being prepared.
 window.primeAudio=()=>{
  if(active)return;

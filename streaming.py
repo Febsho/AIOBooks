@@ -123,7 +123,7 @@ class Pool:
         with self.slots:
             for attempt in (1, 2):
                 with self.lock:
-                    conn = self.idle.pop() if self.idle else None
+                    conn = self.idle.pop() if self.idle and attempt == 1 else None
                 try:
                     conn = conn or Connection(self.server)
                     result = action(conn)
@@ -135,6 +135,11 @@ class Pool:
                     # Idle connections are often closed by the server.
                     if conn:
                         conn.close()
+                    # The others have waited just as long: start over with a fresh one.
+                    with self.lock:
+                        stale, self.idle = self.idle, []
+                    for other in stale:
+                        other.close()
                     if attempt == 2:
                         raise StreamError('Usenet server not reachable') from None
                     continue
@@ -214,13 +219,16 @@ _ahead = ThreadPoolExecutor(READ_AHEAD)
 
 
 def _download(message_id):
-    error = Missing('Article missing on Usenet server')
+    missing, failed = None, None
     for pool in pools():
         try:
             return ydecode(pool.run(lambda c: c.body(message_id)))
+        except Missing as e:
+            missing = e
         except StreamError as e:
-            error = e
-    raise error
+            failed = e
+    # A server that could not be asked may still have it, so that is no missing article.
+    raise failed or missing or Missing('Article missing on Usenet server')
 
 
 def article(message_id):
@@ -543,12 +551,15 @@ def healthy(volumes):
     sample = ids[::step] + ids[-1:]
 
     def present(message_id):
+        failed = None
         for pool in pools():
             try:
                 if pool.run(lambda c: c.exists(message_id)):
                     return True
-            except StreamError:
-                pass
+            except StreamError as e:
+                failed = e
+        if failed:
+            raise failed
         return False
 
     with ThreadPoolExecutor(8) as workers:

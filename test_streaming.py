@@ -158,6 +158,35 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(self.whole(found), data)
         self.assertEqual(self.whole(found, 0, 16990, 34010), data[16990:34010])
 
+    def test_connections_closed_during_a_pause_are_replaced(self):
+        class Stale:
+            def body(self, message_id):
+                raise OSError('closed')
+
+            def close(self):
+                pass
+
+        data = os.urandom(3000)
+        found = streaming.prepare(self.usenet.post([('01.mp3', data)]), {'.mp3'}, self.update)
+        pool = streaming.pools()[0]
+        pool.idle[:] = [Stale(), Stale(), Stale()]
+        streaming._cache.clear()
+        self.assertEqual(self.whole(found), data)
+
+    def test_an_unreachable_server_is_not_a_missing_article(self):
+        def pool(error):
+            class Pool:
+                def run(self, action):
+                    raise error('x')
+            return Pool()
+
+        both = [pool(streaming.StreamError), pool(streaming.Missing)]
+        for order in (both, both[::-1]):
+            with patch.object(streaming, 'pools', lambda: order):
+                with self.assertRaises(streaming.StreamError) as raised:
+                    streaming._download('a@b')
+                self.assertNotIsInstance(raised.exception, streaming.Missing)
+
     def test_compressed_rar_is_rejected(self):
         nzb = self.usenet.post(rar4('Story.m4b', os.urandom(5000), 9000, method=0x33))
         with self.assertRaisesRegex(streaming.StreamError, 'Compressed'):
