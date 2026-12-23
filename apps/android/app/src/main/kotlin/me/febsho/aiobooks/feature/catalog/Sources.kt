@@ -96,7 +96,7 @@ data class ReleaseRow(val release: Release?, val orbit: Orbit?, val isChapter: B
     val evidence: String get() {
         val issues = match?.issues.orEmpty().joinToString(" · ")
         return when (status) {
-            "chapter" -> listOfNotNull("Aidoku", release?.group?.takeIf { it != language },
+            "chapter" -> listOfNotNull("Source", release?.group?.takeIf { it != language },
                 release?.pages?.takeIf { it > 0 }?.let { "$it pages" }).filter { it.isNotEmpty() }.joinToString(" · ")
             "confirmed" -> "Author and year match"
             "plausible" -> "Author matches · Year unverified"
@@ -197,10 +197,10 @@ class SourceState {
                 if (book.kind == BookKind.manga || book.kind == BookKind.comic) launch {
                     try {
                         val entries = model.client.aidokuSources().entries
-                        if (entries.isEmpty() && book.kind == BookKind.manga) warn("Add Aidoku sources in Connections.")
+                        if (entries.isEmpty() && book.kind == BookKind.manga) warn("Add manga sources in Connections.")
                         feeds(entries.map { Feed(it, 0) }, book, language, chapter, model)
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { if (!model.expired(e)) warn("Aidoku · " + errorMessage(e)) }
+                    catch (e: Exception) { if (!model.expired(e)) warn("Manga sources · " + errorMessage(e)) }
                 }
             }
         } finally { searching = false }
@@ -248,7 +248,7 @@ class SourceState {
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         if (!model.expired(e)) {
-                            warn("Aidoku · " + if (feed.offset == 0) "${feed.entry.name} unavailable" else errorMessage(e))
+                            warn("Manga sources · " + if (feed.offset == 0) "${feed.entry.name} unavailable" else errorMessage(e))
                             if (feed.offset > 0) moreFeeds = moreFeeds + feed
                         }
                     }

@@ -45,7 +45,7 @@ struct CatalogReleaseRow: Identifiable {
     case "chapter":
       let group = release?.group != language ? release?.group : nil
       let pages = release?.pages.flatMap { $0 > 0 ? "\($0) pages" : nil }
-      return ["Aidoku", group, pages].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+      return ["Source", group, pages].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     case "confirmed": return "Author and year match"
     case "plausible": return "Author matches · Year unverified"
     case "edition": return "Check edition · " + issues
@@ -140,12 +140,12 @@ struct CatalogChapterPage: Identifiable {
       do {
         let entries = try await model.client.aidokuSources().entries
         guard validSource(revision) else { return }
-        if entries.isEmpty && book.kind == .manga { addWarning("Add Aidoku sources in Connections.") }
+        if entries.isEmpty && book.kind == .manga { addWarning("Add manga sources in Connections.") }
         await fetchFeeds(entries.map { Feed(entry: $0, offset: 0) }, book: book, language: language,
                          chapter: chapter, revision: revision, model: model)
       } catch {
         if !model.expired(error), validSource(revision) {
-          addWarning("Aidoku · " + errorMessage(error))
+          addWarning("Manga sources · " + errorMessage(error))
         }
       }
     }
@@ -216,7 +216,7 @@ struct CatalogChapterPage: Identifiable {
             moreFeeds.append(.init(entry: feed.entry, offset: feed.offset + 100))
           }
         case .failure(let error):
-          addWarning("Aidoku · " + (feed.offset == 0 ? feed.entry.name + " unavailable" : errorMessage(error)))
+          addWarning("Manga sources · " + (feed.offset == 0 ? feed.entry.name + " unavailable" : errorMessage(error)))
           if feed.offset > 0 { moreFeeds.append(feed) }
         }
         if let next = remaining.next() { add(next) }

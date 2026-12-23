@@ -84,10 +84,10 @@ dialog[open]{animation:unfold .34s cubic-bezier(.16,1,.3,1)}
 .manga .offlineCover{background:linear-gradient(145deg,#502637,#171322 65%,#613529);writing-mode:vertical-rl;letter-spacing:.15em;color:#ffddbe;font-size:20px;padding:12px}
 #searchTabs{display:flex;flex-wrap:wrap}
 @media(max-width:520px){.tabs{gap:2px;max-width:100%;overflow:auto}.tabs .tab{font-size:13px;padding:9px 10px}}
-#aidokuPanel{margin:18px 0;padding:16px;border:1px solid #ffffff20;background:linear-gradient(130deg,#ffb7950e,transparent);border-radius:18px}
-#aidokuPanel summary{color:#ffcca9;font-weight:650;cursor:pointer}
-#aidokuPanel label{display:block;margin:12px 0}
-#aidokuPanel input,#aidokuPanel select{width:100%}
+#mangaPanel{margin:18px 0;padding:16px;border:1px solid #ffffff20;background:linear-gradient(130deg,#ffb7950e,transparent);border-radius:18px}
+#mangaPanel summary{color:#ffcca9;font-weight:650;cursor:pointer}
+#mangaPanel label{display:block;margin:12px 0}
+#mangaPanel input,#mangaPanel select{width:100%}
 .shelf{content-visibility:auto;contain-intrinsic-size:auto 350px}
 :root{--accent:#f7bd83;--bg:#0e0e11;--line:#ffffff1a;--muted:#aaa9b2}
 body:has(.active[data-kind=ebook]){--accent:#94dfce}
@@ -978,7 +978,7 @@ function updateSources(){
 }
 let moreSources=[];
 async function combinedChapters(id,lang,offset,n){
- const entries=offset?moreSources:(await api('/aidoku',{action:'list'})).entries;
+ const entries=offset?moreSources:(await api('/sources',{action:'list'})).entries;
  if(!entries)return api('/chapters',{id,lang,offset,chapters:selectedChapters});
  const more=[],warnings=[];
  await chapterRequests(entries,async source=>{
@@ -1007,13 +1007,13 @@ async function loadSources(chapter,offset=0){
    if(chapter){
      for(const r of d.rows)sourceRows.push({...r,fmt:'CBZ',quality:'',match:{status:'chapter',issues:[]}});
      chapterOffset=offset+100;$('chapterMore').hidden=!d.more;
-     if(!d.configured&&b.kind==='manga')sourceWarnings.push('Add Aidoku sources in Connections.')
+     if(!d.configured&&b.kind==='manga')sourceWarnings.push('Add manga sources in Connections.')
    }else{
      for(const r of d.results||[])if(r.kind===sourceKind&&r.match)sourceRows.push({...r,fmt:format(r.title),quality:quality(r.title)})
    }
  }catch(e){
    if(n===sourceRevision){
-     sourceWarnings.push((chapter?'Aidoku':'Indexer search')+' · '+e.message);
+     sourceWarnings.push((chapter?'Manga sources':'Indexer search')+' · '+e.message);
      if(offset)$('chapterMore').hidden=false
    }
  }finally{
@@ -1306,7 +1306,7 @@ async function browseChapters(){
    drawChapters()
  }).catch(()=>errors.add('chapter list'));
  try{
-   const {entries=[]}=await api('/aidoku',{action:'list'});
+   const {entries=[]}=await api('/sources',{action:'list'});
    await chapterRequests(entries,async source=>{
      try{
        for(let offset=0;offset<10000&&valid();offset+=100){
@@ -1372,15 +1372,16 @@ api('/session').then(signedIn).catch(()=>$('overlay').classList.remove('hidden')
 </script>
 <dialog id="drawer"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small">Changes apply to all administrators on this server.</p>
-<details id="aidokuPanel"><summary>Aidoku · Manga and comic sources</summary>
-<p class="small">Paste an HTTPS source-list URL that you choose. Only sources you connect are searched. Extensions can make network requests and may require sign-in.</p>
-<div id="aidokuActive"></div>
-<label>Your source list URL (HTTPS)<input id="aidokuIndex" type="url" placeholder="https://your-host.example/sources/index.json" autocomplete="url"></label>
-<button class="btn" id="aidokuRead">Load list</button>
-<label>Find a source<input type="search" id="aidokuFilter" placeholder="Name, language or ID"></label><label>Source<select id="aidokuChoice"></select></label>
+<details id="mangaPanel"><summary>Manga and comic sources</summary>
+<p class="small">Paste a link: a source list (Aidoku format), a MangaDex title or a Cubari series. Only sources you connect are searched. Extensions can make network requests and may require sign-in.</p>
+<div id="mangaActive"></div>
+<label>Link<input id="mangaLink" inputmode="url" autocapitalize="off" autocomplete="url" spellcheck="false" placeholder="https://…"></label>
+<button class="btn" id="mangaAdd">Add link</button>
+<div id="mangaPicker" hidden>
+<label>Find a source<input type="search" id="mangaFilter" placeholder="Name, language or ID"></label><label>Source<select id="mangaChoice"></select></label>
 <label id="cubariRow" hidden>Series JSON with direct image links<input id="cubariSeries" type="url" placeholder="https://…/series.json"></label>
-<button class="btn primary" id="aidokuSave" disabled>Connect</button>
-<p id="aidokuMsg" role="status"></p></details>
+<button class="btn primary" id="mangaSave" disabled>Connect</button></div>
+<p id="mangaMsg" role="status"></p></details>
 <div id="active"></div>
 <form id="connection"><h3 id="editTitle">New connection</h3><label>Connection<select id="type"><option value="indexer">Indexer · Newznab</option><option value="prowlarr">Prowlarr</option><option value="hydra">NZBHydra2</option><option value="server">Usenet · Download server</option><option value="torbox">TorBox</option></select></label>
 <label id="presetRow">Provider<select id="preset"></select></label>
@@ -1394,32 +1395,33 @@ api('/session').then(signedIn).catch(()=>$('overlay').classList.remove('hidden')
 </form><p id="feedback" role="status"></p></dialog>
 <script>
 let config;
-let aidokuOptions={};
-function filterAidoku(){
- const query=$('aidokuFilter').value.trim().toLowerCase(),select=$('aidokuChoice');
+let mangaOptions={},mangaList='';
+function filterSources(){
+ const query=$('mangaFilter').value.trim().toLowerCase(),select=$('mangaChoice');
  select.replaceChildren(new Option('Choose a source',''));
- for(const [key,name] of Object.entries(aidokuOptions))if((key+' '+name).toLowerCase().includes(query))select.add(new Option(name,key));
+ for(const [key,name] of Object.entries(mangaOptions))if((key+' '+name).toLowerCase().includes(query))select.add(new Option(name,key));
  select.selectedIndex=0;
- select.onchange();$('aidokuSave').disabled=!select.value;
- $('aidokuMsg').textContent=(select.length-1)+' sources found · Choose one to connect.'
+ select.onchange();$('mangaSave').disabled=!select.value;
+ $('mangaMsg').textContent=(select.length-1)+' sources found · Choose one to connect.'
 }
-$('aidokuFilter').oninput=filterAidoku;
-async function aidoku(action,params={}){
- const msg=$('aidokuMsg');msg.textContent='Please wait …';
+$('mangaFilter').oninput=filterSources;
+async function manageSources(action,params={}){
+ const msg=$('mangaMsg');msg.textContent='Please wait …';
  try{
-  let d=await api('/aidoku',{action,...params});
-  if(action==='index'){
-   aidokuOptions=d.sources;filterAidoku();return
+  let d=await api('/sources',{action,...params});
+  if(d.sources){
+   mangaOptions=d.sources;mangaList=d.index;$('mangaPicker').hidden=false;filterSources();return
   }
-  $('aidokuActive').replaceChildren();
-  const restore=action==='list'&&d.index&&!Object.keys(aidokuOptions).length;
-  if(d.index&&!$('aidokuIndex').value)$('aidokuIndex').value=d.index;
+  $('mangaActive').replaceChildren();
+  const restore=action==='list'&&d.index&&!Object.keys(mangaOptions).length;
+  if(d.index&&!$('mangaLink').value)$('mangaLink').value=d.index;
+  if(d.added)$('mangaLink').value='';
   for(let entry of d.entries){
    let row=text('div','','connectionRow'),remove=text('button','Disconnect','btn');
    const id=entry.id;
    row.style.flexWrap='wrap';row.append(text('span',entry.name.charAt(0).toUpperCase(),'avatar'),text('strong',entry.name));
    function action(label,key){
-     const b=text('button',label,'btn');b.type='button';b.onclick=()=>aidoku(key,{id});row.append(b)
+     const b=text('button',label,'btn');b.type='button';b.onclick=()=>manageSources(key,{id});row.append(b)
    }
    if(!['multi.mangadex','multi.cubari'].includes(entry.adapter))action('Update','update');
    if(entry.adapter==='en.comix')action('Reset cache','reset');
@@ -1431,20 +1433,21 @@ async function aidoku(action,params={}){
      form.onsubmit=async e=>{
        e.preventDefault();submit.disabled=true;
        const password=pass.value;pass.value='';
-       await aidoku('login',{id,username:user.value.trim(),password});submit.disabled=false
+       await manageSources('login',{id,username:user.value.trim(),password});submit.disabled=false
      };
      row.append(form);action('Sign out','logout')
    }
-   remove.onclick=async()=>{if(await ask('Disconnect source?','“'+entry.name+'” is no longer searched.','Disconnect'))aidoku('remove',{id})};row.append(remove);$('aidokuActive').append(row)
+   remove.onclick=async()=>{if(await ask('Disconnect source?','“'+entry.name+'” is no longer searched.','Disconnect'))manageSources('remove',{id})};row.append(remove);$('mangaActive').append(row)
   }
-  msg.textContent=({connect:'Source connected.',login:'Signed in.',logout:'Signed out.',reset:'Source cache cleared.',update:'Source list checked and package reloaded.'})[action]||'';
-  if(restore)aidoku('index',{index:$('aidokuIndex').value})
+  msg.textContent=d.added?'Added '+d.added+'.':({connect:'Source connected.',login:'Signed in.',logout:'Signed out.',reset:'Source cache cleared.',update:'Source list checked and package reloaded.'})[action]||'';
+  if(restore)manageSources('index',{index:d.index})
  }catch(e){msg.textContent=e.message}
 }
-$('aidokuChoice').onchange=()=>{const value=$('aidokuChoice').value;$('aidokuSave').disabled=!value;$('cubariRow').hidden=value!=='multi.cubari'};
-$('aidokuRead').onclick=()=>aidoku('index',{index:$('aidokuIndex').value.trim()});
-$('aidokuIndex').oninput=()=>{aidokuOptions={};filterAidoku()};
-$('aidokuSave').onclick=()=>aidoku('connect',{adapter:$('aidokuChoice').value,index:$('aidokuIndex').value.trim(),series:$('cubariSeries').value.trim()});
+$('mangaChoice').onchange=()=>{const value=$('mangaChoice').value;$('mangaSave').disabled=!value;$('cubariRow').hidden=value!=='multi.cubari'};
+$('mangaAdd').onclick=()=>manageSources('link',{url:$('mangaLink').value.trim()});
+$('mangaLink').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('mangaAdd').click()}};
+$('mangaLink').oninput=()=>{mangaOptions={};$('mangaPicker').hidden=true};
+$('mangaSave').onclick=()=>manageSources('connect',{adapter:$('mangaChoice').value,index:mangaList,series:$('cubariSeries').value.trim()});
 
 function showFields(){resetEditing();
  const type=$('type').value,s=type==='server',t=type==='torbox',custom=$('preset').value==='custom';
@@ -1498,7 +1501,7 @@ async function loadConfig(){
  box.append(text('h3','Cloud'));row({id:'torbox',type:'torbox',label:'TorBox'},config.custom?'Custom key':'Server key',config.custom?'reset':null);
  $('priority').replaceChildren();for(let i=0;i<=config.active.length;i++)$('priority').add(new Option(i?'Backup '+i:'Primary',i));presets()
 }
-$('settings').onclick=async()=>{let drawer=$('drawer');drawer.showModal();aidoku('list');$('active').replaceChildren(text('div','Loading connections …','small'));$('connection').hidden=true;
+$('settings').onclick=async()=>{let drawer=$('drawer');drawer.showModal();manageSources('list');$('active').replaceChildren(text('div','Loading connections …','small'));$('connection').hidden=true;
  try{await loadConfig();$('connection').hidden=false}catch(e){$('active').replaceChildren(text('div',e.message,'error'))}};
 $('close').onclick=()=>$('drawer').close();$('drawer').onclose=()=>{$('secret').value='';$('account').value=''};
 $('type').onchange=presets;$('preset').onchange=showFields;

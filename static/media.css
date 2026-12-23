@@ -476,15 +476,15 @@ dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhe
 #drawer .connectionRow .btn{border:0;border-radius:30px;background:#ffffff14;padding:7px 13px}
 #drawer .connectionRow>[role=status]{flex-basis:100%}
 #drawer .connectionRow>[role=status]:empty{display:none}
-#aidokuPanel,#connection{border:0;border-radius:22px;background:#ffffff09;padding:18px;margin:18px 0}
-#aidokuPanel summary{list-style:none;display:flex;justify-content:space-between}
-#aidokuPanel summary:after{content:'›';font-size:20px;line-height:1;transition:transform .25s}
-#aidokuPanel[open] summary:after{transform:rotate(90deg)}
+#mangaPanel,#connection{border:0;border-radius:22px;background:#ffffff09;padding:18px;margin:18px 0}
+#mangaPanel summary{list-style:none;display:flex;justify-content:space-between}
+#mangaPanel summary:after{content:'›';font-size:20px;line-height:1;transition:transform .25s}
+#mangaPanel[open] summary:after{transform:rotate(90deg)}
 #connection h3{margin-top:0!important}
 #drawer :is(input,select){background:#00000040;border:0;border-radius:12px;padding:12px 14px;color:#fff;font:inherit;width:100%}
-#drawer form label,#aidokuPanel label{margin:12px 0}
+#drawer form label,#mangaPanel label{margin:12px 0}
 #drawer .btn{border-radius:14px}
-#aidokuRead,#aidokuSave{width:100%;padding:12px}
+#mangaAdd,#mangaSave{width:100%;padding:12px}
 #drawer #close{width:36px;height:36px;padding:0;border:0;border-radius:50%;background:#ffffff17;font-size:20px;line-height:1}
 @media(max-width:560px){#drawer{border-radius:0}}
 @media(prefers-reduced-motion:reduce){#drawer[open],#collection[open],#searchDialog[open],#activityDialog[open],#jobs .job{animation:none!important}}

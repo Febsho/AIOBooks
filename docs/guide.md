@@ -40,19 +40,28 @@ A search first asks every source for the plain main title, the localized title a
 
 With a language selected, releases that name no language stay in the list, because most posts name none. For languages other than English they are marked **Language not stated**. Audio samples and EPUB metadata are still checked before import.
 
-## Manga chapters and Aidoku
+## Manga chapters and sources
 
-Comic titles search the connected sources too. A source is matched by the series name, so a volume in the catalog lists all chapters of that series. Audiobooks and books are not searched: Aidoku sources deliver pages to read, not audio, and web-novel text is not supported.
+Comic titles search the connected sources too. A source is matched by the series name, so a volume in the catalog lists all chapters of that series. Audiobooks and books are not searched: manga sources deliver pages to read, not audio, and web-novel text is not supported.
 
-In **Connections → Aidoku**, paste an HTTPS source-list URL that you chose, load it, search by name or source ID, then connect individual sources. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
+In **Connections → Manga and comic sources**, paste a link and press **Add link**:
+
+| Link | What happens |
+| --- | --- |
+| A source list in the Aidoku format (`.json`, its folder, or an `aidoku://` link) | Load it, search by name or source ID, then connect individual sources |
+| A MangaDex title (`mangadex.org/title/…`) | That series is connected, also when the automatic matching misses it |
+| `mangadex.org` | MangaDex is searched for every title |
+| A Cubari series (`cubari.moe/read/gist/…` or its series JSON) with direct image links | That series is connected |
+
+Mihon (Tachiyomi) lists, single `.aix` packages and ordinary manga websites are not supported. AIOBooks does not bundle, prefill, or automatically browse a source list. Only sources you explicitly connect run. The Docker image includes [Sumidoku 1.24.0](https://github.com/Sumidoku/Sumidoku/releases/tag/v1.24.0) under the MIT license. It runs on demand on authenticated loopback with persistent data under /settings/aidoku. No additional public port or container is required. Native MangaDex and Cubari remain available for custom lists. Cubari needs a public HTTPS series JSON URL.
 
 Community WASM packages are third-party extensions with network access, including the container's local network. Connect only sources you trust. Disconnecting stops future searches but leaves the package cached. Website changes, account requirements, locked chapters, source settings, unavailable translations and non-image formats can limit results. AIOBooks does not import cookies or credentials from another app. Source package paths are restricted to relative paths on the host of the source list you entered.
 
-In **Connections → Aidoku**, use **Update** to reload a package from your manually configured list. For Madokami, use **Sign in** with your existing account. Only enter credentials if you trust the installed extension. Sumidoku stores the account in its server settings, shared by this installation. Use **Sign out** to remove the login.
+In **Connections → Manga and comic sources**, use **Update** to reload a package from your manually configured list. For Madokami, use **Sign in** with your existing account. Only enter credentials if you trust the installed extension. Sumidoku stores the account in its server settings, shared by this installation. Use **Sign out** to remove the login.
 
 Comix v29 can fail with a JavaScript error on Sumidoku 1.24's embedded WebView. **Reset cache** clears the provider session. It cannot fix incompatible JavaScript. If you already operate a compatible browser backend, the runtime accepts its URL through `SUMIDOKU_NET_BROWSER_TRAWL`. This is optional and has not been verified with Comix. Interactive provider checks may still require the native app.
 
-Open a manga and choose **Browse available chapters**. Filter the list by source or translation group and sort by chapter number. **Select visible** adds the filtered numbers to your selection. These filters only narrow the chapter picker. The resulting number selection is shared across download sources. Search by number, title or source, then select chapters and press **Search chapters**. You can also enter up to 100 numbers or ranges, such as 2, 4–6, 8.5. **All** restores the series search. The menu fetches chapter lists in pages of 100 per connected source. Unnumbered specials can be reviewed directly. Indexer and Aidoku results share the Sources list. MangaDex defaults to English when All is selected. Downloads use CBZ for image chapters, limited to 600 pages, 24 MiB per image and 1 GiB total.
+Open a manga and choose **Browse available chapters**. Filter the list by source or translation group and sort by chapter number. **Select visible** adds the filtered numbers to your selection. These filters only narrow the chapter picker. The resulting number selection is shared across download sources. Search by number, title or source, then select chapters and press **Search chapters**. You can also enter up to 100 numbers or ranges, such as 2, 4–6, 8.5. **All** restores the series search. The menu fetches chapter lists in pages of 100 per connected source. Unnumbered specials can be reviewed directly. Indexer and source results share the Sources list. MangaDex defaults to English when All is selected. Downloads use CBZ for image chapters, limited to 600 pages, 24 MiB per image and 1 GiB total.
 
 The four catalogs warm concurrently. Daily snapshots use /settings/daily-v6-*.json. Existing v5 shelves remain available during the first refresh. Use the **All titles** button to filter and sort an entire category or a single shelf. The browser reuses category results and their rendered shelves for up to 30 minutes or until the UTC date changes.
 

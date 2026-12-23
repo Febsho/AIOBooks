@@ -1,4 +1,5 @@
-"""Native adapters for supported entries in Aidoku source lists."""
+"""Manga and comic sources: pasted links, source lists, MangaDex and Cubari."""
+import base64
 import json
 import re
 import time
@@ -42,7 +43,7 @@ def repository(url):
     def load():
         data=json.loads(public_bytes(url,4<<20))
         sources=data.get('sources') if isinstance(data,dict) else None
-        if not isinstance(sources,list):raise ValueError('The URL is not an Aidoku source list.')
+        if not isinstance(sources,list):raise ValueError('The URL is not a source list.')
         rows={}
         for source in sources:
             if not isinstance(source,dict):continue
@@ -60,7 +61,7 @@ def repository(url):
 
 def list_url(value):
     """Accept the forms people actually paste and return the address of the JSON list."""
-    if not isinstance(value,str) or not value.strip():raise ValueError('Enter your own HTTPS Aidoku source list URL.')
+    if not isinstance(value,str) or not value.strip():raise ValueError('Enter your own HTTPS source list URL.')
     url=value.strip()
     if url.startswith('aidoku://'):url=(parse_qs(urlsplit(url).query).get('url') or [''])[0]
     url=url.split('#')[0]
@@ -106,6 +107,76 @@ def configure(d):
         entry.update(series=series,name='Cubari · '+cubari(series)['title'][:100])
     else:dex('/manga',limit=1)
     return entry
+
+
+UUID_PATH=r'/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(?:/|$)'
+
+
+def mangadex_title(series):
+    """One MangaDex series, for titles the automatic matching does not find."""
+    attributes=dex('/manga/'+str(UUID(series)))['data']['attributes']
+    names=[v for field in [attributes.get('title') or {},*(attributes.get('altTitles') or [])] for v in field.values() if v]
+    if not names:raise ValueError('MangaDex has no title for this link.')
+    main=attributes['title'].get('en') or names[0]
+    return dict(adapter='multi.mangadex',series=str(UUID(series)),titles=names[:40],index='',name='MangaDex · '+main[:100])
+
+
+def direct_pages(data):
+    """Whether a series file lists image links that can be downloaded."""
+    return any(isinstance(pages,list) and pages and all(isinstance(p,str) and p.startswith('https://') for p in pages)
+               for chapter in data['chapters'].values() if isinstance(chapter,dict)
+               for pages in (chapter.get('groups') or {}).values())
+
+
+def series_entry(url,data):
+    if not data.get('title') or not direct_pages(data):raise ValueError('This series file has no direct image links.')
+    return dict(adapter='multi.cubari',series=url,index='',name='Cubari · '+str(data['title'])[:100])
+
+
+def cubari_reader(path):
+    """The series file behind a cubari.moe reader link."""
+    found=re.match(r'/read/gist/([A-Za-z0-9_=-]+)',path)
+    if not found:raise ValueError('This Cubari link is not supported. Paste the link of the series JSON.')
+    try:target=base64.urlsafe_b64decode(found[1]+'='*(-len(found[1])%4)).decode()
+    except (ValueError,UnicodeDecodeError):raise ValueError('This Cubari link is damaged.') from None
+    host,_,rest=target.partition('/')
+    if host in ('raw','gist'):return 'https://'+host+'.githubusercontent.com/'+rest
+    if target.startswith('https://'):return target
+    raise ValueError('This Cubari link is not supported. Paste the link of the series JSON.')
+
+
+def link(value):
+    """Work out what a pasted link is: ('list', address) or ('entry', source)."""
+    if not isinstance(value,str) or not value.strip() or len(value)>2000:raise ValueError('Paste a link to add.')
+    url=value.strip()
+    if url.lower().startswith('aidoku://'):return 'list',list_url(url)
+    url=url.split('#')[0]
+    if '://' not in url:url='https://'+url
+    if not url.lower().startswith('https://'):raise ValueError('Links must start with https://.')
+    u=urlsplit(url)
+    host=(u.hostname or '').removeprefix('www.')
+    if host=='mangadex.org':
+        found=re.match(r'/title'+UUID_PATH,u.path)
+        if found:return 'entry',mangadex_title(found[1])
+        if u.path.strip('/'):raise ValueError('Paste the link of a MangaDex title.')
+        dex('/manga',limit=1)
+        return 'entry',dict(adapter='multi.mangadex',index='',name='MangaDex')
+    if host=='cubari.moe':
+        found=re.match(r'/read/mangadex'+UUID_PATH,u.path)
+        if found:return 'entry',mangadex_title(found[1])
+        url=cubari_reader(u.path)
+        return 'entry',series_entry(url,cubari(url))
+    if host=='github.com':
+        # The page of a file is not the file.
+        url=re.sub(r'^https://(?:www\.)?github\.com/([^/]+/[^/]+)/(?:blob|raw)/',r'https://raw.githubusercontent.com/\1/',url,flags=re.I)
+    path=urlsplit(url).path.lower()
+    if path.endswith('.aix'):raise ValueError('Single packages cannot be added yet. Paste the source list that contains it.')
+    if not path.endswith('.json'):return 'list',list_url(url)
+    data=json.loads(public_bytes(url,8<<20))
+    if isinstance(data,dict) and isinstance(data.get('chapters'),dict):return 'entry',series_entry(url,data)
+    if isinstance(data,list) and any(isinstance(x,dict) and 'pkg' in x for x in data):
+        raise ValueError('This is a Mihon (Tachiyomi) extension list, which is not supported yet.')
+    return 'list',url
 
 
 def series_book(book):
@@ -256,7 +327,11 @@ def feed(entry,book,lang,offset,selected=()):
         rows.sort(key=lambda r:float(r[0]) if re.fullmatch(r'\d+(?:\.\d+)?',r[0]) else float('inf'))
         return rows[offset:offset+100],len(rows)>offset+100
     lang=lang or 'en'
-    series=cached(('id',book['id']),lambda:dex_id(book),86400)
+    if entry.get('series'):
+        # Added from a title link: only for that series.
+        if not {tuple(matching.tokens(t)) for t in entry.get('titles') or []}&titles(book):return [],False
+        series=entry['series']
+    else:series=cached(('id',book['id']),lambda:dex_id(book),86400)
     if not series:return [],False
     params={'translatedLanguage[]':lang,'limit':100,'offset':offset,'order[chapter]':'asc',
             'includes[]':'scanlation_group','includeExternalUrl':0,'includeEmptyPages':0}

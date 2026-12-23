@@ -139,6 +139,50 @@ class Chapters(unittest.TestCase):
             self.assertEqual(set(chapters.SUPPORTED).issubset(chapters.index('https://example.org/index.json')),True)
             self.assertIn('unknown',chapters.index('https://example.org/index.json'))
 
+    def test_pasted_links_are_recognised(self):
+        import chapters,json
+        series=dict(title='Story',chapters={'1':dict(groups={'A':['https://x/1.jpg']})})
+        with patch.object(chapters,'_cache',{}),patch('chapters.public_bytes',return_value=json.dumps(series).encode()) as fetch:
+            kind,entry=chapters.link('https://github.com/me/repo/blob/main/story.json')
+            self.assertEqual((kind,entry['adapter'],entry['name']),('entry','multi.cubari','Cubari · Story'))
+            self.assertEqual(fetch.call_args.args[0],'https://raw.githubusercontent.com/me/repo/main/story.json')
+            # "raw/me/repo/main/other.json" behind a reader link
+            kind,entry=chapters.link('https://cubari.moe/read/gist/cmF3L21lL3JlcG8vbWFpbi9vdGhlci5qc29u/')
+            self.assertEqual(entry['series'],'https://raw.githubusercontent.com/me/repo/main/other.json')
+        with patch('chapters.public_bytes',return_value=b'{"sources":[]}'):
+            self.assertEqual(chapters.link('example.org/index.json'),('list','https://example.org/index.json'))
+        self.assertEqual(chapters.link('example.org/sources'),('list','https://example.org/sources/index.min.json'))
+        self.assertEqual(chapters.link('aidoku://addSourceList?url=https://example.org/a.json')[0],'list')
+        with patch('chapters.public_bytes',return_value=b'[{"pkg":"x"}]'),self.assertRaisesRegex(ValueError,'Mihon'):
+            chapters.link('https://example.org/index.min.json')
+        for bad in ('http://example.org/a.json','https://example.org/a.aix','https://mangadex.org/user/x',''):
+            with self.assertRaises(ValueError):chapters.link(bad)
+
+    def test_mangadex_title_link_serves_only_that_series(self):
+        import chapters
+        series='11111111-2222-3333-4444-555555555555'
+        manga=dict(data=dict(attributes=dict(title={'en':'Story'},altTitles=[{'ja':'物語'}])))
+        with patch('chapters.dex',return_value=manga):
+            kind,entry=chapters.link('https://mangadex.org/title/'+series+'/story')
+        self.assertEqual((kind,entry['series'],entry['name']),('entry',series,'MangaDex · Story'))
+        with patch.object(chapters,'_cache',{}),patch('chapters.dex',return_value=dict(data=[],total=0)) as dex:
+            self.assertEqual(chapters.feed(entry,dict(id='x',title='Other'),'en',0),([],False))
+            dex.assert_not_called()
+            chapters.feed(entry,dict(id='x',title='Story'),'en',0)
+            self.assertEqual(dex.call_args.args[0],'/manga/'+series+'/feed')
+
+    def test_adding_a_link_over_the_api(self):
+        import app,time
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        saved={}
+        user=dict(until=time.time()+50,username='a',token='')
+        entry=dict(adapter='multi.mangadex',index='',name='MangaDex')
+        with patch.dict(app.sessions,demo=user),patch('connections.read',lambda:dict(saved)),                 patch('connections.save',saved.update),patch('chapters.link',return_value=('entry',entry)):
+            for path in ('/sources','/aidoku'):
+                reply=client.post(path,json=dict(action='link',url='mangadex.org')).json
+                self.assertEqual((reply['added'],len(reply['entries'])),('MangaDex',1))
+
     def test_cubari_archive(self):
         import chapters,zipfile
         data=dict(title='Naruto',chapters={'10':dict(groups={'A':['https://x/1']}),

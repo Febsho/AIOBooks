@@ -55,7 +55,7 @@ def start():
                 _token=r.json()['token']
                 return
             except requests.ConnectionError:time.sleep(.12)
-        raise RuntimeError('Aidoku runtime failed to start')
+        raise RuntimeError('Source engine failed to start')
 
 
 def call(path,body=None,image=False):
@@ -71,7 +71,7 @@ def call(path,body=None,image=False):
             r.raise_for_status()
             if image:return r.raw.read((24<<20)+1,decode_content=True)
             return r.json()
-    raise RuntimeError('Aidoku runtime authentication failed')
+    raise RuntimeError('Source engine authentication failed')
 
 
 def source_id(key):
@@ -85,7 +85,7 @@ def install(source, index_url):
         raise ValueError('Invalid package')
     parts=urlsplit(package)
     if parts.scheme or parts.netloc or parts.query or parts.fragment or not re.fullmatch(r'[A-Za-z0-9._/-]{1,240}',package) or any(p in ('','.','..') for p in package.split('/')):
-        raise ValueError('Aidoku packages must use a safe relative path on the source list host.')
+        raise ValueError('Source packages must use a safe relative path on the source list host.')
     origin=urlsplit(index_url)
     if origin.scheme!='https' or not origin.hostname or origin.username or origin.password or origin.fragment:
         raise ValueError('Source lists must use a valid HTTPS URL.')
@@ -154,7 +154,7 @@ def error_hint(error):
         response=error.response
         try:message=response.json()['error']['message'].lower()
         except (ValueError,TypeError,KeyError,AttributeError):message=''
-        if 'login required' in message:return 'Sign in under Connections → Aidoku.'
+        if 'login required' in message:return 'Sign in under Connections → Manga and comic sources.'
         if 'captcha' in message or 'challenge' in message:return 'The provider requires interactive verification in its app.'
         if 'js error' in message:return 'JavaScript failed in the server WebView. Update the extension or try the native app.'
         if 'request error' in message:return 'Provider request failed. Check outbound HTTPS and proxy settings.'

@@ -159,6 +159,6 @@ The [guide](docs/guide.md) explains each feature in detail:
 - [Indexers and daily catalogs](docs/guide.md#indexers-and-daily-catalogs)
 - [Formatting and filtering the release list](docs/guide.md#release-list-formatter-regex-and-expressions)
 - [Streaming from Usenet](docs/guide.md#streaming-from-usenet)
-- [Manga chapters and Aidoku](docs/guide.md#manga-chapters-and-aidoku)
+- [Manga chapters and sources](docs/guide.md#manga-chapters-and-sources)
 - [My Library](docs/guide.md#my-library)
 - [Sync](docs/guide.md#sync-with-audiobookshelf-and-bookorbit)

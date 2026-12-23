@@ -22,5 +22,5 @@ APK: `app/build/outputs/apk/release/app-release.apk` (Kopie in `dist/`). Signier
 ## Noch nicht auf einem echten Gerät geprüft
 
 Nur im Emulator mit dem lokalen Testserver getestet. Offen: Ton, Widget auf dem Startbildschirm,
-Spracherkennung mit echter Sprache, Rückblick mit Gemini Nano, Kapitelsuche online, Tracker und Aidoku
+Spracherkennung mit echter Sprache, Rückblick mit Gemini Nano, Kapitelsuche online, Tracker und Manga-Quellen
 mit echten Konten, Teilen im Book Club, Quellen-Download und Prüfdialog mit echten Ergebnissen.

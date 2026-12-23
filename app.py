@@ -679,10 +679,16 @@ def job_action():
         persist()
         return jsonify(ok=True)
 
-@app.post('/aidoku')
-def aidoku():
+@app.post('/sources')
+@app.post('/aidoku')  # Older apps.
+def manga_sources():
     d=request.json
+    added=None
     try:
+        kind=None
+        if d['action']=='link':
+            kind,found=chapters.link(d.get('url'))
+            if kind=='list':d=dict(d,action='index',index=found)
         if d['action']=='index':
             sources=chapters.index(d.get('index'))
             try:
@@ -691,8 +697,15 @@ def aidoku():
                     cfg['aidoku_index']=d['index'].strip()
                     connections.save(cfg)
             except OSError as error:print('aidoku index not saved',error,flush=True)
-            return jsonify(sources=sources)
-        if d['action'] in ('login','logout','reset','update'):
+            return jsonify(sources=sources,index=d['index'].strip())
+        if kind=='entry':
+            with connections.lock:
+                cfg=connections.read()
+                cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if (e['adapter'],e.get('series'))!=(found['adapter'],found.get('series'))]
+                cfg['aidoku'].append(dict(found,id=secrets.token_hex(8)))
+                connections.save(cfg)
+            added=found['name']
+        elif d['action'] in ('login','logout','reset','update'):
             entry=next(e for e in connections.read().get('aidoku',[]) if e['id']==d.get('id'))
             key=entry['adapter']
             if d['action']=='update':
@@ -725,20 +738,21 @@ def aidoku():
         elif d['action']!='list':abort(400)
         cfg=connections.read()
         entries=cfg.get('aidoku',[])
-        return jsonify(entries=entries,index=cfg.get('aidoku_index') or next((e['index'] for e in reversed(entries) if e.get('index')),''))
+        index=cfg.get('aidoku_index') or next((e['index'] for e in reversed(entries) if e.get('index')),'')
+        return jsonify(entries=entries,index=index,**({'added':added} if added else {}))
     except Exception as error:
-        print('aidoku',d.get('action'),type(error).__name__,error,flush=True)
-        return jsonify(error=aidoku_problem(error)),400
+        print('source',d.get('action'),type(error).__name__,error,flush=True)
+        return jsonify(error=source_problem(error)),400
 
 
-def aidoku_problem(error):
+def source_problem(error):
     """Say what actually went wrong, so a failed connection can be fixed."""
-    if isinstance(error,FileNotFoundError):return 'The Aidoku runtime is missing in this image. Pull the latest image.'
+    if isinstance(error,FileNotFoundError):return 'The source engine is missing in this image. Pull the latest image.'
     if isinstance(error,socket.gaierror):return 'The server cannot resolve that host name.'
-    if isinstance(error,(json.JSONDecodeError,zipfile.BadZipFile,KeyError)):return 'That address did not return a valid source list or package.'
+    if isinstance(error,(json.JSONDecodeError,zipfile.BadZipFile,KeyError)):return 'That link did not return a valid source list, series or package.'
     if isinstance(error,PermissionError):return 'The server cannot write to /settings/aidoku. Check the volume permissions.'
     if isinstance(error,requests.RequestException):return 'Source or runtime request failed: '+chapters.runtime.error_hint(error)
-    message=str(error) if isinstance(error,(ValueError,RuntimeError)) else ''
+    message=str(error).replace('Indexer','Address') if isinstance(error,(ValueError,RuntimeError)) else ''
     if message:return message[:200]
     return 'Could not connect ('+type(error).__name__+'). See the server log.'
 
