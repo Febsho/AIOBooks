@@ -113,48 +113,6 @@ private struct TiltPan: UIGestureRecognizerRepresentable {
   }
 }
 
-struct BookDeck<Element, Card: View>: View {
-  let items: [Element]
-  let key: KeyPath<Element, String>
-  @ViewBuilder let card: (Element, Bool) -> Card
-  @Environment(\.reducedMotion) private var reduce
-  @State private var selection: String?
-
-  var body: some View {
-    let ids = items.map { $0[keyPath: key] }
-    let current = selection.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
-    VStack(spacing: 10) {
-      ScrollView(.horizontal) {
-        HStack(spacing: 12) {
-          ForEach(items, id: key) { item in
-            card(item, item[keyPath: key] == current)
-              .containerRelativeFrame(.horizontal)
-              .scrollTransition(.interactive, axis: .horizontal) { [reduce] view, phase in
-                let t = reduce ? 0 : phase.value
-                return view.scaleEffect(1 - abs(t) * 0.12)
-                  .rotation3DEffect(.degrees(-18 * t), axis: (x: 0, y: 1, z: 0))
-                  .rotationEffect(.degrees(3 * t)).opacity(1 - abs(t) * 0.28)
-              }
-          }
-        }.scrollTargetLayout().padding(.vertical, 6)
-      }
-      .scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-      .scrollPosition(id: $selection, anchor: .center)
-      .sensoryFeedback(.selection, trigger: current) { old, new in
-        !reduce && old != nil && new != nil
-      }
-      if ids.count > 1 {
-        HStack(spacing: 5) {
-          ForEach(ids, id: \.self) { id in
-            Capsule().fill(id == current ? Color.accentColor : .secondary.opacity(0.35))
-              .frame(width: id == current ? 22 : 6, height: 6)
-          }
-        }.animation(reduce ? nil : .snappy, value: current).accessibilityHidden(true)
-      }
-    }
-  }
-}
-
 // Keep the report's view identity (including its scroll position) across suspension.
 struct MinuteClock<Content: View>: View {
   @ViewBuilder let content: (Date) -> Content

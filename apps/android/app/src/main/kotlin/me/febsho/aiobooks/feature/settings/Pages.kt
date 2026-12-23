@@ -1,0 +1,692 @@
+package me.febsho.aiobooks.feature.settings
+
+import me.febsho.aiobooks.BuildConfig
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import me.febsho.aiobooks.core.*
+import me.febsho.aiobooks.design.*
+import me.febsho.aiobooks.feature.catalog.MenuPicker
+import me.febsho.aiobooks.feature.catalog.catalogLanguages
+import me.febsho.aiobooks.kit.*
+import me.febsho.aiobooks.shell.*
+
+@Composable
+private fun PickerRow(title: String, value: String, options: List<Pair<String, String>>, hint: String? = null,
+    divider: Boolean = true, select: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    FormRow(title, subtitle = hint, chevron = false, divider = divider, onClick = { open = true }) {
+        GlassMenu(open, { open = false }, options.map { (code, name) ->
+            BookAction(name, checked = code == value) { select(code) }
+        }) {
+            Row(Modifier.clickable { open = true }, verticalAlignment = Alignment.CenterVertically) {
+                Text(options.find { it.first == value }?.second ?: value, color = Theme.secondary)
+                Icon(Icons.Default.UnfoldMore, null, Modifier.size(16.dp), tint = Theme.secondary)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Swatches(title: String, swatches: List<Triple<String, String, Color>>, value: String, select: (String) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            swatches.forEach { (code, name, color) ->
+                Column(Modifier.width(74.dp).clickable { select(code) }.padding(vertical = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.size(34.dp).then(if (value == code) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
+                        contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(26.dp).clip(CircleShape).background(color)
+                            .border(1.dp, Color.White.copy(alpha = .35f), CircleShape))
+                    }
+                    Text(name, fontSize = 14.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColourSheet(model: AppModel, start: Color, dismiss: () -> Unit) {
+    val hsv = remember {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(start.toArgb(), it) }
+    }
+    var hue by remember { mutableFloatStateOf(hsv[0]) }
+    var saturation by remember { mutableFloatStateOf(hsv[1]) }
+    var value by remember { mutableFloatStateOf(hsv[2]) }
+    val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, value))
+    fun apply() {
+        model.theme.prefs = model.theme.prefs.copy(accent = String.format(java.util.Locale.US, "#%06x",
+            android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, value)) and 0xffffff))
+    }
+    BookSheet(dismiss, medium = true) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Heading("Own colour")
+            Box(Modifier.size(64.dp).clip(CircleShape).background(Color(argb)).align(Alignment.CenterHorizontally))
+            Secondary("Hue")
+            IOSSlider(hue, { hue = it; apply() }, range = 0f..360f, tint = Color(argb))
+            Secondary("Saturation")
+            IOSSlider(saturation, { saturation = it; apply() }, tint = Color(argb))
+            Secondary("Brightness")
+            IOSSlider(value, { value = it; apply() }, range = .3f..1f, tint = Color(argb))
+        }
+    }
+}
+
+@Composable
+fun SettingsView(model: AppModel, insets: PaddingValues) {
+    val theme = model.theme
+    val p = theme.prefs
+    var picking by remember { mutableStateOf(false) }
+    var chapters by remember { mutableStateOf(model.app.storage.getBoolean("aio.onlineChapters", true)) }
+    val accent = LocalAccent.current
+    Page(insets, horizontal = 0) {
+        item {
+            FormSection(header = "Appearance") {
+                Swatches("Background", Theme.backgrounds.entries.map {
+                    Triple(it.key, it.key.replaceFirstChar(Char::uppercase), Theme.rgb(it.value))
+                }, p.theme) { theme.prefs = p.copy(theme = it) }
+                Swatches("Accent colour", listOf("Automatic", "Peach", "Gold", "Mint", "Blue", "Lilac", "Rose", "Coral", "Lime")
+                    .map { name ->
+                        val code = Theme.accents[name].orEmpty()
+                        Triple(code, name, if (code.isEmpty()) accent else Theme.rgb(code))
+                    }, p.accent) { theme.prefs = p.copy(accent = it) }
+                FormRow("Own colour", chevron = false, onClick = { picking = true }) {
+                    Box(Modifier.size(26.dp).clip(CircleShape).background(accent))
+                }
+                PickerRow("Animations", p.motion, listOf("full" to "Full", "reduced" to "Reduced"), divider = false) {
+                    theme.prefs = p.copy(motion = it)
+                }
+            }
+        }
+        item {
+            FormSection(header = "General") {
+                PickerRow("Start page", p.start, AppTab.entries.filter { it != AppTab.search }.map { it.title to it.title }) {
+                    theme.prefs = p.copy(start = it)
+                }
+                PickerRow("Source language", theme.language, catalogLanguages) { theme.language = it }
+                PickerRow("Daily goal", "${model.goal}", ActivityHistory.goalMinutes.map { "$it" to "$it min" },
+                    divider = false) { model.goal = it.toInt() }
+            }
+        }
+        item {
+            FormSection(header = "Listening and reading") {
+                FormRow("Look up chapters online", chevron = false) {
+                    IOSSwitch(chapters, { chapters = it; model.app.storage.edit().putBoolean("aio.onlineChapters", it).apply() })
+                }
+                PickerRow("Skip buttons", p.skip, listOf("10", "15", "30", "45").map { it to "$it sec" }) {
+                    theme.prefs = p.copy(skip = it)
+                }
+                PickerRow("Playback speed", p.speed, listOf("0.8", "1", "1.15", "1.25", "1.5", "1.75", "2").map { it to "$it×" }) {
+                    theme.prefs = p.copy(speed = it)
+                }
+                PickerRow("Rewind after a pause", p.rewind,
+                    listOf("0" to "Off", "5" to "5 sec", "10" to "10 sec", "30" to "30 sec"),
+                    "When you resume after 30 seconds or more") { theme.prefs = p.copy(rewind = it) }
+                PickerRow("Page turn", p.turn, listOf("flip" to "Curl", "fade" to "Fade", "none" to "Instant"),
+                    "For titles you have not set yourself", divider = false) { theme.prefs = p.copy(turn = it) }
+            }
+        }
+        item {
+            FormSection {
+                FormRow("Sync", icon = Icons.Default.Sync, onClick = { model.router.push(Route.sync) })
+                FormRow("Tracking", icon = Icons.Default.LibraryBooks, onClick = { model.router.push(Route.trackers) })
+                FormRow("Data on this device", icon = Icons.Default.Archive, divider = false,
+                    onClick = { model.router.push(Route.backup) })
+            }
+        }
+        item {
+            val context = LocalContext.current
+            FormSection(header = "App", footer = Updater.status.ifEmpty { null }) {
+                FormRow("Version", chevron = false) { Secondary(BuildConfig.VERSION_NAME) }
+                val release = Updater.available
+                FormRow(if (release != null) "Update to ${release.version}" else "Check for updates",
+                    icon = Icons.Default.SystemUpdate, chevron = false, divider = false,
+                    onClick = { if (release != null) Updater.install(context) else Updater.check(context) })
+            }
+        }
+    }
+    if (picking) ColourSheet(model, accent) { picking = false }
+}
+
+/** Runs one server call for a settings card and keeps its progress and error text. */
+@Composable
+private fun rememberTask(model: AppModel): Task = remember { Task(model) }
+
+private class Task(private val model: AppModel) {
+    var working by mutableStateOf<String?>(null)
+    var message by mutableStateOf<String?>(null)
+    var failed by mutableStateOf(false)
+    val busy get() = working != null
+
+    fun run(note: String, block: suspend () -> Unit) {
+        if (busy) return
+        working = note
+        message = null
+        failed = false
+        model.scope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (!model.expired(e)) { failed = true; message = errorMessage(e) } }
+            finally { working = null }
+        }
+    }
+
+    @Composable
+    fun Status(modifier: Modifier = Modifier) {
+        working?.let { Secondary(it, modifier) }
+        message?.takeIf { !busy }?.let {
+            Text(it, modifier, color = if (failed) Theme.destructive else Theme.secondary, style = Theme.caption)
+        }
+    }
+}
+
+@Composable
+private fun CardBody(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(9.dp), content = content)
+
+@Composable
+private fun Buttons(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp), content = content)
+
+@Composable
+private fun Action(title: String, enabled: Boolean = true, destructive: Boolean = false, prominent: Boolean = false,
+    perform: () -> Unit) {
+    GlassButton(perform, enabled = enabled, prominent = prominent) {
+        if (destructive) Text(title, color = Theme.destructive) else Text(title)
+    }
+}
+
+// Sync
+
+@Composable
+fun SyncView(model: AppModel, insets: PaddingValues) {
+    var overview by remember { mutableStateOf<SyncOverview?>(null) }
+    val task = rememberTask(model)
+    var syncing by remember { mutableStateOf(false) }
+    fun load() = task.run("Loading …") { overview = model.client.syncStatus() }
+    LaunchedEffect(Unit) { load() }
+    Page(insets, horizontal = 0) {
+        item {
+            Secondary("Reading and listening positions are the same on all your devices. Connect your servers to share them both ways; the newest position wins.",
+                Modifier.padding(horizontal = 32.dp))
+        }
+        val data = overview
+        if (data != null) {
+            listOf(SyncService.audiobookshelf, SyncService.bookorbit).forEach { service ->
+                item(service.rawValue) {
+                    SyncCard(model, service, data.services[service.rawValue], data.serverKey) { overview = it }
+                }
+            }
+            if (data.services.values.any { it.connected }) item {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    Action(if (syncing) "Syncing …" else "Sync now", !task.busy, prominent = true) {
+                        syncing = true
+                        task.run("Syncing …") {
+                            try {
+                                model.syncPositions(pull = false)
+                                overview = model.client.syncNow()
+                                model.syncPositions()
+                            } finally { syncing = false }
+                        }
+                    }
+                }
+            }
+        }
+        item { task.Status(Modifier.padding(horizontal = 32.dp)) }
+        if (overview == null && task.failed) item { Box(Modifier.padding(16.dp)) { Action("Retry") { load() } } }
+    }
+}
+
+@Composable
+private fun SyncCard(model: AppModel, service: SyncService, state: ServiceState?, serverKey: Boolean,
+    updated: (SyncOverview) -> Unit) {
+    val name = if (service == SyncService.audiobookshelf) "Audiobookshelf" else "BookOrbit"
+    var address by remember(state) { mutableStateOf(state?.url.orEmpty()) }
+    var key by remember(state) { mutableStateOf("") }
+    var username by remember(state) { mutableStateOf("") }
+    var password by remember(state) { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    val task = rememberTask(model)
+    FormSection(header = name) {
+        CardBody {
+            if (state?.connected == true) {
+                Text(if (state.signin) "Connected through your sign-in"
+                    else if (state.name.isEmpty()) "Connected" else "Connected as ${state.name}")
+                state.status?.let { status ->
+                    if (status.ok) {
+                        val time = java.time.Instant.ofEpochMilli(status.at).atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US))
+                        val matched = status.matched?.let { "$it ${if (it == 1) "title" else "titles"} matched · " }.orEmpty()
+                        Secondary("${matched}last synced $time")
+                    } else status.error?.let { Text(it, color = Theme.destructive, style = Theme.caption) }
+                }
+                Action("Disconnect", !task.busy, destructive = true) { confirm = true }
+            } else {
+                Secondary("Not connected")
+                Field("Server address", address) { address = it }
+                Field(if (service == SyncService.bookorbit && serverKey) "API key (empty: use the server's key)" else "API key",
+                    key, secret = true) { key = it }
+                if (service == SyncService.audiobookshelf) {
+                    Field("or username", username) { username = it }
+                    Field("and password", password, secret = true) { password = it }
+                }
+                Action("Connect", !task.busy, prominent = true) {
+                    task.run("Connecting and matching your library …") {
+                        updated(model.client.connectSync(service, address, key, username, password))
+                        model.syncPositions()
+                    }
+                }
+            }
+            task.Status()
+        }
+    }
+    if (confirm) ConfirmationDialog("Disconnect $name?",
+        "Positions are no longer exchanged. Nothing is deleted on either side.",
+        listOf(BookAction("Disconnect", destructive = true) {
+            task.run("Please wait …") { updated(model.client.disconnectSync(service)) }
+        })) { confirm = false }
+}
+
+// Tracking
+
+private val TrackerService.label get() = if (this == TrackerService.anilist) "AniList" else "Hardcover"
+private val trackers = listOf(TrackerService.anilist, TrackerService.hardcover)
+
+@Composable
+fun TrackersView(model: AppModel, insets: PaddingValues) {
+    var loaded by remember { mutableStateOf(false) }
+    val task = rememberTask(model)
+    fun load() = task.run("Loading …") {
+        model.tracking.overview = model.client.trackingStatus()
+        loaded = true
+    }
+    LaunchedEffect(Unit) { load() }
+    val overview = model.tracking.overview
+    Page(insets, horizontal = 0) {
+        item {
+            Secondary("Your progress is sent while you read or listen. The token is stored on your server, for your account only.",
+                Modifier.padding(horizontal = 32.dp))
+        }
+        if (!loaded) {
+            item { task.Status(Modifier.padding(horizontal = 32.dp)) }
+            if (task.failed) item { Box(Modifier.padding(16.dp)) { Action("Retry") { load() } } }
+        } else {
+            trackers.forEach { service -> item(service.rawValue) { TrackerAccount(model, service) } }
+            val log = overview?.log.orEmpty().take(8)
+            if (log.isNotEmpty()) item("log") {
+                FormSection(header = "Recently tracked") {
+                    log.forEach { entry ->
+                        trackers.forEach { service ->
+                            entry.services[service.rawValue]?.let { TrackerMatchRow(model, entry, service, it) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackerAccount(model: AppModel, service: TrackerService) {
+    val context = LocalContext.current
+    fun open(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    var token by remember { mutableStateOf("") }
+    var client by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    val task = rememberTask(model)
+    val account = model.tracking.overview?.accounts?.get(service.rawValue)
+    FormSection(header = service.label) {
+        CardBody {
+            if (!account.isNullOrEmpty()) {
+                Text("Connected as $account")
+                Action("Disconnect", !task.busy, destructive = true) { confirm = true }
+            } else {
+                Secondary(if (service == TrackerService.anilist) "Manga and light novels" else "Books, audiobooks and comics")
+                if (service == TrackerService.anilist) {
+                    Text("Create an API client ↗", Modifier.clickable { open("https://anilist.co/settings/developer") },
+                        color = LocalAccent.current)
+                    Secondary("with the redirect URL https://anilist.co/api/v2/oauth/pin")
+                    Field("AniList client ID", client, number = true) { client = it }
+                    Action("Get your token ↗") {
+                        val id = client.trim()
+                        if (id.isEmpty() || !id.all { it in '0'..'9' }) { task.failed = true; task.message = "Enter the client ID first." }
+                        else {
+                            task.message = null
+                            open("https://anilist.co/api/v2/oauth/authorize?client_id=$id&response_type=token")
+                        }
+                    }
+                    Secondary("and paste it below.")
+                } else {
+                    Text("Create an API key ↗", Modifier.clickable {
+                        open("https://hardcover.app/account/api/key/new?scope=read:me+read:me:content+read:catalog+read:library+write:library")
+                    }, color = LocalAccent.current)
+                    Secondary("with the preselected permissions.")
+                    Secondary("Copy it and paste it below.")
+                }
+                Field("Paste token", token, secret = true) { token = it }
+                Action("Connect", !task.busy && token.isNotBlank(), prominent = true) {
+                    task.run("Checking …") {
+                        model.tracking.overview = model.client.connectTracker(service, token.trim())
+                        token = ""
+                    }
+                }
+            }
+            task.Status()
+        }
+    }
+    if (confirm) ConfirmationDialog("Disconnect ${service.label}?",
+        "Progress is no longer sent. Your list on ${service.label} stays as it is.",
+        listOf(BookAction("Disconnect", destructive = true) {
+            task.run("Checking …") { model.tracking.overview = model.client.disconnectTracker(service) }
+        })) { confirm = false }
+}
+
+@Composable
+private fun TrackerMatchRow(model: AppModel, entry: TrackerLog, service: TrackerService, result: TrackerResult) {
+    var editing by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf(entry.title) }
+    var found by remember { mutableStateOf<List<TrackerMatch>?>(null) }
+    val task = rememberTask(model)
+    CardBody {
+        Text(entry.title, fontWeight = FontWeight.SemiBold)
+        Text(listOf(service.label, result.state, if (result.match == entry.title) "" else result.match)
+            .filter { it.isNotEmpty() }.joinToString(" · "), style = Theme.caption,
+            color = if (result.ok) Theme.secondary else Theme.destructive)
+        if (editing) {
+            Field("Search ${service.label}", query) { query = it }
+            Action("Search", !task.busy && query.isNotBlank()) {
+                found = null
+                task.run("Searching …") {
+                    val list = model.client.trackerSearch(service, query.trim()).found
+                    found = list
+                    if (list.isEmpty()) task.message = "Nothing found."
+                }
+            }
+            found?.forEach { candidate ->
+                Column(Modifier.fillMaxWidth().clickable(enabled = !task.busy) {
+                    task.run("Please wait …") {
+                        model.tracking.overview = model.client.linkTracker(service, entry.id, candidate.id, candidate.title)
+                        editing = false
+                        task.message = "Saved. It applies the next time you read or listen."
+                    }
+                }.padding(vertical = 4.dp)) {
+                    Text(candidate.title, fontWeight = FontWeight.SemiBold, color = LocalAccent.current)
+                    Secondary(candidate.detail)
+                }
+            }
+        } else Action(if (result.ok) "Change" else "Match") {
+            query = entry.title
+            found = null
+            task.message = null
+            editing = true
+        }
+        task.Status()
+    }
+}
+
+// Connections
+
+private val connectionTypes = listOf(ConnectionType.indexer, ConnectionType.prowlarr, ConnectionType.hydra,
+    ConnectionType.server, ConnectionType.torbox)
+
+private val ConnectionType.badge get() = when (this) {
+    ConnectionType.indexer -> "Newznab"
+    ConnectionType.prowlarr -> "Prowlarr"
+    ConnectionType.hydra -> "NZBHydra2"
+    ConnectionType.server -> "Usenet"
+    ConnectionType.torbox -> "TorBox"
+}
+
+private val ConnectionType.menuLabel get() = when (this) {
+    ConnectionType.indexer -> "Indexer · Newznab"
+    ConnectionType.server -> "Usenet · Download server"
+    else -> badge
+}
+
+private data class Draft(
+    val type: ConnectionType, val existingId: String? = null, val label: String = "", val preset: String? = null,
+    val address: String = "", val name: String = "", val port: String = "563", val priority: Int = 0,
+    val count: String = "4", val username: String = "", val key: String = "",
+)
+
+private fun fresh(config: ConnectionsOverview, type: ConnectionType): Draft {
+    val entries = if (type == ConnectionType.server) config.servers else config.presets
+    val preset = if (type == ConnectionType.indexer || type == ConnectionType.server)
+        if ("SceneNZBs" in entries) "SceneNZBs" else entries.keys.sorted().firstOrNull() else null
+    return Draft(type, preset = preset, address = preset?.let { entries[it] }.orEmpty(), priority = config.active.size)
+}
+
+private fun numberText(value: Any?, fallback: String) =
+    value?.toString()?.trim('"')?.takeIf { it.isNotEmpty() && it != "null" } ?: fallback
+
+private suspend fun submit(model: AppModel, draft: Draft, action: ConnectionAction) {
+    val server = draft.type == ConnectionType.server
+    val result = model.client.configureConnection(action, draft.type, draft.existingId, draft.key,
+        draft.preset ?: draft.name, if (server) null else draft.address, if (server) draft.address else null,
+        if (server) draft.username else null, if (server) draft.port.toIntOrNull() else null,
+        if (server) draft.priority else null, if (server) draft.count.toIntOrNull() else null)
+    check(result.ok) { "Invalid server response" }
+}
+
+@Composable
+fun ConnectionsView(model: AppModel, insets: PaddingValues) {
+    var config by remember { mutableStateOf<ConnectionsOverview?>(null) }
+    var editor by remember { mutableStateOf<Draft?>(null) }
+    var expanded by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val task = rememberTask(model)
+    fun load() = task.run("Loading connections …") { config = model.client.connections() }
+    fun reload() { model.scope.launch {
+        try { config = model.client.connections() }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { model.report(e) }
+    } }
+    LaunchedEffect(Unit) { load() }
+    Page(insets, horizontal = 0) {
+        item { Secondary("Changes apply to all administrators on this server.", Modifier.padding(horizontal = 32.dp)) }
+        item("aidoku-head") {
+            FormSection {
+                FormRow("Aidoku · Manga and comic sources", chevron = false, divider = false,
+                    onClick = { expanded = !expanded }) {
+                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                }
+            }
+        }
+        if (expanded) item("aidoku") { AidokuSection(model) }
+        item { task.Status(Modifier.padding(horizontal = 32.dp)) }
+        if (task.failed) item { Box(Modifier.padding(16.dp)) { Action("Retry") { load() } } }
+        config?.let { data ->
+            data.warnings.forEach { warning ->
+                item { Text(warning, Modifier.padding(horizontal = 32.dp), color = Theme.destructive, style = Theme.caption) }
+            }
+            item("servers") {
+                FormSection(header = "Download servers · ${data.active.size}") {
+                    if (data.active.isEmpty()) CardBody { Secondary("Configure a TLS server for Usenet downloads.") }
+                    data.active.forEachIndexed { index, server ->
+                        val draft = Draft(ConnectionType.server, server.name, server.host, address = server.host,
+                            name = server.name, username = server.username, port = numberText(server.port, "563"),
+                            count = numberText(server.connections, "4"), priority = server.priority)
+                        ConnectionRow(model, draft, "${if (index == 0) "Primary" else "Backup $index"} · TLS ${draft.port} · ${draft.count} Connections",
+                            null, { editor = draft }, ::reload)
+                    }
+                }
+            }
+            item("indexers") {
+                FormSection(header = "Indexer") {
+                    val hosts = data.sources.mapNotNull { Uri.parse(it.url).host?.lowercase() }.toSet()
+                    data.builtins.filter { it.host.lowercase() !in hosts }.forEach { builtin ->
+                        val draft = Draft(ConnectionType.indexer, "prowlarr-${builtin.id}", builtin.name,
+                            address = builtin.url, name = builtin.name)
+                        ConnectionRow(model, draft, "Prowlarr", null, { editor = draft }, ::reload)
+                    }
+                    data.sources.forEach { source ->
+                        val type = ConnectionType.entries.find { it.rawValue == source.type } ?: ConnectionType.indexer
+                        val draft = Draft(type, source.id, source.name, address = source.url, name = source.name)
+                        ConnectionRow(model, draft, type.badge + " · " + (Uri.parse(source.url).host ?: source.url),
+                            "Remove", { editor = draft }, ::reload)
+                    }
+                }
+            }
+            item("cloud") {
+                FormSection(header = "Cloud") {
+                    val draft = Draft(ConnectionType.torbox, "torbox", "TorBox")
+                    ConnectionRow(model, draft, if (data.custom) "Custom key" else "Server key",
+                        if (data.custom) "Reset" else null, { editor = draft }, ::reload)
+                }
+            }
+            item("new") {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    GlassButton({ editor = fresh(data, ConnectionType.indexer) }, prominent = true) {
+                        Icon(Icons.Default.Add, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("New connection")
+                    }
+                }
+            }
+        }
+        notice?.let { item { Secondary(it, Modifier.padding(horizontal = 32.dp)) } }
+    }
+    val data = config
+    val draft = editor
+    if (data != null && draft != null) ConnectionEditor(model, data, draft, { editor = null }) {
+        notice = "Verified and saved."
+        editor = null
+        reload()
+    }
+}
+
+@Composable
+private fun ConnectionRow(model: AppModel, draft: Draft, detail: String, removal: String?, edit: () -> Unit,
+    reload: () -> Unit) {
+    val task = rememberTask(model)
+    var confirm by remember { mutableStateOf(false) }
+    CardBody {
+        Text(draft.label, fontWeight = FontWeight.SemiBold)
+        Secondary(detail)
+        Buttons {
+            Action("Test", !task.busy) {
+                task.run("Testing …") {
+                    submit(model, draft, ConnectionAction.test)
+                    task.message = "✓ Connected"
+                }
+            }
+            Action("Edit", !task.busy, perform = edit)
+            if (removal != null) Action(removal, !task.busy, destructive = true) { confirm = true }
+        }
+        task.Status()
+    }
+    if (confirm && removal != null) {
+        val reset = removal == "Reset"
+        ConfirmationDialog(if (reset) "Reset to the server key?" else "Remove connection?",
+            if (reset) "“${draft.label}” will be reset." else "“${draft.label}” will be removed for all administrators.",
+            listOf(BookAction(removal, destructive = true) {
+                task.run("Please wait …") {
+                    val result = if (reset) model.client.resetConnections()
+                        else model.client.removeConnection(draft.existingId.orEmpty())
+                    check(result.ok) { "Invalid server response" }
+                    reload()
+                }
+            })) { confirm = false }
+    }
+}
+
+@Composable
+private fun ConnectionEditor(model: AppModel, config: ConnectionsOverview, initial: Draft, dismiss: () -> Unit,
+    saved: () -> Unit) {
+    var draft by remember { mutableStateOf(initial) }
+    val task = rememberTask(model)
+    val context = LocalContext.current
+    val server = draft.type == ConnectionType.server
+    val presets = if (server) config.servers else config.presets
+    val addressLabel = when (draft.type) {
+        ConnectionType.server -> "Server"
+        ConnectionType.prowlarr, ConnectionType.hydra -> "Base URL"
+        else -> "API URL"
+    }
+    val help = when (draft.type) {
+        ConnectionType.indexer -> if (draft.existingId != null) "Changing the URL requires a new API key. Changes apply only to AIOBooks."
+            else "Use the API key from your indexer account. Saved connections take priority over Prowlarr."
+        ConnectionType.prowlarr -> "Find the API key under Settings → General. All enabled Usenet indexers will be searched. Allow local addresses in INDEXER_ORIGINS."
+        ConnectionType.hydra -> "Enter your NZBHydra2 Newznab API key. The server adds /api automatically. Allow local addresses in INDEXER_ORIGINS."
+        ConnectionType.server -> "TLS is enabled. Priority determines which server is tried first."
+        ConnectionType.torbox -> "Find your API key in TorBox settings. It replaces the existing key for searches and downloads."
+    }
+    val invalid = (draft.existingId == null && draft.key.isEmpty()) ||
+        (draft.type != ConnectionType.torbox && draft.address.isBlank()) ||
+        (server && ((draft.port.toIntOrNull() ?: 0) !in 1..65535 || (draft.count.toIntOrNull() ?: 0) !in 1..100))
+    BookSheet({ if (!task.busy) dismiss() }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Heading(if (draft.existingId == null) "New connection" else "Edit ${draft.label}")
+            MenuPicker("Connection", draft.type.rawValue, connectionTypes.map { it.rawValue to it.menuLabel }) { raw ->
+                draft = fresh(config, ConnectionType.entries.first { it.rawValue == raw })
+                task.message = null
+            }
+            if (server || draft.type == ConnectionType.indexer) MenuPicker("Provider", draft.preset.orEmpty(),
+                presets.keys.sorted().map { it to it } + ("" to "Custom address …")) { choice ->
+                val preset = choice.ifEmpty { null }
+                draft = fresh(config, draft.type).copy(preset = preset, address = preset?.let { presets[it] }.orEmpty())
+            }
+            if (draft.preset == null && draft.type in listOf(ConnectionType.indexer, ConnectionType.hydra, ConnectionType.prowlarr))
+                Field("Name", draft.name) { draft = draft.copy(name = it) }
+            if (draft.type != ConnectionType.torbox) {
+                if (draft.preset != null) Secondary("$addressLabel: ${draft.address}")
+                else Field(addressLabel, draft.address) { draft = draft.copy(address = it) }
+            }
+            if (server) {
+                Field("TLS port", draft.port, number = true) { draft = draft.copy(port = it) }
+                MenuPicker("Priority", "${draft.priority}", (0..maxOf(config.active.size, draft.priority))
+                    .map { "$it" to if (it == 0) "Primary" else "Backup $it" }) { draft = draft.copy(priority = it.toInt()) }
+                Field("Connections", draft.count, number = true) { draft = draft.copy(count = it) }
+                Field("Username", draft.username) { draft = draft.copy(username = it) }
+            }
+            Field(if (server) "Password" else "API key", draft.key, secret = true) { draft = draft.copy(key = it) }
+            if (draft.existingId != null) Secondary("Leave blank to keep the current value")
+            Secondary(help)
+            if (draft.type == ConnectionType.torbox) Text("Open TorBox ↗", Modifier.clickable {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://torbox.app/settings")))
+            }, color = LocalAccent.current)
+            Buttons {
+                Action("Test", !task.busy && !invalid) {
+                    task.run("Testing connection …") {
+                        submit(model, draft, ConnectionAction.test)
+                        task.message = "Connection successful."
+                    }
+                }
+                Action("Test & save", !task.busy && !invalid, prominent = true) {
+                    task.run("Testing connection …") {
+                        submit(model, draft, ConnectionAction.save)
+                        saved()
+                    }
+                }
+            }
+            task.Status()
+        }
+    }
+}

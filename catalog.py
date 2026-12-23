@@ -3,6 +3,7 @@ import json, copy
 from pathlib import Path
 import matching
 import manga
+import random
 import storecharts
 import time, threading, re, html
 from concurrent.futures import ThreadPoolExecutor
@@ -462,7 +463,25 @@ def english_groups(groups):
         yield _LEGACY_LABELS.get(title,title.replace('Beliebt · Neu aus','Popular · New in')),rows
 
 
+_POPULAR=('Across the Charts','Trending','Voices Around the World')
+
+def daily_popular(groups,kind,day=None):
+    """Reorder the most popular titles once per UTC day, so the featured picks change daily."""
+    if not groups:return groups
+    day=int(time.time()//86400) if day is None else day
+    for prefix in _POPULAR:
+        for i,(title,rows) in enumerate(groups):
+            if title.startswith(prefix) and rows:
+                head=list(rows[:24])
+                random.Random(f'{kind}:{day}').shuffle(head)
+                return groups[:i]+[(title,head+list(rows[24:]))]+groups[i+1:]
+    return groups
+
 def shelves(kind,lang,wait=True):
+    rows=_ranked_shelves(kind,lang,wait)
+    return daily_popular(rows,kind) if rows else rows
+
+def _ranked_shelves(kind,lang,wait=True):
     if kind=='manga':
         rows=_base_shelves(kind,lang,wait)
         if rows:rows.sort(key=lambda g:g[0] not in ('Trending now','Masterpieces'))

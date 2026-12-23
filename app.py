@@ -113,14 +113,17 @@ def start_session(username,token=''):
     # A browser keeps the other profiles it signed in to, so switching needs no password again.
     kept=[s for s,u in browser_sessions() if u!=username]+[sid]
     set_session_cookie(res,'sid',sid)
-    set_session_cookie(res,'sids','.'.join(kept[-8:]))
+    # A single account gets only 'sid': the installed Android app reads just the last cookie.
+    if len(kept)>1:set_session_cookie(res,'sids','.'.join(kept[-8:]))
     return res
 def set_session_cookie(res,name,value):
     # Plain HTTP is only used when the app is opened that way, e.g. inside a home network.
     res.set_cookie(name,value,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=43200)
 def browser_sessions():
     found=[]
-    for sid in request.cookies.get('sids','').split('.'):
+    listed=request.cookies.get('sids','').split('.')
+    current=request.cookies.get('sid','')
+    for sid in listed+([current] if current not in listed else []):
         u=sessions.get(sid)
         if u and u['until']>=time.time():found.append((sid,u['username']))
     return found

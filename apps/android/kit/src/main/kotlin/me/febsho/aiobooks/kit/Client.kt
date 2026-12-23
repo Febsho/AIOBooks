@@ -105,7 +105,7 @@ class AIOBooksClient(
         return synchronized(this) {
             if (operation != authOperation) throw ClientError.sessionChanged
             val user = decode<UserSession>(result.data)
-            val cookie = result.response.header("Set-Cookie")?.split(';') ?: throw ClientError.invalidSessionCookie
+            val cookie = result.response.headers("Set-Cookie").firstOrNull { it.startsWith("sid=") }?.split(';') ?: throw ClientError.invalidSessionCookie
             if (!cookie.first().startsWith("sid=") || user.username.isEmpty()) throw ClientError.invalidSessionCookie
             val age = cookie.drop(1).map { it.trim() }.firstOrNull { it.startsWith("max-age=", true) }
                 ?.drop(8)?.toLongOrNull() ?: 43200L

@@ -100,16 +100,45 @@ header{background:#0e0e11e8}
 .intro{padding:32px 0 20px;align-items:center}
 .intro h1{font-size:clamp(34px,4vw,54px)}
 .intro .eyebrow,.spot .eyebrow,#collection .eyebrow{color:var(--accent);letter-spacing:.16em}
-.spot{position:relative;isolation:isolate;display:grid;grid-template-columns:55% 45%;align-items:center;overflow:hidden;padding:clamp(24px,3vw,48px) 5%;border-radius:26px;border:1px solid #ffffff1a;background:linear-gradient(105deg,#19191e 28%,color-mix(in srgb,var(--accent) 15%,#17171b));margin:0 0 18px}
-.spot:before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 77% 90%,color-mix(in srgb,var(--accent) 24%,transparent),transparent 54%)}
-.spot h2{font-size:clamp(26px,3vw,46px);letter-spacing:-.04em;line-height:1.08;margin:14px 0 8px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.spot p{color:#d1ced4;overflow-wrap:anywhere}
-.spot .btn{margin-top:22px;border-radius:30px;background:var(--accent);color:#1f1613;border:none;padding:11px 22px}
-.fan{display:grid;place-items:center;min-height:210px;perspective:850px}
-.fan .tile{grid-area:1/1;width:clamp(118px,13vw,188px);transform:translateX(var(--offset)) rotate(var(--angle));transition:transform .5s cubic-bezier(.2,.8,.2,1);filter:drop-shadow(0 16px 14px #0007)}
-.fan .audio{width:clamp(144px,16vw,236px)}
-.fan .tile:hover,.fan .tile:focus-visible{transform:translateX(var(--offset)) translateY(-9px) rotate(0deg);z-index:2}
-.fan .tile>*:not(.poster){display:none}
+.spot{position:relative;isolation:isolate;display:grid;min-height:clamp(440px,54vw,520px);overflow:hidden;touch-action:pan-y;color:white;background:var(--bg);margin-inline:-5vw}
+.heroSlide{grid-area:1/1;position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:center;gap:24px;padding:24px 8% 52px;opacity:0;pointer-events:none;transition:opacity .55s ease}
+.heroSlide.active{opacity:1;pointer-events:auto}
+.heroBackdrop,.heroSlide::after{position:absolute;inset:0;z-index:-1}
+.heroBackdrop{background:center/cover;filter:blur(32px);transform:scale(1.25);animation:heroDrift 18s ease-in-out infinite alternate;animation-play-state:paused}
+.spot.playing .heroSlide.active .heroBackdrop{animation-play-state:running}
+.heroSlide::after{content:'';background:linear-gradient(to bottom,#0a0a0d44,#0a0a0d99 64%,var(--bg)),linear-gradient(90deg,#0a0a0dc4,transparent)}
+@keyframes heroDrift{to{transform:translate(3%,-3%) scale(1.43)}}
+.heroCopy{display:grid;justify-items:start;gap:8px;min-width:0}
+.heroBadge{border-radius:20px;padding:4px 11px;background:#101014aa}
+.heroSlide h2{font-size:clamp(30px,4vw,60px);line-height:1.04;--lines:2}
+.heroMeta{color:#e2dee5;--lines:1}
+.heroSummary{color:#e2dee5;--lines:3}
+.heroSlide :is(h2,.heroMeta,.heroSummary){display:-webkit-box;-webkit-line-clamp:var(--lines);-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.heroCopy .actions{margin-top:5px}
+.heroCopy .btn{font-size:inherit;border-radius:24px;padding:9px 16px}
+.heroCover{width:min(100%,198px);justify-self:center;filter:drop-shadow(0 16px 20px #0009)}
+.heroCover.audio{width:min(100%,275px)}
+.heroDots{position:absolute;inset:auto 0 7px;display:flex;justify-content:center;gap:1px}
+.heroDots button{border:0;background:none;padding:10px 6px}
+.heroDots button::after{content:'';display:block;width:7px;height:7px;border-radius:8px;background:#ffffff65}
+.heroDots button[aria-current=true]::after{width:20px;background:var(--accent)}
+#randomPicker{width:min(550px,calc(100% - 24px))}
+.randomWindow{position:relative;overflow:hidden;height:178px;margin:12px -24px;mask-image:linear-gradient(90deg,transparent,#000 20% 80%,transparent)}
+.randomTrack{position:absolute;left:50%;height:100%;display:flex;align-items:center;gap:10px;will-change:transform}
+.randomCover{width:92px;flex:none}
+.randomCover .poster{border-radius:8px}
+.randomCover.landed{filter:drop-shadow(0 0 12px var(--accent));animation:randomPop .4s ease-out both}
+@keyframes randomPop{from{transform:scale(.94)}to{transform:scale(1.12)}}
+.randomResult{text-align:center;min-height:58px}
+#randomPicker .actions{justify-content:center;margin-top:12px}
+@media(max-width:720px){
+ .spot{min-height:62svh;margin-inline:-16px}
+ .heroSlide{grid-template-columns:1fr;grid-template-rows:auto auto;align-content:center;gap:12px;padding:16px 20px 42px}
+ .heroCover{grid-row:1;width:min(22svh,118px)}
+ .heroCover.audio{width:min(22svh,150px)}
+ .heroSlide h2{font-size:clamp(26px,7vw,38px)}
+ .heroSummary{--lines:2;font-size:13px}
+}
 .shelfhead h2{font-size:clamp(18px,2vw,26px);letter-spacing:-.035em;text-wrap:balance}
 .shelfhead{margin-bottom:5px}
 .shelf{padding:15px 0 12px}
@@ -149,20 +178,12 @@ header{background:#0e0e11e8}
 @keyframes fadeBackdrop{from{opacity:0}}
 @media(prefers-reduced-motion:no-preference){
  dialog[open]::backdrop{animation:fadeBackdrop .38s ease-out}
- .spot{animation:unfold .55s cubic-bezier(.2,.7,.25,1)}
  @supports(animation-timeline:view()){
  .shelf{animation:none}
  .deck>button,.rail .tile,#allGrid .tile{animation:liftCover linear both;animation-timeline:view(block);animation-range:entry 0% entry 36%}
  }
 }
 @media(max-width:700px){
- .spot{grid-template-columns:56% 44%;padding:20px 14px;border-radius:17px}
- .spot h2{font-size:22px}
- .spot p,.spot .eyebrow{font-size:12px}
- .spot .btn{padding:8px 14px;font-size:13px}
- .fan{min-height:145px}
- .fan .tile{width:clamp(72px,21vw,125px)}
- .fan .audio{width:clamp(84px,24vw,144px)}
  .arrows .btn:not(.all){display:none}
  .arrows .all{padding:6px 0}
  .shelfhead{gap:6px}
@@ -380,9 +401,14 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 <button data-view="Overview">Overview</button><button data-view="My Library" id="myLibrary">My Library</button>
 <button data-view="Discovery">Discovery</button><button data-view="Statistics">Statistics</button><button data-view="History">History</button></nav></header>
 <section class="shell" id="dashboard"></section>
-<main id="discovery" hidden class="shell"><nav hidden class="tabs" aria-label="Categories"><button class="tab active" data-kind="audio">Audiobook</button><button class="tab" data-kind="ebook">Book</button><button class="tab" data-kind="comic">Comic</button><button class="tab" data-kind="manga">Manga</button></nav><div class="intro"><div><div class="eyebrow">Discover</div><h1 id="heading">Audiobooks</h1><button class="btn" id="browse" hidden></button></div><div class="libraries"></div></div>
+<main id="discovery" hidden class="shell"><nav hidden class="tabs" aria-label="Categories"><button class="tab active" data-kind="audio">Audiobook</button><button class="tab" data-kind="ebook">Book</button><button class="tab" data-kind="comic">Comic</button><button class="tab" data-kind="manga">Manga</button></nav><div id="discoveryHero"></div><div class="intro"><div><div class="eyebrow">Discover</div><h1 id="heading">Audiobooks</h1><button class="btn" id="browse" hidden></button></div><div class="libraries"></div></div>
 
 <div id="shelves"></div><footer>Monthly and yearly rankings reflect catalog trends recorded since setup.</footer></main>
+<dialog id="randomPicker" aria-labelledby="randomTitle">
+<div class="top"><h2 id="randomTitle">Random</h2><button class="btn" aria-label="Close" data-close="randomPicker" autofocus>×</button></div>
+<div class="randomWindow" aria-hidden="true"><div class="randomTrack"></div></div>
+<div class="randomResult" aria-live="polite"></div><div class="actions"><button class="btn" id="shuffleAgain">Shuffle again</button><button class="btn primary" id="randomDetails">View details</button></div>
+</dialog>
 <dialog id="collection" aria-labelledby="collectionTitle">
 <div class="collectionTop"><div class="top"><div><div class="eyebrow" id="totalBooks"></div><h2 id="collectionTitle"></h2></div><button class="btn" aria-label="Close" data-close="collection" autofocus>×</button></div>
 <div class="filters"><input id="within" type="search" placeholder="Filter by title or author …" aria-label="Filter collection">
@@ -720,20 +746,147 @@ function pickCell(book,prompt){
  };
  cell.append(tile(book),button);return cell
 }
-function spotlight(items){
- const spot=text('section','','spot'),copy=text('div'),fan=text('div','','fan');
- const start=Math.floor(Date.now()/86400000)%items.length;
- const pick=items[start],go=text('button','View details ↗','btn');
- copy.append(text('div','Pick of the day','eyebrow'),text('h2',pick.title),text('p',[pick.author,pick.year].filter(Boolean).join(' · ')),go);
- for(let i of [2,1,0]){
-   if(i>=items.length)continue;
-   const b=items[(start+i)%items.length],card=tile(b,null,true);
-   card.setAttribute('aria-label',b.title);
-   card.style.setProperty('--offset',[0,-39,39][i]+'%');
-   card.style.setProperty('--angle',[0,-11,11][i]+'deg');
-   fan.append(card);if(!i)go.onclick=()=>card.click()
+const chartPrefixes=['Across the Charts','Trending','Voices Around the World','Top 10','Popular'];
+const randomPrefixes=[...chartPrefixes,'Apple Books','Masterpieces'];
+const uniqueBooks=items=>[...new Map(items.map(b=>[b.id,b])).values()];
+function popular(groups){
+ return chartPrefixes.map(prefix=>groups.find(g=>g.title.startsWith(prefix))).find(Boolean)?.items||groups[0]?.items||[]
+}
+function discoveryCover(book,className){
+ const cover=text('div','',className+' '+book.kind),poster=text('div','','poster');
+ cover.append(poster);displayCover(poster,book);return cover
+}
+function spotlight(groups,books,category){
+ const picks=uniqueBooks(popular(groups)).slice(0,8);
+ const chartBooks=uniqueBooks(groups.filter(g=>randomPrefixes.some(p=>g.title.startsWith(p))).flatMap(g=>g.items).filter(b=>b.kind===category));
+ const pool=chartBooks.length?chartBooks:books.filter(b=>b.kind===category);
+ const spot=text('section','','spot'),dots=text('div','','heroDots');
+ spot.setAttribute('aria-label','Popular today');
+ let current=0,down=null,visible=false,next=0,swiped=false;
+ const slides=picks.map((book,index)=>{
+   const slide=text('div','','heroSlide'),back=text('div','','heroBackdrop'),copy=text('div','','heroCopy');
+   const cover=discoveryCover(book,'heroCover'),poster=cover.firstChild,actions=text('div','','actions');
+   const useImage=img=>{if(img)back.style.backgroundImage='url('+JSON.stringify(img.currentSrc||img.src)+')'};
+   poster.addEventListener('covershown',e=>useImage(e.detail));useImage(poster.querySelector('img'));
+   const details=text('button','Details','btn primary');
+   details.onclick=()=>openDetail(book,poster.getBoundingClientRect(),poster);
+   actions.append(details);
+   if(pool.length){
+     const random=text('button','','btn');
+     const dice=text('span','⚄ ');dice.setAttribute('aria-hidden','true');
+     random.append(dice,'Random');random.onclick=()=>openRandom(pool,category);actions.append(random)
+   }
+   const meta=text('p','','heroMeta'),summary=text('p','','heroSummary');
+   function fill(info){
+     meta.textContent=[info.author||book.author,info.year||book.year,info.subjects?.[0]||book.subjects?.[0]].filter(Boolean).join(' · ');
+     summary.textContent=info.description||book.description||'';
+     meta.hidden=!meta.textContent;summary.hidden=!summary.textContent
+   }
+   fill(book);
+   if(!book.description)slide.enrich=()=>prepareDetail(book).then(fill);
+   copy.append(text('span','#'+(index+1)+' Popular today','heroBadge eyebrow'),text('h2',book.title),meta,summary,actions);
+   slide.append(back,copy,cover);
+   const dot=text('button');dot.setAttribute('aria-label','Show title '+(index+1)+' of '+picks.length);
+   dot.onclick=()=>show(index);dots.append(dot);return slide
+ });
+ function show(index){
+   current=(index+picks.length)%picks.length;
+   slides.forEach((slide,i)=>{
+     slide.classList.toggle('active',i===current);slide.inert=i!==current;
+     dots.children[i].setAttribute('aria-current',String(i===current))
+   });
+   slides[current].enrich?.();
+   next=performance.now()+7000
  }
- spot.append(copy,fan);return spot
+ dots.hidden=picks.length<2;
+ spot.append(...slides,dots);show(0);
+ spot.onpointerdown=e=>{swiped=false;down={x:e.clientX,y:e.clientY,id:e.pointerId}};
+ spot.onpointerup=e=>{
+   if(down?.id!==e.pointerId)return;
+   const dx=e.clientX-down.x,dy=e.clientY-down.y;down=null;
+   if(picks.length>1&&Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)){
+     swiped=true;show(current-Math.sign(dx))
+   }
+   next=performance.now()+7000
+ };
+ spot.onpointercancel=spot.onpointerleave=()=>{down=null};
+ spot.addEventListener('click',e=>{
+   if(swiped&&e.detail){e.preventDefault();e.stopPropagation();swiped=false}
+ },true);
+ spot.visibility=value=>{visible=value};
+ heroObserver.observe(spot);
+ spot.tick=(now,restart=false)=>{
+   const playing=visible&&!$('discovery').hidden&&!document.hidden&&motionOK()&&!down&&!spot.matches(':has(:focus-visible)')&&
+     !(matchMedia('(hover:hover)').matches&&spot.matches(':hover'))&&!document.querySelector('dialog[open]');
+   spot.classList.toggle('playing',playing);
+   if(restart||!playing)next=now+7000;
+   else if(picks.length>1&&now>=next)show(current+1)
+ };
+ return spot
+}
+const heroObserver=new IntersectionObserver(entries=>{
+ for(const entry of entries)entry.target.visibility(entry.isIntersecting&&entry.intersectionRatio>=.2);
+},{threshold:.2});
+setInterval(()=> $('discoveryHero').firstChild?.tick?.(performance.now()),200);
+document.addEventListener('visibilitychange',()=> $('discoveryHero').firstChild?.tick?.(performance.now(),true));
+
+const randomHistory=new Map();
+function openRandom(pool,category){
+ const picker=$('randomPicker'),track=picker.querySelector('.randomTrack'),result=picker.querySelector('.randomResult');
+ const again=$('shuffleAgain'),details=$('randomDetails');
+ let animation,closed=false;
+ const history=randomHistory.get(category)||[];
+ randomHistory.set(category,history);
+ async function spin(){
+   again.disabled=details.disabled=true;result.replaceChildren(text('p','Shuffling …','muted'));
+   const fresh=pool.filter(b=>!history.includes(b.id)),different=pool.filter(b=>b.id!==history[0]);
+   const eligible=fresh.length?fresh:different.length?different:pool;
+   const winner=eligible[Math.floor(Math.random()*eligible.length)];
+   const others=pool.filter(b=>b.id!==winner.id);
+   for(let i=others.length-1;i>0;i--){
+     const j=Math.floor(Math.random()*(i+1));[others[i],others[j]]=[others[j],others[i]]
+   }
+   const moving=motionOK()&&others.length>0;
+   const previews=others.length===1?[winner,...others]:others;
+   const reel=moving?Array.from({length:24},(_,i)=>previews[i%previews.length]):[];
+   reel.push(winner);
+   const target=reel.length-1;
+   if(moving)reel.push(...Array.from({length:3},(_,i)=>previews[(24+i)%previews.length]));
+   const covers=reel.map(b=>discoveryCover(b,'randomCover')),landed=covers[target],poster=landed.firstChild;
+   const position=i=>'translateX('+(-46-i*102)+'px)';
+   track.style.transform=position(0);
+   track.replaceChildren(...covers);
+   if(moving){
+     await Promise.race([
+       Promise.all(covers.map(c=>!c.firstChild._startCover||c.querySelector('img')||
+         new Promise(resolve=>c.firstChild.addEventListener('covershown',resolve,{once:true})))),
+       new Promise(resolve=>setTimeout(resolve,1100))
+     ]);
+     if(closed)return;
+     if(motionOK()){
+       animation=track.animate([{transform:position(0)},{transform:position(target)}],
+         {duration:2500,easing:'cubic-bezier(.12,.72,.24,1)',fill:'forwards'});
+       let ticks=[];
+       if(navigator.vibrate&&matchMedia('(pointer:coarse)').matches){
+         ticks=[65,140,230,340,490,700,1000,1450,2000,2480].map(ms=>setTimeout(()=>{
+           if(!document.hidden&&motionOK())navigator.vibrate(8)
+         },ms))
+       }
+       try{await animation.finished}catch{return}
+       finally{ticks.forEach(clearTimeout)}
+     }
+   }
+   if(closed)return;
+   track.style.transform=position(target);animation?.cancel();
+   if(motionOK())landed.classList.add('landed');
+   history.unshift(winner.id);history.splice(10);
+   result.replaceChildren(text('h3',winner.title),text('p',winner.author,'muted'));
+   details.onclick=()=>{const origin=poster.getBoundingClientRect();picker.close();openDetail(winner,origin,poster)};
+   again.disabled=pool.length<2;details.disabled=false
+ }
+ picker.onclose=()=>{closed=true;animation?.cancel();track.replaceChildren();result.replaceChildren();
+   again.onclick=details.onclick=null};
+ again.onclick=spin;picker.showModal();spin()
 }
 function shelf(g,groupIndex){
  const sec=text('section','','shelf'),head=text('div','','shelfhead'),rail=text('div','','rail'),ar=text('div','','arrows');
@@ -751,6 +904,9 @@ function shelf(g,groupIndex){
 }
 async function loadShelves(){
  const n=++revision,box=$('shelves'),browse=$('browse');
+ const hero=$('discoveryHero');
+ if(hero.firstChild)heroObserver.unobserve(hero.firstChild);
+ hero.replaceChildren();
  browse.hidden=true;
  message(box,'Loading catalog …');$('heading').textContent=names[kind];
  document.querySelectorAll('.tab').forEach(t=>{t.classList.toggle('active',t.dataset.kind===kind);t.setAttribute('aria-pressed',String(t.dataset.kind===kind))});
@@ -758,11 +914,12 @@ async function loadShelves(){
    const d=await cachedShelves(kind);if(n!==revision)return;
    const groups=d.groups.filter(g=>g.items.length);
    if(!groups.length){message(box,'The catalog is temporarily unavailable.');return}
-   const books=[...new Map(groups.flatMap(g=>g.items.map(b=>[b.id,b]))).values()];
+   const books=uniqueBooks(groups.flatMap(g=>g.items));
    browse.hidden=false;browse.textContent='All '+books.length.toLocaleString('en-US')+' titles ↗';
    browse.onclick=()=>showCollection(names[kind],books);
    let nodes=renderedShelves.get(d);
-   if(!nodes){nodes=[discovery(groups,books,kind),spotlight(groups[0].title.includes('Apple Books')?groups[0].items:books),...groups.map(shelf)];renderedShelves.set(d,nodes)}
+   if(!nodes){nodes=[discovery(groups,books,kind),...groups.map(shelf)];renderedShelves.set(d,nodes)}
+   hero.append(spotlight(groups,books,kind));
    box.replaceChildren(...nodes);window.spawn?.(box.children)
  }catch(e){if(n===revision)message(box,e.message)}
 }
@@ -784,7 +941,7 @@ function ask(title,message,ok,cancel='Cancel'){
 }
 const notify=message=>ask('Something went wrong',message,'OK','');
 {
- const closable=['detailDialog','editBook','searchDialog','collection','activityDialog','drawer','prefsDialog'];
+ const closable=['detailDialog','editBook','searchDialog','collection','activityDialog','drawer','prefsDialog','randomPicker'];
  const beside=e=>{
    if(!closable.includes(e.target.id))return false;
    const r=(e.target.id==='detailDialog'?$('detailPanel'):e.target).getBoundingClientRect();

@@ -10,34 +10,46 @@ struct DiscoveryView: View {
   @State private var state: CatalogLoad<[CatalogGroup]> = .loading
   @State private var reload = 0
   @State private var collection: CatalogCollection?
+  @State private var recent: [BookKind: [String]] = [:]
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 26) {
-        CatalogCategoryChips(kind: $kind, hover: preload)
-        introduction
-        switch state {
-        case .loading:
-          LoadingView(message: "Loading catalog …").frame(minHeight: 180)
-        case .failed(let message):
-          ErrorView(message: message) { reload += 1 }
-        case .value(let groups):
-          if groups.isEmpty {
-            ContentUnavailableView {
-              Label("The catalog is temporarily unavailable.", systemImage: "books.vertical")
-            } actions: {
-              Button("Retry") { reload += 1 }.buttonStyle(.glass)
-            }
-          } else {
-            CatalogDiscoveryContent(kind: kind, groups: groups, votes: votes, collection: $collection)
+    GeometryReader { viewport in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 26) {
+          CatalogCategoryChips(kind: $kind, hover: preload).padding(.horizontal, 20)
+          if loadedKind == kind, case .value(let groups) = state, !groups.isEmpty {
+            CatalogHero(kind: kind, groups: groups, height: viewport.size.height * 0.64,
+                        wide: viewport.size.width >= 700, paused: collection != nil,
+                        recent: $recent)
+              .id(kind)
               .transition(.opacity)
           }
+          VStack(alignment: .leading, spacing: 26) {
+            introduction
+            switch state {
+            case .loading:
+              LoadingView(message: "Loading catalog …").frame(minHeight: 180)
+            case .failed(let message):
+              ErrorView(message: message) { reload += 1 }
+            case .value(let groups):
+              if groups.isEmpty {
+                ContentUnavailableView {
+                  Label("The catalog is temporarily unavailable.", systemImage: "books.vertical")
+                } actions: {
+                  Button("Retry") { reload += 1 }.buttonStyle(.glass)
+                }
+              } else {
+                CatalogDiscoveryContent(kind: kind, groups: groups, votes: votes, collection: $collection)
+                  .transition(.opacity)
+              }
+            }
+            Text("Monthly and yearly rankings reflect catalog trends recorded since setup.")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 20).frame(maxWidth: 1200).frame(maxWidth: .infinity)
         }
-        Text("Monthly and yearly rankings reflect catalog trends recorded since setup.")
-          .font(.footnote).foregroundStyle(.secondary)
+        .padding(.vertical, 16)
       }
-      .padding(.horizontal, 20).padding(.vertical, 16)
-      .frame(maxWidth: 1200).frame(maxWidth: .infinity)
     }
     .livingCanvas(paused: collection != nil)
     .sheet(item: $collection) { selection in
@@ -138,9 +150,6 @@ private struct CatalogDiscoveryContent: View {
       Button("All \(catalogCount(books.count)) titles ↗") {
         collection = .init(title: CatalogKinds.plural(kind), books: books)
       }.buttonStyle(.glass)
-      if !books.isEmpty {
-        CatalogSpotlight(books: CatalogSpotlight.popular(groups))
-      }
       deck("Browse by Publisher", cards: publishers.map {
         Card(title: $0.title, books: $0.items, tally: "\($0.items.count) comics ↗")
       })
@@ -266,75 +275,320 @@ private struct CatalogCoverStack: View {
   }
 }
 
-private struct CatalogSpotlight: View {
-  let books: [Book]
+private struct CatalogHero: View {
+  let kind: BookKind
+  let groups: [CatalogGroup]
+  let height: CGFloat
+  let wide: Bool
+  let paused: Bool
+  @Binding var recent: [BookKind: [String]]
+  @Environment(AppModel.self) private var model
+  @Environment(\.reducedMotion) private var reduce
+  @Environment(\.effectsPaused) private var effectsPaused
+  @Environment(\.scenePhase) private var phase
+  @State private var selection = 0
+  @State private var visible = false
+  @State private var picker = false
+  @GestureState private var touching = false
+
+  private static let charts = ["Across the Charts", "Trending", "Voices Around the World", "Top 10", "Popular"]
+
   var body: some View {
-    let picks = Array(catalogUnique(books).prefix(8))
+    let ordered = Self.charts.lazy.compactMap { prefix in
+      groups.first { $0.title.hasPrefix(prefix) && !$0.items.isEmpty }
+    }.first?.items ?? groups.first?.items ?? []
+    let picks = Array(catalogUnique(ordered).prefix(8))
+    let prefixes = Self.charts + ["Apple Books", "Masterpieces"]
+    let categoryGroups = groups.filter { group in prefixes.contains { group.title.hasPrefix($0) } }
+    let chartBooks = categoryGroups.flatMap(\.items).filter { $0.kind == kind }
+    let pool = catalogUnique(chartBooks.isEmpty ? groups.flatMap(\.items).filter { $0.kind == kind } : chartBooks)
+    let playing = !reduce && !effectsPaused && visible && phase == .active && !paused && !picker && !touching
     if !picks.isEmpty {
-      BookDeck(items: picks, key: \.id) { book, selected in
-        SpotlightCard(book: book, rank: (picks.firstIndex { $0.id == book.id } ?? 0) + 1,
-                      selected: selected)
+      let index = min(selection, picks.count - 1)
+      ZStack(alignment: .bottom) {
+        CatalogHeroSlide(book: picks[index], rank: index + 1, wide: wide, height: height, playing: playing,
+                         random: pool.isEmpty ? nil : { picker = true })
+          .id(picks[index].id).transition(.opacity)
+        if picks.count > 1 {
+          HStack(spacing: 0) {
+            ForEach(picks.indices, id: \.self) { i in
+              Button { select(i) } label: {
+                Capsule().fill(i == index ? Color.white : .white.opacity(0.45))
+                  .frame(width: i == index ? 20 : 7, height: 7)
+                  .frame(minWidth: 28, minHeight: 40)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel("Show title \(i + 1) of \(picks.count)")
+              .accessibilityAddTraits(i == index ? .isSelected : [])
+            }
+          }
+        }
+      }
+      .contentShape(Rectangle())
+      .simultaneousGesture(DragGesture(minimumDistance: 0)
+        .updating($touching) { _, value, _ in value = true }
+        .onEnded { drag in
+          let dx = drag.translation.width
+          guard abs(dx) > 42, abs(dx) > abs(drag.translation.height) else { return }
+          select((index + (dx < 0 ? 1 : -1) + picks.count) % picks.count)
+        })
+      .onScrollVisibilityChange(threshold: 0.2) { visible = $0 }
+      .task(id: [playing ? 1 : 0, index, picks.count]) {
+        guard playing, picks.count > 1 else { return }
+        do { try await Task.sleep(for: .seconds(7)) } catch { return }
+        select((index + 1) % picks.count)
+      }
+      .onChange(of: picks.map(\.id)) { selection = 0 }
+      .sheet(isPresented: $picker) {
+        CatalogRandomPicker(pool: pool, recent: Binding(
+          get: { recent[kind, default: []] },
+          set: { recent[kind] = $0 }
+        )) { book in
+          model.router.detail(book)
+        }
       }
     }
   }
 
-  /// The charts that say what is popular right now, best source first.
-  static func popular(_ groups: [CatalogGroup]) -> [Book] {
-    let names = ["Across the Charts", "Trending", "Voices Around the World", "Top 10", "Popular"]
-    for name in names {
-      if let group = groups.first(where: { $0.title.hasPrefix(name) && !$0.items.isEmpty }) {
-        return group.items
-      }
-    }
-    return groups.first?.items ?? []
+  private func select(_ index: Int) {
+    withAnimation(reduce ? nil : .easeInOut(duration: 0.55)) { selection = index }
   }
 }
 
-private struct SpotlightCard: View {
+private struct CatalogHeroSlide: View {
   let book: Book
   let rank: Int
-  let selected: Bool
+  let wide: Bool
+  let height: CGFloat
+  let playing: Bool
+  let random: (() -> Void)?
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
-  @Environment(\.horizontalSizeClass) private var width
+  @Environment(\.canvasColor) private var canvas
+  @Environment(\.reducedMotion) private var reduce
   @Environment(\.dynamicTypeSize) private var type
-  @State private var palette: [CatalogCoverColor] = []
-  private var source: String { "discovery/spotlight/" + book.id }
+  @State private var backdrop: UIImage?
+  @State private var enriched: Book?
+  @State private var driftStart: Date?
+  @State private var driftElapsed: TimeInterval = 0
+  private var source: String { "discovery/hero/" + book.id }
 
   var body: some View {
-    let layout = width == .regular && !type.isAccessibilitySize
-      ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 20))
-    let colors = palette.isEmpty ? [theme.accent(book.kind)] : palette.map(\.color)
+    let horizontal = wide && !type.isAccessibilitySize
+    let layout = horizontal ? AnyLayout(HStackLayout(spacing: 34)) : AnyLayout(VStackLayout(spacing: 12))
     layout {
-      Button { model.router.detail(book, source: source) } label: {
-        CatalogCover(book: book, source: source, palette: { palette = $0 })
-          .frame(maxWidth: book.kind == .audio ? 180 : 136)
-          .shadow(color: .black.opacity(0.45), radius: 8, y: 7)
-      }.buttonStyle(.plain).accessibilityLabel(book.title)
-      details(book)
+      if !horizontal { cover }
+      copy
+      if horizontal { cover }
     }
-    .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(LinearGradient(colors: colors.map { $0.opacity(0.62) } + [.black.opacity(0.38)],
-                               startPoint: .topTrailing, endPoint: .bottomLeading))
-    .clipShape(.rect(cornerRadius: 28))
-    .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.15)) }
-    .transformPreference(ArtworkLight.self) { value in
-      if selected { value = colors }
+    .padding(.horizontal, horizontal ? 44 : 20).padding(.top, 16).padding(.bottom, 42)
+    .frame(maxWidth: 1200).frame(maxWidth: .infinity, minHeight: height)
+    .background {
+      GeometryReader { geometry in
+        ZStack {
+          theme.accent(book.kind).opacity(0.5)
+          if let backdrop {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing)) { context in
+              let elapsed = driftElapsed + (driftStart.map { context.date.timeIntervalSince($0) } ?? 0)
+              let drift = reduce ? 0 : (1 - cos(elapsed * .pi / 16)) / 2
+              Image(uiImage: backdrop).resizable().scaledToFill()
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped().scaleEffect(1.25 + 0.18 * drift)
+                .offset(x: geometry.size.width * 0.03 * drift, y: -14 * drift)
+                .blur(radius: 32)
+            }
+          }
+          LinearGradient(colors: [.black.opacity(0.34), .black.opacity(0.75), canvas],
+                         startPoint: .top, endPoint: .bottom)
+        }
+      }
+      .clipped().accessibilityHidden(true)
+    }
+    .foregroundStyle(.white)
+    .task(id: book.cover) {
+      do {
+        backdrop = try await CatalogArtwork.image(book.cover, alternate: "", client: model.client,
+                                                 covers: model.covers, limit: 320)
+      } catch { model.expired(error) }
+    }
+    .task(id: book.id) {
+      guard book.description.isEmpty else { return }
+      do {
+        let detail = try await model.catalog.detail(book, client: model.client)
+        if !Task.isCancelled { enriched = detail }
+      } catch { model.expired(error) }
+    }
+    .onChange(of: playing, initial: true) {
+      let now = Date()
+      if let driftStart { driftElapsed += now.timeIntervalSince(driftStart) }
+      driftStart = playing ? now : nil
     }
   }
 
-  private func details(_ book: Book) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(rank == 1 ? "Most popular right now" : "Popular · #\(rank)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-      Text(book.title).font(.bookHeading)
-        .lineLimit(type.isAccessibilitySize ? 6 : 2, reservesSpace: !type.isAccessibilitySize)
-        .minimumScaleFactor(0.75)
+  private var cover: some View {
+    CatalogCover(book: book, source: source)
+      .frame(width: wide && !type.isAccessibilitySize ? (book.kind == .audio ? 242 : 176)
+        : max(110, min(book.kind == .audio ? 220 : 160, height * (book.kind == .audio ? 0.4 : 0.29))))
+      .shadow(color: .black.opacity(0.6), radius: 16, y: 10)
+  }
+
+  private var copy: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      Text("#\(rank) Popular today").font(.caption.weight(.bold))
+        .padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.48), in: Capsule())
+      Text(book.title).font(.bookHeading).lineLimit(type.isAccessibilitySize ? nil : 2)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
-      let evidence = [book.author, catalogText(book.year) ?? ""].filter { !$0.isEmpty }
-      Text(evidence.isEmpty ? " " : evidence.joined(separator: " · ")).foregroundStyle(.secondary)
-        .lineLimit(type.isAccessibilitySize ? nil : 1)
-      Button("View details ↗") { model.router.detail(book, source: source) }.buttonStyle(.glass)
+      let info = enriched ?? book
+      let facts = [info.author, catalogText(info.year) ?? "", info.subjects.first ?? ""].filter { !$0.isEmpty }
+      if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.subheadline).lineLimit(2) }
+      if !info.description.isEmpty {
+        Text(info.description).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(wide ? 3 : 2)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { actions }
+        VStack(alignment: .leading, spacing: 8) { actions }
+      }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
+  @ViewBuilder private var actions: some View {
+    Button("Details") { model.router.detail(book, source: source) }.buttonStyle(.glassProminent)
+    if let random {
+      Button(action: random) { Label("Random", systemImage: "die.face.5") }.buttonStyle(.glass)
+    }
+  }
+}
+
+private struct CatalogRandomPicker: View {
+  let pool: [Book]
+  @Binding var recent: [String]
+  let detail: (Book) -> Void
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.reducedMotion) private var reduce
+  @State private var attempt = 0
+  @State private var reel: [Book] = []
+  @State private var images: [String: UIImage] = [:]
+  @State private var offset: CGFloat = 0
+  @State private var winner: Book?
+  private let step: CGFloat = 102
+
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 16) {
+        HStack {
+          Text("Random").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+          Spacer()
+          Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly).buttonStyle(.glass)
+        }
+        GeometryReader { viewport in
+          Color.clear.overlay(alignment: .leading) {
+            HStack(spacing: 10) {
+              ForEach(reel.indices, id: \.self) { index in
+                let book = reel[index]
+                let landed = index == (reel.count == 1 ? 0 : 24) && winner != nil && !reduce
+                reelCover(book)
+                  .frame(width: 92).scaleEffect(landed ? 1.12 : 1)
+                  .shadow(color: landed ? .accentColor : .clear, radius: 12)
+              }
+            }.fixedSize().offset(x: viewport.size.width / 2 - 46 - offset)
+          }
+          .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.19),
+                                       .init(color: .black, location: 0.81), .init(color: .clear, location: 1)],
+                               startPoint: .leading, endPoint: .trailing))
+        }.frame(height: 168).accessibilityHidden(true)
+        if let winner {
+          VStack(spacing: 4) {
+            Text(winner.title).font(.headline)
+            Text(winner.author).foregroundStyle(.secondary)
+          }.multilineTextAlignment(.center)
+        } else {
+          Text("Shuffling …").foregroundStyle(.secondary)
+        }
+        ViewThatFits(in: .horizontal) {
+          HStack { actions }
+          VStack { actions }
+        }
+      }.padding(24)
+    }
+    .presentationDetents([.medium, .large])
+    .task(id: attempt) { await spin() }
+  }
+
+  @ViewBuilder private var actions: some View {
+    Button("Shuffle again") { winner = nil; attempt += 1 }
+      .buttonStyle(.glass).disabled(winner == nil || pool.count < 2)
+    Button("View details") {
+      guard let winner else { return }
+      dismiss()
+      detail(winner)
+    }.buttonStyle(.glassProminent).disabled(winner == nil)
+  }
+
+  private func reelCover(_ book: Book) -> some View {
+    CatalogCover(book: book, pixelLimit: 240)
+      .overlay {
+        if let image = images[book.id] {
+          Color.clear.aspectRatio(book.kind == .audio ? 1 : 0.68, contentMode: .fit)
+            .overlay { Image(uiImage: image).resizable().scaledToFill() }
+            .clipShape(.rect(cornerRadius: 9))
+        }
+      }
+  }
+
+  private func spin() async {
+    let fresh = pool.filter { !recent.contains($0.id) }
+    let different = pool.filter { $0.id != recent.first }
+    guard let chosen = (fresh.isEmpty ? (different.isEmpty ? pool : different) : fresh).randomElement()
+    else { return }
+    let others = pool.filter { $0.id != chosen.id }.shuffled()
+    guard !reduce, !others.isEmpty else {
+      reel = [chosen]
+      images = [:]
+      offset = 0
+      land(chosen)
+      return
+    }
+    let previews = others.count == 1 ? [chosen] + others : others
+    let sequence = (0..<24).map { previews[$0 % previews.count] } + [chosen]
+      + (24..<27).map { previews[$0 % previews.count] }
+    let client = model.client
+    let covers = model.covers
+    let loaded = await withTaskGroup(of: (String, UIImage?).self) { group in
+      for book in catalogUnique(sequence) {
+        group.addTask {
+          let image = try? await CatalogArtwork.image(book.cover, alternate: "", client: client, covers: covers, limit: 240)
+          return (book.id, image)
+        }
+      }
+      var loaded: [String: UIImage] = [:]
+      for await (id, image) in group { loaded[id] = image }
+      return loaded
+    }
+    guard !Task.isCancelled else { return }
+    images = loaded
+    reel = sequence
+    offset = 0
+    do {
+      try await Task.sleep(for: .milliseconds(30))
+      withAnimation(.timingCurve(0.12, 0.72, 0.24, 1, duration: 2.5)) {
+        offset = step * 24
+      }
+      let haptic = UISelectionFeedbackGenerator()
+      haptic.prepare()
+      for interval in [65, 75, 90, 110, 150, 210, 300, 450, 550, 500] {
+        try await Task.sleep(for: .milliseconds(interval))
+        if !reduce { haptic.selectionChanged() }
+      }
+    } catch { return }
+    land(chosen)
+  }
+
+  private func land(_ chosen: Book) {
+    recent = Array(([chosen.id] + recent).prefix(10))
+    withAnimation(reduce ? nil : .spring(duration: 0.36, bounce: 0.35)) { winner = chosen }
+  }
 }

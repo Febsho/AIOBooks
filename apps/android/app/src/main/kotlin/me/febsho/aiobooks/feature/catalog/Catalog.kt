@@ -1,6 +1,5 @@
 package me.febsho.aiobooks.feature.catalog
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +39,7 @@ private val catalogKinds = listOf(BookKind.audio, BookKind.ebook, BookKind.comic
 /** Session-wide catalog cache and download job polling. */
 class CatalogController {
     private val groups = mutableStateMapOf<BookKind, List<CatalogGroup>>()
+    internal val recentDiscoveryPicks = mutableStateMapOf<BookKind, List<String>>()
     var jobs by mutableStateOf<List<me.febsho.aiobooks.kit.Job>>(emptyList())
         private set
     var jobsLoaded by mutableStateOf(false)
@@ -140,6 +140,7 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
     var error by remember(kind) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     val groups = model.catalog.cached(kind)
+    val recent = model.catalog.recentDiscoveryPicks
     LaunchedEffect(kind, attempt) {
         model.category = kind
         error = null
@@ -149,6 +150,9 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
     }
     Page(insets, horizontal = 0) {
         item { Chips(catalogKinds.map { it.singular() }, index, { index = it }, Modifier.padding(horizontal = 16.dp)) }
+        if (!groups.isNullOrEmpty()) item("hero/${kind.rawValue}") {
+            DiscoveryHero(model, kind, groups, recent[kind].orEmpty()) { recent[kind] = it }
+        }
         item("introduction") {
             val context = androidx.compose.ui.platform.LocalContext.current
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -167,35 +171,7 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
         }
         if (groups == null) item { error?.let { ErrorView(it) { attempt++ } } ?: LoadingView() }
         else {
-            item("curated") { CuratedDecks(model, kind, groups) {
-            popular(groups).takeIf { it.isNotEmpty() }?.let { spotlight ->
-                Box {
-                    BookDeck(spotlight.take(8), { it.id }) { book, current ->
-                        val source = "discovery/featured/${book.id}"
-                        val accent = LocalAccent.current
-                        val shape = RoundedCornerShape(28.dp)
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(shape).background(Brush.linearGradient(
-                            listOf(accent.copy(alpha = .38f), accent.copy(alpha = .16f), Color.Black.copy(alpha = .38f))))
-                            .border(1.dp, Color.White.copy(alpha = .15f), shape)
-                            .clickable { model.router.detail(book, source) }.padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            model.Cover(book.cover, book.title, book.author, book.kind,
-                                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp)
-                                    .width(if (book.kind == BookKind.audio) 180.dp else 136.dp).driftingCover(),
-                                source, illuminate = current)
-                            val rank = spotlight.indexOf(book) + 1
-                            Text(if (rank == 1) "Most popular right now" else "Popular · #$rank",
-                                style = Theme.bookCaption, color = Theme.secondary)
-                            Text(book.title, style = Theme.bookHeading, color = Color.White, minLines = 2, maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Secondary(listOfNotNull(book.author.ifEmpty { null }, catalogText(book.year))
-                                .joinToString(" · ").ifEmpty { " " }, lines = 1)
-                            GlassButton({ model.router.detail(book, source) }) { Text("View details ↗") }
-                        }
-                    }
-                }
-            }
-            } }
+            item("curated") { CuratedDecks(model, kind, groups) }
             items(groups, key = { it.title }) { group ->
                 Box(Modifier.rise()) { model.BookShelf(group.title, group.items, "discovery") }
             }
