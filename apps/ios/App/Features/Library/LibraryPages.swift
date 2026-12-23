@@ -17,11 +17,35 @@ struct LibraryPaper: Codable, Equatable {
     return layout == "Double" ? n - n % 2 : max(0, n - (n + 1) % 2)
   }
   func width(_ n: Int) -> Int { paired && (n != 0 || layout == "Double") ? 2 : 1 }
-  static func saved(for kind: BookKind, account: String) -> Self {
+  @MainActor static func saved(for kind: BookKind, account: String, itemID: String? = nil) -> Self {
     let key = "aio.media." + account + "." + kind.rawValue
-    return UserDefaults.standard.data(forKey: key).flatMap {
+    let defaults = UserDefaults.standard
+    var paper = defaults.data(forKey: key).flatMap {
       try? JSONDecoder().decode(Self.self, from: $0)
     } ?? Self(rtl: kind == .manga)
+    if kind == .ebook, let itemID {
+      paper.font = defaults.object(forKey: fontKey(account: account, itemID: itemID)) as? Int
+        ?? Preferences.load().readerFont
+    }
+    return paper
+  }
+
+  static func migrateTextSize(account: String, library: [LibraryItem], positions: [String: Position]) {
+    let defaults = UserDefaults.standard
+    let migrated = "readerFontMigrated." + account
+    guard !defaults.bool(forKey: migrated) else { return }
+    defer { defaults.set(true, forKey: migrated) }
+    guard let data = defaults.data(forKey: "aio.media." + account + ".ebook"),
+          let previous = try? JSONDecoder().decode(Self.self, from: data),
+          [14, 20, 24].contains(previous.font) else { return }
+    for item in library where item.kind == .ebook && positions[item.id].map({ $0.reset != true }) == true {
+      let key = fontKey(account: account, itemID: item.id)
+      if defaults.object(forKey: key) == nil { defaults.set(previous.font, forKey: key) }
+    }
+  }
+
+  static func fontKey(account: String, itemID: String) -> String {
+    "aio.textSize." + account + "." + itemID
   }
 
   func options(bounds: CGSize, scale: Double, textLayout: Bool) -> ReaderOptions {
@@ -86,7 +110,8 @@ struct LibraryLeaf: Identifiable, Sendable {
     visible.filter { translations[translationKey($0.id, paper.targetLanguage)] == nil }
   }
   func store(_ leaf: LibraryLeaf, of original: LibraryLeaf, into language: String) {
-    guard visible.contains(where: { $0.id == original.id }) else { return }
+    guard paper.translating, paper.targetLanguage == language,
+          visible.contains(where: { $0.id == original.id }) else { return }
     if translations.count >= 24 { translations.removeAll() }
     translations[translationKey(leaf.id, language)] = leaf
   }
@@ -145,7 +170,7 @@ struct LibraryLeaf: Identifiable, Sendable {
     bounds = size
     self.scale = scale
     prefsKey = "aio.media." + model.accountID + "." + book.kind.rawValue
-    paper = .saved(for: book.kind, account: model.accountID)
+    paper = .saved(for: book.kind, account: model.accountID, itemID: book.id)
     model.playback.reading = nil
     model.history.record(book)
     model.category = book.kind
@@ -160,9 +185,15 @@ struct LibraryLeaf: Identifiable, Sendable {
     bounds = size
     if opened { relayout() }
   }
+  func setFont(_ value: Int) {
+    guard let model else { return }
+    UserDefaults.standard.set(value, forKey: LibraryPaper.fontKey(account: model.accountID, itemID: book.id))
+    paper.font = value
+  }
+
   func update(_ old: LibraryPaper) {
-    UserDefaults.standard.set(try? JSONEncoder().encode(paper), forKey: prefsKey)
     guard opened else { return }
+    UserDefaults.standard.set(try? JSONEncoder().encode(paper), forKey: prefsKey)
     if old.rtl != paper.rtl { recognized.removeAll() }
     if old.guided != paper.guided || (paper.guided && old.rtl != paper.rtl)
       || old.layout != paper.layout || old.font != paper.font || old.size != paper.size {
@@ -494,6 +525,7 @@ struct LibraryLeaf: Identifiable, Sendable {
       do {
         if delay { try await Task.sleep(for: .milliseconds(300)) }
         let total = try await fetch(0).count
+        guard total > 0 else { throw ClientError.invalidResponse }
         if let resume {
           n = ReaderProgress.resumePage(resume, file: file, files: book.files.count, count: total)
         }

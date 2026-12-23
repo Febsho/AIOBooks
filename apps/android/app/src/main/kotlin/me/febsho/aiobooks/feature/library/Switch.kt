@@ -161,8 +161,9 @@ fun SwitchFormatButton(model: AppModel, item: LibraryItem) {
 
     // Android's recognizer needs the microphone permission even when it reads from a file.
     var pending by remember { mutableStateOf<OfflineTitle?>(null) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        pending?.let { begin(it) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) pending?.let { begin(it) }
+        else model.toast = "Allow audio recording to match passages on this device."
         pending = null
     }
 

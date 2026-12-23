@@ -11,7 +11,7 @@
 .mRow,.transport,#miniAudio,#expandAudio{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .mRow,.transport,.libHead{flex:none}
 .mKicker{font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sub);font-weight:700}
-.mediaSheet .mIcon,#miniAudio .mIcon{width:42px;height:42px;flex:none;border-radius:50%;display:grid;place-items:center;padding:0;background:var(--glass);transition:background .2s,transform .28s}
+.mediaSheet .mIcon,#miniAudio .mIcon{width:44px;height:44px;flex:none;border-radius:50%;display:grid;place-items:center;padding:0;background:var(--glass);transition:background .2s,transform .28s}
 .mediaSheet svg,#miniAudio svg{width:21px;height:21px;display:block;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .mediaSheet button:active,#miniAudio button:active{transform:scale(.94)}
 .mediaSheet button:disabled{opacity:.32;cursor:default}
@@ -44,7 +44,7 @@
 #listenSheet{width:min(460px,96vw);height:min(825px,94dvh);padding:21px 28px 26px;background:#111119;overflow:auto}
 #listenSheet::before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 0 15%,hsl(var(--tone) 56% 44%/.78),transparent 70%),radial-gradient(circle at 100% 42%,hsl(calc(var(--tone) + 60) 48% 43%/.48),transparent 73%)}
 #albumStage{display:grid;place-items:center;flex:1;min-height:110px;margin:12px 0;container-type:size}
-#albumArt{width:min(88%,94cqh);aspect-ratio:1;transform:scale(.86);transition:transform .7s cubic-bezier(.17,.8,.2,1.15)}
+#albumArt{width:min(88%,94cqh);aspect-ratio:1;transform:scale(.86);transition:transform .28s cubic-bezier(.17,.8,.2,1.15)}
 #albumArt .libArt{border-radius:6%;box-shadow:0 17px 36px #0006,0 1px 0 #ffffff36 inset;font-size:clamp(16px,5vw,25px)}
 #listenSheet.playing #albumArt{transform:scale(1)}
 #playerInfo{flex:none}
@@ -397,12 +397,12 @@ dialog{border:0;box-shadow:0 30px 90px #000a}
 .dHero:hover{transform:translateY(-3px)}
 .dHero:active{transform:scale(.98)}
 .reveal:not(.in){opacity:0}
-.reveal.in{animation:dRise .65s cubic-bezier(.2,.8,.2,1) var(--wait) backwards}
-.reveal.in .dStack{transform-origin:bottom;animation:dGrow .8s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + 150ms + var(--n,0)*18ms) backwards}
-.reveal.in .dTrack i{transform-origin:left;animation:dFill 1s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + 200ms + var(--n,0)*60ms) backwards}
-.reveal.in .dRing{animation:dSweep 1.2s cubic-bezier(.3,.7,.2,1) calc(var(--wait) + 150ms) backwards}
-.reveal.in .dBook{animation:dRise .6s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + var(--n,0)*50ms) backwards}
-.reveal.in .dDots span{animation:dPop .45s cubic-bezier(.3,1.6,.5,1) calc(var(--wait) + 250ms + var(--n,0)*60ms) backwards}
+.reveal.in{animation:dRise .28s cubic-bezier(.2,.8,.2,1) var(--wait) backwards}
+.reveal.in .dStack{transform-origin:bottom;animation:dGrow .28s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + 150ms + var(--n,0)*18ms) backwards}
+.reveal.in .dTrack i{transform-origin:left;animation:dFill .3s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + 200ms + var(--n,0)*60ms) backwards}
+.reveal.in .dRing{animation:dPop .28s ease-out var(--wait) backwards}
+.reveal.in .dBook{animation:dRise .26s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + var(--n,0)*50ms) backwards}
+.reveal.in .dDots span{animation:dPop .3s cubic-bezier(.3,1.6,.5,1) calc(var(--wait) + 250ms + var(--n,0)*60ms) backwards}
 .reveal.in .dHeat button{animation:dPop .35s ease-out calc(var(--wait) + var(--n,0)*14ms) backwards}
 @keyframes dRise{from{opacity:0;transform:translateY(22px)}}
 @keyframes dGrow{from{transform:scaleY(0)}}
@@ -413,17 +413,17 @@ dialog{border:0;box-shadow:0 30px 90px #000a}
 .dBook{transition:transform .28s}
 @media(hover:hover){.dBook:hover{transform:translateY(-5px) rotate(-1deg)}.dBook:hover .libArt{transform:translateY(-3px)}}
 .dShelf{padding:10px 5px 8px;margin:-10px -5px 0}
-#dashboard :is(.dBook,.dHero) .libArt{box-shadow:0 7px 12px -5px #000b;border-radius:6px 12px 12px 6px;transition:transform .46s cubic-bezier(.2,.75,.22,1)}
+#dashboard :is(.dBook,.dHero) .libArt{box-shadow:0 7px 12px -5px #000b;border-radius:6px 12px 12px 6px;transition:transform .28s cubic-bezier(.2,.75,.22,1)}
 #dashboard :is(.dBook,.dHero) .libArt.square{border-radius:13px}
 #dashboard :is(.dBook,.dHero) .libArt:before{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff20;background:linear-gradient(90deg,#0004,transparent 2%,#fff2 3%,#0002 4%,transparent 6%)}
 #dashboard :is(.dBook,.dHero) .libArt.square:before{background:none}
-#dashboard :is(.dBook,.dHero) .libArt:after{z-index:1;background:linear-gradient(119deg,#fff1 5%,#fff3 25%,#ffffff0d 26%,#fff2 29%,transparent 45%,#fff1 75%,transparent 98%),linear-gradient(25deg,transparent 55%,#fff1);transition:opacity .55s,translate .65s cubic-bezier(.22,.7,.2,1)}
+#dashboard :is(.dBook,.dHero) .libArt:after{z-index:1;background:linear-gradient(119deg,#fff1 5%,#fff3 25%,#ffffff0d 26%,#fff2 29%,transparent 45%,#fff1 75%,transparent 98%),linear-gradient(25deg,transparent 55%,#fff1);transition:opacity .26s,translate .28s cubic-bezier(.22,.7,.2,1)}
 #dashboard :is(.dBook,.dHero):is(:hover,:focus-visible,:active) .libArt:after{opacity:0;translate:32% -8%}
 .dFlight{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;box-shadow:none;border-radius:0;overflow:hidden;animation:none;background:transparent}
 .dFlight::backdrop{background:transparent;backdrop-filter:none;animation:none}
 /* Entrance on the other tabs */
-#libGrid>.reveal,#libResume>.reveal{animation-duration:.55s}
-#shelves .reveal.in .tile{animation:dRise .6s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + var(--n,0)*55ms) backwards}
+#libGrid>.reveal,#libResume>.reveal{animation-duration:.28s}
+#shelves .reveal.in .tile{animation:dRise .26s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + var(--n,0)*55ms) backwards}
 /* Own confirmation popup */
 dialog.ask{width:min(360px,calc(100vw - 32px));padding:24px;border-radius:24px;background:#1f1f25;text-align:center}
 dialog.ask::backdrop{background:#000a;backdrop-filter:blur(8px)}
@@ -434,7 +434,7 @@ dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhe
 .askButtons button.danger{background:#e5484d}
 /* Catalog and search */
 #collection,#searchDialog,#activityDialog{background:radial-gradient(ellipse at 10% 0,#2b2440,transparent 420px),radial-gradient(ellipse at 100% 0,#14302f,transparent 420px),#121216;border-radius:28px}
-#collection[open],#searchDialog[open],#activityDialog[open]{animation:dRise .4s cubic-bezier(.2,.8,.2,1)}
+#collection[open],#searchDialog[open],#activityDialog[open]{animation:dRise .28s cubic-bezier(.2,.8,.2,1)}
 #collection .collectionTop{background:#14141ab8;backdrop-filter:blur(24px) saturate(160%);border-bottom:1px solid #ffffff0f;padding:24px 4% 18px}
 #collection h2{font-size:clamp(28px,4vw,42px);letter-spacing:-.04em;margin:4px 0 0}
 #collection .filters{flex-wrap:wrap}
@@ -449,7 +449,7 @@ dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhe
 #activityDialog{padding:26px;width:min(640px,calc(100% - 24px))}
 #activityDialog h2{font-size:30px;letter-spacing:-.04em;margin:0}
 #jobs{display:grid;gap:10px;margin:16px 0 0}
-#jobs .job{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0;padding:16px;border:0;border-radius:20px;background:#ffffff0c;animation:dRise .45s cubic-bezier(.2,.8,.2,1) backwards}
+#jobs .job{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0;padding:16px;border:0;border-radius:20px;background:#ffffff0c;animation:dRise .28s cubic-bezier(.2,.8,.2,1) backwards}
 #jobs .job:nth-child(2){animation-delay:.05s}
 #jobs .job:nth-child(3){animation-delay:.1s}
 #jobs .job:nth-child(n+4){animation-delay:.15s}
@@ -464,7 +464,7 @@ dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhe
 #jobs>.notice{border:0;background:#ffffff0a;border-radius:20px;padding:34px;text-align:center}
 /* Connections */
 #drawer{width:min(520px,100%);padding:0 20px 28px;border-radius:28px 0 0 28px;background:radial-gradient(ellipse at 100% 0,#1c4440,transparent 420px),#111216}
-#drawer[open]{animation:drawerIn .45s cubic-bezier(.2,.8,.2,1)}
+#drawer[open]{animation:drawerIn .28s cubic-bezier(.2,.8,.2,1)}
 @keyframes drawerIn{from{transform:translateX(60px);opacity:0}}
 #drawer>.top:first-child{position:sticky;top:0;z-index:3;margin:0 -20px;padding:20px 20px 12px;background:#121a1cd9;backdrop-filter:blur(20px)}
 #drawer>.top h2{font-size:28px;letter-spacing:-.04em;margin:0}
@@ -498,7 +498,7 @@ dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhe
 /* Settings */
 html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important}
 #prefsDialog{width:min(560px,calc(100% - 24px));max-height:92dvh;padding:0 20px 24px;border-radius:28px;background:#131317;overscroll-behavior:contain}
-#prefsDialog[open]{animation:dRise .4s cubic-bezier(.2,.8,.2,1)}
+#prefsDialog[open]{animation:dRise .28s cubic-bezier(.2,.8,.2,1)}
 .prefHead{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;margin:0 -20px;padding:18px 20px 12px;background:#131317e6;backdrop-filter:blur(20px)}
 .prefHead h2{margin:0;font-size:28px;letter-spacing:-.04em}
 .prefGroup{margin-top:14px;padding:16px;border-radius:22px;background:#ffffff09}

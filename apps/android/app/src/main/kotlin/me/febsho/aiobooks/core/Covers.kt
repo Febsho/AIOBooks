@@ -94,6 +94,15 @@ class CoverCache internal constructor(
         pending.clear()
     }
 
+    suspend fun clear() = withContext(Dispatchers.IO) {
+        synchronized(this@CoverCache) {
+            cancelPending()
+            images.clear()
+            // These are cached cover files. Downloaded books have a separate store.
+            directory.listFiles()?.forEach { it.delete() }
+        }
+    }
+
     private fun file(path: String) = File(directory, hash(path))
     suspend fun invalidate(path: String) = withContext(Dispatchers.IO) {
         synchronized(this@CoverCache) {

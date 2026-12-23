@@ -3,6 +3,17 @@ package me.febsho.aiobooks.kit
 import kotlin.test.*
 
 class SleepRecoveryTests {
+    @Test fun automaticTimerUsesOvernightWindowAndSupportedPresets() {
+        assertNull(defaultSleepMinutes("30", 21))
+        assertEquals(30, defaultSleepMinutes("30", 22))
+        assertEquals(60, defaultSleepMinutes("60", 0))
+        assertEquals(15, defaultSleepMinutes("15", 4))
+        assertNull(defaultSleepMinutes("30", 5))
+        assertNull(defaultSleepMinutes("0", 22))
+        assertNull(defaultSleepMinutes("20", 22))
+        assertNull(defaultSleepMinutes(null, 22))
+    }
+
     @Test fun sleepRecoveryAfterRestart() {
         val start = PlaybackLocation(0, 42.5)
         val recovery = SleepRecovery(start, PlaybackLocation(1, 30.0))

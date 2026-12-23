@@ -125,20 +125,29 @@ struct ReaderTranslation: ViewModifier {
   let reader: LibraryPages
   @State private var configuration: TranslationSession.Configuration?
 
-  private var key: String {
-    "\(reader.paper.translating)/\(reader.paper.targetLanguage)/\(reader.file)/"
-      + reader.visible.map { String($0.id) }.joined(separator: ",")
+  private struct Request: Equatable {
+    let page: RecapKey
+    let target: String
+    let enabled: Bool
+    let loading: Bool
+  }
+
+  private var request: Request {
+    Request(page: reader.recapKey, target: reader.paper.targetLanguage,
+            enabled: reader.paper.translating, loading: reader.loading)
   }
 
   func body(content: Content) -> some View {
-    content
-      .task(id: key) { await prepare() }
+    let current = request
+    return content
+      .task(id: current) { await prepare(current) }
       .translationTask(configuration) { offered in
         // The session is only used inside this closure, one request at a time.
         nonisolated(unsafe) let session = offered
+        guard request == current, current.enabled, !current.loading else { return }
         do {
-          let target = await reader.paper.targetLanguage
-          for leaf in await reader.untranslated {
+          let target = current.target
+          for leaf in reader.untranslated {
             if let image = leaf.image?.cgImage {
               let bubbles = try await PageTranslation.bubbles(image)
               let texts = try await PageTranslation.translate(bubbles.map(\.text), with: session)
@@ -148,7 +157,8 @@ struct ReaderTranslation: ViewModifier {
                 return copy
               }
               let page = await PageTranslation.letter(image, translated, into: target)
-              await reader.store(LibraryLeaf(id: leaf.id, image: page ?? leaf.image, text: texts.joined(separator: "\n")),
+              guard request == current, !Task.isCancelled else { return }
+              reader.store(LibraryLeaf(id: leaf.id, image: page ?? leaf.image, text: texts.joined(separator: "\n")),
                 of: leaf, into: target)
             } else {
               let parts = leaf.text.components(separatedBy: "\n")
@@ -156,19 +166,23 @@ struct ReaderTranslation: ViewModifier {
               let texts = try await PageTranslation.translate(filled.map { parts[$0] }, with: session)
               var result = parts
               for (index, text) in zip(filled, texts) { result[index] = text }
-              await reader.store(LibraryLeaf(id: leaf.id, image: nil, text: result.joined(separator: "\n")),
+              guard request == current, !Task.isCancelled else { return }
+              reader.store(LibraryLeaf(id: leaf.id, image: nil, text: result.joined(separator: "\n")),
                 of: leaf, into: target)
             }
           }
-          await reader.translationEnded(nil)
+          if request == current, !Task.isCancelled { reader.translationEnded(nil) }
         } catch {
-          if !Task.isCancelled { await reader.translationEnded("This page couldn’t be translated.") }
+          if request == current, !Task.isCancelled { reader.translationEnded("This page couldn’t be translated.") }
         }
       }
   }
 
-  private func prepare() async {
-    guard reader.paper.translating, !reader.untranslated.isEmpty else { return }
+  private func prepare(_ current: Request) async {
+    guard current.enabled, !current.loading, !reader.untranslated.isEmpty else {
+      configuration = nil
+      return
+    }
     var sample = ""
     for leaf in reader.untranslated {
       if let image = leaf.image?.cgImage {
@@ -177,13 +191,15 @@ struct ReaderTranslation: ViewModifier {
         sample += leaf.text
       }
     }
-    guard !Task.isCancelled else { return }
+    guard request == current, !Task.isCancelled else { return }
     guard let source = PageTranslation.source(of: String(sample.prefix(2000))) else {
+      configuration = nil
       reader.translationEnded("No text found on this page.")
       return
     }
     let target = Locale.Language(identifier: reader.paper.targetLanguage)
     guard source.languageCode != target.languageCode else {
+      configuration = nil
       reader.translationEnded("This page is already in that language.")
       return
     }

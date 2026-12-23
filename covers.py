@@ -15,7 +15,7 @@ _last_clean=0
 
 
 def cover_id(book):
-    hit=re.fullmatch(r'https://covers\.openlibrary\.org/b/id/([1-9]\d{0,9})-[ML]\.jpg',book.get('cover',''))
+    hit=re.fullmatch(r'https://covers\.openlibrary\.org/b/id/([1-9]\d{0,9})-[ML]\.jpg',book.get('cover') or '')
     return hit[1] if hit else None
 
 
@@ -55,7 +55,7 @@ def backup_urls(book):
             r.raise_for_status()
             doc=r.json()
             numbers=doc.get('isbn_13') or doc.get('isbn_10') or []
-        except (requests.RequestException,ValueError):return
+        except (requests.RequestException,ValueError,AttributeError):return
     for isbn in numbers[:2]:
         if isinstance(isbn,str) and re.fullmatch(r'(?:97[89]\d{10}|\d{9}[0-9X])',isbn):
             yield f'https://books.google.com/books/content?vid=ISBN{isbn}&printsec=frontcover&img=1&zoom=1'
@@ -92,4 +92,5 @@ def preview(book):
             item=_tasks[key]=(now,_pool.submit(fetch,book,key))
     future=item[1]
     if not future.done():return False
-    return future.result()
+    try:return future.result()
+    except (OSError,ValueError,TypeError,AttributeError,requests.RequestException):return None

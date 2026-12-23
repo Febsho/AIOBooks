@@ -46,7 +46,7 @@ fun GlassContextMenu(actions: List<BookAction>, modifier: Modifier = Modifier, o
     content: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     GlassMenu(open, { open = false }, actions, modifier) {
-        Box(Modifier.combinedClickable(onLongClick = { open = true }, onClick = { onClick?.invoke() })) { content() }
+        Box(Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(onLongClick = { open = true }, onClick = { onClick?.invoke() })) { content() }
     }
 }
 

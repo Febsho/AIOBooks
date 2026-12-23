@@ -37,7 +37,7 @@ def _ol_cached(key,bucket):
 
 def ol_score(avg,count,key):
     try:avg,count=float(avg),int(count)
-    except (ValueError,TypeError):return None
+    except (ValueError,TypeError,OverflowError):return None
     if not 0<avg<=5 or count<1:return None
     return dict(provider='Open Library',average=round(float(avg),2),count=int(count),
                 url='https://openlibrary.org'+key,scope='Work')
@@ -99,5 +99,5 @@ def audio_metadata(book):
 def lookup_many(books):
     def one(b):
         try:return b['id'],audible(b) if b['kind']=='audio' else ol_rating(b['id'])
-        except (ValueError,TypeError,KeyError,requests.RequestException):return b['id'],None
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,requests.RequestException):return b['id'],None
     return dict(_pool.map(one,books))

@@ -1,0 +1,10 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="continue" android:shortcutShortLabel="@string/shortcut_continue">
+        <intent android:action="me.febsho.aiobooks.CONTINUE" android:targetPackage="me.febsho.aiobooks"
+            android:targetClass="me.febsho.aiobooks.shell.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="random" android:shortcutShortLabel="@string/shortcut_random">
+        <intent android:action="me.febsho.aiobooks.RANDOM" android:targetPackage="me.febsho.aiobooks"
+            android:targetClass="me.febsho.aiobooks.shell.MainActivity"/>
+    </shortcut>
+</shortcuts>

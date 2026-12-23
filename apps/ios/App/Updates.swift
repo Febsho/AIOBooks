@@ -105,7 +105,7 @@ struct UpdateSection: View {
         Button("Add to SideStore", systemImage: "plus.app") { open(add) }
       }
     } header: {
-      Text("App")
+      Text("About")
     } footer: {
       if !updates.status.isEmpty { Text(updates.status) }
     }

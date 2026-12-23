@@ -27,7 +27,7 @@ struct HandoffSearch {
     func page(_ index: Int) async throws -> ReaderPage {
       try Task.checkCancellation()
       if let local { return try await local.page(file: file, page: index) }
-      let paper = LibraryPaper.saved(for: .ebook, account: model.accountID)
+      let paper = LibraryPaper.saved(for: .ebook, account: model.accountID, itemID: book.id)
       // Use a stable reference layout. ReaderProgress remaps the fraction on reflow.
       let ext = book.files[file].ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
       let layout = ["epub", "mobi", "fb2"].contains(ext)

@@ -40,6 +40,7 @@ class Session internal constructor(val app: BooksApp) {
     private var finalSave: Job? = null
     private var started = false
     private var pendingBook: String? = null
+    private var pendingShortcut: String? = null
     var incomingClub by mutableStateOf<ByteArray?>(null)
     var clubError by mutableStateOf<String?>(null)
 
@@ -57,6 +58,11 @@ class Session internal constructor(val app: BooksApp) {
     fun requestTitle(token: String) {
         val active = model
         if (active == null) pendingBook = token else active.requestTitle(token)
+    }
+
+    fun requestShortcut(action: String) {
+        val active = model
+        if (active == null) pendingShortcut = action else active.requestShortcut(action)
     }
 
     fun restore(intent: Intent) {
@@ -109,7 +115,7 @@ class Session internal constructor(val app: BooksApp) {
     internal fun finish(old: AppModel, logout: Boolean, expired: Boolean) {
         if (model !== old) return
         model = null
-        if (expired) message = "Please sign in again."
+        if (expired) message = sessionExpiredMessage
         finalSave = scope.launch {
             old.playback.pendingSave?.join()
             old.progress.close()
@@ -122,6 +128,8 @@ class Session internal constructor(val app: BooksApp) {
 
     fun authenticate(user: String? = null, password: String? = null) {
         if (busy || model != null) return
+        // Nothing to restore on a fresh install.
+        if (user == null && server.isBlank()) { restoring = false; return }
         busy = true
         message = null
         scope.launch {
@@ -163,15 +171,18 @@ class Session internal constructor(val app: BooksApp) {
                 if (offline) next.startOffline()
                 pendingBook?.let(next::requestTitle)
                 pendingBook = null
+                pendingShortcut?.let(next::requestShortcut)
+                pendingShortcut = null
                 with(next) {
                     scope.launch { client.expirations.first(); expired(ClientError.unauthorized()) }
                     scope.launch { playback.run() }
                     if (!offline) scope.launch { refreshLibrary() }
                     scope.launch { catalog.run(next) }
                     scope.launch { tracking.run(next) }
+                    if (!offline) scope.launch { saved.start() }
                 }
             } catch (e: Exception) {
-                message = errorMessage(e)
+                message = if (user == null && e is ClientError.unauthorized) sessionExpiredMessage else errorMessage(e)
             } finally {
                 restoring = false
                 busy = false
@@ -179,3 +190,5 @@ class Session internal constructor(val app: BooksApp) {
         }
     }
 }
+
+internal const val sessionExpiredMessage = "Your session ended. Sign in to continue."

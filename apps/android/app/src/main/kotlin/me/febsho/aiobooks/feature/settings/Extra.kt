@@ -120,7 +120,10 @@ private val choices = mapOf(
 private fun export(model: AppModel): String {
     val user = model.username
     return buildJsonObject {
-        put("aio.prefs", kitJson.encodeToString(model.theme.prefs))
+        put("aio.prefs", kitJson.encodeToString(model.theme.prefs.copy(
+            discoveryLanguage = model.saved.language, skipSilence = model.playback.skipSilence,
+            onlineChapters = model.theme.prefs.onlineChapters ?: model.app.storage.getBoolean("aio.onlineChapters", true)
+        )))
         put("sourceLanguage", model.theme.language)
         put("aio.goal.$user", model.goal.toString())
         put("aio.history.$user", kitJson.encodeToString(model.history))
@@ -148,7 +151,13 @@ private suspend fun restore(model: AppModel, text: String) {
     val user = model.username
     model.playback.stop()
     for ((key, value) in values) when {
-        key == "aio.prefs" -> model.theme.prefs = kitJson.decodeFromString<Preferences>(value)
+        key == "aio.prefs" -> {
+            val preferences = kitJson.decodeFromString<Preferences>(value)
+            model.theme.prefs = preferences
+            model.discoveryCategory = me.febsho.aiobooks.feature.catalog.catalogKinds
+                .firstOrNull { it.rawValue == preferences.discoveryKind } ?: BookKind.audio
+            preferences.skipSilence?.let(model.playback::changeSkipSilence)
+        }
         key == "sourceLanguage" -> model.theme.language = value
         key == "aio.goal.$user" -> value.toIntOrNull()?.takeIf { it in 5..600 }?.let { model.goal = it }
         key == "aio.history.$user" -> model.history = kitJson.decodeFromString<ActivityHistory>(value)
@@ -183,14 +192,14 @@ fun BackupView(model: AppModel, insets: PaddingValues) {
     var message by remember { mutableStateOf<String?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) try {
-            context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(export(model).encodeToByteArray()) }
+            checkNotNull(context.contentResolver.openOutputStream(uri, "wt")) { "Could not open the backup destination." }.use { it.write(export(model).encodeToByteArray()) }
             message = "Backup saved."
         } catch (e: Exception) { message = errorMessage(e) }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.scope.launch {
             message = try {
-                val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readNBytes(8 * 1024 * 1024 + 1) }
+                val bytes = checkNotNull(context.contentResolver.openInputStream(uri)) { "Could not open the backup file." }.use { it.readNBytes(8 * 1024 * 1024 + 1) }
                 require(bytes.size <= 8 * 1024 * 1024) { "Invalid backup file." }
                 restore(model, bytes.decodeToString())
                 "Backup imported."

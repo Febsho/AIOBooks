@@ -93,7 +93,7 @@ suspend fun translatePage(image: Bitmap, target: String): Bitmap = withContext(D
     val sample = found.joinToString(" ") { it.text }.take(2000)
     val source = LanguageIdentification.getClient().use { it.identifyLanguage(sample).await() }
     val from = TranslateLanguage.fromLanguageTag(source) ?: error("The language couldn’t be detected.")
-    val to = TranslateLanguage.fromLanguageTag(target)!!
+    val to = TranslateLanguage.fromLanguageTag(target) ?: error("This translation language isn’t supported.")
     if (from == to) return@withContext image
     val texts = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build())
         .use { translator ->

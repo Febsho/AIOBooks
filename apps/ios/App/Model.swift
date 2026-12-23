@@ -36,6 +36,7 @@ struct MediaPresentation: Identifiable {
   var libraryVisit = UUID()
   var searchTitle = ""
   var searchVisit = UUID()
+  var randomRequested = false
 
   func showLibrary(_ kind: BookKind? = nil) {
     libraryKind = kind
@@ -82,7 +83,10 @@ func errorMessage(_ error: Error) -> String {
   @ObservationIgnored var transfers: [String: Task<Void, Never>] = [:]
   private let widget = ContinueWriter()
   private var libraryReady = false
+  private var pulledLibraryPositions = false
   private var requestedTitle: String?
+  private var continueListeningRequested = false
+  let saved = SavedLibrary()
   let playback = PlaybackController()
   let catalog = CatalogController()
   let tracking = TrackingController()
@@ -100,7 +104,10 @@ func errorMessage(_ error: Error) -> String {
       }
     }
   }
-  var library: [LibraryItem] = []
+  var library: [LibraryItem] = [] {
+    didSet { ownershipIndex = SavedLibrary.index(library) }
+  }
+  private(set) var ownershipIndex: [String: [LibraryItem]] = [:]
   var loadingLibrary = false
   var libraryError: String?
   var category: BookKind = .audio
@@ -132,6 +139,7 @@ func errorMessage(_ error: Error) -> String {
     let cache = try OfflineLibrary(account: directory)
     downloads = cache
     library = cache.items
+    ownershipIndex = SavedLibrary.index(cache.items)
     covers = CoverCache(directory: directory.appending(path: "offline/covers"), items: cache.items)
     progress = try ProgressSync(
       client: client, account: username, store: FileProgressStore(url: file))
@@ -173,6 +181,7 @@ func errorMessage(_ error: Error) -> String {
         libraryReady = true
         if libraryError == nil && !offline { widget.update(self) }
         openRequestedTitle()
+        continueListeningIfReady()
       }
     }
     do {
@@ -190,7 +199,11 @@ func errorMessage(_ error: Error) -> String {
       for id in transfers.keys where downloads.titles[id] == nil { cancelTransfer(id) }
       resumeDownloads()
       Task { await covers.update(library, client: client) }
-      Task { await pullPositions() }
+      Task {
+        await pullPositions()
+        pulledLibraryPositions = true
+        continueListeningIfReady()
+      }
       if let book = playback.reading { playback.reading = library.first { $0.id == book.id } }
       if let audio = playback.current, !ids.contains(audio.id) {
         playback.stop(save: false)
@@ -205,7 +218,30 @@ func errorMessage(_ error: Error) -> String {
   }
   func refreshPositions() async {
     positions = await progress.snapshot.positions
+    LibraryPaper.migrateTextSize(account: accountID, library: library, positions: positions)
     if libraryReady { widget.update(self) }
+  }
+
+  func requestContinueListening() {
+    continueListeningRequested = true
+    if router.media != nil { router.media = nil }
+    else { continueListeningIfReady() }
+  }
+
+  func continueListeningIfReady() {
+    guard active, continueListeningRequested, router.media == nil else { return }
+    let current = playback.current.flatMap { item in
+      playback.status != "Finished" ? item : nil
+    }
+    let item = current ?? library.filter {
+      guard $0.kind == .audio, let mark = positions[$0.id] else { return false }
+      return mark.reset != true && mark.done < 0.98 && (!offline || local($0.id) != nil)
+    }.max { (positions[$0.id]?.at ?? 0) < (positions[$1.id]?.at ?? 0) }
+    guard item != nil || (libraryReady && (pulledLibraryPositions || offline || libraryError != nil))
+    else { return }
+    continueListeningRequested = false
+    if let item { open(item) }
+    else { toast = "No audiobook to continue." }
   }
 
   func requestTitle(_ token: String) {

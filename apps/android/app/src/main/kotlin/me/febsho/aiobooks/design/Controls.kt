@@ -67,7 +67,7 @@ fun IOSSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Mo
         if (checked != value) { haptic(Haptic.Selection); latest(value) }
     }
     val t = drag ?: animated(if (checked) 1f else 0f, Motion.snappy(.26f))
-    Box(modifier.size(62.dp, 44.dp).alpha(if (enabled) 1f else .45f)
+    Box(modifier.size(62.dp, 48.dp).alpha(if (enabled) 1f else .45f)
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = ::change)
         .pointerInput(enabled, checked, rtl) {
             if (enabled) detectHorizontalDragGestures(onDragCancel = { drag = null },
@@ -93,7 +93,7 @@ fun SegmentedControl(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val n = labels.size
     fun choose(i: Int) { if (i != selected) { feedback(Haptic.Selection); latest(i) } }
-    BoxWithConstraints(modifier.fillMaxWidth().heightIn(min = 34.dp).background(Color(0xff323235), CircleShape)
+    BoxWithConstraints(modifier.fillMaxWidth().heightIn(min = 48.dp).background(Color(0xff323235), CircleShape)
         .padding(2.dp).selectableGroup().pointerInput(n, rtl, selected) {
             detectHorizontalDragGestures(onDragCancel = { drag = null },
                 onDragEnd = { drag?.let { choose(it.roundToInt()) }; drag = null }) { change, _ ->
@@ -111,7 +111,7 @@ fun SegmentedControl(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
         Row {
             labels.forEachIndexed { index, label ->
                 Box(Modifier.weight(1f).selectable(index == selected, role = Role.Tab) { choose(index) }
-                    .padding(6.dp), contentAlignment = Alignment.Center) {
+                    .heightIn(min = 44.dp).padding(6.dp), contentAlignment = Alignment.Center) {
                     Text(label, fontSize = 13.sp, lineHeight = 17.sp,
                         fontWeight = if (index == selected) FontWeight.SemiBold else FontWeight.Normal)
                 }
@@ -143,7 +143,7 @@ fun IOSSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier =
     }
     val t = ((value - range.start) / span).coerceIn(0f, 1f)
     val lift = animated(if (dragging) 1f else 0f, Motion.smooth(.18f))
-    BoxWithConstraints(modifier.fillMaxWidth().height(44.dp).alpha(if (enabled) 1f else .45f)
+    BoxWithConstraints(modifier.fillMaxWidth().height(48.dp).alpha(if (enabled) 1f else .45f)
         .semantics {
             progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(range), range, steps)
             if (!enabled) disabled()
@@ -188,17 +188,24 @@ fun IOSSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier =
 }
 
 @Composable
-fun SearchField(value: String, onChange: (String) -> Unit, prompt: String, modifier: Modifier = Modifier) {
+fun SearchField(value: String, onChange: (String) -> Unit, prompt: String, modifier: Modifier = Modifier,
+    onSearch: (() -> Unit)? = null) {
     GlassSurface(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
             Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
             Icon(Icons.Default.Search, null, tint = Theme.secondary)
             BasicTextField(value, onChange, Modifier.weight(1f).semantics { contentDescription = prompt },
                 singleLine = true, cursorBrush = SolidColor(LocalAccent.current),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onSearch = { if (onSearch != null) onSearch() else defaultKeyboardAction(androidx.compose.ui.text.input.ImeAction.Done) }),
                 decorationBox = { field -> Box { if (value.isEmpty()) Text(prompt, color = Theme.secondary); field() } })
-            if (value.isNotEmpty()) Icon(Icons.Default.Cancel, "Clear", Modifier.size(24.dp).clickable { onChange("") },
-                tint = Theme.secondary)
+            if (value.isNotEmpty()) Box(Modifier.size(48.dp).clip(CircleShape).clickable { onChange("") },
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Cancel, "Clear", Modifier.size(20.dp), tint = Theme.secondary)
+            }
         }
     }
 }

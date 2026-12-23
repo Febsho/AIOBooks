@@ -1,8 +1,22 @@
 import AIOBooksKit
 import CryptoKit
 import UIKit
+import UserNotifications
 
-@MainActor final class DownloadDelegate: NSObject, UIApplicationDelegate {
+@MainActor final class DownloadDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+  func application(
+    _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    UNUserNotificationCenter.current().delegate = self
+    return true
+  }
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+  ) async -> UNNotificationPresentationOptions {
+    [.banner, .list, .sound]
+  }
+
   func application(
     _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
     completionHandler: @escaping () -> Void
@@ -100,12 +114,15 @@ import UIKit
           batch.update(file.path, fraction: 1)
           continue
         }
-        let task = running[file.path] ?? session.downloadTask(with: request)
+        let previous = running[file.path]
+        let attached = previous?.originalRequest?.allowsCellularAccess == request.allowsCellularAccess ? previous : nil
+        let task = attached ?? session.downloadTask(with: request)
+        if attached == nil { previous?.cancel() }
         task.taskDescription = file.path
         batch.tasks[file.path] = task
         batch.update(file.path, fraction: task.progress.fractionCompleted)
         if task.state == .suspended { task.resume() }
-        if running[file.path] != nil { watch(task, id: id, path: file.path, request: request) }
+        if attached != nil { watch(task, id: id, path: file.path, request: request) }
       }
       progress(batch.partial / Double(batch.count))
       if batch.tasks.isEmpty { continuation.resume() }

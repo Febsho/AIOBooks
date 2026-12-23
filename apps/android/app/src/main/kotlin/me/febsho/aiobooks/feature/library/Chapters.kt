@@ -19,7 +19,7 @@ object ChapterLookup {
     const val preference = "aio.onlineChapters"
     private val http = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
-    fun enabled(model: AppModel) = !model.offline && model.app.storage.getBoolean(preference, true)
+    fun enabled(model: AppModel) = !model.offline && (model.theme.prefs.onlineChapters ?: model.app.storage.getBoolean(preference, true))
 
     fun file(model: AppModel, item: LibraryItem, duration: Double): File {
         val identity = listOf(model.accountID, item.id, item.title, item.author, item.language.orEmpty(), duration.toString())

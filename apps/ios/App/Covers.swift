@@ -25,6 +25,7 @@ actor CoverCache {
   private let external: URLSession
   private let directory: URL
   private var paths: Set<String>
+  private var cacheGeneration = 0
   init(directory: URL, items: [LibraryItem]) {
     self.directory = directory
     paths = Set(items.map(\.cover))
@@ -119,8 +120,9 @@ actor CoverCache {
     let next = Set(items.map(\.cover))
     for path in paths.subtracting(next) { invalidate(path) }
     paths = next
+    let generation = cacheGeneration
     for path in next where !path.isEmpty && paths.contains(path) {
-      if Task.isCancelled { return }
+      if Task.isCancelled || generation != cacheGeneration { return }
       if !FileManager.default.fileExists(atPath: file(path).path) {
         try? await persist(path, client: client)
       }
@@ -130,6 +132,7 @@ actor CoverCache {
   private func load(_ path: String, client: AIOBooksClient) async throws -> Data? {
     try Task.checkCancellation()
     if paths.contains(path), let data = try? Data(contentsOf: file(path)) { return data }
+    let generation = cacheGeneration
     let data: Data
     if let key = Int(path) {
       data = try await client.coverPreview(key: key).data
@@ -144,7 +147,8 @@ actor CoverCache {
     } else {
       data = try await client.resource(path).data
     }
-    if paths.contains(path), CGImageSourceCreateWithData(data as CFData, nil) != nil {
+    try Task.checkCancellation()
+    if generation == cacheGeneration, paths.contains(path), CGImageSourceCreateWithData(data as CFData, nil) != nil {
       try data.write(to: file(path), options: .atomic)
     }
     return data
@@ -162,6 +166,35 @@ actor CoverCache {
     else { return nil }
     return UIImage(cgImage: bitmap)
   }
+  func storageBytes() -> Int64 { Self.storageBytes(in: directory) }
+
+  nonisolated static func storageBytes(in directory: URL, excluding name: String? = nil) -> Int64 {
+    let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileAllocatedSizeKey]
+    guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: Array(keys))
+    else { return 0 }
+    var bytes: Int64 = 0
+    for case let file as URL in files {
+      if file.deletingLastPathComponent().path == directory.path, file.lastPathComponent == name {
+        files.skipDescendants()
+        continue
+      }
+      if let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true {
+        bytes += Int64(values.fileAllocatedSize ?? 0)
+      }
+    }
+    return bytes
+  }
+
+  func clear() throws {
+    cacheGeneration += 1
+    cancelPending()
+    images.removeAllObjects()
+    palettes.removeAllObjects()
+    for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+      try FileManager.default.removeItem(at: file)
+    }
+  }
+
   func invalidate(_ path: String) {
     try? FileManager.default.removeItem(at: file(path))
     cancelRequest(path)
@@ -235,7 +268,7 @@ struct CoverView: View {
         Image(uiImage: loaded.1).resizable().scaledToFill()
       } else {
         VStack(spacing: 8) {
-          Text(title).font(.system(.headline, design: .serif)).lineLimit(4)
+          Text(title).font(.headline).lineLimit(4)
           Capsule().frame(width: 24, height: 2)
           Text(author).font(.caption).lineLimit(2)
         }.minimumScaleFactor(0.55).foregroundStyle(.white).multilineTextAlignment(.center).padding(

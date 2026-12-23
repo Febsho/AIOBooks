@@ -47,10 +47,11 @@ struct RatingView: View {
   let rating: Rating?
   var body: some View {
     if let rating, let average = rating.average {
-      Label(
-        "\(average, specifier:"%.1f") / 5 · \(rating.count) · \(rating.provider)",
-        systemImage: "star.fill"
-      ).font(.caption).accessibilityElement(children: .combine)
+      ViewThatFits(in: .horizontal) {
+        Text("\(Image(systemName: "star.fill")) \(average, specifier: "%.1f") / 5 · \(rating.count) · \(rating.provider)")
+        Text("\(Image(systemName: "star.fill")) \(average, specifier: "%.1f") · \(rating.count.formatted(.number.notation(.compactName)))")
+      }
+      .font(.caption).lineLimit(1).accessibilityElement(children: .combine)
     } else {
       Text("No rating available").font(.caption).foregroundStyle(.secondary)
     }
@@ -81,5 +82,12 @@ struct Shelf<Data: RandomAccessCollection, ID: Hashable, Tile: View>: View {
         }.scrollTargetLayout()
       }.contentMargins(.horizontal, 16).scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
     }
+  }
+}
+
+extension View {
+  func quietCard() -> some View {
+    background(.primary.opacity(0.045), in: .rect(cornerRadius: 20))
+      .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
   }
 }

@@ -59,16 +59,18 @@ fun catalogText(value: Any?): String? = when (value) {
 
 /** A pill that opens a glass menu, like an iOS menu picker. */
 @Composable
-fun MenuPicker(title: String, value: String, options: List<Pair<String, String>>, select: (String) -> Unit) {
+fun MenuPicker(title: String, value: String, options: List<Pair<String, String>>, globe: Boolean = false, select: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column {
-        Text(title, style = Theme.caption, color = Theme.secondary)
+        if (title.isNotBlank()) Text(title, style = Theme.caption, color = Theme.secondary)
         GlassMenu(open, { open = false }, options.map { (code, name) ->
             BookAction(name, checked = code == value) { select(code) }
         }) {
-            Row(Modifier.clip(CircleShape).clickable { open = true }.padding(vertical = 4.dp),
+            Row(Modifier.clip(CircleShape).clickable { open = true }.heightIn(min = 48.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(options.find { it.first == value }?.second ?: value, color = LocalAccent.current)
+                if (globe) Icon(Icons.Default.Language, "Language", Modifier.padding(end = 4.dp).size(20.dp), tint = LocalAccent.current)
+                val name = options.find { it.first == value }?.second ?: value
+                Text(if (!globe) name else if (value.isEmpty()) "All" else value.uppercase(), color = LocalAccent.current)
                 Icon(Icons.Default.UnfoldMore, null, Modifier.size(16.dp), tint = LocalAccent.current)
             }
         }
@@ -355,10 +357,10 @@ fun LazyListScope.sourcePanel(
         val qualities = state.rows.map { it.quality }.filter { it.isNotEmpty() }.distinct()
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .055f))
             .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 MenuPicker("Language", model.theme.language, catalogLanguages) { model.theme.language = it }
-                MenuPicker("Format", format, listOf("" to "All formats") + formats.map { it to it }, setFormat)
-                MenuPicker("Quality", quality, listOf("" to "All quality levels") + qualities.map { it to it }, setQuality)
+                MenuPicker("Format", format, listOf("" to "All formats") + formats.map { it to it }, select = setFormat)
+                MenuPicker("Quality", quality, listOf("" to "All quality levels") + qualities.map { it to it }, select = setQuality)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Show uncertain matches", Modifier.weight(1f), fontSize = 14.sp)

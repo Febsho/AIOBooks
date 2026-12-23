@@ -2,7 +2,10 @@ import AIOBooksKit
 import SwiftUI
 
 struct SettingsView: View {
-  @AppStorage(ChapterLookup.preference) private var onlineChapters = true
+  @State private var clearCache = false
+  @State private var resetSettings = false
+  @State private var coverBytes: Int64 = 0
+  @State private var downloadBytes: Int64 = 0
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @Environment(Theme.self) private var theme
@@ -46,37 +49,105 @@ struct SettingsView: View {
           Text("Full").tag("full")
           Text("Reduced").tag("reduced")
         }
-      }
-      Section("General") {
+        picker("Cover size", $theme.prefs.covers, Self.sizes)
+        Toggle("Short titles", isOn: $theme.prefs.shortTitles)
+        Toggle("Haptics", isOn: $theme.prefs.haptics)
         Picker("Start page", selection: $theme.prefs.start) {
           ForEach(AppTab.allCases.filter { $0 != .search }, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
         }
+      }
+      Section("Overview") {
+        Toggle("Statistics", isOn: $theme.prefs.homeStats)
+        Toggle("Yearly goal", isOn: $theme.prefs.homeGoal)
+        Toggle("Recently added", isOn: $theme.prefs.homeRecent)
+        Toggle("Wishlist", isOn: $theme.prefs.homeWishlist)
+      }
+      Section("Discovery") {
+        picker("Start category", $theme.prefs.discoveryKind, CatalogKinds.all.map {
+          ($0.rawValue, CatalogKinds.singular($0))
+        })
+        picker("Language", $theme.prefs.discoveryLanguage, DiscoveryLanguageMenu.options)
+        Toggle("Hide titles in my library", isOn: $theme.prefs.hideOwned)
         Picker("Source language", selection: $theme.language) {
           ForEach(Self.languages, id: \.0) { Text($0.1).tag($0.0) }
         }
-        Picker("Daily goal", selection: $model.goal) {
-          ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) min").tag($0) }
-        }
+        SavedSettingsRows()
       }
-      Section("Listening and reading") {
-        Toggle("Look up chapters online", isOn: $onlineChapters)
+      Section("Listening") {
+        Toggle("Skip silence", isOn: $theme.prefs.skipSilence)
         picker("Skip buttons", $theme.prefs.skip, ["10", "15", "30", "45"].map { ($0, $0 + " sec") })
         picker("Playback speed", $theme.prefs.speed, ["0.8", "1", "1.15", "1.25", "1.5", "1.75", "2"].map { ($0, $0 + "×") })
         picker("Rewind after a pause", $theme.prefs.rewind, [("0", "Off"), ("5", "5 sec"), ("10", "10 sec"), ("30", "30 sec")],
                hint: "When you resume after 30 seconds or more")
+        Toggle("Look up chapters online", isOn: $theme.prefs.onlineChapters)
+        picker("Default sleep timer", $theme.prefs.sleep,
+               [("0", "Off")] + ["15", "30", "45", "60"].map { ($0, $0 + " min") },
+               hint: "Starts by itself from 10 PM to 5 AM")
+      }
+      Section("Reading") {
         picker("Page turn", $theme.prefs.turn, [("flip", "Curl"), ("fade", "Fade"), ("none", "Instant")],
                hint: "For titles you have not set yourself")
+        Toggle("Keep screen on while reading", isOn: $theme.prefs.awake)
+        picker("Default text size", $theme.prefs.textSize, Self.sizes)
       }
-      Section {
+      Section("Goals") {
+        Picker("Daily goal", selection: $model.goal) {
+          ForEach(ActivityHistory.goalMinutes, id: \.self) { Text("\($0) min").tag($0) }
+        }
+        YearGoalButton { goal in
+          LabeledContent("Yearly goal", value: goal == 0 ? "Off" : "\(goal) " + (goal == 1 ? "book" : "books"))
+            .foregroundStyle(Color.primary)
+        }
+      }
+      Section("Notifications") {
+        Toggle("New books from followed authors", isOn: $theme.prefs.notifyAuthors)
+      }
+      Section("Storage") {
+        LabeledContent("Downloads", value: ByteCountFormatter.string(fromByteCount: downloadBytes, countStyle: .file))
+        LabeledContent("Cached covers", value: ByteCountFormatter.string(fromByteCount: coverBytes, countStyle: .file))
+        Button("Clear cover cache") { clearCache = true }
+        Toggle("Wi-Fi only downloads", isOn: $theme.prefs.wifiOnly)
+      }
+      Section("Account and data") {
         NavigationLink(value: Route.sync) { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
         NavigationLink(value: Route.trackers) { Label("Tracking", systemImage: "books.vertical") }
-        NavigationLink(value: Route.backup) { Label("Data on this device", systemImage: "archivebox") }
+        NavigationLink(value: Route.connections) { Label("Connections", systemImage: "network") }
+        NavigationLink(value: Route.backup) { Label("Backup", systemImage: "archivebox") }
+        Button("Reset settings to defaults", role: .destructive) { resetSettings = true }
       }
       UpdateSection()
     }
     .settingsPage("Settings")
+    .task {
+      coverBytes = await model.covers.storageBytes()
+      let root = URL.applicationSupportDirectory.appending(path: model.accountID).appending(path: "offline")
+      downloadBytes = await Task.detached(priority: .utility) {
+        CoverCache.storageBytes(in: root, excluding: "covers")
+      }.value
+    }
+    .confirmationDialog("Clear cover cache?", isPresented: $clearCache, titleVisibility: .visible) {
+      Button("Clear cover cache", role: .destructive) {
+        Task {
+          do { try await model.covers.clear(); coverBytes = await model.covers.storageBytes() }
+          catch { model.report(error) }
+        }
+      }
+    }
+    .confirmationDialog("Reset settings to defaults?", isPresented: $resetSettings, titleVisibility: .visible) {
+      Button("Reset settings", role: .destructive) {
+        Task {
+          if (model.saved.state?.yearGoal ?? 0) > 0 {
+            guard await model.saved.update(.goal(0), model: model) else { return }
+          }
+          theme.prefs = Preferences()
+          theme.language = ""
+          model.goal = ActivityHistory.defaultGoalMinutes
+        }
+      }
+    }
   }
 
+  private static let sizes = ["small", "medium", "large"].map { ($0, $0.capitalized) }
   static let languages = CatalogLanguages.options
 
   private func channel(_ component: CGFloat) -> Int {

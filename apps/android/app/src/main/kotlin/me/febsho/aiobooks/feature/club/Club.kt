@@ -36,7 +36,7 @@ class ClubStore(private val model: AppModel) {
         ?.let { kitJson.decodeFromString(ClubNotes.serializer(), it.readText()) } ?: ClubNotes()
     fun update(book: ClubTitle, change: (ClubNotes) -> Unit): ClubNotes {
         val notes = notes(book).also(change)
-        file(book).writeText(kitJson.encodeToString(ClubNotes.serializer(), notes))
+        file(book).atomicWrite(kitJson.encodeToString(ClubNotes.serializer(), notes).encodeToByteArray())
         return notes
     }
     /** Imports a received file and returns the title it belongs to. */

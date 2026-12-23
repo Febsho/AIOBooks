@@ -5,6 +5,8 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+from flask import Flask, request
+
 import downloader
 import server
 import stats
@@ -65,6 +67,30 @@ class StatsTests(unittest.TestCase):
         account = dict(devices={name: {'2026-1-2': stats.clean({'a' * 32: row})} for name in ('one', 'two', 'me')})
         total = stats.others(account, 'me')['2026-1-2']['a' * 32]
         self.assertEqual((total['seconds'], total['pages'], total['hours']['3']), (120, 2, 120))
+
+
+    def test_partial_and_out_of_order_updates_keep_the_latest_totals(self):
+        app = Flask(__name__)
+
+        @app.before_request
+        def profile():
+            request.user = {'username':'reader'}
+
+        stats.install(app)
+        with tempfile.TemporaryDirectory() as work, patch.object(stats, 'store', Path(work)/'stats.json'), \
+             patch.object(stats.threading, 'Thread'):
+            client = app.test_client()
+            day = '2026-01-02'
+            key = 'a' * 32
+            other = 'b' * 32
+            for rows in ({key:{'seconds':60,'at':5}}, {other:{'seconds':30,'at':6}},
+                         {key:{'seconds':3,'at':4}}):
+                self.assertEqual(client.post('/stats', json={'device':'device-one','days':{day:rows}}).status_code, 200)
+            result = client.post('/stats', json={'device':'device-two'}).json['others'][day]
+            self.assertEqual((result[key]['seconds'],result[other]['seconds']), (60,30))
+            bad = client.post('/stats', json={'device':'device-one','action':'clear','days':{'2026-02-31':{}}})
+            self.assertEqual(bad.status_code, 400)
+            self.assertEqual(client.post('/stats', json={'device':'device-two'}).json['others'][day], result)
 
 
 if __name__ == '__main__':

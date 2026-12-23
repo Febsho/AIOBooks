@@ -2,12 +2,14 @@ import AIOBooksKit
 import SwiftUI
 
 struct ReaderView: View {
+  @Environment(\.accent) private var accent
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.reducedMotion) private var reduce
   @Environment(\.displayScale) private var scale
   @Environment(\.scenePhase) private var scene
+  @State private var idleTimerBeforeReading: Bool?
   @State private var club = false
   @State private var r: LibraryPages
   @State private var chapters = false
@@ -26,6 +28,16 @@ struct ReaderView: View {
   @GestureState private var dragging = false
   @FocusState private var keys: Bool
   init(item: LibraryItem) { _r = State(initialValue: LibraryPages(item)) }
+  private func setScreenAwake(_ awake: Bool) {
+    if awake, idleTimerBeforeReading == nil {
+      idleTimerBeforeReading = UIApplication.shared.isIdleTimerDisabled
+      UIApplication.shared.isIdleTimerDisabled = true
+    } else if !awake, let previous = idleTimerBeforeReading {
+      UIApplication.shared.isIdleTimerDisabled = previous
+      idleTimerBeforeReading = nil
+    }
+  }
+
   private var paper: LibraryPaper { r.paper }
   private var style: String { reduce ? "none" : paper.turn ?? theme.prefs.turn }
   private var art: Bool { r.book.kind != .ebook }
@@ -42,7 +54,7 @@ struct ReaderView: View {
             header
             Spacer()
             dock
-          }.padding(.horizontal, 10).padding(.vertical, 4).transition(.opacity)
+          }.padding(.horizontal, 16).padding(.vertical, 4).transition(.opacity)
         }
         if !r.status.isEmpty { status }
         if paper.translating, let note = r.translationNote {
@@ -88,7 +100,11 @@ struct ReaderView: View {
           Task { await model.playback.flush() }
         }
       }
+      .onChange(of: theme.prefs.awake && scene == .active, initial: true) {
+        setScreenAwake(theme.prefs.awake && scene == .active)
+      }
       .onDisappear {
+        setScreenAwake(false)
         cancel()
         r.close(visibleToUser: scene == .active)
       }
@@ -176,7 +192,7 @@ struct ReaderView: View {
       Button(paper.translating ? "Show original" : "Translate",
              systemImage: paper.translating ? "character.bubble.fill" : "character.bubble") {
         r.paper.translate = !paper.translating
-      }.tint(paper.translating ? Color.accentColor : nil)
+      }.tint(paper.translating ? accent : nil)
       Menu("More", systemImage: "ellipsis") {
         Button("Previously on", systemImage: "text.book.closed") { recap = true }
         Button("Book club", systemImage: "person.2") { club = true }
@@ -232,7 +248,7 @@ struct ReaderView: View {
     let label = paper.guided ? (delta > 0 ? "Next panel" : "Previous panel")
       : (delta > 0 ? "Next page" : "Previous page")
     return Button(label, systemImage: icon) { turn(delta) }
-      .labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 36).disabled(!can(delta))
+      .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(!can(delta))
   }
   private var status: some View {
     VStack {
@@ -277,7 +293,7 @@ struct ReaderView: View {
           }
           picker("Layout", $pages.paper.layout, ["Single", "Double", "Cover + pairs"]).disabled(paper.guided)
           if r.textLayout {
-            Picker("Text size", selection: $pages.paper.font) {
+            Picker("Text size", selection: Binding(get: { paper.font }, set: r.setFont)) {
               Text("S").tag(14)
               Text("M").tag(17)
               Text("L").tag(20)
@@ -579,6 +595,7 @@ private struct ReaderWheel: UIGestureRecognizerRepresentable {
 
 
 struct ReaderChapters: View {
+  @Environment(\.accent) private var accent
   let reader: LibraryPages
   let jump: (Int, Int) -> Void
   @Environment(\.dismiss) private var dismiss
@@ -618,7 +635,7 @@ struct ReaderChapters: View {
         if selected { Image(systemName: "checkmark") }
       }
     }
-    .foregroundStyle(selected ? Color.accentColor : Color.primary)
+    .foregroundStyle(selected ? accent : Color.primary)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }

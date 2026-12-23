@@ -28,8 +28,8 @@ function icon(el,id){
  el.replaceChildren(svg)
 }
 document.querySelectorAll('[data-symbol]').forEach(el=>icon(el,el.dataset.symbol));
-function animate(el,frames,duration=360){
- if(!motionOK()||!el.animate)return;
+function animate(el,frames,duration=280){
+ if(!motionOK()||!el?.animate)return;
  return el.animate(frames,{duration,easing:'cubic-bezier(.18,.79,.25,1)'})
 }
 function show(sheet){
@@ -65,6 +65,7 @@ function paint(el,item){
 }
 // Pick the dominant colours of the poster; dark enough for white text on top.
 const palettes=new Map();
+window.clearCoverPalettes=()=>palettes.clear();
 function pickColours(img){
  const canvas=document.createElement('canvas');canvas.width=canvas.height=32;
  const g=canvas.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0,32,32);
@@ -113,6 +114,7 @@ let holding='';
 function save(item,file,value,extra){
  if(!item||!Number.isFinite(value)||holding===item.id)return;
  const old=saved(item);
+ if(extra?.done>=.98)savedBooks.finish(item,{...extra,at:old.done>=.98?old.at:Date.now()});
  // Opening or pausing without moving is no news for the other devices.
  const unmoved=old.at&&old.file===file&&Math.abs((extra?.done??0)-(old.done??0))<.001&&
    (item.kind==='audio'?Math.abs(old.value-value)<1:old.value===value);
@@ -123,7 +125,7 @@ function save(item,file,value,extra){
  window.trackProgress?.(item,file,extra);
  send(item.id,record)
 }
-const outbox=new Map();let sendTimer=0;
+const outbox=new Map();let sendTimer=0,progressSession=0;
 function send(id,record){
  if(!/^[0-9a-f]{32}$/.test(id))return;
  outbox.set(id,record);
@@ -132,20 +134,21 @@ function send(id,record){
 function flush(){
  clearTimeout(sendTimer);sendTimer=0;
  if(!by('user').textContent)return outbox.clear();
+ const session=progressSession;
  for(const [id,record] of outbox){
    outbox.delete(id);
    fetch('/progress',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
      body:JSON.stringify(record.reset?{action:'reset',item:id,at:record.at}:{action:'save',item:id,record})})
      // Offline: kept and retried with the next pull.
-     .then(r=>{if(!r.ok&&r.status>=500&&!outbox.has(id))outbox.set(id,record)}).catch(()=>{if(!outbox.has(id))outbox.set(id,record)})
+     .then(r=>{if(session===progressSession&&!r.ok&&r.status>=500&&!outbox.has(id))outbox.set(id,record)}).catch(()=>{if(session===progressSession&&!outbox.has(id))outbox.set(id,record)})
  }
 }
 // Takes over every position that is newer than the one on this device, and returns their ids.
 async function pull(item=''){
  if(!by('user').textContent)return new Set();
  flush();
- const user=by('user').textContent,{items}=await api('/progress',{action:'pull',item}),changed=new Set();
- if(by('user').textContent!==user)return changed;
+ const session=progressSession,{items={}}=await api('/progress',{action:'pull',item}),changed=new Set();
+ if(session!==progressSession)return changed;
  for(const [id,record] of Object.entries(items)){
    const local=saved({id});
    if(record.at<=(local.at||0))continue;
@@ -176,10 +179,35 @@ function slider(el,value,max){
  el.style.setProperty('--played',(100*el.value/el.max)+'%')
 }
 // End matter and credits are rarely played or paged through, so this counts as finished.
-const FINISHED=.95;
+const FINISHED=.98;
 let collection=[],filter='',loadId=0;
+let libraryIndex=new Map();
+function setCollection(items){
+ collection=items;
+ libraryIndex=new Map(items.map(item=>[savedBooks.libraryKey(item),item]));
+ for(const item of items)savedBooks.finish(item,saved(item))
+}
+window.libraryMatch=book=>book.author?libraryIndex.get(savedBooks.libraryKey(book)):undefined;
+window.playLibraryItem=openItem;
+function drawWishlist(){
+ const root=by('libWishlist');
+ root.replaceChildren();
+ if(!filter)savedBooks.wishlist(root)
+}
+document.addEventListener('savedBooksChanged',()=>{
+ if(!library.hidden)drawWishlist();
+ if(view==='Statistics'||view==='Overview')dashboard();
+ const root=by('overviewWishlist');
+ if(root&&window.prefs?.homeWishlist!==false){root.replaceChildren();savedBooks.wishlist(root)}
+ if(savedBooks.available&&!sentCompletionHistory){
+   sentCompletionHistory=true;
+   for(const item of collection)savedBooks.finish(item,saved(item))
+ }
+});
+let sentCompletionHistory=false;
 function drawLibrary(){
- if(window.drawTracker?.(filter))return;
+ drawWishlist();
+ if(window.drawTracker?.(filter)){by('libResume').replaceChildren();by('facet').hidden=true;return}
  const q=by('libSearch').value.toLowerCase().trim();
  let items=collection.filter(b=>(!filter||b.kind===filter)&&[b.title,b.author,b.folder].join(' ').toLowerCase().includes(q));
  const sort=by('libSort').value,facet=by('facet'),old=facet.value;
@@ -189,7 +217,12 @@ function drawLibrary(){
  facet.replaceChildren(new Option('All groups',''),...options.map(x=>new Option(x,x)));
  if(options.includes(old)){facet.value=old;items=items.filter(i=>groups(i).includes(old))}
  const grid=by('libGrid'),resume=by('libResume');grid.replaceChildren();resume.replaceChildren();
- by('libStatus').textContent=!collection.length?'Your library is empty. Imported titles will appear here.':items.length?items.length+' title'+(items.length===1?'':'s'):'No matching titles.';
+ by('libStatus').textContent=quantity(items.length,'title');
+ if(!items.length)emptyState(grid,collection.length?'No matching titles.':'Imported titles will appear here.',
+   collection.length?'Clear filters':'Explore Discovery',()=>{
+     if(!collection.length){navigate('Discovery');return}
+     by('libSearch').value=by('libSort').value=by('facet').value='';by('libFilters').firstElementChild.click()
+   });
  const ordered=items.map(b=>[b,saved(b)]).sort((a,b)=>sort?(groups(a[0])[0]||'').localeCompare(groups(b[0])[0]||'')||a[0].title.localeCompare(b[0].title,undefined,{numeric:true}):(b[1].at||0)-(a[1].at||0));
  for(const [item,mark] of ordered){
    const card=text('button');paint(card,item);
@@ -221,11 +254,11 @@ window.openLibrary=async function(folder){
  const id=++loadId;
  if(by('activityDialog').open)by('activityDialog').close();
  setView('My Library');by('libStatus').textContent='Loading library …';
- by('libResume').replaceChildren();by('libGrid').replaceChildren();
+ by('libResume').replaceChildren();by('libWishlist').replaceChildren();skeleton(by('libGrid'),'Loading library');
  try{
    const result=await api('/library');
    if(loadId!==id||library.hidden)return;
-   collection=result.items;
+   setCollection(result.items);
    if(folder){
      const item=collection.find(b=>b.folder===folder);
      if(item){drawLibrary();openItem(item);return}
@@ -233,7 +266,7 @@ window.openLibrary=async function(folder){
    drawLibrary();window.spawn([...by('libResume').children,...by('libGrid').children]);
    window.refreshTrackerTabs?.();
    refresh()
- }catch(e){if(id===loadId)by('libStatus').textContent=e.message}
+ }catch(e){if(id===loadId){by('libStatus').textContent='';emptyState(by('libGrid'),e.message,'Retry',()=>window.openLibrary(folder))}}
 };
 by('libSort').onchange=by('facet').onchange=drawLibrary;
 by('libReload').onclick=()=>window.openLibrary();
@@ -285,6 +318,7 @@ async function refresh(){
    const changed=await pull();
    const busy=active&&!audio.paused?active.id:'';
    for(const item of [active,reading])if(item&&item.id!==busy&&changed.has(item.id))await applyRemote(item);
+   for(const item of collection)savedBooks.finish(item,saved(item));
    if(changed.size){if(!library.hidden)drawLibrary();dashboard()}
  }catch{}finally{refreshing=false}
 }
@@ -297,7 +331,7 @@ function rates(el){
 }
 rates(by('listenRate'));rates(by('miniRate'));
 by('miniSleep').replaceChildren(...[...by('sleepTimer').options].map(o=>o.cloneNode(true)));
-let active=null,track=0,sleep=0,lastSaved=0;
+let active=null,track=0,sleep=0,lastSaved=0,defaultSleepHandled=false,sleepEndedTrack=false;
 function syncAudio(){
  const playing=active&&!audio.paused;
  player.classList.toggle('playing',!!playing);
@@ -316,13 +350,20 @@ function rememberAudio(){
 }
 function play(){
  if(!active)return;
+ if(audio.ended&&sleepEndedTrack&&active.files[track+1]){
+   startTrack(active,track+1);return
+ }
+ if(window.prefs?.skipSilence)enableSilenceDetection();
  audio.play().catch(e=>{if(e.name!=='AbortError')by('playerStatus').textContent='Tap play or check the audio format.'})
 }
 function toggle(){if(audio.paused)play();else audio.pause()}
 function startTrack(item,n,offset=0,autoplay=true){
  if(!item?.files[n])return;
- rememberAudio();audio.pause();
- if(active!==item)inspectAudio(item);
+ rememberAudio();audio.pause();sleepEndedTrack=false;
+ if(active!==item){
+   defaultSleepHandled=false;
+   retries=0;clearTimeout(retryTimer);pausedAt=0;inspectAudio(item)
+ }
  active=item;track=n;lastSaved=0;
  const file=item.files[n];
  paint(player,item);paint(mini,item);tintFrom(player,item.cover);tintFrom(mini,item.cover);
@@ -335,7 +376,7 @@ function startTrack(item,n,offset=0,autoplay=true){
  if(!timeline){slider(by('trackPosition'),0,1);drawChapterMarks(by('trackPosition'))}
  audio.onloadedmetadata=()=>{
    if(offset>0&&offset<audio.duration)audio.currentTime=offset;
-   audio.playbackRate=Number(by('listenRate').value);
+   if(!accelerated)audio.playbackRate=Number(by('listenRate').value);
    by('playerStatus').textContent=''
  };
  audio.src=file.url;audio.playbackRate=Number(by('listenRate').value);if(autoplay)play();
@@ -345,11 +386,11 @@ function startTrack(item,n,offset=0,autoplay=true){
  animate(by('albumArt').firstChild,[{opacity:.3,transform:'translateX(15px) rotate(3deg)'},{opacity:1,transform:'none'}])
 }
 function setTimer(){
- clearTimeout(sleep);const minutes=Number(by('sleepTimer').value);
+ clearTimeout(sleep);sleep=0;const minutes=Number(by('sleepTimer').value);
  if(minutes>0)sleep=setTimeout(()=>{audio.pause();by('sleepTimer').value=by('miniSleep').value='0';by('playerStatus').textContent='Sleep timer ended'},minutes*60000)
 }
 function stop(){
- tick();rememberAudio();audio.pause();active=null;audio.onloadedmetadata=null;
+ tick();rememberAudio();audio.pause();active=null;clearTimeout(retryTimer);stopSilenceDetection();audio.onloadedmetadata=null;
  audio.removeAttribute('src');audio.load();mini.hidden=true;by('sleepTimer').value=by('miniSleep').value='0';setTimer();
  if('mediaSession' in navigator)navigator.mediaSession.metadata=null;
  syncAudio();dismiss(player)
@@ -461,12 +502,25 @@ audio.ontimeupdate=()=>{
  showPosition(scrubbing??t,max);
  if(Date.now()-lastSaved>3000){rememberAudio();lastSaved=Date.now()}
 };
-audio.onplaying=()=>{retries=0;lastTick=Date.now();syncAudio();by('playerStatus').textContent=''};
+audio.onplaying=()=>{
+ retries=0;lastTick=Date.now();syncAudio();by('playerStatus').textContent='';
+ if(window.prefs?.skipSilence)enableSilenceDetection();
+ if(defaultSleepHandled||!active)return;
+ defaultSleepHandled=true;
+ const hours=new Date().getHours(),minutes=window.prefs?.sleep;
+ if((hours>=22||hours<5)&&Number(minutes)>0&&by('sleepTimer').value==='0'){
+   by('sleepTimer').value=by('miniSleep').value=minutes;setTimer()
+ }
+};
 audio.onpause=()=>{if(active&&audio.readyState)record(active,Math.max(0,Math.min(5,(Date.now()-lastTick)/1000)));lastTick=Date.now();syncAudio();rememberAudio()};
 audio.onended=()=>{
- if(by('sleepTimer').value==='-1'){by('sleepTimer').value=by('miniSleep').value='0';return}
+ if(by('sleepTimer').value==='-1'){
+   by('sleepTimer').value=by('miniSleep').value='0';sleepEndedTrack=true;
+   if(active&&!active.files[track+1])save(active,track,audio.currentTime,{done:1,left:0,fileDone:true});
+   by('playerStatus').textContent='Sleep timer ended';return
+ }
  if(active?.files[track+1])startTrack(active,track+1);
- else by('playerStatus').textContent='Finished'
+ else if(active){save(active,track,audio.currentTime,{done:1,left:0,fileDone:true});by('playerStatus').textContent='Finished'}
 };
 // A stream can drop for a moment, so try again from the same place before giving up.
 let retries=0,retryTimer;
@@ -508,7 +562,7 @@ function release(){
 for(const id of ['trackPosition','miniPosition'])for(const name of ['change','pointerup','pointercancel','blur'])by(id).addEventListener(name,release);
 addEventListener('resize',()=>{if(active)audio.ontimeupdate()});
 by('listenRate').onchange=by('miniRate').onchange=e=>{
- by('listenRate').value=by('miniRate').value=e.target.value;audio.playbackRate=Number(e.target.value)
+ by('listenRate').value=by('miniRate').value=e.target.value;resetSilence();audio.playbackRate=Number(e.target.value)
 };
 by('sleepTimer').onchange=by('miniSleep').onchange=e=>{by('sleepTimer').value=by('miniSleep').value=e.target.value;setTimer()};
 function setVolume(value){
@@ -528,17 +582,61 @@ by('previousTrack').onclick=by('miniPrevious').onclick=()=>changeChapter(+by('tr
 by('nextTrack').onclick=by('miniNext').onclick=()=>changeChapter(+by('trackSelect').value+1);
 const skip=()=>Number(window.prefs?.skip)||15;
 by('back15').onclick=by('miniBack').onclick=()=>seek(-skip());by('forward15').onclick=by('miniForward').onclick=()=>seek(skip());
+// Accelerate sustained quiet audio and restore the chosen speed at the first audible sample.
+const silenceControl=by('skipSilence');
+let audioContext,analyser,samples,quietSince=0,accelerated=false,silenceTimer=0;
+function resetSilence(){
+ quietSince=0;
+ if(accelerated){audio.playbackRate=Number(by('listenRate').value)||1;accelerated=false}
+}
+function checkSilence(){
+ if(audio.paused||audio.seeking||audio.readyState<3||audioContext?.state!=='running'){
+   resetSilence();return
+ }
+ analyser.getFloatTimeDomainData(samples);
+ const peak=samples.reduce((max,sample)=>Math.max(max,Math.abs(sample)),0);
+ if(peak>.008){resetSilence();return}
+ quietSince ||= performance.now();
+ if(!accelerated&&performance.now()-quietSince>=220){
+   audio.playbackRate=Math.max(3,Number(by('listenRate').value)||1);accelerated=true
+ }
+}
+function stopSilenceDetection(){
+ clearInterval(silenceTimer);silenceTimer=0;resetSilence()
+}
+function enableSilenceDetection(){
+ const Context=window.AudioContext||window.webkitAudioContext;
+ if(!Context||!audio.src||new URL(audio.src).origin!==location.origin)return;
+ try{
+   if(!audioContext){
+     audioContext=new Context();
+     analyser=audioContext.createAnalyser();
+     analyser.fftSize=2048;samples=new Float32Array(analyser.fftSize);
+     audioContext.createMediaElementSource(audio).connect(analyser).connect(audioContext.destination)
+   }
+   audioContext.resume().catch(()=>{});
+   silenceTimer ||= setInterval(checkSilence,50)
+ }catch{}
+}
+silenceControl.disabled=!(window.AudioContext||window.webkitAudioContext);
+silenceControl.onchange=()=>window.setSkipSilence(silenceControl.checked);
+audio.addEventListener('pause',stopSilenceDetection);
+for(const event of ['seeking','emptied'])audio.addEventListener(event,resetSilence);
 let speedPref='',pausedAt=0;
 window.applyPlayerPrefs=()=>{
  for(const [id,symbol,label] of [['back15','rewind','Back '],['miniBack','rewind','Back '],['forward15','forward','Forward '],['miniForward','forward','Forward ']]){
    icon(by(id),symbol);by(id).setAttribute('aria-label',label+skip()+' seconds')
  }
+ silenceControl.checked=!!window.prefs.skipSilence;
+ if(silenceControl.checked&&!audio.paused)enableSilenceDetection();
+ if(!silenceControl.checked)stopSilenceDetection();
+ keepReaderAwake();
  // Only a changed preference replaces the speed picked in the player.
- if(window.prefs.speed!==speedPref){speedPref=window.prefs.speed;by('listenRate').value=by('miniRate').value=speedPref;audio.playbackRate=Number(speedPref)}
+ if(window.prefs.speed!==speedPref){resetSilence();speedPref=window.prefs.speed;by('listenRate').value=by('miniRate').value=speedPref;audio.playbackRate=Number(speedPref)}
 };
 audio.addEventListener('pause',()=>pausedAt=Date.now());
 audio.addEventListener('play',()=>{
- if(pausedAt&&Date.now()-pausedAt>=10000)catchUp();
+ if(active&&pausedAt&&Date.now()-pausedAt>=10000)catchUp();
  const back=Number(window.prefs?.rewind)||0;
  if(back&&pausedAt&&Date.now()-pausedAt>=30000)seek(-back);
  pausedAt=0
@@ -582,11 +680,24 @@ function controls(){
  slider(position,page+1,total);position.style.setProperty('--played',(total>1?100*page/(total-1):0)+'%');
  by('pageCount').textContent=data?(page+1)+(data.spread.length>1?'–'+(page+2):'')+' / '+total:'—'
 }
+let wakeLock,wakePending=false;
+async function keepReaderAwake(){
+ const wanted=()=>reader.open&&!document.hidden&&window.prefs?.awake!==false;
+ if(!navigator.wakeLock)return;
+ if(!wanted()){const lock=wakeLock;wakeLock=null;await lock?.release().catch(()=>{});return}
+ if(wakePending||wakeLock&&!wakeLock.released)return;
+ wakePending=true;
+ try{
+   const lock=await navigator.wakeLock.request('screen');
+   if(wanted())wakeLock=lock;else await lock.release()
+ }catch{}finally{wakePending=false}
+}
+document.addEventListener('visibilitychange',keepReaderAwake);
 async function openReader(item){
  const start=saved(item),index=resumeFile(item,start);
  const opening=++revision;
  reader.classList.remove('focusMode');
- by('miniReader').hidden=true;cancelTurn();cache.clear();raw.clear();rawBytes=0;reading=item;part=index;page=total=0;data=null;controls();
+ by('miniReader').hidden=true;cancelTurn();cache.clear();clearPageCache();reading=item;part=index;page=total=0;data=null;controls();
  by('readTitle').textContent=item.title;tintFrom(reader,item.cover);
  by('readFiles').replaceChildren(...item.files.map((file,i)=>new Option(file.name,i)));
  by('readFiles').value=String(index);
@@ -594,17 +705,19 @@ async function openReader(item){
   by('readZoom').value=paper.dataset.zoom='fit';
  by('readSettings').hidden=true;by('readOptions').setAttribute('aria-expanded','false');
  by('turn').value=window.prefs?.turn||'flip';
- by('textSize').value='17';
+ by('textSize').value=({small:'14',medium:'17',large:'20'})[window.prefs?.textSize]||'17';
  for(const el of by('readSettings').querySelectorAll('select:not(#readFiles)')){
-   const key=accountKey('reader.'+item.kind+'.'+el.id),value=localStorage.getItem(key);
-   if(value)el.value=value;
+   const legacy=accountKey('reader.'+item.kind+'.'+el.id);
+   const key=el.id==='textSize'?accountKey('reader.title.'+(item.progressKey||item.id)+'.'+el.id):legacy;
+   const value=localStorage.getItem(key)??(key!==legacy?localStorage.getItem(legacy):null);
+   if([...el.options].some(option=>option.value===value))el.value=value;
    el.oninput=()=>localStorage.setItem(key,el.value)
  }
  paper.dataset.zoom=by('readZoom').value;paper.dataset.tone=by('paperTone').value;
  // On a phone a book fills the screen with its paper colour; art keeps the dark frame.
  reader.dataset.look=item.kind==='ebook'?by('paperTone').value:'art';
  syncSettings();
- paper.replaceChildren();resetZoom();show(reader);
+ paper.replaceChildren();resetZoom();show(reader);keepReaderAwake();
  status.textContent='Loading …';
  by('textSizeRow').hidden=!reflowable();measure();
  // Ask for the latest position before showing a page, so an old one is never written back.
@@ -631,15 +744,15 @@ function measure(){
 }
 // A new layout changes the page numbers, so the place is kept as a fraction of the file.
 async function relayout(){
- if(!reading)return;
+ if(!reading||!data)return;
  const before=screenFit.w+screenFit.layout;measure();
  if(before===screenFit.w+screenFit.layout)return;
- const inside=data&&total?page/total:0,item=reading,file=part;
- cancelTurn();cache.clear();raw.clear();rawBytes=0;++prerendering;
+ const inside=total?page/total:0,run=++revision;
+ cancelTurn();cache.clear();clearPageCache();++prerendering;
  try{
    const count=(await prepare(0)).result.count;
-   if(reading===item&&part===file){data=null;paper.replaceChildren();loadPage(Math.min(count-1,Math.round(inside*count)))}
- }catch{status.textContent='Page unavailable.'}
+   if(run===revision){data=null;paper.replaceChildren();loadPage(Math.min(count-1,Math.round(inside*count)))}
+ }catch{if(run===revision)status.textContent='Page unavailable.'}
 }
 function pageUrl(n,width=screenFit.w){
  const query=new URLSearchParams({inline:'1',w:width});
@@ -654,13 +767,28 @@ async function getPage(url){
 const cache=new Map(),raw=new Map();
 let rawBytes=0,prerendering=0;
 // Phones run out of memory long before a desktop does.
-const RAW_LIMIT=coarse?90e6:350e6;
+const RAW_LIMIT=coarse?90e6:350e6,RAW_ENTRIES=256;
+function clearPageCache(){
+ raw.clear();rawBytes=0
+}
 function fetchPage(n){
- const url=pageUrl(n);
- if(raw.has(url))return raw.get(url);
- const task=getPage(url).then(result=>{rawBytes+=(result.image||'').length;return result})
-   .catch(e=>{raw.delete(url);throw e});
- raw.set(url,task);return task
+ const url=pageUrl(n),cached=raw.get(url);
+ if(cached){
+   raw.delete(url);raw.set(url,cached);return cached.promise
+ }
+ const entry={bytes:0,promise:null};
+ entry.promise=getPage(url).then(result=>{
+   if(raw.get(url)===entry){
+     entry.bytes=2*((result.image||'').length+(result.text||'').length);
+     rawBytes+=entry.bytes;
+     while(raw.size>1&&(raw.size>RAW_ENTRIES||rawBytes>RAW_LIMIT)){
+       const oldest=raw.keys().next().value;
+       rawBytes-=raw.get(oldest).bytes;raw.delete(oldest)
+     }
+   }
+   return result
+ }).catch(error=>{if(raw.get(url)===entry)raw.delete(url);throw error});
+ raw.set(url,entry);return entry.promise
 }
 // Render the whole file in the background, one page at a time, nearest pages first.
 async function prerender(){
@@ -670,7 +798,7 @@ async function prerender(){
  for(let i=page;i<total;i++)order.push(i);
  for(let i=page-1;i>=0;i--)order.push(i);
  for(const n of order){
-   if(run!==prerendering||reading!==item||part!==file||rawBytes>RAW_LIMIT)return;
+   if(run!==prerendering||reading!==item||part!==file||rawBytes>=RAW_LIMIT||raw.size>=RAW_ENTRIES)return;
    try{await fetchPage(n)}catch{return}
  }
 }
@@ -690,7 +818,7 @@ function prepare(n){
      node=new Image();node.alt='Page '+(n+1);node.draggable=false;node.src=result.image;await node.decode();delete result.image;result.scanned=true
    }else node=text('article',result.text);
    return {node,result,n}
- }).catch(e=>{cache.delete(url);throw e});
+ }).catch(e=>{if(cache.get(url)===task)cache.delete(url);throw e});
  cache.set(url,task);return task
 }
 let turn=null,turning=false,turnRun=0;
@@ -981,11 +1109,11 @@ window.addEventListener('resize',()=>{
 });
 let measuredWidth=innerWidth;
 reader.onclose=()=>{
- tick();flush();clearTimeout(tapTimer);fingers.clear();resetZoom();
- revision++;++prerendering;cancelTurn();cache.clear();raw.clear();rawBytes=0;paper.replaceChildren();reader.classList.remove('focusMode');
+ keepReaderAwake();tick();flush();clearTimeout(tapTimer);fingers.clear();resetZoom();
+ revision++;++prerendering;cancelTurn();cache.clear();clearPageCache();paper.replaceChildren();reader.classList.remove('focusMode');
  if(reading&&collection.length){
    const item=reading,b=by('backReader');
-   b.replaceChildren(art(item),text('strong',item.title),text('small','Page '+(page+1)+' ↗'));
+   b.replaceChildren(art(item),text('strong',item.title),text('small','Page '+(page+1)));
    paint(by('miniReader'),item);tintFrom(by('miniReader'),item.cover);by('miniReader').hidden=false;b.onclick=()=>openItem(item)
  }
  reading=data=null;if(!library.hidden)drawLibrary();dashboard()
@@ -993,9 +1121,9 @@ reader.onclose=()=>{
 by('dropReader').onclick=()=>by('miniReader').hidden=true;
 window.addEventListener('pagehide',()=>{tick();rememberAudio();flush();window.stopSpeech?.()});
 window.addEventListener('mediaLogout',()=>{
- ++loadId;++revision;++editId;stop();outbox.clear();reading=null;stats={};own={};remote={};dirty=new Set();by('miniReader').hidden=true;by('dashboard').replaceChildren();collection=[];
+ ++loadId;++revision;++editId;++progressSession;stop();outbox.clear();reading=null;stats={};own={};remote={};dirty=new Set();by('miniReader').hidden=true;by('dashboard').replaceChildren();setCollection([]);sentCompletionHistory=false;
  for(const sheet of [reader,player,editor])if(sheet.open)sheet.close();
- by('libSearch').value='';by('libFilters').firstChild.click()
+ by('libSearch').value=by('libSort').value=by('facet').value='';by('libFilters').firstElementChild.click()
 });
 const editor=by('editBook');
 let editId=0;
@@ -1163,22 +1291,26 @@ function duration(seconds){
 }
 function setView(name){
  view=name;
- by('dashboard').hidden=['Discovery','My Library'].includes(name);
+ by('dashboard').hidden=['Discovery','My Library','Search'].includes(name);
+ by('searchDialog').hidden=name!=='Search';
  by('discovery').hidden=name!=='Discovery';
  document.querySelector('.tabs').hidden=name!=='Discovery';
  library.hidden=name!=='My Library';
- for(const b of by('sections').children)b.setAttribute('aria-current',b.dataset.view===view?'page':'false');
+ for(const b of by('sections').children)b.setAttribute('aria-current',b.dataset.view===(view==='History'?'Statistics':view)?'page':'false');
  window.scrollTo(0,0)
 }
 function navigate(name){
  shown='';
  if(name==='My Library')return window.openLibrary();
  setView(name);
- if(name==='Discovery')loadShelves();else dashboard()
+ if(name==='Discovery')return loadShelves();
+ if(name==='Search')return renderSearch();
+ dashboard()
 }
 for(const btn of by('sections').children)btn.onclick=()=>navigate(btn.dataset.view);
 window.refreshDashboard=()=>dashboard();
 let started=false;
+const shortcut=new URLSearchParams(location.search).get('action');
 window.mediaHome=async()=>{
  loadStats();
  setView('Overview');dashboard();
@@ -1187,8 +1319,21 @@ window.mediaHome=async()=>{
  try{
    const result=await api('/library');
    if(loadId===id){
-     collection=result.items;dashboard();refresh();
-     if(first&&window.prefs?.start&&window.prefs.start!=='Overview')navigate(window.prefs.start)
+     setCollection(result.items);dashboard();refresh();
+     if(view==='Discovery')loadShelves();
+     if(view!=='Overview')return;
+     if(first&&shortcut==='continue'){
+       const item=itemsInProgress().find(b=>b.kind==='audio');
+       if(item)openItem(item);
+       else by('dashboard').prepend(text('p','No audiobook is in progress.','notice'))
+     }else if(first&&shortcut==='random'){
+       await navigate('Discovery');
+       const data=await cachedShelves(kind);
+       if(!by('discovery').hidden&&by('overlay').classList.contains('hidden')){
+         const pool=uniqueBooks(data.groups.flatMap(group=>group.items)).filter(book=>book.kind===kind&&savedBooks.visible(book));
+         openRandom(pool,kind)
+       }
+     }else if(first&&window.prefs?.start&&window.prefs.start!=='Overview')navigate(window.prefs.start)
    }
  }catch(e){if(id===loadId)by('dashboard').append(text('p',e.message))}
 };
@@ -1405,45 +1550,77 @@ function progressText(item){
  if(item.kind==='audio')return percent+(mark.left?duration(mark.left)+' left':clock(mark.value)+' played');
  return percent+'Page '+(mark.value+1)
 }
+function startedItems(){
+ return collection.filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at)
+}
+function itemsInProgress(){
+ return startedItems().filter(i=>!(saved(i).done>=FINISHED))
+}
+let resumeId='';
+function continueCarousel(items){
+ const panel=text('section','','continueCarousel'),reel=text('div','','continueCovers');
+ const dots=text('div','','continueDots'),copy=text('div','','continueCopy');
+ let selected=Math.max(0,items.findIndex(book=>book.id===resumeId)),drag=null;
+ function choose(index){
+   selected=(index+items.length)%items.length;
+   const item=items[selected],mark=saved(item);
+   resumeId=item.id;
+   reel.replaceChildren();
+   const add=(offset,cls)=>{
+     const target=(selected+offset+items.length)%items.length,book=items[target];
+     const button=text('button','','continueCover '+cls);
+     button.setAttribute('aria-label',offset?'Select '+book.title:'Open '+book.title);
+     button.append(art(book));button.onclick=()=>offset?choose(target):flyOpen(book,button.firstChild);
+     reel.append(button)
+   };
+   if(items.length>1)add(-1,'previous');
+   add(0,'selected');
+   if(items.length>2)add(1,'next');
+   else if(items.length===2)reel.firstChild.classList.add('onlyNeighbor');
+   for(const [i,dot] of [...dots.children].entries())dot.setAttribute('aria-current',String(i===selected));
+   const resume=text('button',item.kind==='audio'?'Continue listening':'Continue reading','continueButton');
+   resume.prepend(glyph(item.kind==='audio'?'play':'book'));
+   resume.onclick=()=>flyOpen(item,reel.querySelector('.selected .libArt'));
+   copy.replaceChildren(text('h2',item.title),text('p',
+     [item.author,Math.round((mark.done||0)*100)+'% complete'].filter(Boolean).join(' · ')),resume)
+ }
+ for(const [i,item] of items.entries()){
+   const dot=text('button');
+   dot.setAttribute('aria-label','Select '+item.title);
+   dot.onclick=()=>choose(i);dots.append(dot)
+ }
+ dots.hidden=items.length<2;
+ reel.onpointerdown=e=>drag={x:e.clientX,y:e.clientY,id:e.pointerId};
+ reel.onpointercancel=()=>drag=null;
+ reel.onpointerup=e=>{
+   if(drag?.id!==e.pointerId)return;
+   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag=null;
+   if(items.length>1&&Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy))choose(selected-Math.sign(dx))
+ };
+ panel.append(reel,dots,copy);choose(selected);
+ return panel
+}
 function overviewView(root){
  const hour=new Date().getHours();
- root.append(text('div',new Date().toLocaleDateString('en',{weekday:'long',month:'long',day:'numeric'}),'mKicker'),
-   text('h1',(hour<5?'Good night':hour<12?'Good morning':hour<18?'Good afternoon':'Good evening')+', '+by('user').textContent));
- const started=collection.filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at);
- const open=started.filter(i=>!(saved(i).done>=FINISHED));
- const item=open[0];
- if(item){
-   const hero=text('button','','dHero'),info=text('span','','dHeroInfo'),mark=saved(item);paint(hero,item);hero.dataset.item=item.id;
-   const track=text('span','','dTrack'),fill=text('i');fill.style.width=Math.min(100,(mark.done||0)*100)+'%';track.append(fill);
-   info.append(text('small',item.kind==='audio'?'Continue listening':'Continue reading'),text('strong',item.title),text('span',item.author||'Unknown author'),
-     track,text('span',progressText(item),'dHeroNote'),text('b',item.kind==='audio'?'▶  Resume':'Resume  →'));
-   const cover=text('span','','dCover');cover.append(art(item));
-   hero.append(cover,info);hero.onclick=()=>flyOpen(item,cover.firstChild);window.tintFrom(hero,item.cover);root.append(hero)
- }else{
+ root.append(text('h1',(hour<5?'Good night':hour<12?'Good morning':hour<18?'Good afternoon':'Good evening')+', '+by('user').textContent,'greeting'));
+ const started=startedItems(),open=itemsInProgress();
+ if(open.length)root.append(continueCarousel(open.slice(0,9)));
+ else{
    const hero=text('button','','dHero empty');
    hero.append(text('strong',collection.length?'Explore your library →':'Find your first title in Discovery →'));
    hero.onclick=()=>navigate(collection.length?'My Library':'Discovery');root.append(hero)
  }
  const week=lastDays(7),today=week.at(-1),now=totals(week),before=totals(lastDays(7,7)),run=streaks();
  const grid=text('div','','dGrid three');
- // Today against a daily goal
- const goal=Number(localStorage.getItem(accountKey('goal')))||30,done=Math.min(1,today.seconds/(goal*60));
- const goalCard=card('Today'),ring=text('div','','dRing');ring.style.setProperty('--done',done*100);
- ring.append(text('strong',duration(today.seconds)));
- const goalButton=text('button','Goal '+goal+' min','dChip');
- goalButton.onclick=()=>{const steps=[15,30,45,60,90,120];localStorage.setItem(accountKey('goal'),steps[(steps.indexOf(goal)+1)%steps.length]);dashboard()};
- goalCard.append(ring,text('p',today.pages+' pages · '+(done>=1?'Goal reached':Math.ceil(goal-today.seconds/60)+' min to go')),goalButton);
- const weekCard=card('This week');
- weekCard.append(text('p',duration(now.seconds),'dBig'),text('p',change(now.seconds,before.seconds),'dNote'),
-   bars(week.map(d=>({label:d.d.toLocaleDateString('en',{weekday:'narrow'}),parts:[[d.read,'read'],[d.listen,'listen']],
-     tip:shortDate(d.d)+' · Reading '+duration(d.read)+' · Listening '+duration(d.listen)})),duration,'compact'),legend());
- const streakCard=card('Streak'),dots=text('div','','dDots');
- for(const d of week){const dot=text('span',d.d.toLocaleDateString('en',{weekday:'narrow'}),d.rows.length?'on':'');hover(dot,shortDate(d.d)+' · '+duration(d.seconds));dots.append(dot)}
- streakCard.append(text('p',run.current+(run.current===1?' day':' days'),'dBig'),text('p','Best: '+run.best+(run.best===1?' day':' days'),'dNote'),dots,
-   text('p',now.active+' of the last 7 days active','dNote'));
- grid.append(goalCard,weekCard,streakCard);root.append(grid);
+ const goal=Number(localStorage.getItem(accountKey('goal')))||30;
+ const streak=tile(run.current,'Streak',run.current===1?'day streak':'days in a row');
+ const weekly=tile(duration(now.seconds),'This week',change(now.seconds,before.seconds));
+ const todayTile=tile(duration(today.seconds),'Today','of '+goal+' min today');
+ grid.append(streak,weekly,todayTile);
+ if(window.prefs?.homeStats!==false)root.append(grid);
+ if(window.prefs?.homeGoal!==false&&savedBooks.hasGoal())root.append(savedBooks.goal());
+ if(window.prefs?.homeRecent!==false)shelf(root,'Recently added',[...collection].sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,12),i=>i.author||kinds[i.kind]);
  shelf(root,'Jump back in',open.slice(1,13),progressText);
- shelf(root,'Recently added',[...collection].sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,12),i=>i.author||kinds[i.kind]);
  const finished=started.filter(i=>saved(i).done>=FINISHED);
  shelf(root,'Finished',finished.slice(0,12),i=>kinds[i.kind]);
  if(collection.length){
@@ -1451,6 +1628,7 @@ function overviewView(root){
    const tiles=text('div','','dGrid tiles');
    const add=(value,name,filterName)=>{
      const b=tile(value,name);b.tabIndex=0;b.setAttribute('role','button');
+     b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.click()}};
      b.onclick=async()=>{await window.openLibrary();[...by('libFilters').children].find(x=>x.textContent===filterName)?.click()};
      tiles.append(b)
    };
@@ -1459,16 +1637,24 @@ function overviewView(root){
      add(collection.filter(i=>i.kind===kind).length,filterName,filterName);
    root.append(tiles)
  }
+ if(window.prefs?.homeWishlist!==false){
+   const wishlist=text('div');wishlist.id='overviewWishlist';savedBooks.wishlist(wishlist);root.append(wishlist)
+ }
 }
 let range='30';
 function statisticsView(root){
- root.append(text('div','All devices','mKicker'),text('h1','Statistics'));
+ const head=text('div','','top');
+ const history=text('button','History','btn');
+ history.onclick=()=>navigate('History');
+ head.append(text('h1','Statistics'),history);
+ root.append(head,text('p','All devices','statsScope'));
  const tabs=text('div','','dTabs');
  for(const [key,name] of [['7','7 days'],['30','30 days'],['365','12 months'],['all','All time']]){
    const b=text('button',name);b.type='button';b.setAttribute('aria-pressed',String(range===key));
    b.onclick=()=>{range=key;dashboard()};tabs.append(b)
  }
  root.append(tabs);
+ if(savedBooks.available)root.append(savedBooks.goal());
  const oldest=Object.values(stats).flatMap(d=>Object.values(d)).reduce((m,r)=>Math.min(m,r.at),Date.now());
  const length=range==='all'?Math.max(7,Math.min(3650,Math.ceil((Date.now()-oldest)/864e5)+1)):Number(range);
  const days=lastDays(length),sum=totals(days),before=range==='all'?null:totals(lastDays(length,length)),run=streaks();
@@ -1488,8 +1674,8 @@ function statisticsView(root){
    tile(sum.active,'Active days','of '+length),
    tile(duration(sum.active?sum.seconds/sum.active:0),'Daily average','on active days'),
    tile(duration(longest.seconds),'Longest day',longest.seconds?shortDate(longest.d):''),
-   tile(run.current,'Current streak','days in a row'),
-   tile(run.best,'Best streak','days'));
+   tile(run.current,'Current streak',run.current===1?'day':'days'),
+   tile(run.best,'Best streak',run.best===1?'day':'days'));
  root.append(tiles);
  // Time over the period, grouped so that bars stay readable
  const unit=length<=31?'day':length<=92?'week':'month',groups=new Map();
@@ -1534,7 +1720,7 @@ function statisticsView(root){
      const item=collection.find(i=>i.id===t.id);
      let cover=null;
      if(item){cover=text('span','','dCover');paint(cover,item);cover.append(art(item))}
-     const row=meter(t.title,t.seconds,ranked[0].seconds,duration(t.seconds)+(t.pages?' · '+t.pages+' pages':''),cover);
+     const row=meter(t.title,t.seconds,ranked[0].seconds,duration(t.seconds)+(t.pages?' · '+quantity(t.pages,'page'):''),cover);
      if(item)row.onclick=()=>flyOpen(item,row.querySelector('.libArt'));
      top.append(row)
    }
@@ -1548,7 +1734,7 @@ function statisticsView(root){
  const peak=Math.max(1,...all.map(d=>d.seconds));
  all.forEach((d,i)=>{
    const cell=text('button','','l'+(d.seconds?Math.min(4,1+Math.floor(d.seconds/peak*3.99)):0));cell.type='button';
-   hover(cell,shortDate(d.d)+' · '+duration(d.seconds)+' · '+d.rows.length+' titles');heat.append(cell);
+   hover(cell,shortDate(d.d)+' · '+duration(d.seconds)+' · '+quantity(d.rows.length,'title'));heat.append(cell);
    if(i%7===0){const first=d.d.getDate()<=7;months.append(text('span',first?d.d.toLocaleDateString('en',{month:'short'}):''))}
  });
  scroller.append(months,heat);
@@ -1557,20 +1743,25 @@ function statisticsView(root){
  scroller.scrollLeft=scroller.scrollWidth
 }
 function historyView(root){
- root.replaceChildren(text('div','All devices','mKicker'),text('h1','History'));
+ const back=text('button','‹ Statistics','btn');
+ back.onclick=()=>navigate('Statistics');
+ const head=text('div','','top');head.append(text('h1','History'),back);
+ root.append(head,text('p','All devices','statsScope'));
  for(const [,day] of Object.entries(stats).reverse()){
    root.append(text('h3',new Date(Object.values(day)[0].at).toLocaleDateString('en',{dateStyle:'long'})));
    for(const [id,r] of Object.entries(day).sort((a,b)=>b[1].at-a[1].at)){
      const item=collection.find(i=>i.id===id);
-     const label=new Date(r.at).toLocaleTimeString('en',{hour:'numeric',minute:'2-digit'})+' · '+duration(r.seconds)+(r.pages?' · '+r.pages+' pages':'');
+     const label=new Date(r.at).toLocaleTimeString('en',{hour:'numeric',minute:'2-digit'})+' · '+duration(r.seconds)+(r.pages?' · '+quantity(r.pages,'page'):'');
      if(item){
        const b=text('button','','dashRow');paint(b,item);
        const info=text('span');info.append(text('small',label),text('strong',item.title),text('small',item.author));
-       b.append(art(item),info,text('span',item.kind==='audio'?'▶':'↗'));b.onclick=()=>flyOpen(item,b.querySelector('.libArt'));root.append(b)
+       b.append(art(item),info,glyph(item.kind==='audio'?'play':'link'));b.onclick=()=>flyOpen(item,b.querySelector('.libArt'));root.append(b)
      }else root.append(text('p',r.title+' · '+label))
    }
  }
- if(!Object.keys(stats).length)root.append(text('p','Your reading and listening history will appear here.'))
+ if(!Object.keys(stats).length){
+   const empty=text('div');root.append(empty);emptyState(empty,'Your reading and listening history will appear here.','Back to Statistics',()=>navigate('Statistics'))
+ }
 }
 // The AniList and Hardcover tabs of My Library, and the menu on a title.
 window.updateTrackerTabs=updateTrackerTabs;
@@ -1631,7 +1822,7 @@ function trackedCard(entry){
  const add=(label,action,cls='')=>{const b=text('button',label,cls);b.type='button';b.onclick=action;actions.append(b)};
  if(item)add(item.kind==='audio'?'▶ Listen':'Read',()=>openTracked(entry,item,cover),'primary');
  add(entry.kinds.includes('manga')?'Get chapters':'Download',()=>getTitle(entry),item?'':'primary');
- const site=text('a','↗');site.href=entry.url;site.target='_blank';site.rel='noopener';site.setAttribute('aria-label','Open on '+TRACKERS[entry.service]);actions.append(site);
+ const site=text('a');site.append(glyph('link'));site.href=entry.url;site.target='_blank';site.rel='noopener';site.setAttribute('aria-label','Open on '+TRACKERS[entry.service]);actions.append(site);
  cover.onclick=()=>item?openTracked(entry,item,cover):getTitle(entry);
  if(item)card.dataset.item=item.id;
  info.append(actions);card.append(cover,info);return card
@@ -1678,7 +1869,7 @@ async function removeTitle(item){
  if(!await ask('Delete “'+item.title+'”?','It is removed from your library. Files no other profile has are deleted from the server, and from Audiobookshelf if connected. This cannot be undone.','Delete'))return;
  try{
    await api('/library/'+item.id+'/delete');
-   forget(item);collection=collection.filter(i=>i.id!==item.id);redraw()
+   forget(item);setCollection(collection.filter(i=>i.id!==item.id));redraw()
  }catch(e){notify(e.message)}
 }
 function itemMenu(item,cover,x,y){

@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import me.febsho.aiobooks.core.*
+import me.febsho.aiobooks.feature.catalog.WishlistShelf
+import me.febsho.aiobooks.feature.catalog.YearGoal
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
@@ -96,27 +100,43 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
         item { Text("$greeting, ${model.username}", Modifier.padding(horizontal = 16.dp), fontSize = 22.sp,
             fontWeight = FontWeight.Bold) }
         if (recent.isNotEmpty()) item("hero") {
-            BookDeck(recent, { it.id }) { item, current ->
-                val source = "overview/hero/${item.id}"
-                Column(Modifier.fillMaxWidth().clickable { model.open(item, source) },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    model.Cover(item.cover, item.title, item.author, item.kind,
-                        Modifier.width(230.dp).driftingCover(), source, illuminate = current, pixelLimit = 1000)
-                    Text(item.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
+            val position = remember(recent.map { it.id }) { Animatable(0f) }
+            val index by remember(position) { derivedStateOf { ringFront(position.value, recent.size) } }
+            val item = recent[index]
+            val source = "overview/hero/${item.id}"
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CoverRing(model, recent, position) { book, from -> model.open(book, from) }
+                if (recent.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    recent.indices.forEach { i ->
+                        val width by animateDpAsState(if (i == index) 22.dp else 7.dp, Motion.snappy(), label = "dot")
+                        Box(Modifier.size(width, 7.dp).clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (i == index) .95f else .25f)))
+                    }
+                }
+                Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(item.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     val done = (model.positions[item.id]?.done ?: 0.0).coerceIn(0.0, 1.0)
                     Secondary("${item.author.ifEmpty { "Unknown author" }}  •  ${rounded(done * 100)}% complete")
-                    GlassButton({ model.open(item, source) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        padding = PaddingValues(vertical = 16.dp)) {
-                        Icon(if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook, null)
+                }
+                val accent = LocalAccent.current
+                GlassSurface(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(CircleShape)
+                    .background(accent.copy(alpha = .24f)).clickable { model.open(item, source) }, CircleShape) {
+                    Row(Modifier.fillMaxWidth().height(54.dp), Arrangement.Center, Alignment.CenterVertically) {
+                        Icon(if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook, null,
+                            tint = Color.White)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (item.kind == BookKind.audio) "Continue listening" else "Continue reading")
+                        Text(if (item.kind == BookKind.audio) "Continue listening" else "Continue reading",
+                            color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
-        else item("empty-hero") {
-            if (model.library.isEmpty() && model.loadingLibrary) LoadingView()
-            else Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 146.dp)
+        if (recent.isEmpty()) item("empty-hero") {
+            if (model.library.isEmpty() && model.loadingLibrary) ShelfLoading()
+            else Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 96.dp)
                 .clip(RoundedCornerShape(24.dp)).background(LocalAccent.current.copy(alpha = .16f))
                 .clickable { if (model.library.isEmpty()) model.router.select(AppTab.discovery) else model.router.showLibrary() }
                 .padding(16.dp), contentAlignment = Alignment.Center) {
@@ -124,7 +144,7 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                     style = Theme.shelfHeading, textAlign = TextAlign.Center)
             }
         }
-        item("tiles") {
+        if (model.theme.prefs.homeStats) item("tiles") {
             val accent = LocalAccent.current
             val dim = Color.White.copy(alpha = .16f)
             val goal = if (model.goal > 0) model.goal else ActivityHistory.defaultGoalMinutes
@@ -170,8 +190,11 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                 }
             }
         }
+        if (model.theme.prefs.homeGoal && (model.saved.state?.yearGoal ?: 0) > 0) item("year-goal") {
+            Box(Modifier.padding(horizontal = 16.dp)) { YearGoal(model, showProgress = true) }
+        }
         val items = model.library.sortedWith(compareByDescending<LibraryItem> { it.added }.thenBy { it.id }).take(12)
-        if (items.isNotEmpty()) item("recent") {
+        if (model.theme.prefs.homeRecent && items.isNotEmpty()) item("recent") {
             val month = model.library.count { added(it).let { d -> d.year == LocalDate.now().year && d.month == LocalDate.now().month } }
             Column(Modifier.rise(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { model.router.showLibrary() }.padding(horizontal = 16.dp).heightIn(min = 44.dp),
@@ -191,6 +214,9 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                     }
                 }
             }
+        }
+        if (model.theme.prefs.homeWishlist && !model.saved.state?.wishlist.isNullOrEmpty()) {
+            item("wishlist") { WishlistShelf(model) }
         }
     }
 }
@@ -310,10 +336,8 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
     val report = model.history.report(ranges[range], model.library, model.positions)
     val total = report.totals
     Page(insets) {
-        item {
-            Text("On this device", style = Theme.bookCaption, color = Theme.secondary)
-        }
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
+        if (model.saved.state != null) item("year-goal") { YearGoal(model, showProgress = true) }
         item("tiles") {
             val longest = report.longestDay
             val longestTime = longest?.totals?.seconds ?: 0.0
@@ -328,8 +352,8 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
                 Triple("Active days", "${total.activeDays}", "of ${report.days.size}"),
                 Triple("Daily average", time(total.dailyAverage), "on active days"),
                 Triple("Longest day", time(longestTime), if (longestTime > 0) longest?.let { date(it.date, "MMM d") } else null),
-                Triple("Current streak", "${report.streak.current}", "days in a row"),
-                Triple("Best streak", "${report.streak.best}", "days"),
+                Triple("Current streak", "${report.streak.current}", if (report.streak.current == 1) "day in a row" else "days in a row"),
+                Triple("Best streak", "${report.streak.best}", if (report.streak.best == 1) "day" else "days"),
             )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 tiles.chunked(2).forEach { pair ->

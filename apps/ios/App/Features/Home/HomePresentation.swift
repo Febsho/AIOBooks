@@ -77,7 +77,7 @@ struct HomePage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22, content: content)
+            LazyVStack(alignment: .leading, spacing: 24, content: content)
                 .padding(16)
                 .frame(maxWidth: 1120)
                 .frame(maxWidth: .infinity)
@@ -103,7 +103,7 @@ struct HomePage<Content: View>: View {
     }
 
     static func tileColumns(_ size: DynamicTypeSize) -> [GridItem] {
-        [GridItem(.adaptive(minimum: size.isAccessibilitySize ? 290 : 148), spacing: 10, alignment: .top)]
+        [GridItem(.adaptive(minimum: size.isAccessibilitySize ? 290 : 148), spacing: 12, alignment: .top)]
     }
 }
 
@@ -168,7 +168,7 @@ struct HomeCard<Content: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.045), in: .rect(cornerRadius: 20))
+        .quietCard()
     }
 }
 
@@ -186,8 +186,8 @@ struct HomeTile: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(14)
-        .background(.primary.opacity(0.045), in: .rect(cornerRadius: 16))
+        .padding(12)
+        .quietCard()
         .accessibilityElement(children: .combine)
     }
 }
@@ -220,7 +220,7 @@ struct HomeLibraryStatus: View {
         if let message = model.libraryError {
             ErrorView(message: message) { Task { await model.refreshLibrary() } }
         } else if model.loadingLibrary && model.library.isEmpty {
-            LoadingView().padding(.vertical, 20)
+            CatalogShelfPlaceholder()
         }
     }
 }

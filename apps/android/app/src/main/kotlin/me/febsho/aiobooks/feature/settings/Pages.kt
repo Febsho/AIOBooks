@@ -27,10 +27,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.feature.catalog.MenuPicker
+import me.febsho.aiobooks.feature.catalog.YearGoal
 import me.febsho.aiobooks.feature.catalog.catalogLanguages
+import me.febsho.aiobooks.feature.catalog.catalogKinds
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
 
@@ -104,7 +108,10 @@ fun SettingsView(model: AppModel, insets: PaddingValues) {
     val theme = model.theme
     val p = theme.prefs
     var picking by remember { mutableStateOf(false) }
-    var chapters by remember { mutableStateOf(model.app.storage.getBoolean("aio.onlineChapters", true)) }
+    var reset by remember { mutableStateOf(false) }
+    var clearCovers by remember { mutableStateOf(false) }
+    var storageRevision by remember { mutableIntStateOf(0) }
+    val chapters = p.onlineChapters ?: model.app.storage.getBoolean("aio.onlineChapters", true)
     val accent = LocalAccent.current
     Page(insets, horizontal = 0) {
         item {
@@ -120,26 +127,61 @@ fun SettingsView(model: AppModel, insets: PaddingValues) {
                 FormRow("Own colour", chevron = false, onClick = { picking = true }) {
                     Box(Modifier.size(26.dp).clip(CircleShape).background(accent))
                 }
-                PickerRow("Animations", p.motion, listOf("full" to "Full", "reduced" to "Reduced"), divider = false) {
+                PickerRow("Animations", p.motion, listOf("full" to "Full", "reduced" to "Reduced")) {
                     theme.prefs = p.copy(motion = it)
                 }
+                PickerRow("Cover size", p.covers, sizeOptions) { theme.prefs = p.copy(covers = it) }
+                PreferenceSwitch("Short titles", p.shortTitles) { theme.prefs = p.copy(shortTitles = it) }
+                PreferenceSwitch("Haptics", p.haptics) { theme.prefs = p.copy(haptics = it) }
             }
         }
         item {
-            FormSection(header = "General") {
+            FormSection(header = "Overview") {
                 PickerRow("Start page", p.start, AppTab.entries.filter { it != AppTab.search }.map { it.title to it.title }) {
                     theme.prefs = p.copy(start = it)
                 }
-                PickerRow("Source language", theme.language, catalogLanguages) { theme.language = it }
-                PickerRow("Daily goal", "${model.goal}", ActivityHistory.goalMinutes.map { "$it" to "$it min" },
-                    divider = false) { model.goal = it.toInt() }
+                PreferenceSwitch("Statistics", p.homeStats) { theme.prefs = p.copy(homeStats = it) }
+                PreferenceSwitch("Yearly goal", p.homeGoal) { theme.prefs = p.copy(homeGoal = it) }
+                PreferenceSwitch("Recently added", p.homeRecent) { theme.prefs = p.copy(homeRecent = it) }
+                PreferenceSwitch("Wishlist", p.homeWishlist) { theme.prefs = p.copy(homeWishlist = it) }
             }
         }
         item {
-            FormSection(header = "Listening and reading") {
-                FormRow("Look up chapters online", chevron = false) {
-                    IOSSwitch(chapters, { chapters = it; model.app.storage.edit().putBoolean("aio.onlineChapters", it).apply() })
+            FormSection(header = "Discovery") {
+                PickerRow("Start category", p.discoveryKind, catalogKinds.map { it.rawValue to it.singular() }) { value ->
+                    theme.prefs = p.copy(discoveryKind = value)
+                    model.discoveryCategory = catalogKinds.first { it.rawValue == value }
                 }
+                PickerRow("Language", model.saved.language, discoveryLanguages, select = model.saved::selectLanguage)
+                PickerRow("Source language", theme.language, catalogLanguages) { theme.language = it }
+                PreferenceSwitch("Hide titles in my library", p.hideOwned) { theme.prefs = p.copy(hideOwned = it) }
+            }
+        }
+        model.saved.state?.let { saved ->
+            item("followed-authors") {
+                FormSection(header = "Followed authors") {
+                    if (saved.authors.isEmpty()) FormRow("No followed authors", divider = false)
+                    saved.authors.forEach { author ->
+                        FormRow(author.name) {
+                            GlassButton({ model.saved.unfollow(author.name) }) { Text("Unfollow") }
+                        }
+                    }
+                }
+            }
+            item("hidden-titles") {
+                FormSection(header = "Hidden titles") {
+                    if (saved.hidden.isEmpty()) FormRow("No hidden titles", divider = false)
+                    saved.hidden.forEach { book ->
+                        FormRow(book.title, subtitle = book.author) {
+                            GlassButton({ model.saved.restore(book.id) }) { Text("Restore") }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            FormSection(header = "Listening") {
+                PreferenceSwitch("Skip silence", model.playback.skipSilence, model.playback::changeSkipSilence)
                 PickerRow("Skip buttons", p.skip, listOf("10", "15", "30", "45").map { it to "$it sec" }) {
                     theme.prefs = p.copy(skip = it)
                 }
@@ -149,21 +191,65 @@ fun SettingsView(model: AppModel, insets: PaddingValues) {
                 PickerRow("Rewind after a pause", p.rewind,
                     listOf("0" to "Off", "5" to "5 sec", "10" to "10 sec", "30" to "30 sec"),
                     "When you resume after 30 seconds or more") { theme.prefs = p.copy(rewind = it) }
-                PickerRow("Page turn", p.turn, listOf("flip" to "Curl", "fade" to "Fade", "none" to "Instant"),
-                    "For titles you have not set yourself", divider = false) { theme.prefs = p.copy(turn = it) }
+                PreferenceSwitch("Look up chapters online", chapters) {
+                    theme.prefs = p.copy(onlineChapters = it)
+                }
+                PickerRow("Default sleep timer", p.sleep, listOf("0" to "Off") + listOf(15, 30, 45, 60).map { "$it" to "$it min" },
+                    "Starts by itself from 10 pm to 5 am", divider = false) { theme.prefs = p.copy(sleep = it) }
             }
         }
         item {
-            FormSection {
+            FormSection(header = "Reading") {
+                PickerRow("Page turn", p.turn, listOf("flip" to "Curl", "fade" to "Fade", "none" to "Instant"),
+                    "For titles you have not set yourself") { theme.prefs = p.copy(turn = it) }
+                PreferenceSwitch("Keep screen on while reading", p.awake) { theme.prefs = p.copy(awake = it) }
+                PickerRow("Default text size", p.textSize, sizeOptions, divider = false) { theme.prefs = p.copy(textSize = it) }
+            }
+        }
+        item {
+            FormSection(header = "Goals") {
+                PickerRow("Daily goal", "${model.goal}", ActivityHistory.goalMinutes.map { "$it" to "$it min" },
+                    divider = model.saved.state != null) { model.goal = it.toInt() }
+                if (model.saved.state != null) Box(Modifier.padding(12.dp)) { YearGoal(model) }
+            }
+        }
+        item {
+            FormSection(header = "Notifications") {
+                PreferenceSwitch("New books from followed authors", p.notifyAuthors) { theme.prefs = p.copy(notifyAuthors = it) }
+            }
+        }
+        item {
+            FormSection(header = "Storage") {
+                val sizes by produceState<Pair<Long, Long>?>(null, model.titles, storageRevision) {
+                    value = withContext(Dispatchers.IO) {
+                        val offline = java.io.File(model.directory, "offline")
+                        val downloads = offline.listFiles().orEmpty().filter { it.isDirectory && it.name != "covers" }
+                            .sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+                        val covers = java.io.File(offline, "covers").listFiles().orEmpty().sumOf { it.length() }
+                        downloads to covers
+                    }
+                }
+                val context = LocalContext.current
+                sizes?.let { (downloads, covers) ->
+                    FormRow("Downloads") { Secondary(android.text.format.Formatter.formatShortFileSize(context, downloads)) }
+                    FormRow("Cached covers") { Secondary(android.text.format.Formatter.formatShortFileSize(context, covers)) }
+                }
+                FormRow("Clear cover cache", onClick = { clearCovers = true })
+                PreferenceSwitch("Wi-Fi only downloads", p.wifiOnly) { theme.prefs = p.copy(wifiOnly = it) }
+            }
+        }
+        item {
+            FormSection(header = "Account and data") {
                 FormRow("Sync", icon = Icons.Default.Sync, onClick = { model.router.push(Route.sync) })
                 FormRow("Tracking", icon = Icons.Default.LibraryBooks, onClick = { model.router.push(Route.trackers) })
-                FormRow("Data on this device", icon = Icons.Default.Archive, divider = false,
-                    onClick = { model.router.push(Route.backup) })
+                FormRow("Connections", icon = Icons.Default.Link, onClick = { model.router.push(Route.connections) })
+                FormRow("Backup", icon = Icons.Default.Archive, onClick = { model.router.push(Route.backup) })
+                FormRow("Reset settings to defaults", divider = false, onClick = { reset = true })
             }
         }
         item {
             val context = LocalContext.current
-            FormSection(header = "App", footer = Updater.status.ifEmpty { null }) {
+            FormSection(header = "About", footer = Updater.status.ifEmpty { null }) {
                 FormRow("Version", chevron = false) { Secondary(BuildConfig.VERSION_NAME) }
                 val release = Updater.available
                 FormRow(if (release != null) "Update to ${release.version}" else "Check for updates",
@@ -173,6 +259,29 @@ fun SettingsView(model: AppModel, insets: PaddingValues) {
         }
     }
     if (picking) ColourSheet(model, accent) { picking = false }
+    if (clearCovers) ConfirmPreference("Clear cover cache?", "Downloaded books and progress are kept.",
+        { clearCovers = false }) {
+        model.scope.launch { model.covers.clear(); storageRevision++ }
+    }
+    if (reset) ConfirmPreference("Reset settings?", "Your account, progress and history are kept.", { reset = false }) {
+        theme.prefs = Preferences(discoveryLanguage = "", onlineChapters = true)
+        theme.language = ""
+        model.discoveryCategory = BookKind.audio
+        model.goal = ActivityHistory.defaultGoalMinutes
+        model.playback.changeSkipSilence(false)
+    }
+}
+
+private val sizeOptions = listOf("small" to "Small", "medium" to "Medium", "large" to "Large")
+
+@Composable
+private fun PreferenceSwitch(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    FormRow(title, chevron = false) { IOSSwitch(checked, change, tint = LocalAccent.current) }
+}
+
+@Composable
+private fun ConfirmPreference(title: String, message: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    ConfirmationDialog(title, message, listOf(BookAction("Confirm") { confirm() }), dismiss)
 }
 
 /** Runs one server call for a settings card and keeps its progress and error text. */
@@ -540,6 +649,8 @@ fun ConnectionsView(model: AppModel, insets: PaddingValues) {
             item("indexers") {
                 FormSection(header = "Indexer") {
                     val hosts = data.sources.mapNotNull { Uri.parse(it.url).host?.lowercase() }.toSet()
+                    if (data.builtins.isEmpty() && data.sources.isEmpty())
+                        Secondary("Add an indexer to search for titles.", Modifier.padding(16.dp))
                     data.builtins.filter { it.host.lowercase() !in hosts }.forEach { builtin ->
                         val draft = Draft(ConnectionType.indexer, "prowlarr-${builtin.id}", builtin.name,
                             address = builtin.url, name = builtin.name)

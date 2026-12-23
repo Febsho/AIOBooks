@@ -88,8 +88,13 @@ fun TrackerList(model: AppModel, service: TrackerService, query: String, insets:
         val failure = error
         when {
             failure != null -> item { ErrorView(failure) { attempt++ } }
-            entries == null -> item { LoadingView("Loading your $name list …") }
-            entries!!.isEmpty() -> item { EmptyView("Your list is empty.", androidx.compose.material.icons.Icons.AutoMirrored.Filled.LibraryBooks) }
+            entries == null -> item { ShelfLoading() }
+            matches.isEmpty() -> item {
+                EmptyView(if (search.isEmpty()) "Your list is empty." else "No matching titles.",
+                    androidx.compose.material.icons.Icons.AutoMirrored.Filled.LibraryBooks) {
+                    GlassButton({ model.router.select(AppTab.discovery) }) { Text("Open Discovery") }
+                }
+            }
             else -> {
                 item { Secondary("${matches.size} ${if (matches.size == 1) "title" else "titles"} on $name") }
                 statuses.forEach { (status, label) ->

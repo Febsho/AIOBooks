@@ -7,12 +7,36 @@ import SwiftUI
   @State private var theme = Theme()
   var body: some Scene {
     WindowGroup { RootView().environment(session).environment(theme) }
+      .backgroundTask(.appRefresh(SavedLibrary.refreshID)) {
+        await session.restore()
+        while await session.restoring {
+          do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
+        guard let model = await session.model else { return }
+        await model.saved.load(model)
+        await SavedLibrary.scheduleRefresh()
+        await model.saved.authorNews(model)
+      }
   }
 }
 
 struct RootView: View {
   @State private var incomingClub: URL?
   @State private var pendingBook: String?
+  @Environment(\.scenePhase) private var phase
+
+  private func openShortcut() {
+    guard let model = session.model, let action = BookShortcutRequest.shared.action else { return }
+    BookShortcutRequest.shared.action = nil
+    switch action {
+    case .continueListening: model.requestContinueListening()
+    case .random:
+      model.router.media = nil
+      model.router.paths[.discovery] = []
+      model.router.tab = .discovery
+      model.router.randomRequested = true
+    }
+  }
 
   private func continueBook() {
     guard let model = session.model, let pendingBook else { return }
@@ -43,6 +67,7 @@ struct RootView: View {
     .environment(\.canvasColor, canvas)
     .environment(\.reducedMotion, calm)
     .tint(theme.accent(session.model?.category ?? .audio))
+    .environment(\.accent, theme.accent(session.model?.category ?? .audio))
     .animation(calm ? nil : .smooth, value: session.model?.accountID)
     .onOpenURL { url in
       if url.isFileURL, url.pathExtension.lowercased() == "aioclub" {
@@ -55,7 +80,25 @@ struct RootView: View {
       pendingBook = url.lastPathComponent
       continueBook()
     }
-    .onChange(of: session.model?.accountID) { continueBook() }
+    .onChange(of: session.model?.accountID) {
+      continueBook()
+      openShortcut()
+    }
+    .onChange(of: BookShortcutRequest.shared.action, initial: true) { openShortcut() }
+    .task(id: session.model?.accountID) {
+      guard let model = session.model else { return }
+      await model.saved.load(model)
+      await model.saved.authorNews(model)
+      if model.saved.state?.authors.isEmpty == false { await SavedLibrary.scheduleRefresh() }
+    }
+    .onChange(of: phase) {
+      guard phase == .active, let model = session.model else { return }
+      Task {
+        await model.saved.load(model)
+        await model.saved.authorNews(model)
+        if model.saved.state?.authors.isEmpty == false { await SavedLibrary.scheduleRefresh() }
+      }
+    }
     .task { await session.restore() }
     .modifier(UpdateOffer())
   }
@@ -90,12 +133,12 @@ struct Shell: View {
     .tabBarMinimizeBehavior(.onScrollDown)
     .miniPlayer(enabled: model.playback.accessory != nil)
     .environment(\.effectsPaused, router.media != nil || model.failure != nil)
-    .sheet(item: presentation(audio: true), onDismiss: model.openRequestedTitle) { media in
+    .sheet(item: presentation(audio: true), onDismiss: openPendingMedia) { media in
       AudioPlayerView(item: media.item)
         .presentationDragIndicator(.visible)
         .presentationBackground(.clear)
     }
-    .fullScreenCover(item: presentation(audio: false), onDismiss: model.openRequestedTitle) { media in
+    .fullScreenCover(item: presentation(audio: false), onDismiss: openPendingMedia) { media in
       ReaderView(item: media.item).bookZoom(media.source, in: zoom, reduce: reduce)
     }
     .environment(\.coverNamespace, zoom)
@@ -118,6 +161,11 @@ struct Shell: View {
       Text(model.failure ?? "")
     }
   }
+  private func openPendingMedia() {
+    model.openRequestedTitle()
+    model.continueListeningIfReady()
+  }
+
   private func presentation(audio: Bool) -> Binding<MediaPresentation?> {
     Binding {
       guard let media = router.media, (media.item.kind == .audio) == audio else { return nil }

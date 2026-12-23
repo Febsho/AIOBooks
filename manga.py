@@ -1,4 +1,6 @@
 """Series metadata for Japanese manga. Never treat a series score as a volume score."""
+from datetime import date
+
 import html
 import re
 import threading
@@ -28,7 +30,7 @@ query ($search:String, $sort:[MediaSort], $genre:String) {
     media(type:MANGA, format:MANGA, countryOfOrigin:"JP", isAdult:false,
           search:$search, sort:$sort, genre:$genre) {
       id title {english romaji native} synonyms description genres
-      coverImage {extraLarge large} startDate {year} status volumes chapters
+      coverImage {extraLarge large} startDate {year month day} status volumes chapters
       averageScore stats {scoreDistribution {amount}}
       staff(perPage:8) {edges {role node {name {full}}}}
     }
@@ -48,7 +50,7 @@ def document(x, mal=False):
         key = x['mal_id']
         titles = [x.get('title_english'), x.get('title'), x.get('title_japanese'), *(x.get('title_synonyms') or [])]
         names = [' '.join(reversed(a['name'].split(', '))) for a in x.get('authors', [])]
-        year = x['published']['prop']['from'].get('year')
+        start = x['published']['prop']['from']
         cover = x['images']['jpg'].get('large_image_url')
         genres = [g['name'] for g in x.get('genres', [])]
         provider, url = 'MyAnimeList', f'https://myanimelist.net/manga/{key}'
@@ -59,19 +61,25 @@ def document(x, mal=False):
         titles = [x['title'].get(k) for k in ('english','romaji','native')] + (x.get('synonyms') or [])
         names = [e['node']['name']['full'] for e in (x.get('staff') or {}).get('edges') or []
                  if re.search('story|art|original creator', e['role'], re.I) and 'assistant' not in e['role'].lower()]
-        year = (x.get('startDate') or {}).get('year')
+        start = x.get('startDate') or {}
         cover = (x.get('coverImage') or {}).get('extraLarge') or (x.get('coverImage') or {}).get('large')
         genres = x.get('genres') or []
         provider, url = 'AniList', f'https://anilist.co/manga/{key}'
         score = (x.get('averageScore') or 0)/20
         count = sum(d['amount'] for d in (x.get('stats') or {}).get('scoreDistribution') or [])
         desc = x.get('description')
+    year = start.get('year')
+    try:
+        published = date(year, start.get('month'), start.get('day')).isoformat()
+    except (TypeError, ValueError):
+        published = ''
     aliases = list(dict.fromkeys(t.strip() for t in titles if t and t.strip()))
     status = x.get('status')
-    fields = {'Original title':titles[2], 'Rōmaji':titles[1] if not mal else None,
+    fields = {'Published':published, 'Original title':titles[2], 'Rōmaji':titles[1] if not mal else None,
               'Status':STATUS.get(status,status), 'Volumes':x.get('volumes'), 'Chapters':x.get('chapters')}
     return dict(id=f'{provider}:{key}', kind='manga', title=aliases[0], aliases=aliases[1:12],
-                author=', '.join(dict.fromkeys(n for n in names if n)), year=year, cover=cover or '',
+                author=', '.join(dict.fromkeys(n for n in names if n)), authorNames=[n for n in names if n],
+                year=year, cover=cover or '',
                 description=html.unescape(re.sub('<[^>]+>', ' ', desc or ''))[:6000],
                 subjects=genres, metadataSource=provider, seriesUrl=url,
                 metadata={k:v for k,v in fields.items() if v and v!=aliases[0]},

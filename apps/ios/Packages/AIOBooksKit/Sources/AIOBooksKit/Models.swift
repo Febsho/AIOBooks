@@ -42,9 +42,15 @@ public struct Book: Codable, Sendable, Equatable {
     public let kind: BookKind
     public let title: String
     public let author: String
+    public let authorNames: [String]
     public let cover: String
     public let year: JSONValue?
     public let description: String
+    public let short: String
+    public let lang: String
+    public let genres: [String]
+    let catalogFields: JSONObject
+    public var shortTitle: String { short.isEmpty ? title : short }
     public let catalogLang: String
     public let coverEdition: String?
     public let coverIsbns: [String]
@@ -56,15 +62,25 @@ public struct Book: Codable, Sendable, Equatable {
     public let aliases: [String]
     public let localizedTitles: [String:[String]]
 
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, author, authorNames, cover, year, description, short, lang, genres, catalogLang
+        case coverEdition, coverIsbns, subjects, rating, metadata, metadataSource, seriesUrl, aliases, localizedTitles
+    }
+
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decodeIfPresent(String.self, forKey: .id) ?? ""
         kind = try values.decodeIfPresent(BookKind.self, forKey: .kind) ?? .init(rawValue: "")
         title = try values.decodeIfPresent(String.self, forKey: .title) ?? ""
         author = try values.decodeIfPresent(String.self, forKey: .author) ?? ""
+        authorNames = try values.decodeIfPresent([String].self, forKey: .authorNames) ?? []
         cover = try values.decodeIfPresent(String.self, forKey: .cover) ?? ""
         year = try values.decodeIfPresent(JSONValue.self, forKey: .year)
         description = try values.decodeIfPresent(String.self, forKey: .description) ?? ""
+        short = try values.decodeIfPresent(String.self, forKey: .short) ?? ""
+        lang = try values.decodeIfPresent(String.self, forKey: .lang) ?? ""
+        genres = try values.decodeIfPresent([String].self, forKey: .genres) ?? []
+        catalogFields = try decoder.singleValueContainer().decode(JSONObject.self)
         catalogLang = try values.decodeIfPresent(String.self, forKey: .catalogLang) ?? ""
         coverEdition = try values.decodeIfPresent(String.self, forKey: .coverEdition)
         coverIsbns = try values.decodeIfPresent([String].self, forKey: .coverIsbns) ?? []
@@ -76,9 +92,17 @@ public struct Book: Codable, Sendable, Equatable {
         aliases = try values.decodeIfPresent([String].self, forKey: .aliases) ?? []
         localizedTitles = try values.decodeIfPresent([String:[String]].self, forKey: .localizedTitles) ?? [:]
     }
+    public func encode(to encoder: any Encoder) throws {
+        try catalogFields.encode(to: encoder)
+    }
 }
 
 public struct CatalogGroup: Codable, Sendable, Equatable {
+    public init(title: String, items: [Book]) {
+        self.title = title
+        self.items = items
+    }
+
     public let title: String
     public let items: [Book]
 

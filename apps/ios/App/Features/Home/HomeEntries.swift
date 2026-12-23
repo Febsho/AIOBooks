@@ -25,8 +25,15 @@ struct OverviewView: View {
                 } else if !model.library.isEmpty || (!model.loadingLibrary && model.libraryError == nil) {
                     emptyHero
                 }
-                statistics(report)
-                recentShelf(at: date)
+                if theme.prefs.homeStats { statistics(report) }
+                if theme.prefs.homeGoal, (model.saved.state?.yearGoal ?? 0) > 0 {
+                    YearGoalCard(date: date)
+                }
+                if theme.prefs.homeRecent { recentShelf(at: date) }
+                if theme.prefs.homeWishlist {
+                    SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [],
+                                   source: "overview/wishlist")
+                }
             }
             // A new most-recent title turns back to the front.
             .onChange(of: recent.map(\.id)) { position = 0 }
@@ -149,7 +156,7 @@ struct OverviewView: View {
                     .animation(reduceMotion ? nil : .smooth, value: done)
             }
         }
-        .sensoryFeedback(.selection, trigger: goal) { _, _ in !reduceMotion }
+        .sensoryFeedback(.selection, trigger: goal) { _, _ in theme.prefs.haptics }
     }
 
     private func statTile<Graphic: View>(_ value: String, _ label: String, hint: String,

@@ -5,6 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.work.*
@@ -32,6 +35,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val profile = Profile(requireNotNull(inputData.getString("server")), requireNotNull(inputData.getString("user")))
+            val wifiOnly = ThemePreferences(app.storage).prefs.wifiOnly
+            val connectivity = app.getSystemService(ConnectivityManager::class.java)
+            val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            if (wifiOnly && network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+                return@withContext Result.retry()
+            }
             val endpoint = Endpoint(profile.server)
             val client = app.client(endpoint, profile.username)
             val library = app.library(profile.accountID)
@@ -106,10 +115,16 @@ fun AppModel.download(item: LibraryItem, options: ReaderOptions = ReaderOptions(
             titles = downloads.titles
             if (!active || title.complete || titles[id]?.identity != title.identity) return@launch
             val name = workName(title.identity)
+            val constraints = Constraints.Builder()
+            if (theme.prefs.wifiOnly) {
+                val wifi = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+                constraints.setRequiredNetworkRequest(wifi, NetworkType.CONNECTED)
+            } else constraints.setRequiredNetworkType(NetworkType.CONNECTED)
             val request = OneTimeWorkRequestBuilder<DownloadWorker>().addTag(accountID)
                 .setInputData(workDataOf("identity" to title.identity, "server" to profile.server,
                     "user" to username, "credential" to client.credential()))
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+                .setConstraints(constraints.build()).build()
             // KEEP reattaches to a job restored by WorkManager after process death.
             val operation = work.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request)
             withContext(Dispatchers.IO) { operation.result.get() }

@@ -16,8 +16,8 @@ struct StatisticsView: View {
                                               positions: model.positions, at: date)
             let library = Dictionary(model.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             HomePage(resetTooltipOn: range.rawValue) {
-                Text("On this device").font(.bookCaption).foregroundStyle(.secondary)
                 rangePicker
+                YearGoalCard(date: date)
                 HomeLibraryStatus()
                 summary(report)
                 timeChart(report)
@@ -92,8 +92,8 @@ struct StatisticsView: View {
             HomeTile(name: "Daily average", value: HomeText.duration(total.dailyAverage), note: "on active days")
             HomeTile(name: "Longest day", value: HomeText.duration(longestTime),
                      note: longestTime > 0 ? longest.map { HomeText.date($0.date, "MMM d") } : nil)
-            HomeTile(name: "Current streak", value: String(report.streak.current), note: "days in a row")
-            HomeTile(name: "Best streak", value: String(report.streak.best), note: "days")
+            HomeTile(name: "Current streak", value: String(report.streak.current), note: HomeText.days(report.streak.current) + " in a row")
+            HomeTile(name: "Best streak", value: String(report.streak.best), note: HomeText.days(report.streak.best))
         }
     }
 

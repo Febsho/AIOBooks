@@ -49,7 +49,7 @@ private struct Arrival: ViewModifier {
     guard !arrived else { return }
     withAnimation(
       reduce || paused || phase != .active
-        ? nil : .smooth(duration: 0.48).delay(Double(index % 5) * 0.055)
+        ? nil : .smooth(duration: 0.25).delay(Double(index % 5) * 0.02)
     ) { arrived = true }
   }
 }
@@ -67,7 +67,7 @@ private struct CoverTilt: ViewModifier {
         .degrees(active ? Double(direction) * 13 : 0),
         axis: (x: -0.35, y: 1, z: 0), perspective: 0.65
       )
-      .animation(active ? .spring(duration: 0.38, bounce: 0.23) : nil, value: direction)
+      .animation(active ? .spring(duration: 0.30, bounce: 0.15) : nil, value: direction)
       .gesture(TiltPan(direction: $direction, enabled: active))
       .onDisappear { direction = 0 }
   }

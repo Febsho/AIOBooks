@@ -16,6 +16,8 @@ extension LibraryItem {
 }
 
 struct LibraryView: View {
+  @Environment(\.accent) private var accent
+  @Environment(Theme.self) private var theme
   @Environment(AppModel.self) private var model
   @Environment(\.dynamicTypeSize) private var type
   @Environment(\.displayScale) private var scale
@@ -47,7 +49,7 @@ struct LibraryView: View {
   }
   private func detail(_ b: LibraryItem) -> String {
     guard let p = position(b) else { return "" }
-    if p.done >= 0.95 { return "✓ Finished" }
+    if p.done >= ActivityHistory.finishedThreshold { return "✓ Finished" }
     if b.kind == .audio { return libraryTime(p.value ?? 0) }
     if let v = p.value { return "Page \((v+1).formatted(.number.precision(.fractionLength(0))))" }
     return p.done.formatted(.percent.precision(.fractionLength(0)))
@@ -122,6 +124,9 @@ struct LibraryView: View {
         let controls = type >= .xxLarge
           ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         controls {
+          Text("\(books.count) " + (books.count == 1 ? "title" : "titles"))
+            .foregroundStyle(.secondary)
+          if type < .xxLarge { Spacer(minLength: 0) }
           Picker("Group library", selection: $sort) {
             ForEach(["Recently opened", "Title A–Z", "Author", "Series", "Genre"], id: \.self) {
               Text($0)
@@ -135,24 +140,32 @@ struct LibraryView: View {
           }
         }.pickerStyle(.menu)
         if (model.loadingLibrary && model.library.isEmpty) || busy {
-          LoadingView(message: busy ? "Loading …" : "Loading library …")
+          if busy { LoadingView() }
+          else { CatalogShelfPlaceholder().accessibilityLabel("Loading library") }
         } else if let error = model.libraryError, model.library.isEmpty {
           ErrorView(message: error) { Task { await model.refreshLibrary() } }
-        } else if books.isEmpty {
-          ContentUnavailableView(
-            model.library.isEmpty
-              ? "Your library is empty. Imported titles will appear here." : "No matching titles.",
-            systemImage: "books.vertical")
         } else {
-          Text("\(books.count) " + (books.count == 1 ? "title" : "titles")).foregroundStyle(
-            .secondary)
           if q.isEmpty, sort == "Recently opened",
-            let b = books.first(where: { (position($0)?.done ?? 1) < 0.95 })
+            let b = books.first(where: { (position($0)?.done ?? 1) < ActivityHistory.finishedThreshold })
           {
             ribbon(b)
           }
+          if filter == "All", q.isEmpty {
+            SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [],
+                           source: "library/wishlist", tileWidth: 104)
+          }
+          if books.isEmpty {
+            ContentUnavailableView {
+              Label(model.library.isEmpty ? "Your library is empty" : "No matching titles", systemImage: "books.vertical")
+            } actions: {
+              Button(model.library.isEmpty ? "Browse Discovery" : "Show all titles") {
+                if model.library.isEmpty { model.router.tab = .discovery }
+                else { query = ""; filter = "All"; facet = "" }
+              }.buttonStyle(.glass)
+            }
+          }
           LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: min(width, 260)), spacing: 16, alignment: .top)],
+            columns: [GridItem(.adaptive(minimum: min(width * theme.prefs.coverScale, 260)), spacing: 16, alignment: .top)],
             spacing: 22
           ) {
             ForEach(books, id: \.id) { b in card(b, illuminate: b.id == books.first?.id) }
@@ -179,7 +192,7 @@ struct LibraryView: View {
         }
         Spacer()
         Image(systemName: b.kind == .audio ? "play.fill" : "arrow.right")
-      }.padding().background(.quaternary, in: .rect(cornerRadius: 22))
+      }.padding(16).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
     }.buttonStyle(.plain)
   }
   private var chips: some View {
@@ -194,7 +207,7 @@ struct LibraryView: View {
             model.category = booksKind(name) ?? .audio
           }
           .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(
-            filter == name ? Color.accentColor : Color.secondary
+            filter == name ? accent : Color.secondary
           )
           .accessibilityAddTraits(filter == name ? .isSelected : [])
         }
@@ -235,13 +248,13 @@ struct LibraryView: View {
         } label: {
           Image(systemName: "ellipsis").frame(width: 36, height: 36)
             .foregroundStyle(.white).background(.black.opacity(0.54), in: Circle())
-            .overlay { Circle().strokeBorder(.white.opacity(0.24)) }
+            .frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Options for " + b.title).padding(5)
       }
       .rise(lazyCell: true)
   }
   private func downloadOptions(_ item: LibraryItem) -> ReaderOptions {
-    let paper = LibraryPaper.saved(for: item.kind, account: model.accountID)
+    let paper = LibraryPaper.saved(for: item.kind, account: model.accountID, itemID: item.id)
     let reflows = item.files.contains { file in
       ["epub", "mobi", "fb2"].contains(file.ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
     }
@@ -255,7 +268,7 @@ struct LibraryView: View {
     Button("View details", systemImage: "info.circle") { details = b }
     DownloadActions(item: b, options: downloadOptions(b))
     Button("Edit metadata", systemImage: "pencil") { model.router.push(.editor(b.id)) }
-    if (position(b)?.done ?? 0) < 0.95 {
+    if (position(b)?.done ?? 0) < SavedState.finishedThreshold {
       Button("Mark as finished", systemImage: "checkmark") { change(b, finish: true) }
     }
     if position(b) != nil {

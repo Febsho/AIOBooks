@@ -5,11 +5,14 @@ import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,11 +41,17 @@ import me.febsho.aiobooks.kit.*
 
 class MainActivity : ComponentActivity() {
     private val session get() = (application as BooksApp).session
+    private val authorNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) session.model?.saved?.notificationGranted()
+    }
+
+    internal fun requestAuthorNotifications() {
+        authorNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
-        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         session.restore(intent)
         if (BuildConfig.DEBUG) intent.getStringExtra("updateFeed")?.let { Updater.feed = it }
         Updater.check(this, quiet = true)
@@ -56,6 +65,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun open(intent: Intent) {
+        when (val action = intent.action) {
+            ACTION_CONTINUE, ACTION_RANDOM, ACTION_AUTHOR_NEWS -> {
+                session.requestShortcut(action)
+                return
+            }
+        }
         val data = intent.data ?: return
         if (data.scheme == "content" || data.scheme == "file") {
             intent.data = null
@@ -74,25 +89,26 @@ class MainActivity : ComponentActivity() {
 private fun Root(session: Session) {
     val model = session.model
     val prefs = session.theme.prefs
-    AIOBooksTheme(theme = prefs.theme, accent = prefs.accent,
-        kind = model?.category?.rawValue ?: "audio", motion = prefs.motion) {
-        Box(Modifier.fillMaxSize().background(Theme.background(prefs.theme))) {
-            when {
-                model != null -> key(model.accountID) { Shell(model) }
-                session.restoring -> LoadingView("AIOBooks", Modifier.align(Alignment.Center))
-                else -> SignInView(session)
-            }
-            val release = Updater.available
-            if (Updater.offered && release != null) {
-                val context = androidx.compose.ui.platform.LocalContext.current
-                ConfirmationDialog("Version ${release.version} is available",
-                    release.notes.take(400).ifBlank { "Update AIOBooks now?" },
-                    listOf(BookAction("Update") { Updater.install(context) }), { Updater.offered = false })
+    CompositionLocalProvider(LocalHaptics provides prefs.haptics) {
+        AIOBooksTheme(theme = prefs.theme, accent = prefs.accent,
+            kind = model?.category?.rawValue ?: "audio", motion = prefs.motion) {
+            Box(Modifier.fillMaxSize().background(Theme.background(prefs.theme))) {
+                when {
+                    model != null -> key(model.accountID) { Shell(model) }
+                    session.restoring -> LoadingView("AIOBooks", Modifier.align(Alignment.Center))
+                    else -> SignInView(session)
+                }
+                val release = Updater.available
+                if (Updater.offered && release != null) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    ConfirmationDialog("Version ${release.version} is available",
+                        release.notes.take(400).ifBlank { "Update AIOBooks now?" },
+                        listOf(BookAction("Update") { Updater.install(context) }), { Updater.offered = false })
+                }
             }
         }
     }
 }
-
 
 @Composable
 private fun Shell(model: AppModel) {
@@ -104,6 +120,7 @@ private fun Shell(model: AppModel) {
     val entry = router.top
     val state = key(entry.key) { rememberBarState() }
     val playing = model.playback.accessory != null
+    val calm = LocalReducedMotion.current
     CoverTransitions {
         PauseEffects(media != null) {
             BookScaffold(
@@ -132,20 +149,25 @@ private fun Shell(model: AppModel) {
             ) { insets ->
                 AnimatedContent(entry, contentKey = { it.key }, transitionSpec = {
                     val push = targetState.tab == initialState.tab && targetState.depth > initialState.depth
-                    (if (push) fadeIn(tween(220)) + slideInHorizontally(Motion.smooth()) { it / 4 } else fadeIn(tween(220))) togetherWith
-                        fadeOut(tween(160))
+                    if (calm) EnterTransition.None togetherWith ExitTransition.None
+                    else (if (push) fadeIn(tween(240)) + slideInHorizontally(Motion.smooth()) { it / 4 }
+                        else fadeIn(tween(240))) togetherWith fadeOut(tween(200))
                 }, label = "page") { shown ->
                     CoverDestination(this) { Screen(model, shown, insets) }
                 }
             }
         }
-        AnimatedVisibility(media != null, enter = slideInVertically(Motion.smooth()) { it } + fadeIn(),
-            exit = slideOutVertically(Motion.smooth()) { it } + fadeOut()) {
+        AnimatedVisibility(media != null,
+            enter = if (calm) EnterTransition.None else slideInVertically(Motion.smooth()) { it } + fadeIn(),
+            exit = if (calm) ExitTransition.None else slideOutVertically(Motion.smooth()) { it } + fadeOut()) {
             var shown by remember { mutableStateOf(media) }
             if (media != null) shown = media
-            shown?.let {
-                Box(Modifier.fillMaxSize().background(Theme.background(model.theme.prefs.theme))) {
-                    if (it.item.kind == BookKind.audio) AudioPlayerView(model, it.item) else ReaderView(model, it.item)
+            shown?.let { presentation ->
+                key(presentation.item.id) {
+                    Box(Modifier.fillMaxSize().background(Theme.background(model.theme.prefs.theme))) {
+                        if (presentation.item.kind == BookKind.audio) AudioPlayerView(model, presentation.item)
+                        else ReaderView(model, presentation.item)
+                    }
                 }
             }
         }

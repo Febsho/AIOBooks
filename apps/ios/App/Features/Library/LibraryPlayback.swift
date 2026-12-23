@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor @Observable final class PlaybackController {
   var current: LibraryItem?
   var reading: LibraryItem?
+  private var shouldStartDefaultTimer = false
   private var lastWasAudio = false
   var accessory: LibraryItem? {
     playing || lastWasAudio ? current ?? reading : reading ?? current
@@ -32,6 +33,12 @@ import SwiftUI
   private var ready = false
   private var seeking = false
   private var loadTask: Task<Void, Never>?
+  private var silenceTask: Task<Void, Never>?
+  private var silenceRanges: [Range<Double>] = []
+  private var silenceWindow: Range<Double>?
+  private var silenceUnavailable = false
+  private var silenceDownload: Task<Void, Never>?
+  private var silenceFile: URL?
   private var chapterTask: Task<Void, Never>?
   private var chapterFile: URL?
   private var fileState: PlayerState?
@@ -105,6 +112,12 @@ import SwiftUI
         Task {
           if model.offline { await model.refreshLibrary() }
           else { await model.pullPositions() }
+          if model.saved.state == nil {
+            await model.saved.load(model)
+            await model.saved.authorNews(model)
+          } else {
+            await model.saved.flushFinished(model)
+          }
         }
       } else if count % 8 == 0 {
         Task { await flush() }
@@ -114,14 +127,94 @@ import SwiftUI
   func write(_ item: LibraryItem, _ mark: Position) async {
     guard let model else { return }
     do {
-      guard try await model.progress.save(itemID: item.id, kind: item.kind, position: mark) else {
-        return
-      }
+      let saved = try await model.progress.save(itemID: item.id, kind: item.kind, position: mark)
       guard model.active else { return }
+      if model.saved.record(item, position: mark, model: model) {
+        Task { await model.saved.flushFinished(model) }
+      }
+      guard saved else { return }
       await model.refreshPositions()
       await model.tracking.sync(item, position: mark, model: model)
     } catch { model.report(error) }
   }
+  private func scanSilence() {
+    guard Preferences.load().skipSilence else {
+      if silenceTask != nil || silenceWindow != nil || silenceDownload != nil || silenceFile != nil || silenceUnavailable {
+        resetSilence()
+      }
+      return
+    }
+    guard catchUp == nil, !silenceUnavailable, let item = player.currentItem,
+      let asset = item.asset as? AVURLAsset, duration > 0 else { return }
+    guard let url = asset.url.isFileURL ? asset.url : silenceFile else {
+      prepareSilenceFile()
+      return
+    }
+    let time = location.seconds
+    if let quiet = silenceRanges.first(where: { $0.contains(time) }),
+      quiet.upperBound - time >= 0.18, quiet.upperBound < duration - 0.05 {
+      go(.init(file: location.file, seconds: quiet.upperBound), automatic: true)
+      return
+    }
+    guard silenceTask == nil, silenceWindow?.contains(time) != true else { return }
+    let start = max(0, time - 0.2)
+    let end = min(duration + 0.01, start + SilenceScan.window - 2)
+    guard end > start else { return }
+    silenceWindow = start..<end
+    silenceTask = Task { [weak self] in
+      let scan = Task.detached(priority: .utility) { try SilenceScan.ranges(in: url, from: start) }
+      let result = await withTaskCancellationHandler {
+        await scan.result
+      } onCancel: { scan.cancel() }
+      guard let self, !Task.isCancelled else { return }
+      silenceTask = nil
+      switch result {
+      case .success(let ranges): silenceRanges = ranges
+      case .failure: silenceUnavailable = true
+      }
+    }
+  }
+
+  /// Keep one temporary copy of a streamed track while silence detection is enabled.
+  private func prepareSilenceFile() {
+    guard silenceDownload == nil, let model, let item = current,
+      item.files.indices.contains(location.file) else { return }
+    let file = location.file
+    let ext = URL(fileURLWithPath: item.files[file].name).pathExtension
+    let temporary = URL.temporaryDirectory.appending(path: "aio-silence-" + UUID().uuidString)
+    let destination = ext.isEmpty ? temporary : temporary.appendingPathExtension(ext)
+    silenceDownload = Task { [weak self] in
+      do {
+        try await model.client.downloadMedia(itemID: item.id, file: file, to: destination)
+        try Task.checkCancellation()
+        guard let self else {
+          try? FileManager.default.removeItem(at: destination)
+          return
+        }
+        silenceFile = destination
+        silenceDownload = nil
+      } catch {
+        try? FileManager.default.removeItem(at: destination)
+        guard let self, !Task.isCancelled else { return }
+        silenceDownload = nil
+        silenceUnavailable = true
+        model.expired(error)
+      }
+    }
+  }
+
+  private func resetSilence() {
+    silenceTask?.cancel()
+    silenceTask = nil
+    silenceRanges = []
+    silenceWindow = nil
+    silenceUnavailable = false
+    silenceDownload?.cancel()
+    silenceDownload = nil
+    if let silenceFile { try? FileManager.default.removeItem(at: silenceFile) }
+    silenceFile = nil
+  }
+
   func flush() async {
     await pendingSave?.value
     guard let model, model.active, await model.client.username != nil, !(await model.progress.snapshot.pending.isEmpty) else { return }
@@ -175,6 +268,7 @@ import SwiftUI
     if let key = recoveryKey, let data = UserDefaults.standard.data(forKey: key) {
       recovery = try? JSONDecoder().decode(SleepRecovery.self, from: data)
     }
+    shouldStartDefaultTimer = recovery == nil
     load(state.resume(mark), autoplay: recovery == nil)
     markAwake(location)
     catchUp = Task {
@@ -329,6 +423,7 @@ import SwiftUI
   private func load(_ target: PlaybackLocation, autoplay: Bool, saveOnReady: Bool = false) {
     seekID = UUID()
     loadTask?.cancel()
+    resetSilence()
     player.pause()
     player.replaceCurrentItem(with: nil)
     readyAtEnd = false
@@ -401,6 +496,13 @@ import SwiftUI
       status = "Tap play or check the audio format."
       return
     }
+    if shouldStartDefaultTimer {
+      shouldStartDefaultTimer = false
+      let hour = Calendar.current.component(.hour, from: .now)
+      if timer == 0, (hour >= 22 || hour < 5), let minutes = Int(Preferences.load().sleep), minutes > 0 {
+        sleep(minutes)
+      }
+    }
     playing = true
     status = state.timeline == nil ? "Using individual tracks" : ""
     clock.audioStarted()
@@ -411,6 +513,7 @@ import SwiftUI
   func play() {
     lastWasAudio = true
     guard let item = current, let model, !playing else { return }
+    shouldStartDefaultTimer = true
     dismissRecovery()
     markAwake(location)
     if readyAtEnd {
@@ -479,6 +582,7 @@ import SwiftUI
     fileState = nil
     officialSource = nil
     loadTask?.cancel()
+    resetSilence()
     resumeTask?.cancel()
     guard current != nil else { return }
     pause(save: save)
@@ -530,6 +634,7 @@ import SwiftUI
     if t.isFinite { location = .init(file: location.file, seconds: max(0, t)) }
     if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
     guard playing else { return }
+    if player.timeControlStatus == .playing { scanSilence() }
     if -lastTick.timeIntervalSinceNow >= 5, let model {
       let pref = Preferences.load().speed
       if pref != lastSpeed {
@@ -555,11 +660,13 @@ import SwiftUI
       await model.playback.write(item, p)
     }
   }
-  func go(_ target: PlaybackLocation) {
+  func go(_ target: PlaybackLocation, automatic: Bool = false) {
     guard current != nil else { return }
-    catchUp?.cancel()
-    catchUp = nil
-    markAwake(target)
+    if !automatic {
+      catchUp?.cancel()
+      catchUp = nil
+      markAwake(target)
+    }
     if target.file != location.file || !ready {
       load(target, autoplay: playing, saveOnReady: true)
       return
@@ -593,6 +700,7 @@ import SwiftUI
   }
   func volume(_ value: Double) { player.volume = Float(value) }
   func sleep(_ minutes: Int) {
+    shouldStartDefaultTimer = false
     dismissRecovery()
     timerStart = minutes == 0 ? nil : location
     timer = minutes
@@ -656,9 +764,11 @@ import SwiftUI
     guard let item = current else { return }
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: item.title, MPMediaItemPropertyArtist: item.author,
-      MPMediaItemPropertyPlaybackDuration: duration,
-      MPNowPlayingInfoPropertyElapsedPlaybackTime: location.seconds,
-      MPNowPlayingInfoPropertyPlaybackRate: playing && ready ? state.speed : 0,
+      MPMediaItemPropertyPlaybackDuration: state.timeline?.duration ?? duration,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: state.timeline?.elapsed(at: location) ?? location.seconds,
+      MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+      MPNowPlayingInfoPropertyPlaybackRate: playing && ready ? Double(player.rate) : 0,
     ]
     if item.files.indices.contains(location.file) {
       info[MPMediaItemPropertyAlbumTitle] = item.files[location.file].name
@@ -666,7 +776,7 @@ import SwiftUI
     if sections > 1 {
       info[MPMediaItemPropertyTitle] = title(index)
       info[MPMediaItemPropertyAlbumTitle] = item.title
-      info[MPNowPlayingInfoPropertyChapterNumber] = index
+      info[MPNowPlayingInfoPropertyChapterNumber] = index + 1
       info[MPNowPlayingInfoPropertyChapterCount] = sections
     }
     if let artwork {
@@ -674,6 +784,13 @@ import SwiftUI
       }
     }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    let center = MPRemoteCommandCenter.shared()
+    let intervals = [NSNumber(value: skip)]
+    center.skipForwardCommand.preferredIntervals = intervals
+    center.skipBackwardCommand.preferredIntervals = intervals
+    center.nextTrackCommand.isEnabled = index + 1 < sections
+    center.previousTrackCommand.isEnabled = index > 0
+    center.changePlaybackPositionCommand.isEnabled = ready && (duration > 0 || state.timeline != nil)
   }
   private func installCommands() {
     let center = MPRemoteCommandCenter.shared()
@@ -699,7 +816,9 @@ import SwiftUI
     add(center.skipForwardCommand) { p, _ in p.seek(p.skip) }
     add(center.skipBackwardCommand) { p, _ in p.seek(-p.skip) }
     add(center.changePlaybackPositionCommand) { p, t in
-      p.go(.init(file: p.location.file, seconds: min(p.duration, max(0, t))))
+      let location = p.state.timeline?.location(at: t)
+        ?? .init(file: p.location.file, seconds: min(p.duration, max(0, t)))
+      p.go(location)
     }
     add(center.stopCommand) { p, _ in
       if p.model?.router.media?.item.kind == .audio { p.model?.router.media = nil }

@@ -2,8 +2,11 @@ package me.febsho.aiobooks.shell
 
 import me.febsho.aiobooks.design.LocalAccent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -50,10 +53,11 @@ fun Chips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier
     Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
-            GlassButton({ onSelect(i) }, Modifier.semantics { this.selected = on },
-                tint = if (on) LocalAccent.current.copy(alpha = .2f) else Color.Transparent) {
-                Text(label, color = if (on) LocalAccent.current else Color.White,
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                .selectable(on, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
+                Text(label, Modifier.background(if (on) LocalAccent.current.copy(alpha = .18f)
+                    else Color.White.copy(alpha = .11f), CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
+                    color = if (on) LocalAccent.current else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -69,13 +73,14 @@ fun BookKind.singular() = when (this) {
 /** Cover with two lines of caption, sized by the caller. */
 @Composable
 fun AppModel.Tile(title: String, author: String, cover: String, kind: BookKind, source: String,
-                  modifier: Modifier = Modifier, progress: Double? = null, onClick: () -> Unit) {
+                  modifier: Modifier = Modifier, progress: Double? = null, badge: String? = null, onClick: () -> Unit) {
     Column(modifier.clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Cover(cover, title, author, kind, Modifier.fillMaxWidth(), source)
         if (progress != null && progress > 0) androidx.compose.material3.LinearProgressIndicator(
             progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth().height(3.dp))
         Text(title, style = Theme.bookCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Secondary(author, lines = 1)
+        badge?.let { Text(it, color = LocalAccent.current, style = Theme.caption) }
     }
 }
 

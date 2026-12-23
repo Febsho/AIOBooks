@@ -7,7 +7,8 @@ struct CoverRing: View {
     let side: CGFloat
     @Binding var position: Double
     let open: (LibraryItem, String) -> Void
-    @Environment(\.reducedMotion) private var reduce
+    @Environment(Theme.self) private var theme
+  @Environment(\.reducedMotion) private var reduce
     @State private var start: Double?
 
     static func front(_ position: Double, count: Int) -> Int {
@@ -31,7 +32,7 @@ struct CoverRing: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .gesture(RingPan(enabled: items.count > 1, changed: drag, ended: release))
-        .sensoryFeedback(.selection, trigger: front) { _, _ in !reduce }
+        .sensoryFeedback(.selection, trigger: front) { _, _ in theme.prefs.haptics }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(items.isEmpty ? "" : "\(items[front].title), \(items[front].author)")
         .accessibilityValue("\(front + 1) of \(items.count)")

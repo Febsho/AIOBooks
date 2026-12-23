@@ -13,7 +13,8 @@ presets={'SceneNZBs':'treasure-maps.com','NZBgeek':'api.nzbgeek.info','altHUB':'
 presets={k:'https://'+v+'/api' for k,v in presets.items()}
 servers={'Easynews':'news.easynews.com','Newshosting':'news.newshosting.com','Eweka':'news.eweka.nl','UsenetServer':'news.usenetserver.com','Frugal Usenet':'news.frugalusenet.com','NewsDemon':'news.newsdemon.com'}
 def _load(path):
-    return json.loads(path.read_text()) if path.exists() else {'sources':[]}
+    try:return json.loads(path.read_text())
+    except FileNotFoundError:return {'sources':[]}
 def path():return cfg if profiles.is_host() else profiles.connections_file(profiles.current.get())
 def host_config():return _load(cfg)
 def own():

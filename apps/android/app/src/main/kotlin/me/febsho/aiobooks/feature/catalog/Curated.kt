@@ -24,7 +24,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -112,31 +111,28 @@ private fun popular(groups: List<CatalogGroup>): List<Book> =
         groups.firstOrNull { it.title.startsWith(name) && it.items.isNotEmpty() }?.items
     } ?: groups.firstOrNull()?.items.orEmpty()
 
+internal fun randomPool(kind: BookKind, groups: List<CatalogGroup>): List<Book> =
+    groups.filter { group -> randomPrefixes.any { group.title.startsWith(it) } }
+        .flatMap { it.items }.filter { it.kind == kind }
+        .ifEmpty { groups.flatMap { it.items }.filter { it.kind == kind } }
+        .distinctBy { it.id }
+
 @Composable
-internal fun DiscoveryHero(model: AppModel, kind: BookKind, groups: List<CatalogGroup>,
-                           recent: List<String>, onWinner: (List<String>) -> Unit) {
+internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>, random: (() -> Unit)?) {
     val picks = remember(groups) { popular(groups).distinctBy { it.id }.take(8) }
     if (picks.isEmpty()) return
-    val pool = remember(kind, groups) {
-        groups.filter { group -> randomPrefixes.any { group.title.startsWith(it) } }
-            .flatMap { it.items }.filter { it.kind == kind }
-            .ifEmpty { groups.flatMap { it.items }.filter { it.kind == kind } }
-            .distinctBy { it.id }
-    }
     var selected by remember(picks.map { it.id }) { mutableIntStateOf(0) }
     var visible by remember { mutableStateOf(false) }
     var touching by remember { mutableStateOf(false) }
-    var picker by remember { mutableStateOf(false) }
     val calm = LocalReducedMotion.current
-    val playing = visible && !touching && !picker && !calm && !LocalEffectsPaused.current
-    val coverHeight = LocalConfiguration.current.screenHeightDp.dp * .63f
+    val playing = visible && !touching && !calm && !LocalEffectsPaused.current
     LaunchedEffect(playing, selected, picks.size) {
         if (playing && picks.size > 1) {
             delay(7000)
             selected = (selected + 1) % picks.size
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = coverHeight)
+    BoxWithConstraints(Modifier.fillMaxWidth()
         .onGloballyPositioned { visible = it.boundsInWindow().height >= it.size.height * .2f }
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -158,10 +154,10 @@ internal fun DiscoveryHero(model: AppModel, kind: BookKind, groups: List<Catalog
             }) { _, delta -> dx += delta }
         }, contentAlignment = Alignment.BottomCenter) {
         val wide = maxWidth >= 700.dp
-        Crossfade(selected, animationSpec = tween(if (calm) 0 else 550), label = "Discovery hero") { index ->
+        Crossfade(selected, animationSpec = tween(if (calm) 0 else 260), label = "Discovery hero") { index ->
             val book = picks[index.coerceIn(picks.indices)]
-            HeroSlide(model, book, index + 1, wide, coverHeight, playing && index == selected,
-                if (pool.isEmpty()) null else ({ picker = true }))
+            HeroSlide(model, book, index + 1, wide, playing && index == selected,
+                random)
         }
         if (picks.size > 1) {
             Row {
@@ -177,19 +173,12 @@ internal fun DiscoveryHero(model: AppModel, kind: BookKind, groups: List<Catalog
             }
         }
     }
-    if (picker && pool.isNotEmpty()) {
-        BookSheet({ picker = false }) {
-            RandomReel(model, pool, recent, onWinner) { book ->
-                picker = false
-                model.router.detail(book)
-            }
-        }
-    }
+
 }
 
 @Composable
 private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
-                      height: Dp, playing: Boolean, random: (() -> Unit)?) {
+                      playing: Boolean, random: (() -> Unit)?) {
     val source = "discovery/hero/${book.id}"
     val background by produceState<ImageBitmap?>(null, book.cover) {
         value = model.catalog.artwork(book.cover, book.title, model, 320)
@@ -216,7 +205,7 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
     }
     val canvas = LocalCanvasColor.current
     val accent = LocalAccent.current
-    Box(Modifier.fillMaxWidth().heightIn(min = height).clipToBounds(), contentAlignment = Alignment.BottomCenter) {
+    Box(Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.BottomCenter) {
         Box(Modifier.matchParentSize().background(accent.copy(alpha = .40f))) {
             background?.let { bitmap ->
                 Image(bitmap, null, Modifier.fillMaxSize().graphicsLayer {
@@ -233,7 +222,7 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
             val width = if (wide) {
                 if (book.kind == BookKind.audio) 242.dp else 176.dp
             } else {
-                (height * .23f).coerceIn(82.dp, if (book.kind == BookKind.audio) 150.dp else 108.dp)
+                if (book.kind == BookKind.audio) 168.dp else 116.dp
             }
             model.Cover(book.cover, book.title, book.author, book.kind,
                 Modifier.width(width).shadow(16.dp, RoundedCornerShape(10.dp)), source)
@@ -242,7 +231,7 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("#$rank Popular today", Modifier.background(Color.Black.copy(alpha = .48f), CircleShape)
                     .padding(horizontal = 10.dp, vertical = 5.dp), color = Color.White, style = Theme.bookCaption)
-                Text(book.title, style = Theme.bookHeading, color = Color.White, maxLines = 2,
+                Text(model.catalogTitle(book), style = Theme.bookHeading, color = Color.White, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
                 val facts = listOfNotNull(info.author.ifBlank { null }, catalogText(info.year), info.subjects.firstOrNull())
                 if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = Color.White, maxLines = 2,
@@ -250,7 +239,10 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
                 if (info.description.isNotBlank()) Text(info.description, color = Color.White.copy(alpha = .85f),
                     style = MaterialTheme.typography.bodyMedium, maxLines = if (wide) 3 else 2, overflow = TextOverflow.Ellipsis)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlassButton({ model.router.detail(book, source) }, prominent = true) { Text("Details") }
+                    val owned = model.owned(book)
+                    GlassButton({ if (owned != null) model.open(owned, source) else model.router.detail(book, source) },
+                        prominent = true) { Text(if (owned != null) "In your library" else "Details") }
+                    WishlistButton(model, book, iconOnly = true)
                     if (random != null) GlassButton(random, tint = Color.White) {
                         Icon(Icons.Default.Casino, null, Modifier.size(17.dp))
                         Text("Random")
@@ -272,8 +264,12 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
 }
 
 @Composable
-private fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
+internal fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
                        onWinner: (List<String>) -> Unit, detail: (Book) -> Unit) {
+    val genres = pool.flatMap { it.genres }.distinct().sorted()
+    var genre by remember { mutableStateOf<String?>(null) }
+    val selectedGenre = genre?.takeIf { it in genres }
+    val filtered = pool.filter { selectedGenre == null || selectedGenre in it.genres }
     val calm = LocalReducedMotion.current
     val haptics = LocalHapticFeedback.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -281,10 +277,15 @@ private fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
     var reel by remember { mutableStateOf<List<Book>>(emptyList()) }
     var images by remember { mutableStateOf<Map<String, ImageBitmap?>>(emptyMap()) }
     val position = remember { Animatable(0f) }
-    LaunchedEffect(attempt) {
-        val eligible = pool.filter { it.id !in recent }.ifEmpty { pool.filter { it.id != recent.firstOrNull() } }
-        val chosen = eligible.ifEmpty { pool }.random()
-        val others = pool.filter { it.id != chosen.id }.shuffled()
+    LaunchedEffect(attempt, filtered) {
+        winner = null
+        if (filtered.isEmpty()) {
+            reel = emptyList()
+            return@LaunchedEffect
+        }
+        val eligible = filtered.filter { it.id !in recent }.ifEmpty { filtered.filter { it.id != recent.firstOrNull() } }
+        val chosen = eligible.ifEmpty { filtered }.random()
+        val others = filtered.filter { it.id != chosen.id }.shuffled()
         position.snapTo(0f)
         if (!calm && others.isNotEmpty()) {
             val previews = if (others.size == 1) listOf(chosen) + others else others
@@ -301,7 +302,7 @@ private fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
                 val index = value.roundToInt()
                 val now = SystemClock.uptimeMillis()
                 if (index != lastIndex && now - lastTick >= 55) {
-                    haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    if (model.theme.prefs.haptics) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                     lastTick = now
                 }
                 lastIndex = index
@@ -316,6 +317,12 @@ private fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Random", style = Theme.shelfHeading)
+        if (genres.isNotEmpty()) Chips(listOf("All genres") + genres, genres.indexOf(selectedGenre) + 1,
+            { genre = genres.getOrNull(it - 1) })
+        if (filtered.isEmpty()) {
+            Secondary("No matching titles.")
+            return@Column
+        }
         val accent = LocalAccent.current
         val scale by animateFloatAsState(if (winner != null && !calm) 1.12f else 1f, spring(), label = "Winner")
         BoxWithConstraints(Modifier.fillMaxWidth().height(170.dp).clipToBounds().clearAndSetSemantics { },
@@ -339,12 +346,21 @@ private fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
         val selected = winner
         if (selected == null) Secondary("Shuffling …")
         else {
-            Text(selected.title, Modifier.padding(horizontal = 20.dp), style = Theme.shelfHeading)
+            Text(model.catalogTitle(selected), Modifier.fillMaxWidth().padding(horizontal = 20.dp), style = Theme.shelfHeading,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Secondary(selected.author, Modifier.padding(horizontal = 20.dp))
+            if (model.owned(selected) != null) Secondary("In your library")
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            GlassButton({ winner = null; attempt++ }, enabled = winner != null && pool.size > 1) { Text("Shuffle again") }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+            GlassButton({ winner = null; attempt++ }, enabled = winner != null && filtered.size > 1) { Text("Shuffle again") }
             GlassButton({ winner?.let(detail) }, prominent = true, enabled = winner != null) { Text("View details") }
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            Alignment.CenterVertically) {
+            if (selected != null && model.saved.state != null) {
+                WishlistButton(model, selected)
+                GlassButton({ model.saved.hide(selected) }) { Text("Not interested") }
+            }
         }
     }
 }
@@ -392,7 +408,10 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
         if (found.isEmpty()) null else Deck(genre.name, found, titles(found.size), icon = genre.icon, color = Color(genre.color))
     }
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        GlassButton({ open = Deck(kind.label(), books, "") }, Modifier.padding(horizontal = 16.dp)) { Text("All ${titles(books.size)} ↗") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Heading(kind.label(), Modifier.weight(1f))
+            GlassButton({ open = Deck(kind.label(), books, "") }) { Text("View all · ${books.size}") }
+        }
         Rail(model, "Browse by Publisher", houses.map { Deck(it.title, it.items, "${it.items.size} comics ↗") }) { open = it }
         Rail(model, "Curated Lists", curated) { open = it }
         if (books.isNotEmpty()) Rail(model, "Community Prompts", community) { open = it }
@@ -403,7 +422,8 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
         var sort by remember(deck.title) { mutableStateOf("catalog") }
         BookSheet({ open = null }) {
             val prompt = deck.prompt
-            val ranked = if (prompt == null) deck.books else deck.books.sortedByDescending { book ->
+            val visible = deck.books.filter(model.saved::visible)
+            val ranked = if (prompt == null) visible else visible.sortedByDescending { book ->
                 picks.firstOrNull { it.prompt == prompt.rawValue && it.id == book.id }?.count ?: 0
             }
             val term = filter.trim().lowercase()
@@ -416,7 +436,11 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
                     else -> list
                 }
             }
-            LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxHeight().padding(horizontal = 16.dp),
+            LazyVerticalGrid(GridCells.Adaptive(when (model.theme.prefs.covers) {
+                "small" -> 88.dp
+                "large" -> 140.dp
+                else -> 104.dp
+            }), Modifier.fillMaxHeight().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 32.dp)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -446,8 +470,9 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
                     val source = "discovery/collection/${book.id}"
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val rank = if (deck.title.startsWith("Top 10")) deck.books.indexOf(book) + 1 else 0
-                        model.Tile(if (rank > 0) "$rank. ${book.title}" else book.title, book.author, book.cover,
-                            book.kind, source, Modifier.fillMaxWidth()) { open = null; model.router.detail(book, source) }
+                        model.Tile(if (rank > 0) "$rank. ${model.catalogTitle(book)}" else model.catalogTitle(book), book.author, book.cover,
+                            book.kind, source, Modifier.fillMaxWidth(),
+                            badge = if (model.owned(book) != null) "In your library" else null) { open = null; model.router.detail(book, source) }
                         if (prompt != null) {
                             val vote = picks.firstOrNull { it.prompt == prompt.rawValue && it.id == book.id }
                             val mine = vote?.mine == true

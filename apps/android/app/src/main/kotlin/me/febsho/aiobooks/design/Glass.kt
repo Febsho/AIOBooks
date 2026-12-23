@@ -55,7 +55,7 @@ fun GlassSurface(modifier: Modifier = Modifier, shape: CornerBasedShape = Circle
         vibrancy()
         blur(12.dp.toPx())
         lens(10.dp.toPx(), (12 + 6 * shine).dp.toPx(), depthEffect = true, chromaticAberration = true)
-    }, highlight = { Highlight(width = (.7f + shine * .4f).dp) },
+    }, highlight = { Highlight(width = (.35f + shine * .4f).dp) },
         shadow = { Shadow(14.dp, color = Color.Black.copy(alpha = .26f)) },
         onDrawSurface = {
             drawRect(base.copy(alpha = .56f))
@@ -83,7 +83,7 @@ fun GlassButton(onClick: () -> Unit, modifier: Modifier = Modifier, prominent: B
         tint = if (prominent) tint.copy(alpha = .91f) else Color.Transparent, glow = p) {
         CompositionLocalProvider(LocalContentColor provides if (prominent) Color.Black else tint) {
             ProvideTextStyle(Theme.bookCaption) {
-                Row(Modifier.defaultMinSize(44.dp, 40.dp).padding(padding),
+                Row(Modifier.defaultMinSize(48.dp, 48.dp).padding(padding),
                     Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically, content)
             }
         }
@@ -95,13 +95,13 @@ fun GlassIconButton(icon: ImageVector, label: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true, prominent: Boolean = false) {
     if (LocalInCapsule.current) {
         // Inside a shared capsule the button brings no glass of its own.
-        Box(modifier.size(width = 52.dp, height = 44.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick),
+        Box(modifier.size(width = 52.dp, height = 48.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center) {
             Icon(icon, label, Modifier.size(24.dp), tint = LocalAccent.current)
         }
         return
     }
-    GlassButton(onClick, modifier.size(44.dp), prominent, enabled,
+    GlassButton(onClick, modifier.size(48.dp), prominent, enabled,
         if (prominent) LocalAccent.current else Color.White, PaddingValues(0.dp)) {
         Icon(icon, label, Modifier.size(22.dp))
     }

@@ -4,12 +4,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -50,11 +54,24 @@ class TrackingController {
     }
 }
 
+internal val FieldShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+
+/** A soft filled field like the grouped iOS forms, without outline or underline. */
 @Composable
-fun Field(label: String, value: String, secret: Boolean = false, number: Boolean = false, onChange: (String) -> Unit) {
-    OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+internal fun fieldColors() = TextFieldDefaults.colors(
+    focusedContainerColor = Color.White.copy(alpha = .1f), unfocusedContainerColor = Color.White.copy(alpha = .06f),
+    disabledContainerColor = Color.White.copy(alpha = .03f), focusedIndicatorColor = Color.Transparent,
+    unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent)
+
+@Composable
+fun Field(label: String, value: String, secret: Boolean = false, number: Boolean = false,
+    icon: ImageVector? = null, ime: ImeAction = ImeAction.Default, onDone: (() -> Unit)? = null, onChange: (String) -> Unit) {
+    TextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+        shape = FieldShape, colors = fieldColors(),
+        leadingIcon = icon?.let { image -> { Icon(image, null) } },
+        keyboardActions = KeyboardActions(onDone = onDone?.let { action -> { action() } }),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ime,
             keyboardType = if (number) KeyboardType.Number else if (secret) KeyboardType.Password else KeyboardType.Text))
 }
 
@@ -73,7 +90,7 @@ fun ProfilesView(model: AppModel, insets: PaddingValues) {
     var password by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { if (!model.offline) model.act({ message = it }) { accounts = model.client.accounts().users } }
-    Page(insets) {
+    Page(insets, horizontal = 0) {
         item {
             FormSection(header = "On this device",
                 footer = "Each profile has its own positions, history and downloads. The library is shared. Swiping removes a profile from this device only.") {

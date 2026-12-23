@@ -3,6 +3,7 @@
 Every device owns its own numbers, so time spent on two devices adds up. Listening time
 is also sent to Audiobookshelf when that account is connected."""
 import json
+import math
 import os
 import re
 import threading
@@ -45,7 +46,11 @@ def clean(rows):
                      pages=max(0, min(100000, int(row.get('pages') or 0))), at=int(row.get('at') or 0),
                      kind=str(row.get('kind') or '')[:10], title=str(row.get('title') or '')[:300])
         hours = row.get('hours') or {}
+        if not isinstance(hours, dict):
+            raise ValueError('Hours must be an object')
         entry['hours'] = {str(h): float(hours[str(h)]) for h in range(24) if str(h) in hours}
+        if any(not math.isfinite(value) or value < 0 for value in entry['hours'].values()):
+            raise ValueError('Invalid hourly totals')
         result[item] = entry
     return result
 
@@ -106,29 +111,44 @@ def install(app):
     @app.post('/stats')
     def stats():
         data, user = request.json, request.user['username']
-        device = str(data.get('device') or '')
-        if not re.fullmatch(r'[\w-]{8,64}', device):
+        device = data.get('device')
+        if not isinstance(device, str) or not re.fullmatch(r'[\w-]{8,64}', device):
             abort(400)
         with lock:
             everything = read()
             account = everything.setdefault(user, {})
-            if data.get('action') == 'clear':
+            clearing = data.get('action') == 'clear'
+            if clearing:
                 account.clear()
                 account['cleared'] = int(time.time() * 1000)
-                write(everything)
             days = {}
             try:
-                for day, rows in (data.get('days') or {}).items():
+                raw_days = data.get('days', {})
+                if not isinstance(raw_days, dict):
+                    abort(400)
+                for day, rows in raw_days.items():
                     if _DAY.fullmatch(day):
+                        date(*map(int, day.split('-')))
                         rows = clean(rows)
                         # History cleared elsewhere must not come back from this device.
-                        days[day] = {k: v for k, v in rows.items() if v['at'] > account.get('cleared', 0)}
+                        qualifying = {k: v for k, v in rows.items() if v['at'] > account.get('cleared', 0)}
+                        if qualifying:
+                            days[day] = qualifying
             except (AttributeError, TypeError, ValueError, OverflowError):
                 abort(400)
+            changed = {}
             if days:
-                account.setdefault('devices', {}).setdefault(device, {}).update(days)
+                recorded = account.setdefault('devices', {}).setdefault(device, {})
+                for day, rows in days.items():
+                    previous = recorded.setdefault(day, {})
+                    newer = {key: row for key, row in rows.items()
+                             if row['at'] > previous.get(key, {}).get('at', -1)}
+                    if newer:
+                        previous.update(newer)
+                        changed[day] = newer
+            if clearing or changed:
                 write(everything)
             result = dict(others=others(account, device), cleared=account.get('cleared', 0))
-        if days:
-            threading.Thread(target=send_listening, args=(user, device, days), daemon=True).start()
+        if changed:
+            threading.Thread(target=send_listening, args=(user, device, changed), daemon=True).start()
         return jsonify(result)

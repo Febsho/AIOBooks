@@ -1,19 +1,20 @@
 """Public catalog metadata. Download sources are resolved separately by AIOBooks."""
 import json, copy
+from typing import Any
 from pathlib import Path
+import languages
 import matching
 import manga
 import random
 import storecharts
 import time, threading, re, html
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import requests
 import dnb
 import ratings
-from langdetect import DetectorFactory
-DetectorFactory.seed=0
 
 _cache={}
+_fetching: dict[tuple, Future[Any]]={}
 _lock=threading.Lock()
 _apple_lock=threading.BoundedSemaphore(3)
 _regions_pool=ThreadPoolExecutor(4)
@@ -27,6 +28,27 @@ def get(url,params=None):
     with _lock:
         item=_cache.get(key)
         if item and item[0]>time.monotonic():return item[1]
+        future=_fetching.get(key)
+        if future is None:
+            future=_fetching[key]=Future()
+            fetch=True
+        else:fetch=False
+    if not fetch:return future.result()
+    try:
+        data=_fetch(url,params)
+        with _lock:
+            if len(_cache)>=1000:_cache.pop(next(iter(_cache)))
+            _cache[key]=(time.monotonic()+1800,data)
+        future.set_result(data)
+        return data
+    except BaseException as error:
+        future.set_exception(error)
+        raise
+    finally:
+        with _lock:_fetching.pop(key,None)
+
+
+def _fetch(url,params):
     if url.startswith('https://itunes.apple.com/'):
         with _apple_lock:
             for attempt in range(3):
@@ -37,11 +59,7 @@ def get(url,params=None):
     else:
         r=requests.get(url,params=params,timeout=5 if 'googleapis.com/' in url else 12,headers={'User-Agent':'AIOBooks/1.0 (personal catalog)'})
     r.raise_for_status()
-    data=r.json()
-    with _lock:
-        if len(_cache)>1000:_cache.clear()
-        _cache[key]=(time.monotonic()+1800,data)
-    return data
+    return r.json()
 
 def ol_doc(d,kind):
     key=d.get('key') or ''
@@ -51,6 +69,7 @@ def ol_doc(d,kind):
     if not art and re.fullmatch(r'OL[0-9]+M',d.get('cover_edition_key') or ''):
         art='https://covers.openlibrary.org/b/olid/'+d['cover_edition_key']+'-L.jpg?default=false'
     return dict(id=key,kind=kind,coverEdition=d.get('cover_edition_key'),coverIsbns=(d.get('isbn') or [])[:2],title=d.get('title',''),author=', '.join((d.get('author_name') or [])[:3]),
+                authorNames=(d.get('author_name') or [])[:3], language=d['language'][0] if len(d.get('language') or [])==1 else '',
                 cover=art,
                 year=d.get('first_publish_year'),description='',subjects=(d.get('subject') or [])[:8],
                 rating=ratings.ol_score(d.get('ratings_average'),d.get('ratings_count'),key) if key else None)
@@ -75,7 +94,7 @@ def apple(q,lang=None,country=None):
     def region(region):
         try:
             d=get('https://itunes.apple.com/search',dict(term=q,media='audiobook',country=region,limit=60))
-            return [audio_doc(x) for x in d.get('results',[]) if x.get('collectionName') and x.get('collectionId')]
+            return [dict(audio_doc(x), market=region) for x in d.get('results',[]) if x.get('collectionName') and x.get('collectionId')]
         except requests.RequestException:return []
     if country:return unique(region(country))
     return unique(interleave(list(_regions_pool.map(region,REGIONS))))
@@ -522,7 +541,7 @@ def _base_shelves(kind,lang,wait=True):
                     old.update(starter)
                     _daily[kind]=(-1,list(old.items()))
         day,rows=_daily[kind]
-        if day!=int(time.time()//86400):
+        if not rows or day!=int(time.time()//86400):
             future,started=_pending.get(kind,(None,0))
             if future is None or (future.done() and (time.monotonic()-started>300 or future.exception() is None)):
                 future=_refresh.submit(_build,kind,lang,path,rows)
@@ -666,3 +685,50 @@ def isbn_details(isbn,title):
                         description=html.unescape(re.sub('<[^>]+>',' ',info.get('description') or ''))[:6000])
     except (requests.RequestException,ValueError,TypeError,AttributeError):pass
     return {}
+
+
+_EDITION_NOISE = re.compile(
+    r'\s*(?:[\[(]\s*(?:unabridged|abridged|ungekürzt|gekürzt|'
+    r'(?:german|english|french) edition|deutsche ausgabe|édition française)\s*[\])]'
+    r'|\s+(?:unabridged|ungekürzt)|:\s*a novel)\s*$', re.I)
+_GENRES = {
+    'Science Fiction': r'\b(?:science[ -]fiction|sci[ -]?fi)\b',
+    'Fantasy': r'\bfantas(?:y|ies)\b',
+    'Mystery': r'\b(?:myster(?:y|ies)|detective|krimi)\b',
+    'Thriller': r'\bthrillers?\b',
+    'Romance': r'\b(?:romance|liebesroman)\b',
+    'Horror': r'\bhorror\b',
+    'Historical Fiction': r'\bhistorical fiction\b',
+    'Biography & Memoir': r'\b(?:biograph(?:y|ies)|memoirs?|autobiograph(?:y|ies))\b',
+    'History': r'\bhistory\b',
+    'Comics & Graphic Novels': r'\b(?:comics?|graphic novels?)\b',
+    'Manga': r'\bmanga\b',
+    'Nonfiction': r'\bnon[ -]?fiction\b',
+    'Fiction': r'\bfiction\b',
+}
+_GENRE_PATTERNS = [(name, re.compile(pattern, re.I)) for name, pattern in _GENRES.items()]
+_GENRE_LABEL = re.compile(r"[\w][\w &'/+-]{0,39}")
+
+
+def present(book):
+    """Add display fields without modifying the source book."""
+    title = book.get('title') or ''
+    short = title.strip()
+    while (clean := _EDITION_NOISE.sub('', short).strip()) != short:
+        short = clean
+    genres = []
+    for subject in book.get('subjects') or []:
+        if not isinstance(subject, str):
+            continue
+        subject = subject.strip()
+        names = [name for name, pattern in _GENRE_PATTERNS if pattern.search(subject)]
+        if len(names) > 1 and 'Fiction' in names:
+            names.remove('Fiction')
+        if not names and _GENRE_LABEL.fullmatch(subject):
+            names = [subject.title()]
+        for name in names:
+            if name not in genres:
+                genres.append(name)
+        if len(genres)>=3:break
+    return dict(book, short=short or title.strip() or 'Untitled',
+                lang=languages.catalog_language(book), genres=genres[:3])

@@ -201,13 +201,18 @@ public extension AIOBooksClient {
                            ifNoneMatch: ifNoneMatch, ifModifiedSince: ifModifiedSince)
     }
 
-    func timeline(itemID: String) async throws -> TimelineResponse {
-        try decode(TimelineResponse.self, await resource(endpoint(["timeline", itemID])).data)
+    func downloadMedia(itemID: String, file: Int, to destination: URL) async throws {
+        try await downloadResource(endpoint(["media", itemID, String(file)]), to: destination)
     }
 
-    func readerPage(itemID: String, file: Int, page: Int, options: ReaderOptions = .init()) async throws -> ReaderPage {
+    func timeline(itemID: String, allowsCellular: Bool = true) async throws -> TimelineResponse {
+        try decode(TimelineResponse.self, await resource(endpoint(["timeline", itemID]), allowsCellular: allowsCellular).data)
+    }
+
+    func readerPage(itemID: String, file: Int, page: Int, options: ReaderOptions = .init(),
+                    allowsCellular: Bool = true) async throws -> ReaderPage {
         let path = endpoint(["reader", itemID, String(file), String(page)], query: options.query(image: false))
-        return try decode(ReaderPage.self, await resource(path).data)
+        return try decode(ReaderPage.self, await resource(path, allowsCellular: allowsCellular).data)
     }
 
     func readerImage(itemID: String, file: Int, page: Int, options: ReaderOptions = .init()) async throws -> ResourceResponse {

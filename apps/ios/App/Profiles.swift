@@ -45,6 +45,7 @@ struct ProfilesView: View {
 
   private var server: String { model.client.server.url.absoluteString }
   private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var canCreate: Bool { !busy && !trimmed.isEmpty && password.count >= 8 && !model.offline }
   /// Server accounts that are not set up on this device yet.
   private var others: [String] {
     accounts.filter { account in
@@ -70,9 +71,9 @@ struct ProfilesView: View {
               }
               Spacer()
               if current { Image(systemName: "checkmark").foregroundStyle(.tint) }
-            }.contentShape(.rect)
+            }.frame(minHeight: 44).contentShape(.rect)
           }
-          .buttonStyle(.plain)
+          .buttonStyle(HomePressStyle())
           .accessibilityAddTraits(current ? .isSelected : [])
           .swipeActions {
             if !current {
@@ -96,7 +97,7 @@ struct ProfilesView: View {
                 ProfileBadge(name: account)
                 Text(account)
               }
-            }.buttonStyle(.plain)
+            }.frame(minHeight: 44).buttonStyle(HomePressStyle())
           }
         }
       }
@@ -104,12 +105,15 @@ struct ProfilesView: View {
         TextField("Name", text: $name).textContentType(.username)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
         SecureField("Password (8+ characters)", text: $password).textContentType(.newPassword)
+          .submitLabel(.done).onSubmit {
+            if canCreate { Task { await create() } }
+          }
         Button {
           Task { await create() }
         } label: {
           if busy { ProgressView() } else { Text("Create profile") }
         }
-        .disabled(busy || trimmed.isEmpty || password.count < 8 || model.offline)
+        .disabled(!canCreate)
         if !message.isEmpty { SettingsStatus(message: message, isError: failed) }
       } header: {
         Text("New profile")
@@ -127,6 +131,7 @@ struct ProfilesView: View {
   }
 
   private func create() async {
+    guard canCreate else { return }
     busy = true
     defer { busy = false }
     let created = trimmed

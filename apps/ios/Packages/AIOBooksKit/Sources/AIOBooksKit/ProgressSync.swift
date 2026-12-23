@@ -77,11 +77,15 @@ public actor ProgressSync {
             } else {
                 sameValue = old.value == record.value
             }
-            if old.file == record.file, close, sameValue, (old.done >= 0.95) == (record.done >= 0.95), (old.fileDone ?? false) == (record.fileDone ?? false) { return false }
-            if let count = record.count, count > 0, let previous = old.count, previous > 0,
-               count != previous, old.file == record.file, (old.done >= 0.95) == (record.done >= 0.95),
-               (old.fileDone ?? false) == (record.fileDone ?? false), abs(old.done - record.done) < 1 / Double(count) + 0.001 {
-                return false
+            let sameCompletion = [ActivityHistory.finishedThreshold, SavedState.finishedThreshold].allSatisfy {
+                (old.done >= $0) == (record.done >= $0)
+            }
+            if old.file == record.file, sameCompletion, (old.fileDone ?? false) == (record.fileDone ?? false) {
+                if close, sameValue { return false }
+                if let count = record.count, count > 0, let previous = old.count, previous > 0,
+                   count != previous, abs(old.done - record.done) < 1 / Double(count) + 0.001 {
+                    return false
+                }
             }
         }
         if record.at == 0 { record.at = Int64(now.timeIntervalSince1970 * 1000) }

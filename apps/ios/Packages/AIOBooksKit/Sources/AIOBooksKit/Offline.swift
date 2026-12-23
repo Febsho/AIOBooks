@@ -122,11 +122,12 @@ public struct OfflineTitle: Sendable {
     // Only atomic writes and finished URLSession files are checkpoints. A relaunch
     // retries the interrupted unit with the original layout, even after rotation.
     @concurrent public func transfer(client: AIOBooksClient, downloader: (any OfflineFileDownloader)? = nil,
+                                     allowsCellular: Bool = true,
                                      progress: @escaping @Sendable (Double) async -> Void) async throws -> Self {
         try Task.checkCancellation()
         let manager = FileManager.default
         if item.kind == .audio && !manager.fileExists(atPath: timelineURL.path) {
-            let timeline = try await client.timeline(itemID: item.id)
+            let timeline = try await client.timeline(itemID: item.id, allowsCellular: allowsCellular)
             guard timeline.tracks.count == item.files.count else { throw ClientError.invalidResponse }
             try timelineURL.write(timeline)
         }
@@ -136,7 +137,7 @@ public struct OfflineTitle: Sendable {
             let paths = Dictionary(uniqueKeysWithValues: files.map {
                 (resourceURL($0), endpoint(["media", item.id, String($0)]))
             })
-            try await client.downloadFiles(paths, using: downloader) { fraction in
+            try await client.downloadFiles(paths, using: downloader, allowsCellular: allowsCellular) { fraction in
                 Task { await progress(fraction * Double(files.count) / total) }
             }
             try Task.checkCancellation()
@@ -151,7 +152,7 @@ public struct OfflineTitle: Sendable {
                     let temporary = directory.appending(path: "part")
                     defer { try? manager.removeItem(at: temporary) }
                     if manager.fileExists(atPath: temporary.path) { try manager.removeItem(at: temporary) }
-                    let response = try await client.downloadResource(endpoint(["media", item.id, String(file)]), to: temporary) { fraction in
+                    let response = try await client.downloadResource(endpoint(["media", item.id, String(file)]), to: temporary, allowsCellular: allowsCellular) { fraction in
                         Task { await progress((Double(index) + fraction) / total) }
                     }
                     guard response.statusCode == 200,
@@ -174,7 +175,7 @@ public struct OfflineTitle: Sendable {
                     let page: ReaderPage
                     if let cached { page = cached }
                     else {
-                        page = try await client.readerPage(itemID: item.id, file: file, page: index, options: options)
+                        page = try await client.readerPage(itemID: item.id, file: file, page: index, options: options, allowsCellular: allowsCellular)
                     }
                     guard (1...100_000).contains(page.count), index == 0 || page.count == count,
                           page.image.isEmpty || page.inlineImage != nil else { throw ClientError.invalidResponse }

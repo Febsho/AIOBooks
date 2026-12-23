@@ -49,6 +49,7 @@ object Theme {
 
 val LocalCanvasColor = compositionLocalOf { Theme.background("graphite") }
 val LocalAccent = compositionLocalOf { Theme.accent("audio") }
+val LocalHaptics = compositionLocalOf { true }
 val LocalReducedMotion = compositionLocalOf { false }
 val LocalReducedTransparency = compositionLocalOf { false }
 val LocalEffectsPaused = compositionLocalOf { false }
@@ -116,7 +117,7 @@ enum class Haptic { Selection, Impact, Success, Error }
 @Composable
 fun rememberHaptic(): (Haptic) -> Unit {
     val view = LocalView.current
-    val enabled = !still
+    val enabled = LocalHaptics.current && !still
     return remember(view, enabled) {
         { kind: Haptic ->
             if (enabled) view.performHapticFeedback(when (kind) {

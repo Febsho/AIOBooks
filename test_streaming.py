@@ -118,8 +118,14 @@ class StreamingTests(unittest.TestCase):
         self.addCleanup(self.usenet.listener.close)
         streaming._cache.clear()
         streaming._cached = 0
-        streaming._pools.clear()
+        self.addCleanup(self.close_pools)
         self.update = lambda *a: None
+
+    def close_pools(self):
+        with streaming._pool_lock:
+            for pool in streaming._pools.values():
+                pool.retire()
+            streaming._pools.clear()
 
     def whole(self, found, record=0, start=0, stop=None):
         file = found['files'][record]
@@ -169,7 +175,10 @@ class StreamingTests(unittest.TestCase):
         data = os.urandom(3000)
         found = streaming.prepare(self.usenet.post([('01.mp3', data)]), {'.mp3'}, self.update)
         pool = streaming.pools()[0]
-        pool.idle[:] = [Stale(), Stale(), Stale()]
+        with pool.lock:
+            for connection in pool.idle:
+                connection.close()
+            pool.idle[:] = [Stale(), Stale(), Stale()]
         streaming._cache.clear()
         self.assertEqual(self.whole(found), data)
 

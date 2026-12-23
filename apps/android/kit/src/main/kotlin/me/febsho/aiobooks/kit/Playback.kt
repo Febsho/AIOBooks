@@ -152,3 +152,9 @@ class SleepRecovery private constructor(private val start: Position, private val
         return player.seek(end, -maxOf(0, minutesBack) * 60.0, end.seconds)
     }
 }
+
+/** The automatic countdown is available only in the overnight listening window. */
+fun defaultSleepMinutes(preference: String?, localHour: Int): Int? =
+    preference?.toIntOrNull()?.takeIf { minutes ->
+        (localHour in 22..23 || localHour in 0..4) && minutes in listOf(15, 30, 45, 60)
+    }

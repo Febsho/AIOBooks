@@ -2,6 +2,8 @@ package me.febsho.aiobooks.design
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -63,5 +65,22 @@ fun EmptyView(title: String, icon: ImageVector, modifier: Modifier = Modifier, m
 fun ErrorView(message: String, modifier: Modifier = Modifier, retry: () -> Unit) {
     EmptyView("Something went wrong", Icons.Default.Warning, modifier, message) {
         GlassButton(retry) { Text("Retry") }
+    }
+}
+
+@Composable
+fun ShelfLoading() {
+    Row(Modifier.fillMaxWidth().padding(16.dp).semantics {
+        contentDescription = "Loading titles"
+        progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+    }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(3) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.fillMaxWidth().aspectRatio(.8f)
+                    .background(Color.White.copy(alpha = .09f), RoundedCornerShape(12.dp)))
+                Spacer(Modifier.fillMaxWidth(.7f).height(8.dp)
+                    .background(Color.White.copy(alpha = .09f), RoundedCornerShape(4.dp)))
+            }
+        }
     }
 }

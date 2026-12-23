@@ -1,6 +1,10 @@
 package me.febsho.aiobooks.kit
 
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KeepGeneratedSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class UserSession(
@@ -23,7 +27,9 @@ data class Rating(
     val narrators: String? = null,
 )
 
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = CatalogBookSerializer::class)
 data class Book(
     val id: String = "",
     val kind: BookKind = BookKind(""),
@@ -42,7 +48,13 @@ data class Book(
     val seriesUrl: String? = null,
     val aliases: List<String> = emptyList(),
     val localizedTitles: Map<String, List<String>> = emptyMap(),
-)
+    val short: String = "",
+    val lang: String = "",
+    val genres: List<String> = emptyList(),
+    @SerialName("_catalogFields") internal val catalogFields: JsonObject = JsonObject(emptyMap()),
+) {
+    val displayTitle get() = short.ifBlank { title }
+}
 
 @Serializable
 data class CatalogGroup(

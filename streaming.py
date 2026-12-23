@@ -53,7 +53,11 @@ def servers():
 def open_socket(server):
     host, port = server['host'], server['port']
     raw = socket.create_connection((connections.public(host, port), port), timeout=20)
-    return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+    try:
+        return ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+    except BaseException:
+        raw.close()
+        raise
 
 
 class Connection:
@@ -117,8 +121,23 @@ class Pool:
     def __init__(self, server):
         self.server = server
         self.idle = []
+        self.retired = False
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(max(1, min(int(server.get('connections', 4)), CONNECTIONS)))
+
+    def recycle(self, conn):
+        with self.lock:
+            if not self.retired:
+                self.idle.append(conn)
+                return
+        conn.close()
+
+    def retire(self):
+        with self.lock:
+            self.retired = True
+            idle, self.idle = self.idle, []
+        for conn in idle:
+            conn.close()
 
     def run(self, action):
         with self.slots:
@@ -129,8 +148,8 @@ class Pool:
                     conn = conn or Connection(self.server)
                     result = action(conn)
                 except Missing:
-                    with self.lock:
-                        self.idle.append(conn)
+                    if conn:
+                        self.recycle(conn)
                     raise
                 except (OSError, ValueError):
                     # Idle connections are often closed by the server.
@@ -144,8 +163,11 @@ class Pool:
                     if attempt == 2:
                         raise StreamError('Usenet server not reachable') from None
                     continue
-                with self.lock:
-                    self.idle.append(conn)
+                except BaseException:
+                    if conn:
+                        conn.close()
+                    raise
+                self.recycle(conn)
                 return result
 
 
@@ -158,9 +180,13 @@ def pools():
     with _pool_lock:
         for server in servers():
             key = json.dumps(server, sort_keys=True)
-            if key not in _pools:
-                _pools[key] = Pool(server)
-            found.append(_pools[key])
+            pool = _pools.pop(key, None)
+            if pool is None:
+                pool = Pool(server)
+            _pools[key] = pool
+            found.append(pool)
+        while len(_pools) > 32:
+            _pools.pop(next(iter(_pools))).retire()
     if not found:
         if not profiles.is_host():
             raise StreamError('Add your Usenet server under Connections first.')

@@ -473,9 +473,11 @@ private func stubClient(host: String, store: any SessionStore = MemorySessionSto
 
 @Test func offlineFileBatchUsesSessionAndExpiresOnUnauthorized() async throws {
     struct RejectingDownloader: OfflineFileDownloader {
+        let allowsCellular: Bool
         func download(_ files: [URL: URLRequest], progress: @escaping @Sendable (Double) -> Void) async throws {
             #expect(Set(files.values.compactMap { $0.url?.path }) == ["/media/book/0", "/media/book/2"])
             #expect(files.values.allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == "sid=reader" })
+            #expect(files.values.allSatisfy { $0.allowsCellularAccess == allowsCellular })
             throw ClientError.unauthorized(nil)
         }
     }
@@ -491,8 +493,58 @@ private func stubClient(host: String, store: any SessionStore = MemorySessionSto
     store.save(.init(sid: "reader", username: "reader", expiresAt: .distantFuture), origin: "https://" + host)
     let client = try stubClient(host: host, store: store)
     await #expect(throws: ClientError.unauthorized(nil)) {
-        try await title.transfer(client: client, downloader: RejectingDownloader()) { _ in }
+        try await title.transfer(client: client, downloader: RejectingDownloader(allowsCellular: false),
+                                 allowsCellular: false) { _ in }
     }
     #expect(await client.storedUsername == nil)
     #expect(library.titles[item.id]?.complete == false)
+}
+
+@Test func savedFeatureAbsenceKeepsSessionAndLegacyCatalogUsable() async throws {
+    let host = "legacy-saved.example"
+    let store = MemorySessionStore()
+    store.save(.init(sid: "reader", username: "reader", expiresAt: .distantFuture), origin: "https://" + host)
+    let client = try stubClient(host: host, store: store)
+    StubProtocol.register(host) { request in
+        if request.url?.path == "/saved" { return .init(status: 404, body: "") }
+        #expect(request.url?.path == "/catalog")
+        #expect(request.value(forHTTPHeaderField: "Cookie") == "sid=reader")
+        return .init(status: 200, body: #"{"groups":[{"title":"Popular","items":[{"id":"a","kind":"audio","title":"A title"}]}]}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    await #expect(throws: ClientError.http(status: 404, message: nil)) {
+        try await client.saved(account: "reader")
+    }
+    let catalog = try await client.catalog(kind: .audio)
+    let book = try #require(catalog.groups.first?.items.first)
+    #expect(book.shortTitle == "A title")
+    #expect(book.lang.isEmpty)
+    #expect(book.genres.isEmpty)
+    #expect(await client.storedUsername == "reader")
+}
+
+@Test func completionThresholdSurvivesProgressDeduplication() async throws {
+    let client = try stubClient(host: "completion-progress.example")
+    let store = try ProgressSync(client: client, account: "reader")
+    let id = String(repeating: "a", count: 32)
+    let before = Position(done: 0.9798, value: 30)
+    let after = Position(done: 0.98, value: 30.1)
+    #expect(try await store.save(itemID: id, kind: .audio, position: before))
+    #expect(try await store.save(itemID: id, kind: .audio, position: after))
+    #expect(await store.position(for: id)?.done == 0.98)
+}
+
+@Test func yearlyGoalCountsOnlyTheCurrentCalendarYear() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(secondsFromGMT: 3600))
+    let start = try #require(calendar.date(from: DateComponents(year: 2026)))
+    let end = try #require(calendar.date(from: DateComponents(year: 2027)))
+    let stamps = [start.addingTimeInterval(-1), start, end].map { Int64($0.timeIntervalSince1970 * 1000) }
+    let entries = stamps.enumerated().map { index, at in
+        #"{"key":"book\#(index)","title":"Title","author":"Author","kind":"ebook","at":\#(at)}"#
+    }.joined(separator: ",")
+    let json = #"{"wishlist":[],"authors":[],"hidden":[],"yearGoal":1,"finished":[\#(entries)]}"#
+    let saved = try JSONDecoder().decode(SavedState.self, from: Data(json.utf8))
+    #expect(saved.finishedThisYear(at: start, calendar: calendar) == 1)
+    #expect(saved.finishedThisYear(at: end, calendar: calendar) == 1)
 }

@@ -61,12 +61,15 @@ def start():
 def call(path,body=None,image=False):
     global _token
     for _ in range(2):
-        start()
+        with _guard:
+            start()
+            token=_token
         with _local.request('POST' if body is not None else 'GET',API+path,json=body,
-                              headers={'Authorization':'Bearer '+_token},allow_redirects=False,
+                              headers={'Authorization':'Bearer '+token},allow_redirects=False,
                               timeout=(3,30),stream=image) as r:
             if r.status_code==401:
-                _token=None
+                with _guard:
+                    if _token==token:_token=None
                 continue
             r.raise_for_status()
             if image:return r.raw.read((24<<20)+1,decode_content=True)

@@ -34,7 +34,7 @@ import me.febsho.aiobooks.feature.library.SwitchFormatButton
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
 
-private val catalogKinds = listOf(BookKind.audio, BookKind.ebook, BookKind.comic, BookKind.manga)
+internal val catalogKinds = listOf(BookKind.audio, BookKind.ebook, BookKind.comic, BookKind.manga)
 
 /** Session-wide catalog cache and download job polling. */
 class CatalogController {
@@ -53,7 +53,7 @@ class CatalogController {
     fun cached(kind: BookKind) = groups[kind]
 
     fun job(release: Release) = transfers[release.id]?.takeIf { it.isNotEmpty() }?.let { id -> jobs.find { it.id == id } }
-    fun transferBusy(release: Release) = release.id in transfers && job(release)?.active ?: true
+    fun transferBusy(release: Release) = release.id in transfers && (job(release)?.active ?: true)
 
     fun submit(release: Release, selection: ReleaseSelection, reviewId: String, fallback: Boolean, model: AppModel) {
         if (transferBusy(release) || job(release)?.committed == true) return
@@ -119,13 +119,14 @@ class CatalogController {
 }
 
 @Composable
-private fun AppModel.BookShelf(title: String, books: List<Book>, origin: String) {
+internal fun AppModel.BookShelf(title: String, books: List<Book>, origin: String, horizontal: Int = 16) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading(title, Modifier.padding(horizontal = 16.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Heading(title, Modifier.padding(horizontal = horizontal.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = horizontal.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(books.distinctBy { it.id }, key = { it.id }) { book ->
                 val source = "$origin/$title/${book.id}"
-                Tile(book.title, book.author, book.cover, book.kind, source, Modifier.width(132.dp)) {
+                Tile(catalogTitle(book), book.author, book.cover, book.kind, source, Modifier.width(if (origin == "wishlist") 116.dp else 132.dp),
+                    badge = if (origin != "wishlist" && owned(book) != null) "In your library" else null) {
                     router.detail(book, source)
                 }
             }
@@ -135,12 +136,23 @@ private fun AppModel.BookShelf(title: String, books: List<Book>, origin: String)
 
 @Composable
 fun DiscoveryView(model: AppModel, insets: PaddingValues) {
-    var index by remember { mutableIntStateOf(catalogKinds.indexOf(model.category).coerceAtLeast(0)) }
-    val kind = catalogKinds[index]
+    val kind = model.discoveryCategory
+    val index = catalogKinds.indexOf(kind).coerceAtLeast(0)
     var error by remember(kind) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    val groups = model.catalog.cached(kind)
+    val loaded = model.catalog.cached(kind)
+    val groups = loaded?.map { group -> group.copy(items = group.items.filter(model.saved::visible)) }
+        ?.filter { it.items.isNotEmpty() }
+    val pool = randomPool(kind, groups.orEmpty())
+    var picker by remember(kind) { mutableStateOf(false) }
+    LaunchedEffect(model.randomRequested) {
+        if (model.randomRequested) {
+            picker = true
+            model.randomRequested = false
+        }
+    }
     val recent = model.catalog.recentDiscoveryPicks
+    LaunchedEffect(Unit) { model.saved.refreshNews() }
     LaunchedEffect(kind, attempt) {
         model.category = kind
         error = null
@@ -148,43 +160,68 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (!model.expired(e)) error = errorMessage(e) }
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val links = remember(context) {
+        listOfNotNull(siblingUrl(context, "bookorbit", "/library/1")?.let { "BookOrbit ↗" to it },
+            siblingUrl(context, "bookshelf")?.let { "Audiobookshelf ↗" to it })
+    }
     Page(insets, horizontal = 0) {
-        item { Chips(catalogKinds.map { it.singular() }, index, { index = it }, Modifier.padding(horizontal = 16.dp)) }
-        if (!groups.isNullOrEmpty()) item("hero/${kind.rawValue}") {
-            DiscoveryHero(model, kind, groups, recent[kind].orEmpty()) { recent[kind] = it }
+        item {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chips(catalogKinds.map { it.singular() }, index, { model.discoveryCategory = catalogKinds[it] }, Modifier.weight(1f))
+                MenuPicker("", model.saved.language, discoveryLanguages, globe = true, select = model.saved::selectLanguage)
+            }
         }
-        item("introduction") {
-            val context = androidx.compose.ui.platform.LocalContext.current
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Discover", style = Theme.bookCaption, color = Theme.secondary)
-                Text(kind.label(), style = Theme.bookHeading)
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    listOfNotNull(siblingUrl(context, "bookorbit", "/library/1")?.let { "BookOrbit ↗" to it },
-                        siblingUrl(context, "bookshelf")?.let { "Audiobookshelf ↗" to it }).forEach { (title, url) ->
+        if (!groups.isNullOrEmpty()) item("hero/${kind.rawValue}") {
+            DiscoveryHero(model, groups, if (pool.isNotEmpty()) ({ picker = true }) else null)
+        }
+        if (links.isNotEmpty()) item("introduction") {
+            run {
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    links.forEach { (title, url) ->
                         Text(title, Modifier.clickable {
-                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse(url)))
+                            try {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(url)))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                model.toast = "No browser is available."
+                            }
                         }, color = LocalAccent.current, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                     }
                 }
             }
         }
-        if (groups == null) item { error?.let { ErrorView(it) { attempt++ } } ?: LoadingView() }
+        val news = model.saved.news.filter(model.saved::visible)
+        if (news.isNotEmpty()) item("author-news") { model.BookShelf("New from your authors", news, "discovery") }
+        if (groups == null) item { error?.let { ErrorView(it) { attempt++ } } ?: ShelfLoading() }
         else {
-            item("curated") { CuratedDecks(model, kind, groups) }
+            if (groups.isNotEmpty()) item("curated") { CuratedDecks(model, kind, groups) }
             items(groups, key = { it.title }) { group ->
                 Box(Modifier.rise()) { model.BookShelf(group.title, group.items, "discovery") }
             }
             if (groups.isEmpty()) item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    EmptyView("The catalog is temporarily unavailable.", Icons.Default.LibraryBooks)
-                    GlassButton({ attempt++ }) { Text("Retry") }
+                    EmptyView(if (loaded.isNullOrEmpty()) "The catalog is temporarily unavailable." else "No matching titles.",
+                        Icons.Default.LibraryBooks)
+                    if (loaded.isNullOrEmpty()) GlassButton({ attempt++ }) { Text("Retry") }
+                    else GlassButton({ model.saved.selectLanguage(""); model.discoveryCategory = BookKind.audio }) { Text("Show audiobooks in all languages") }
                 }
             }
             item("ranking-note") {
                 Secondary("Monthly and yearly rankings reflect catalog trends recorded since setup.",
                     Modifier.padding(horizontal = 16.dp))
+            }
+        }
+    }
+    if (picker) BookSheet({ picker = false }) {
+        when {
+            loaded == null && error == null -> LoadingView()
+            error != null -> ErrorView(error.orEmpty()) { attempt++ }
+            else -> RandomReel(model, pool, recent[kind].orEmpty(), { recent[kind] = it }) {
+                picker = false
+                model.router.detail(it)
             }
         }
     }
@@ -199,12 +236,24 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
     var active by remember { mutableStateOf<String?>(null) }
     val results = remember { mutableStateMapOf<BookKind, Result<List<Book>>>() }
     val limits = remember { mutableStateMapOf<BookKind, Int>() }
+    val storage = model.app.storage
+    val recentKey = "aio.recentSearches"
+    var recent by remember {
+        mutableStateOf(runCatching {
+            kitJson.decodeFromString<List<String>>(storage.getString(recentKey, null) ?: "[]")
+        }.getOrDefault(emptyList()))
+    }
+    fun saveRecent(next: List<String>) {
+        recent = next
+        storage.edit().putString(recentKey, kitJson.encodeToString(next)).apply()
+    }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val trimmed = query.trim()
     fun submit() {
         if (trimmed.length < 2) return
         focus.clearFocus()
         submitted = trimmed
+        saveRecent((listOf(trimmed) + recent.filterNot { it.equals(trimmed, ignoreCase = true) }).take(8))
         submission++
     }
     LaunchedEffect(trimmed, submission) {
@@ -226,21 +275,45 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
         }
     }
     Page(insets) {
-        item { Text("Search titles", style = Theme.bookHeading) }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SearchField(query, { query = it; if (submitted != it.trim()) submitted = "" }, "Title or author …",
-                    Modifier.weight(1f))
-                GlassButton({ submit() }, prominent = true, enabled = trimmed.length >= 2) { Text("Search") }
-            }
+            SearchField(query, { query = it; if (submitted != it.trim()) submitted = "" }, "Title or author",
+                onSearch = { submit() })
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Preferred source language", Modifier.weight(1f), fontSize = 14.sp)
-                MenuPicker("", model.theme.language, catalogLanguages) { model.theme.language = it }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chips(listOf("All") + catalogKinds.map { it.label() }, kindIndex, { kindIndex = it }, Modifier.weight(1f))
+                MenuPicker("", model.theme.language, catalogLanguages, globe = true) { model.theme.language = it }
             }
         }
-        item { Chips(listOf("All") + catalogKinds.map { it.label() }, kindIndex, { kindIndex = it }) }
+        if (trimmed.isEmpty()) {
+            if (recent.isNotEmpty()) item("recent-searches") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Heading("Recent searches", Modifier.weight(1f))
+                        GlassButton({ saveRecent(emptyList()) }) { Text("Clear") }
+                    }
+                    recent.forEach { term ->
+                        FormRow(term, icon = Icons.Default.History, onClick = {
+                            query = term
+                            submitted = term
+                            submission++
+                        })
+                    }
+                }
+            }
+            val kind = catalogKinds.getOrElse(kindIndex - 1) { BookKind.audio }
+            val groups = model.catalog.cached(kind)
+            val suggestions = randomPool(kind, groups.orEmpty()).filter(model.saved::visible).take(8)
+            if (suggestions.isNotEmpty()) item("suggested") {
+                model.BookShelf("Popular titles", suggestions, "search", horizontal = 0)
+            } else if (groups == null && !model.offline) item("suggested-loading") { ShelfLoading() }
+            else item("suggested-empty") {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    EmptyView("No suggestions are available.", Icons.Default.Search)
+                    GlassButton({ model.router.select(AppTab.discovery) }) { Text("Open Discovery") }
+                }
+            }
+        }
         if (active == trimmed) (if (kindIndex == 0) catalogKinds else listOf(catalogKinds[kindIndex - 1])).forEach { kind ->
             item("search-head-${kind.rawValue}") { Heading(kind.label()) }
             val result = results[kind]
@@ -278,6 +351,7 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
 fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingValues) {
     var book by remember(start.id) { mutableStateOf(start) }
     var lookedUp by remember(start.id) { mutableStateOf(false) }
+    var catalogReady by remember(start.id, source) { mutableStateOf(source?.startsWith("wishlist/") != true) }
     var expanded by remember { mutableStateOf(false) }
     val state = remember(start.id) { SourceState() }
     var format by remember(start.id) { mutableStateOf("") }
@@ -289,40 +363,73 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     var club by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    fun open(url: String) = context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-        android.net.Uri.parse(url)))
-    LaunchedEffect(start.id) {
+    fun open(url: String) {
+        try {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (_: android.content.ActivityNotFoundException) {
+            model.toast = "No browser is available."
+        }
+    }
+    LaunchedEffect(start.id, source) {
         model.category = start.kind
+        if (!catalogReady) {
+            // Wishlist entries can come from an earlier server session. Search the catalog to
+            // make the same book ID available to the source endpoints in this session.
+            try {
+                for (title in listOf(start.displayTitle, start.title).distinct()) {
+                    if (model.client.catalog(start.kind, title).groups.any { group -> group.items.any { it.id == start.id } })
+                        break
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { model.expired(e) }
+            catalogReady = true
+        }
         if (!start.id.startsWith("apple-") && (start.kind == BookKind.ebook || start.kind == BookKind.comic)) {
             try { model.client.detail(start.id).book?.let { book = it } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { model.expired(e) }
         }
         lookedUp = true
     }
-    LaunchedEffect(start.id, model.theme.language, chapter, reload) {
+    LaunchedEffect(start.id, catalogReady, model.theme.language, chapter, reload) {
+        if (!catalogReady) return@LaunchedEffect
         state.find(start, model.theme.language, chapter, model)
         if (state.rows.none { it.format == format }) format = ""
         if (state.rows.none { it.quality == quality }) quality = ""
     }
-    LaunchedEffect(start.id, model.theme.language) {
-        if (start.kind == BookKind.manga) state.browse(start, model.theme.language, model)
+    LaunchedEffect(start.id, catalogReady, model.theme.language) {
+        if (catalogReady && start.kind == BookKind.manga) state.browse(start, model.theme.language, model)
     }
-    val owned = model.library.find { it.kind == book.kind && it.title.equals(book.title, true) }
+    val owned = model.owned(book)
     Page(insets) {
         item("hero") {
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
             Column(Modifier.fillMaxWidth().clip(shape)
                 .background(Brush.linearGradient(listOf(LocalAccent.current.copy(alpha = .3f), Color.White.copy(alpha = .035f))))
-                .border(1.dp, Color.White.copy(alpha = .14f), shape).padding(20.dp),
+                .border(.5.dp, Color.White.copy(alpha = .14f), shape).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 model.Cover(book.cover, book.title, book.author, book.kind,
                     Modifier.width(226.dp).align(Alignment.CenterHorizontally).driftingCover(), source,
                     illuminate = true, pixelLimit = 1200)
                 Secondary(book.kind.label() + (catalogText(book.year)?.let { " · $it" } ?: ""))
-                Text(book.title, style = Theme.bookHeading)
-                if (book.author.isNotEmpty()) Text(book.author, Modifier.clickable { model.router.push(me.febsho.aiobooks.feature.explore.exploreRoute(model, book.author.substringBefore(",").trim(), me.febsho.aiobooks.feature.explore.ExploreMode.Author)) },
-                    color = LocalAccent.current)
-                else if (!lookedUp) Secondary("Looking up author …")
+                Text(model.catalogTitle(book), style = Theme.bookHeading)
+                if (book.author.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(book.author, Modifier.weight(1f).clickable {
+                            model.router.push(me.febsho.aiobooks.feature.explore.exploreRoute(model,
+                                book.author.substringBefore(",").trim(), me.febsho.aiobooks.feature.explore.ExploreMode.Author))
+                        }, color = LocalAccent.current)
+                        if (model.saved.state != null) GlassButton({
+                            model.saved.follow(book.author) {
+                                (context as? MainActivity)?.requestAuthorNotifications()
+                            }
+                        }) { Text(if (model.saved.follows(book.author)) "Following" else "Follow") }
+                    }
+                } else if (!lookedUp) Secondary("Looking up author …")
+                WishlistButton(model, start.copy(
+                    author = start.author.ifBlank { book.author },
+                    cover = start.cover.ifBlank { book.cover },
+                    description = start.description.ifBlank { book.description },
+                ))
                 RatingView(book.rating?.average, book.rating?.count ?: 0, book.rating?.provider.orEmpty())
                 Text(book.description.ifEmpty { if (lookedUp) "No description available." else "Loading description …" },
                     maxLines = if (expanded) Int.MAX_VALUE else 6,
@@ -342,7 +449,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                     catalogText(book.metadata[key])?.let { value ->
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(key, Modifier.width(100.dp), color = Theme.secondary, fontSize = 14.sp)
-                            Text(value, fontSize = 14.sp)
+                            Text(value, Modifier.weight(1f), fontSize = 14.sp)
                         }
                     }
                 }

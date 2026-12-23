@@ -1,5 +1,14 @@
 import re,subprocess,tempfile,zipfile
 import xml.etree.ElementTree as ET
+from functools import lru_cache
+
+from langdetect import detect_langs, DetectorFactory, LangDetectException
+from langdetect.detector_factory import init_factory
+
+# The library publishes its global factory before it loads the language profiles.
+# Initialize it before catalog and rating threads can both enter it.
+DetectorFactory.seed = 0
+init_factory()
 
 # ISO 639-1, common ISO 639-2 aliases, and names found in release titles.
 SUPPORTED={
@@ -66,6 +75,7 @@ def verify(files,kind,lang,update):
     good=0
     tracks=sorted((f for f in files if f.is_file()),key=lambda f:f.name)
     tracks=[f for f in tracks if f.stat().st_size>500000] or tracks
+    if not tracks:raise RuntimeError('No audio files available for language verification')
     for i,frac in enumerate((.26,.69,.49)):
         update(93+i/2,f'Language check · Sample {i+1}')
         try:detected,confidence=audio_sample(tracks[int(len(tracks)*frac)],frac)
@@ -75,3 +85,36 @@ def verify(files,kind,lang,update):
         good+=1
         if good==2:return
     raise RuntimeError('Language uncertain · Import stopped')
+
+
+def catalog_language(book):
+    """Infer an edition's language from explicit labels, text, and store market."""
+    metadata = book.get('metadata') or {}
+    declared = str(book.get('language') or metadata.get('Language') or '')
+    title = book.get('title') or ''
+    edition = re.search(r'[\[(]([^\])]*(?:edition|ausgabe|édition)[^\])]*|ungekürzt|unabridged)[\])]', title, re.I)
+    label = edition[1] if edition else ''
+    if declared or label:
+        source = identify(dict(title=label, source='', declared=declared))
+        if source:
+            return source if source in ('de', 'en', 'fr') else ''
+    if re.search(r'\bungekürzt\b', title, re.I):
+        return 'de'
+    market = str(book.get('market') or '').lower()
+    fallback = {'de': 'de', 'at': 'de', 'fr': 'fr', 'gb': 'en', 'us': 'en',
+                'es': '', 'jp': ''}.get(market, '')
+    return _catalog_text((book.get('description') or '')[:1000], title[:250], fallback)
+
+
+@lru_cache(maxsize=4096)
+def _catalog_text(description, title, fallback):
+    for text, minimum in ((description, 40), (title, 16)):
+        if len(text) < minimum or len(text.split()) < 3:
+            continue
+        try:
+            result = detect_langs(text)[0]
+        except LangDetectException:
+            continue
+        if result.prob >= .90:
+            return result.lang if result.lang in ('de', 'en', 'fr') else ''
+    return fallback

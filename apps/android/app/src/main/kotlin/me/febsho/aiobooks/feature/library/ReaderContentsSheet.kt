@@ -38,6 +38,7 @@ class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int) {
         if (archived || model.offline || ext !in listOf("cbz", "epub")) return
         val path = item.files.getOrNull(file)?.url ?: return
         indexing = true
+        failed = false
         try {
             contents = ReaderContents.archive(ext == "cbz", count) { model.client.resource(path, "bytes=$it").data }
             starts = contents.starts
@@ -66,7 +67,11 @@ class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int) {
 
 @Composable
 fun ContentsSheet(index: ReaderIndex, page: Int, count: Int, jump: (file: Int, page: Int) -> Unit, onDismiss: () -> Unit) {
-    LaunchedEffect(index, count) { index.scan(count) }
+    var retry by remember(index) { mutableIntStateOf(0) }
+    LaunchedEffect(index, count, retry) {
+        if (retry > 0) index.archive(count)
+        index.scan(count)
+    }
     val current = index.starts.keys.filter { it <= page }.maxOrNull()
     BookSheet(onDismiss) {
         LazyColumn(Modifier.fillMaxWidth()) {
@@ -85,7 +90,10 @@ fun ContentsSheet(index: ReaderIndex, page: Int, count: Int, jump: (file: Int, p
                         Column(Modifier.padding(20.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             when {
                                 index.indexing -> Secondary("Reading contents…")
-                                index.failed -> Secondary("Some chapter information is unavailable.")
+                                index.failed -> {
+                                    Secondary("Some chapter information is unavailable.")
+                                    GlassButton({ retry++ }) { androidx.compose.material3.Text("Retry") }
+                                }
                                 index.scanned < count && index.item.files[i].ext.lowercase().trim('.') != "cbz" -> {
                                     Secondary("Looking for headings…")
                                     LinearProgressIndicator({ index.scanned.toFloat() / maxOf(1, count) }, Modifier.fillMaxWidth())

@@ -24,7 +24,14 @@ internal fun hash(value: String) = MessageDigest.getInstance("SHA-256")
 data class Preferences(
     val accent: String = "", val theme: String = "graphite", val motion: String = "full",
     val start: String = "Overview", val skip: String = "15", val speed: String = "1",
-    val rewind: String = "0", val turn: String = "flip"
+    val rewind: String = "0", val turn: String = "flip",
+    val covers: String = "medium", val shortTitles: Boolean = true, val haptics: Boolean = true,
+    val homeStats: Boolean = true, val homeGoal: Boolean = true,
+    val homeRecent: Boolean = true, val homeWishlist: Boolean = true,
+    val discoveryKind: String = "audio", val discoveryLanguage: String? = null,
+    val hideOwned: Boolean = false, val sleep: String = "0", val awake: Boolean = true,
+    val textSize: String = "medium", val notifyAuthors: Boolean = true, val wifiOnly: Boolean = false,
+    val skipSilence: Boolean? = null, val onlineChapters: Boolean? = null
 )
 
 class ThemePreferences(private val storage: SharedPreferences) {

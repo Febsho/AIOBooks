@@ -1,4 +1,5 @@
 """One reading and listening position per title, shared by every device, Audiobookshelf and BookOrbit."""
+import math
 import json
 import os
 import re
@@ -120,11 +121,17 @@ def clean(raw, now):
     if not isinstance(raw, dict):
         abort(400)
     try:
-        record = dict(at=int(min(float(raw.get('at') or now), now)), done=clamp(float(raw.get('done') or 0)),
+        at, done = float(raw.get('at') or now), float(raw.get('done') or 0)
+        if not math.isfinite(at) or not math.isfinite(done):
+            abort(400)
+        record = dict(at=int(min(at, now)), done=clamp(done),
                       file=max(0, int(raw.get('file') or 0)), fileDone=bool(raw.get('fileDone')))
         for key in ('value', 'left', 'count'):
             if raw.get(key) is not None:
-                record[key] = max(0.0, float(raw[key])) if key != 'count' else max(0, int(raw[key]))
+                value = float(raw[key]) if key != 'count' else int(raw[key])
+                if isinstance(value, float) and not math.isfinite(value):
+                    abort(400)
+                record[key] = max(0, value)
         if raw.get('reset'):
             record = dict(at=record['at'], reset=True, done=0.0, file=0, value=0)
     except (TypeError, ValueError, OverflowError):
@@ -670,7 +677,10 @@ def connect(user, service, data):
             try:
                 response = requests.post(url + '/login', json={'username': username, 'password': password},
                                          headers={'x-return-tokens': 'true'}, timeout=(5, 15), allow_redirects=False)
-                found = response.json().get('user', {}) if response.ok else {}
+                body = response.json() if response.ok else {}
+                found = body.get('user', {}) if isinstance(body, dict) else {}
+                if not isinstance(found, dict):
+                    found = {}
             except (requests.RequestException, ValueError):
                 raise SyncError('The server cannot reach Audiobookshelf.')
             token = found.get('accessToken') or found.get('token')
@@ -684,23 +694,24 @@ def connect(user, service, data):
             token = Path('/settings/orbit.key').read_text().strip()
         except OSError:
             pass
-    if not token or len(token) > 4000 or not token.isascii() or any(c.isspace() for c in token):
+    if not isinstance(token, str) or not token or len(token) > 4000 or not token.isascii() or any(c.isspace() for c in token):
         raise SyncError('Enter an API key.' if service == 'bookorbit' else 'Enter an API key or your sign-in.')
     connection = dict(url=url, token=token, **renew)
     if service == 'audiobookshelf':
         me = call(service, connection, 'GET', '/api/me') or {}
-        label = me.get('username') or ''
+        label = me.get('username') if isinstance(me, dict) else ''
         if not label:
             raise SyncError('That address does not answer like Audiobookshelf.')
     else:
         if call(service, connection, 'GET', '/api/v1/libraries') is None:
             raise SyncError('That address does not answer like BookOrbit.')
     connection['name'] = label
-    change(user, lambda a: a.setdefault('connections', {}).__setitem__(service, connection))
-    # An error from the previous connection says nothing about this one.
-    change(user, lambda a: a.get('status', {}).pop(service, None))
-    # Another account there holds other positions.
-    change(user, lambda a: [r.get('seen', {}).pop(service, None) for r in a.get('items', {}).values()])
+    def replace(a):
+        a.setdefault('connections', {})[service] = connection
+        a.get('status', {}).pop(service, None)
+        for record in a.get('items', {}).values():
+            record.get('seen', {}).pop(service, None)
+    change(user, replace)
 
 
 def install(app):
@@ -748,7 +759,7 @@ def install(app):
             if action == 'syncnow':
                 start(user)
                 return jsonify(overview(user))
-            if service not in SERVICES:
+            if not isinstance(service, str) or service not in SERVICES:
                 abort(400)
             if action == 'connect':
                 connect(user, service, data)

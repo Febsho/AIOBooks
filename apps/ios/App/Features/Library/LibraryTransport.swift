@@ -12,6 +12,7 @@ struct AudioPlayerView: View {
   @State private var club: ClubSheet?
   @State private var chapters = false
   @State private var details = false
+  @Environment(Theme.self) private var theme
   @AppStorage("aio.volume") private var volume = 1.0
 
   private var p: PlaybackController { model.playback }
@@ -36,16 +37,14 @@ struct AudioPlayerView: View {
             .background(.white.opacity(0.09), in: .rect(cornerRadius: 18))
           }
           item.artwork().frame(width: width)
-            .clipShape(.rect(cornerRadius: 16))
             .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
-            .scaleEffect(p.playing ? 1 : 0.84)
-            .animation(reduce ? nil : .smooth(duration: 0.45), value: p.playing)
             .padding(.bottom, 8)
           metadata
           ChapterPosition(p: p, chapters: $chapters)
           HStack {
             Spacer()
             Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward") { p.seek(-p.skip) }
+              .frame(minWidth: 44, minHeight: 44)
             Spacer()
             PlayPause(p: p).font(.system(size: 48)).frame(width: 68, height: 66)
             Spacer()
@@ -64,7 +63,7 @@ struct AudioPlayerView: View {
           if !p.status.isEmpty { Text(p.status).font(.caption).accessibilityAddTraits(.updatesFrequently) }
           if let error = model.downloadErrors[item.id] { Text(error).font(.caption) }
         }
-        .padding(.horizontal, 28).padding(.top, 36).padding(.bottom, 12)
+        .padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 12)
         .frame(maxWidth: 540, minHeight: geo.size.height).frame(maxWidth: .infinity)
       }.scrollBounceBehavior(.basedOnSize)
     }
@@ -118,6 +117,7 @@ struct AudioPlayerView: View {
       }.lineLimit(type.isAccessibilitySize ? nil : 2)
       Spacer()
       Menu {
+        Toggle("Skip silence", isOn: Bindable(theme).prefs.skipSilence)
         Button("Book club", systemImage: "person.2") {
           club = ClubSheet(position: .audio(p))
         }
@@ -155,7 +155,7 @@ struct AudioPlayerView: View {
         Menu {
           Picker("Sleep timer", selection: Binding(get: { p.timer }, set: p.sleep)) {
             Text("Off").tag(0)
-            ForEach([10, 20, 30, 60], id: \.self) { n in Text("\(n) min").tag(n) }
+            ForEach([10, 15, 20, 30, 45, 60], id: \.self) { n in Text("\(n) min").tag(n) }
             Text("End of track").tag(-1)
           }
         } label: {
@@ -383,9 +383,8 @@ private struct PlayerRail: View {
         .frame(maxHeight: .infinity).contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).updating($dragging) { _, flag, _ in flag = true }
           .onChanged { event in value = min(1, max(0, event.location.x / max(1, geo.size.width))) }
-          .onEnded { _ in if !dragging { commit() } })
-    }.frame(height: 32)
-      .onChange(of: dragging) { if !dragging { commit() } }
+          .onEnded { _ in commit() })
+    }.frame(height: 44)
       .accessibilityElement().accessibilityLabel(label).accessibilityValue(description)
       .accessibilityAdjustableAction { direction in
         value = min(1, max(0, value + (direction == .increment ? step : -step)))

@@ -55,7 +55,8 @@ targets:
         AppIdentifierPrefix: $(AppIdentifierPrefix)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [me.febsho.aiobooks.author-news]
         NSAppTransportSecurity:
           NSExceptionDomains:
             localhost:

@@ -205,7 +205,7 @@ struct CatalogCover: View {
           Image(uiImage: displayed).resizable().scaledToFill().transition(.opacity)
         } else {
           VStack(spacing: 8) {
-            Text(book.title).font(.system(.headline, design: .serif)).lineLimit(4)
+            Text(book.title).font(.headline).lineLimit(4)
             Capsule().fill(theme.accent(book.kind)).frame(width: 22, height: 2)
             if !book.author.isEmpty { Text(book.author).font(.caption).lineLimit(2) }
           }
@@ -213,8 +213,8 @@ struct CatalogCover: View {
           .minimumScaleFactor(0.55).padding(8)
         }
       }
-      .clipShape(.rect(cornerRadius: 9))
-      .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.12)) }
-      .background { RoundedRectangle(cornerRadius: 9).fill(.black.opacity(0.20)).shadow(radius: 3, y: 2) }
+      .clipShape(.rect(cornerRadius: 10))
+      .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)) }
+      .background { RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.20)).shadow(radius: 3, y: 2) }
   }
 }

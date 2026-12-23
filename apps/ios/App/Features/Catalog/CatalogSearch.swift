@@ -8,6 +8,10 @@ struct SearchView: View {
   }
 
   @Environment(AppModel.self) private var model
+  @Environment(Theme.self) private var theme
+  @AppStorage("aio.recentSearches") private var recentJSON = "[]"
+  @State private var suggestions: CatalogLoad<[Book]> = .loading
+  @State private var retrySuggestions = 0
   @State private var position = ScrollPosition()
   @State private var query = ""
   @State private var kind = CatalogCategoryChips.allKinds
@@ -16,39 +20,42 @@ struct SearchView: View {
   @State private var submission = 0
   @State private var submittedQuery: String?
   @State private var activeQuery: String?
-  @State private var focusedOnce = false
   @FocusState private var queryFocused: Bool
 
   init(initialTitle: String = "") {
     let title = initialTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     _query = State(initialValue: title)
     _submittedQuery = State(initialValue: title)
-    _focusedOnce = State(initialValue: !title.isEmpty)
   }
 
   private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+  private var recent: [String] {
+    (try? JSONDecoder().decode([String].self, from: Data(recentJSON.utf8))) ?? []
+  }
+
   var body: some View {
+    @Bindable var theme = theme
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        Text("Search titles").font(.bookHeading).accessibilityAddTraits(.isHeader)
-        ViewThatFits(in: .horizontal) {
-          HStack { searchField.frame(minWidth: 150); searchButton }
-          VStack(alignment: .leading) { searchField; searchButton }
+        searchField
+        HStack(spacing: 8) {
+          CatalogCategoryChips(kind: $kind, includesAll: true)
+          DiscoveryLanguageMenu(selection: $theme.prefs.searchLanguage)
         }
-        HStack {
-          Text("Preferred source language").font(.subheadline)
-          Spacer(minLength: 0)
-          CatalogLanguagePicker(title: "Preferred source language").labelsHidden()
-        }
-        CatalogCategoryChips(kind: $kind, includesAll: true)
-        if activeQuery == trimmed {
+        if trimmed.isEmpty {
+          idle
+        } else if activeQuery == trimmed {
           ForEach(kind == CatalogCategoryChips.allKinds ? CatalogKinds.all : [kind], id: \.self) { category in
             section(category)
           }
+        } else if trimmed.count >= 3 {
+          CatalogShelfPlaceholder()
+        } else {
+          Text("Enter at least two characters to search.").foregroundStyle(.secondary)
         }
       }
-      .padding(20).frame(maxWidth: 1050).frame(maxWidth: .infinity)
+      .padding(16).frame(maxWidth: 1050).frame(maxWidth: .infinity)
     }
     .scrollPosition($position)
     .livingCanvas()
@@ -60,9 +67,9 @@ struct SearchView: View {
       submit()
     }
     .scrollDismissesKeyboard(.interactively)
-    .onAppear {
-      if !focusedOnce { queryFocused = true; focusedOnce = true }
-      setAccent()
+    .onAppear { setAccent() }
+    .task(id: [kind.rawValue, String(retrySuggestions), String(trimmed.isEmpty)]) {
+      if trimmed.isEmpty { await loadSuggestions() }
     }
     .onChange(of: kind) { setAccent() }
     .onChange(of: query) { if submittedQuery != trimmed { submittedQuery = nil } }
@@ -72,20 +79,35 @@ struct SearchView: View {
   }
 
   private var searchField: some View {
-    TextField("Title or author …", text: $query)
-      .textFieldStyle(.roundedBorder).autocorrectionDisabled().submitLabel(.search)
-      .focused($queryFocused)
-      .onSubmit(submit)
-  }
-
-  private var searchButton: some View {
-    Button("Search", action: submit).buttonStyle(.glassProminent).disabled(trimmed.count < 2)
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+      TextField("Title or author", text: $query)
+        .textFieldStyle(.plain).autocorrectionDisabled().submitLabel(.search)
+        .focused($queryFocused)
+        .onSubmit(submit)
+      if !query.isEmpty {
+        Button("Clear", systemImage: "xmark.circle.fill") {
+          query = ""
+          queryFocused = true
+        }
+        .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+        .frame(width: 44, height: 44).padding(.trailing, -14)
+      }
+    }
+    .padding(.horizontal, 16).frame(minHeight: 48)
+    .contentShape(Capsule())
+    .onTapGesture { queryFocused = true }
+    .glassEffect(.regular.interactive(), in: .capsule)
   }
 
   private func submit() {
     guard trimmed.count >= 2 else { return }
     queryFocused = false
     submittedQuery = trimmed
+    let history = [trimmed] + recent.filter { $0.localizedCaseInsensitiveCompare(trimmed) != .orderedSame }
+    if let data = try? JSONEncoder().encode(Array(history.prefix(8))) {
+      recentJSON = String(decoding: data, as: UTF8.self)
+    }
     submission += 1
   }
 
@@ -96,18 +118,19 @@ struct SearchView: View {
       Text(CatalogKinds.plural(category)).font(.shelfHeading).accessibilityAddTraits(.isHeader)
       switch results[category] ?? .loading {
       case .loading:
-        ProgressView("Loading metadata …")
+        CatalogShelfPlaceholder()
       case .failed(let message):
         Text(message).foregroundStyle(.secondary)
         Button("Retry", action: submit).buttonStyle(.glass)
-      case .value(let books):
+      case .value(let matches):
+        let books = matches.filter(matchesLanguage)
         if books.isEmpty {
-          Text("No matches in this category.").foregroundStyle(.secondary)
+          Label("No matches in this category", systemImage: "magnifyingglass").foregroundStyle(.secondary)
         } else {
           let limit = limits[category] ?? 12
           let unique = catalogUnique(books)
           let rows = unique.prefix(limit).enumerated().map { CatalogBookEntry(book: $1, index: $0) }
-          CatalogGrid(entries: rows) { row in
+          CatalogGrid(entries: rows, usesCoverSize: false) { row in
             CatalogTile(book: row.book, source: "search/\(category.rawValue)/\(row.id)", illuminate: row.index == 0)
           }
           if unique.count > limit {
@@ -115,6 +138,61 @@ struct SearchView: View {
           }
         }
       }
+    }
+  }
+
+  private var idle: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      if !recent.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            Text("Recent searches").font(.shelfHeading).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button("Clear") { recentJSON = "[]" }.buttonStyle(.glass)
+          }
+          ForEach(recent, id: \.self) { title in
+            Button {
+              query = title
+              submit()
+            } label: {
+              Label(title, systemImage: "clock").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }.buttonStyle(HomePressStyle())
+          }
+        }
+      }
+      switch suggestions {
+      case .loading:
+        CatalogShelfPlaceholder()
+      case .failed(let message):
+        ErrorView(message: message) { retrySuggestions += 1 }
+      case .value(let books):
+        let visible = books.filter(matchesLanguage)
+        if visible.isEmpty {
+          Label("Search for a title or author to get started", systemImage: "magnifyingglass")
+            .foregroundStyle(.secondary)
+        } else {
+          SavedBookShelf(title: "Popular titles", books: Array(visible.prefix(12)), source: "search/popular")
+        }
+      }
+    }
+  }
+
+  private func matchesLanguage(_ book: Book) -> Bool {
+    let language = theme.prefs.searchLanguage
+    return language.isEmpty || book.lang.isEmpty || book.lang == language
+  }
+
+  private func loadSuggestions() async {
+    suggestions = .loading
+    let category = kind == CatalogCategoryChips.allKinds ? BookKind.audio : kind
+    do {
+      let groups = try await model.catalog.groups(category, client: model.client)
+      guard !Task.isCancelled else { return }
+      let popular = groups.filter { ["Popular", "Top 10", "Across the Charts"].contains($0.title) }
+      suggestions = .value(catalogUnique((popular.isEmpty ? groups : popular).flatMap(\.items)))
+    } catch {
+      guard !Task.isCancelled, !model.expired(error) else { return }
+      suggestions = .failed(errorMessage(error))
     }
   }
 

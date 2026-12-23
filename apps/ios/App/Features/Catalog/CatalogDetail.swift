@@ -17,7 +17,7 @@ struct DetailView: View {
     let details = enriched ?? book
     ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 24) {
           hero(details)
           ExploreLinks(title: details.title, author: details.author, kind: details.kind,
                        series: catalogText(details.metadata["Series"]), subjects: details.subjects)
@@ -27,7 +27,7 @@ struct DetailView: View {
             }
           }.rise(3)
         }
-        .padding(20).frame(maxWidth: 1050).frame(maxWidth: .infinity)
+        .padding(16).frame(maxWidth: 1050).frame(maxWidth: .infinity)
       }
     }
     .coordinateSpace(name: "detailScroll")
@@ -101,8 +101,14 @@ struct DetailView: View {
     return VStack(alignment: .leading, spacing: 8) {
       Text(CatalogKinds.singular(details.kind) + year)
         .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-      Text(details.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
-      AuthorLink(name: details.author, loading: loading, seed: details)
+      Text(theme.prefs.shortTitles ? details.shortTitle : details.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
+      VStack(alignment: .leading, spacing: 8) {
+        AuthorLink(name: details.author, loading: loading, seed: details)
+        HStack(spacing: 8) {
+          FollowAuthorButton(name: details.author)
+          WishlistButton(book: book)
+        }
+      }
       let rating = model.catalog.rating(details)
       if let rating, let url = catalogURL(rating.url) {
         Link(destination: url) { CatalogRatingLabel(rating: rating) }
@@ -425,6 +431,7 @@ struct CatalogSourcePanel: View {
 }
 
 private struct CatalogChaptersView: View {
+  @Environment(\.accent) private var accent
   let state: CatalogSourceState
   let selected: String
   let accessibleRelease: AccessibilityFocusState<String?>.Binding
@@ -455,7 +462,7 @@ private struct CatalogChaptersView: View {
             ForEach(pages) { tab in
               Button(tab.label) { index = tab.index }
                 .buttonStyle(.glass)
-                .tint(page?.index == tab.index ? Color.accentColor : Color.primary)
+                .tint(page?.index == tab.index ? accent : Color.primary)
                 .accessibilityAddTraits(page?.index == tab.index ? .isSelected : [])
             }
           }.padding(.vertical, 4)
@@ -514,7 +521,7 @@ private struct CatalogChaptersView: View {
     } label: {
       Text(number).font(.subheadline.monospacedDigit().weight(active ? .bold : .medium))
         .frame(maxWidth: .infinity, minHeight: 44)
-        .background(active ? Color.accentColor.opacity(0.26) : Color.primary.opacity(0.065),
+        .background(active ? accent.opacity(0.26) : Color.primary.opacity(0.065),
                     in: .rect(cornerRadius: 10))
         .overlay {
           if missing {

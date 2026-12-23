@@ -27,7 +27,7 @@ struct TrackerListView: View {
         } else if let entries {
           contents(entries)
         } else if let tracker {
-          LoadingView(message: "Loading your \(tracker.settingsName) list …")
+          CatalogShelfPlaceholder().accessibilityLabel("Loading your \(tracker.settingsName) list")
         }
       }
       .padding()
@@ -41,11 +41,18 @@ struct TrackerListView: View {
 
   @ViewBuilder private func contents(_ entries: [TrackerEntry]) -> some View {
     if entries.isEmpty {
-      ContentUnavailableView("Your list is empty.", systemImage: "books.vertical")
+      ContentUnavailableView {
+        Label("Your tracking list is empty", systemImage: "books.vertical")
+      } actions: {
+        Button("Browse Discovery") { model.router.tab = .discovery }.buttonStyle(.glass)
+      }
     } else {
       let search = (query ?? ownQuery).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       let matches = entries.filter {
         search.isEmpty || ([$0.title] + $0.names + $0.authors).joined(separator: " ").lowercased().contains(search)
+      }
+      if matches.isEmpty {
+        Label("No matching titles", systemImage: "magnifyingglass").foregroundStyle(.secondary)
       }
       Text("\(matches.count) \(matches.count == 1 ? "title" : "titles") on \(tracker?.settingsName ?? service)")
         .foregroundStyle(.secondary)

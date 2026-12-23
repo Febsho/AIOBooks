@@ -2,6 +2,7 @@ import AIOBooksKit
 import SwiftUI
 
 struct ReviewView: View {
+  @Environment(\.accent) private var accent
   let book: Book
   let release: Release
   var request: CatalogReviewRequest? = nil
@@ -74,7 +75,7 @@ struct ReviewView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          Text("Is this the right edition?").font(.bookHeading).accessibilityAddTraits(.isHeader)
+          Text("Is this the right edition?").font(.shelfHeading).accessibilityAddTraits(.isHeader)
           ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 12) {
               catalogSummary.frame(minWidth: 250)
@@ -143,7 +144,7 @@ struct ReviewView: View {
       Text(verdict.note).font(.subheadline)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(14).background((verdict.risky ? Color.orange : Color.accentColor).opacity(0.17), in: .rect(cornerRadius: 14))
+    .padding(14).background((verdict.risky ? Color.orange : accent).opacity(0.17), in: .rect(cornerRadius: 14))
     .accessibilityElement(children: .combine)
   }
 

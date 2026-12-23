@@ -120,7 +120,7 @@ private fun PlayerRail(value: Float, label: String, onChange: (Float) -> Unit, o
 
 @Composable
 private fun Symbol(icon: ImageVector, label: String, size: Int = 28, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.size(maxOf(44, size + 12).dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
+    Box(Modifier.size(maxOf(48, size + 12).dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Icon(icon, label, Modifier.size(size.dp), tint = Color.White.copy(alpha = if (enabled) 1f else .35f))
     }
@@ -138,9 +138,10 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem) {
     val timeline = p.revision.let { p.state.timeline }
     val length = (timeline?.duration ?: p.duration)
     val elapsed = minOf(length, drag?.let { it * length } ?: timeline?.elapsed(p.location) ?: p.location.seconds)
-    val art by animateFloatAsState(if (p.playing) 1f else .84f, Motion.smooth(.45f), label = "art")
+    val art = animated(if (p.playing) 1f else .92f, Motion.smooth(.28f))
     val menu = listOf(BookAction("Book club", Icons.Default.Group) { club = true },
-        BookAction("Book details", Icons.Default.Info) { details = true }) + model.downloadActions(item) +
+        BookAction("Book details", Icons.Default.Info) { details = true },
+        BookAction("Skip silence", checked = p.skipSilence) { p.changeSkipSilence(!p.skipSilence) }) + model.downloadActions(item) +
         (if (p.sections > 1) listOf(
             BookAction("Chapters", Icons.Default.FormatListBulleted) { chapters = true },
             BookAction("Previous chapter", Icons.Default.SkipPrevious, enabled = p.index > 0) { p.jump(p.index - 1) },
@@ -157,7 +158,7 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem) {
             val width = minOf(460.dp, maxWidth - 56.dp, maxOf(132.dp, maxHeight - 448.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.width(40.dp).height(28.dp).clickable { model.router.media = null }, contentAlignment = Alignment.Center) {
+                Box(Modifier.width(48.dp).height(48.dp).clip(CircleShape).clickable { model.router.media = null }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.KeyboardArrowDown, "Minimize", tint = Color.White)
                 }
                 p.recovery?.let { offer ->
@@ -202,9 +203,9 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem) {
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    Symbol(Icons.Default.FastRewind, "Back ${p.skip} seconds", 40) { p.seekBy(-p.skip.toDouble()) }
+                    Symbol(Icons.Default.Replay, "Back ${p.skip} seconds", 40) { p.seekBy(-p.skip.toDouble()) }
                     Symbol(if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (p.playing) "Pause" else "Play", 64) { p.toggle() }
-                    Symbol(Icons.Default.FastForward, "Forward ${p.skip} seconds", 40) { p.seekBy(p.skip.toDouble()) }
+                    Symbol(ForwardArrow, "Forward ${p.skip} seconds", 40) { p.seekBy(p.skip.toDouble()) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Default.VolumeMute, null, Modifier.size(16.dp), tint = Theme.secondary)
@@ -218,7 +219,7 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val sleep = p.revision.let { p.state.sleepTimer }
                         GlassMenuButton(if (sleep == PlayerState.SleepTimer.off) Icons.Default.Bedtime else Icons.Default.BedtimeOff,
-                            "Sleep timer", listOf("Off" to 0, "10 min" to 10, "20 min" to 20, "30 min" to 30, "60 min" to 60,
+                            "Sleep timer", listOf("Off" to 0, "10 min" to 10, "15 min" to 15, "20 min" to 20, "30 min" to 30, "45 min" to 45, "60 min" to 60,
                                 "End of track" to -1).map { (label, minutes) -> BookAction(label) { p.sleep(minutes) } })
                         when (sleep) {
                             is PlayerState.SleepTimer.deadline -> Secondary(clock(maxOf(0.0, (sleep.date.toEpochMilli() - now) / 1000.0)))
@@ -324,4 +325,14 @@ private fun EditionPicker(model: AppModel, item: LibraryItem, onDismiss: () -> U
             }
         }
     }
+}
+
+/** The Replay arrow mirrored, so both skip buttons match. */
+private val ForwardArrow by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder("Forward", 24.dp, 24.dp, 24f, 24f)
+        .addGroup(scaleX = -1f, pivotX = 12f)
+        .addPath(androidx.compose.ui.graphics.vector.addPathNodes(
+            "M12,5V1L7,6l5,5V7c3.31,0 6,2.69 6,6s-2.69,6 -6,6 -6,-2.69 -6,-6H4c0,4.42 3.58,8 8,8s8,-3.58 8,-8 -3.58,-8 -8,-8z"),
+            fill = androidx.compose.ui.graphics.SolidColor(Color.Black))
+        .clearGroup().build()
 }

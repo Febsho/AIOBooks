@@ -76,8 +76,12 @@ def set_sharing(name, shared):
 
 
 def add_admin(name):
-    if name not in state().get('admins', []):
-        _change(lambda data: data.setdefault('admins', []).append(name))
+    with lock:
+        data = state()
+        admins = data.setdefault('admins', [])
+        if name not in admins:
+            admins.append(name)
+            server._store(STATE, data)
 
 
 def key(name=_ACTIVE):

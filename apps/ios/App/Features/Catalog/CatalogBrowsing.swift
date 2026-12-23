@@ -2,10 +2,13 @@ import AIOBooksKit
 import SwiftUI
 
 struct CatalogTile: View {
+  @Environment(Theme.self) private var theme
   let book: Book
   let source: String
   var rank: Int? = nil
   var illuminate = false
+  var shortTitle = false
+  var showsOwnership = false
   var open: (() -> Void)? = nil
 
   @Environment(AppModel.self) private var model
@@ -27,10 +30,11 @@ struct CatalogTile: View {
                 .padding(6).accessibilityLabel("Rank \(rank)")
             }
           }
-        Text(book.title).font(.bookCaption).lineLimit(type.isAccessibilitySize ? nil : 4)
+        Text(shortTitle && theme.prefs.shortTitles ? book.shortTitle : book.title).font(.bookCaption).lineLimit(type.isAccessibilitySize ? nil : 4)
           .fixedSize(horizontal: false, vertical: true)
         Text(book.author.isEmpty ? "Unknown" : book.author)
           .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        if showsOwnership, model.ownedBook(book) != nil { InYourLibraryBadge() }
         if let rating = model.catalog.rating(book), rating.average != nil {
           CatalogRatingLabel(rating: rating).foregroundStyle(.secondary)
         }
@@ -78,8 +82,15 @@ struct CatalogRatingLabel: View {
   var body: some View {
     if let rating, let average = rating.average {
       let score = average.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US")))
-      Label("\(score) / 5 · \(catalogCount(rating.count)) · \(rating.provider)", systemImage: "star.fill")
-        .font(.caption).accessibilityElement(children: .combine)
+      let star = Image(systemName: "star.fill")
+      ViewThatFits(in: .horizontal) {
+        Text("\(star) \(score) / 5 · \(catalogCount(rating.count)) · \(rating.provider)")
+        Text("\(star) \(score) · \(catalogCount(rating.count))")
+        Text("\(star) \(score)")
+      }
+      .font(.caption).lineLimit(1)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Rated \(score) out of 5 by \(rating.count) on \(rating.provider)")
     } else {
       Text("No rating available").font(.caption).foregroundStyle(.secondary)
     }
@@ -87,6 +98,7 @@ struct CatalogRatingLabel: View {
 }
 
 struct CatalogCategoryChips: View {
+  @Environment(\.accent) private var accent
   @Binding var kind: BookKind
   var includesAll = false
   var hover: ((BookKind) -> Void)? = nil
@@ -115,10 +127,10 @@ struct CatalogCategoryChips: View {
     return Button {
       kind = category
     } label: {
-      Text(title).font(.subheadline.weight(.semibold))
+      Text(title).font(.subheadline.weight(.semibold)).frame(minHeight: 26)
     }
     .buttonStyle(.glass)
-    .tint(category == kind ? Color.accentColor : Color.primary)
+    .tint(category == kind ? accent : Color.primary)
     .accessibilityAddTraits(category == kind ? .isSelected : [])
     .onHover { if $0 { hover?(category) } }
   }
@@ -249,7 +261,8 @@ struct CatalogShelf: View {
       viewAll: open, nearEnd: { if limit < entries.count { limit += 12 } }
     ) { entry in
       CatalogTile(book: entry.book, source: source + "/" + entry.id,
-                  rank: group.title.hasPrefix("Top 10") ? entry.index + 1 : nil)
+                  rank: group.title.hasPrefix("Top 10") ? entry.index + 1 : nil,
+                  shortTitle: true, showsOwnership: true)
         .frame(width: min(width, 230))
     }
     .task {
@@ -274,11 +287,13 @@ struct CatalogShelf: View {
 
 struct CatalogGrid<Content: View>: View {
   let entries: [CatalogBookEntry]
+  var usesCoverSize = true
   @ViewBuilder let content: (CatalogBookEntry) -> Content
+  @Environment(Theme.self) private var theme
   @ScaledMetric(relativeTo: .body) private var minWidth = 128.0
 
   var body: some View {
-    LazyVGrid(columns: [GridItem(.adaptive(minimum: min(minWidth, 260)), spacing: 16, alignment: .top)],
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: min(minWidth * (usesCoverSize ? theme.prefs.coverScale : 1), 260)), spacing: 16, alignment: .top)],
               alignment: .leading, spacing: 22) {
       ForEach(entries) { entry in content(entry).rise(entry.index, lazyCell: true) }
     }
@@ -403,10 +418,14 @@ struct CatalogCollectionView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           filters
-          Text("\(filtered.count) titles").font(.subheadline).foregroundStyle(.secondary)
+          Text("\(filtered.count) " + (filtered.count == 1 ? "title" : "titles")).font(.subheadline).foregroundStyle(.secondary)
           if collection.prompt != nil { promptStatus }
           if filtered.isEmpty {
-            ContentUnavailableView("No matching titles.", systemImage: "magnifyingglass")
+            ContentUnavailableView {
+              Label("No matching titles", systemImage: "magnifyingglass")
+            } actions: {
+              if !filter.isEmpty { Button("Clear search") { filter = "" }.buttonStyle(.glass) }
+            }
           } else {
             CatalogGrid(entries: filtered) { row in
               collectionTile(row)
@@ -464,7 +483,7 @@ struct CatalogCollectionView: View {
         Button("Retry") { Task { await votes.load(kind, model: model) } }.buttonStyle(.glass)
       }
     } else if !votes.ready {
-      ProgressView("Loading recommendations …")
+      CatalogShelfPlaceholder()
     } else {
       Text("One pick per question. Tap your pick again to remove it. Only totals are shared.")
         .font(.subheadline).foregroundStyle(.secondary)
@@ -476,7 +495,8 @@ struct CatalogCollectionView: View {
     return VStack(alignment: .leading, spacing: 8) {
       CatalogTile(
         book: row.book, source: source,
-        rank: collection.title.hasPrefix("Top 10") ? row.index + 1 : nil, illuminate: row.index == 0
+        rank: collection.title.hasPrefix("Top 10") ? row.index + 1 : nil, illuminate: row.index == 0,
+        shortTitle: true, showsOwnership: true
       ) {
         path.append(.init(book: row.book, source: source))
       }
@@ -495,4 +515,37 @@ struct CatalogCollectionView: View {
   }
 
   private func year(_ book: Book) -> Int { Int(catalogText(book.year) ?? "") ?? 0 }
+}
+
+struct DiscoveryLanguageMenu: View {
+  @Binding var selection: String
+  static let options = [("", "All languages"), ("de", "German"), ("en", "English"), ("fr", "French")]
+
+  var body: some View {
+    let name = Self.options.first { $0.0 == selection }?.1 ?? "All languages"
+    Menu {
+      Picker("Language", selection: $selection) {
+        ForEach(Self.options, id: \.0) { Text($0.1).tag($0.0) }
+      }
+    } label: {
+      Label(selection.isEmpty ? "All" : selection.uppercased(), systemImage: "globe")
+        .font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize().frame(minHeight: 26)
+    }
+    .buttonStyle(.glass)
+    .accessibilityLabel("Language")
+    .accessibilityValue(name)
+  }
+}
+
+struct CatalogShelfPlaceholder: View {
+  var body: some View {
+    HStack(spacing: 12) {
+      ForEach(0..<3) { _ in
+        RoundedRectangle(cornerRadius: 12).fill(.quaternary)
+          .aspectRatio(0.68, contentMode: .fit)
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Loading catalog")
+  }
 }

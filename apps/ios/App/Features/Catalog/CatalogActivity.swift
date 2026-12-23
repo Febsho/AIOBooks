@@ -17,6 +17,7 @@ private func catalogPercent(_ value: Double) -> String {
 }
 
 struct CatalogJobProgress: View {
+  @Environment(\.accent) private var accent
   let job: Job
   @Environment(\.scenePhase) private var phase
   @Environment(\.effectsPaused) private var effectsPaused
@@ -53,7 +54,7 @@ struct CatalogJobProgress: View {
     let segment = width * 0.28
     return Capsule().fill(.primary.opacity(0.10))
       .overlay(alignment: .leading) {
-        Capsule().fill(Color.accentColor).frame(width: segment)
+        Capsule().fill(accent).frame(width: segment)
           .offset(x: (width + segment) * phase - segment)
       }
       .clipShape(Capsule())
@@ -61,6 +62,7 @@ struct CatalogJobProgress: View {
 }
 
 struct ActivityView: View {
+  @Environment(\.accent) private var accent
   @Environment(AppModel.self) private var model
   @Environment(\.canvasColor) private var canvas
   @State private var deleting: Job?
@@ -70,24 +72,30 @@ struct ActivityView: View {
     let active = catalog.jobs.count(where: \.active)
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        Text(catalog.jobs.isEmpty ? "Downloads and imports update automatically."
-             : "\(active) active · \(catalog.jobs.count - active) finished")
-          .font(.subheadline).foregroundStyle(.secondary)
         if catalog.jobs.isEmpty {
-          if !catalog.jobsLoaded, let error = catalog.jobError {
+          if let error = catalog.jobError {
             ErrorView(message: error) { Task { await catalog.refreshJobs(model) } }
           } else if !catalog.jobsLoaded {
             LoadingView().frame(minHeight: 140)
           } else {
-            ContentUnavailableView("No imports yet.", systemImage: "arrow.down.circle")
+            ContentUnavailableView {
+              Label("No imports yet", systemImage: "arrow.down.circle")
+            } actions: {
+              Button("Browse Discovery") { model.router.tab = .discovery }.buttonStyle(.glass)
+            }
           }
         } else {
+          Text("\(active) active · \(catalog.jobs.count - active) finished")
+            .font(.subheadline).foregroundStyle(.secondary)
+          if let error = catalog.jobError {
+            ErrorView(message: error) { Task { await catalog.refreshJobs(model) } }
+          }
           LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(catalog.jobs, id: \.id) { job in jobRow(job) }
           }
         }
       }
-      .padding(20).frame(maxWidth: 950).frame(maxWidth: .infinity)
+      .padding(16).frame(maxWidth: 950).frame(maxWidth: .infinity)
     }
     .background { canvas }
     .navigationTitle("Activity")
@@ -111,7 +119,7 @@ struct ActivityView: View {
     return VStack(alignment: .leading, spacing: 11) {
       HStack(alignment: .top, spacing: 12) {
         Image(systemName: icon)
-          .font(.title2).foregroundStyle(job.active ? Color.accentColor : failed ? .orange : .green)
+          .font(.title2).foregroundStyle(job.active ? accent : failed ? .orange : .green)
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 5) {
           Text(job.title).font(.headline)
@@ -130,7 +138,7 @@ struct ActivityView: View {
       .disabled(model.catalog.jobActions.contains(job.id))
     }
     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-    .background(.primary.opacity(0.055), in: .rect(cornerRadius: 15))
+    .quietCard()
   }
 
   @ViewBuilder private func jobButtons(_ job: Job) -> some View {

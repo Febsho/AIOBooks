@@ -122,7 +122,11 @@ data class ReaderPaper(
         fun load(model: AppModel, kind: BookKind): ReaderPaper =
             model.app.storage.getString(key(model.accountID, kind), null)
                 ?.let { runCatching { kitJson.decodeFromString(serializer(), it) }.getOrNull() }
-                ?: ReaderPaper(rtl = kind == BookKind.manga)
+                ?: ReaderPaper(rtl = kind == BookKind.manga, font = when (model.theme.prefs.textSize) {
+                    "small" -> 14
+                    "large" -> 20
+                    else -> 17
+                })
     }
     fun save(model: AppModel, kind: BookKind) =
         model.app.storage.edit().putString(key(model.accountID, kind), kitJson.encodeToString(serializer(), this)).apply()
@@ -179,11 +183,15 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
     val visual = item.kind == BookKind.comic || item.kind == BookKind.manga
 
     val view = LocalView.current
-    DisposableEffect(item.id) {
-        view.keepScreenOn = true
+    val awake = model.theme.prefs.awake
+    DisposableEffect(view, awake) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = awake
+        onDispose { view.keepScreenOn = previous }
+    }
+    LaunchedEffect(item.id) {
         model.playback.reading = item
         model.record { it.record(item) }
-        onDispose { view.keepScreenOn = false }
     }
     LaunchedEffect(item.id, file, attempt) {
         failure = null

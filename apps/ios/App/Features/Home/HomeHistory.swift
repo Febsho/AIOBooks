@@ -17,6 +17,8 @@ struct HistoryView: View {
             if groups.isEmpty {
                 ContentUnavailableView {
                     Label("Your reading and listening history will appear here.", systemImage: "clock")
+                } actions: {
+                    Button("Open My Library") { model.router.showLibrary() }.buttonStyle(.glass)
                 }
             }
             ForEach(groups, id: \.key) { group in
@@ -39,7 +41,7 @@ struct HistoryView: View {
     @ViewBuilder private func historyRow(_ entry: ActivityHistory.Entry, item: LibraryItem?, day: String) -> some View {
         let timestamp = Date(timeIntervalSince1970: Double(entry.at) / 1000)
         let detail = HomeText.date(timestamp, "h:mm a") + " · " + HomeText.duration(entry.seconds)
-            + (entry.pages == 0 ? "" : " · \(entry.pages) pages")
+            + (entry.pages == 0 ? "" : " · \(entry.pages) " + (entry.pages == 1 ? "page" : "pages"))
         if let item {
             let source = "home/history/\(day)/" + item.id
             Button { model.open(item, source: source) } label: {

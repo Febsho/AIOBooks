@@ -10,6 +10,7 @@ import connections
 import library
 import profiles
 import releasefmt
+import saved
 import server
 import stats
 import sync
@@ -29,7 +30,7 @@ class ProfileTests(unittest.TestCase):
                     (profiles, 'STATE', 'profiles.json'), (profiles, 'FOLDER', 'profiles'),
                     (connections, 'cfg', 'connections.json'), (sync, 'store', 'progress.json'),
                     (stats, 'store', 'stats.json'), (trackers, 'store', 'tracking.json'),
-                    (releasefmt, 'PATH', 'rules.json'), (app, 'history', 'jobs.json')]
+                    (releasefmt, 'PATH', 'rules.json'), (saved, 'store', 'saved.json'), (app, 'history', 'jobs.json')]
         for module, name, value in replaced:
             patcher = patch.object(module, name, root / value)
             patcher.start()
@@ -133,8 +134,10 @@ class ProfileTests(unittest.TestCase):
     def test_a_removed_profile_leaves_nothing_behind(self):
         path = self.book('Kid [E-Book]', 'kid')
         sync.change('kid', lambda a: a.update(items={}))
+        self.ask(self.kid, '/saved', action='goal', books=12)
         self.ask(self.host, '/server', action='removeuser', username='kid')
         self.assertNotIn('kid', sync.read())
+        self.assertNotIn('kid', saved.read())
         self.assertEqual(profiles.owners(path), [profiles.HOST])
         self.ask(self.kid, '/library', 401)
 

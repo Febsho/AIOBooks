@@ -16,22 +16,12 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import java.io.ByteArrayOutputStream
 import java.time.Instant
 import kotlinx.coroutines.*
 import kotlinx.coroutines.Job
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.kit.*
-
-class PlaybackService : MediaSessionService() {
-    companion object { var session: MediaSession? = null }
-    override fun onCreate() {
-        super.onCreate()
-        session?.let(::addSession)
-    }
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
-}
 
 /** Audio engine of one signed-in account. The queue holds one media item per file. */
 class PlaybackController {
@@ -63,6 +53,15 @@ class PlaybackController {
 
     private var model: AppModel? = null
     private var player: ExoPlayer? = null
+    private var http: OkHttpDataSource.Factory? = null
+    var skipSilence by mutableStateOf(false)
+        private set
+
+    fun changeSkipSilence(enabled: Boolean) {
+        skipSilence = enabled
+        model?.theme?.let { it.prefs = it.prefs.copy(skipSilence = enabled) }
+        player?.skipSilenceEnabled = enabled
+    }
     private val clock = ActivityClock()
     private var lastSave = 0L
     private var pausedAt = 0L
@@ -77,7 +76,10 @@ class PlaybackController {
     fun title(i: Int): String = state.timeline?.chapterTitle(i, current?.title.orEmpty()) ?: "Part ${i + 1}"
     fun section(i: Int) = state.section(i, duration)
 
-    fun attach(model: AppModel) { this.model = model }
+    fun attach(model: AppModel) {
+        this.model = model
+        skipSilence = model.theme.prefs.skipSilence ?: model.app.storage.getBoolean("aio.skipSilence", false)
+    }
 
     suspend fun run() {
         var count = 0
@@ -91,7 +93,7 @@ class PlaybackController {
                 }
             }
         } finally {
-            stop()
+            dispose()
             reading = null
         }
     }
@@ -124,11 +126,17 @@ class PlaybackController {
     }
 
     fun start(item: LibraryItem) {
+        if (item.files.isEmpty()) return
+        select(item, autoplay = true)
+        model?.app?.let { app -> runCatching { app.startService(Intent(app, PlaybackService::class.java)) } }
+    }
+
+    private fun select(item: LibraryItem, autoplay: Boolean) {
         val model = model ?: return
         lastWasAudio = true
         model.record { it.record(item) }
         if (current?.id == item.id) {
-            if (!playing && recovery == null) play()
+            if (autoplay && !playing && recovery == null) play()
             return
         }
         stop()
@@ -142,7 +150,7 @@ class PlaybackController {
         recovery = recoveryKey?.let { model.app.storage.getString(it, null) }
             ?.let { runCatching { kitJson.decodeFromString(SleepRecovery.serializer(), it) }.getOrNull() }
         markAwake()
-        prepare(true)
+        if (autoplay) prepare(true)
         loading = model.scope.launch {
             val tracks = try {
                 model.local(item.id)?.timeline()?.tracks ?: model.client.timeline(item.id).tracks
@@ -203,35 +211,29 @@ class PlaybackController {
         catch (e: CancellationException) { throw e } catch (e: Exception) { expired(e) }
     }
 
-    private fun prepare(autoplay: Boolean) {
-        val model = model ?: return
-        val item = current ?: return
-        val local = model.local(item.id)
+    internal fun engine(): ExoPlayer {
+        player?.let { return it }
+        val model = checkNotNull(model)
         val http = OkHttpDataSource.Factory(model.endpoint.transport)
-        if (local == null && item.files.isNotEmpty()) {
-            val cookie = model.client.mediaRequest(item.id, 0, null).header("Cookie")
-            if (cookie != null) http.setDefaultRequestProperties(mapOf("Cookie" to cookie))
-        }
+        this.http = http
         val engine = ExoPlayer.Builder(model.app)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(model.app, http)))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(skip * 1000L).setSeekForwardIncrementMs(skip * 1000L).build()
-        val art = model.covers.cached(item.cover)?.asAndroidBitmap()?.let { bitmap ->
-            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-        }
-        engine.setMediaItems(item.files.indices.map { file ->
-            val uri = local?.audio(file)?.let(Uri::fromFile)
-                ?: Uri.parse(model.client.mediaRequest(item.id, file, null).url.toString())
-            MediaItem.Builder().setUri(uri).setMediaId("${item.id}/$file").setMediaMetadata(
-                MediaMetadata.Builder().setTitle(item.title).setArtist(item.author)
-                    .setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()).build()
-        })
+        engine.skipSilenceEnabled = skipSilence
         engine.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playing == playWhenReady) return
                 playing = playWhenReady
+                if (playWhenReady) {
+                    clock.audioStarted(Instant.now())
+                    val hour = java.time.LocalTime.now().hour
+                    if (state.sleepTimer == PlayerState.SleepTimer.off) {
+                        defaultSleepMinutes(model?.theme?.prefs?.sleep, hour)?.let(::sleep)
+                    }
+                }
                 if (!playWhenReady) {
                     if (!pausingHere && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) remotePause()
                     paused()
@@ -251,7 +253,7 @@ class PlaybackController {
                     revision++
                     engine.pause()
                 }
-                location = PlaybackLocation(engine.currentMediaItemIndex, 0.0)
+                if (mediaItem != null) location = PlaybackLocation(engine.currentMediaItemIndex, engine.currentPosition / 1000.0)
             }
             override fun onPlayerError(error: PlaybackException) {
                 playing = false
@@ -259,22 +261,63 @@ class PlaybackController {
             }
         })
         player = engine
+        return engine
+    }
+
+    private fun queue(item: LibraryItem): List<MediaItem> {
+        val model = checkNotNull(model)
+        val local = model.local(item.id)
+        val cookie = if (local == null && item.files.isNotEmpty())
+            model.client.mediaRequest(item.id, 0, null).header("Cookie") else null
+        http?.setDefaultRequestProperties(cookie?.let { mapOf("Cookie" to it) }.orEmpty())
+        val art = model.covers.cached(item.cover)?.asAndroidBitmap()?.let { bitmap ->
+            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        }
+        val metadata = MediaMetadata.Builder().setTitle(item.title).setArtist(item.author)
+            .setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER).setIsPlayable(true).setIsBrowsable(false)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK).build()
+        return item.files.indices.map { file ->
+            val uri = local?.audio(file)?.let(Uri::fromFile)
+                ?: Uri.parse(model.client.mediaRequest(item.id, file, null).url.toString())
+            MediaItem.Builder().setUri(uri).setMediaId("${item.id}/$file").setMediaMetadata(metadata).build()
+        }
+    }
+
+    private fun configure(engine: ExoPlayer) {
         engine.setPlaybackSpeed(state.speed.toFloat())
+        engine.setSeekBackIncrementMs(skip * 1000L)
+        engine.setSeekForwardIncrementMs(skip * 1000L)
         engine.volume = volume
-        engine.seekTo(location.file, (location.seconds * 1000).toLong())
+    }
+
+    private fun prepare(autoplay: Boolean) {
+        val item = current ?: return
+        val engine = engine()
+        configure(engine)
+        val resume = location
+        engine.setMediaItems(queue(item), resume.file, (resume.seconds * 1000).toLong())
         engine.prepare()
         engine.playWhenReady = autoplay
-        playing = autoplay
-        if (autoplay) clock.audioStarted(Instant.now())
-        PlaybackService.session = MediaSession.Builder(model.app, engine).build()
-        runCatching { model.app.startService(Intent(model.app, PlaybackService::class.java)) }
+    }
+
+    internal fun selectFromCar(item: LibraryItem): MediaSession.MediaItemsWithStartPosition {
+        val engine = engine()
+        val resume = if (current?.id == item.id && engine.mediaItemCount > 0) {
+            PlaybackLocation(engine.currentMediaItemIndex, engine.currentPosition / 1000.0)
+        } else {
+            select(item, autoplay = false)
+            location
+        }
+        val router = model?.router
+        if (router?.media?.item?.kind == BookKind.audio && router.media?.item?.id != item.id)
+            router.media = MediaPresentation(item)
+        configure(engine)
+        return MediaSession.MediaItemsWithStartPosition(queue(item), resume.file, (resume.seconds * 1000).toLong())
     }
 
     fun useDownload(id: String) {
         if (current?.id != id || model?.local(id) == null) return
-        val resume = playing
-        release()
-        prepare(resume)
+        prepare(playing)
     }
 
     fun play() {
@@ -288,7 +331,6 @@ class PlaybackController {
         pausedAt = 0
         if (engine.playbackState == Player.STATE_IDLE) engine.prepare()
         engine.play()
-        clock.audioStarted(Instant.now())
     }
     fun pause() {
         pausingHere = true
@@ -415,20 +457,29 @@ class PlaybackController {
         }
     }
 
-    private fun release() {
-        PlaybackService.session?.release()
-        PlaybackService.session = null
-        player?.release()
+    internal fun dispose() {
+        stop(save = false)
+        player?.let { engine ->
+            PlaybackService.detach(engine)
+            engine.release()
+        }
         player = null
-        model?.app?.let { it.stopService(Intent(it, PlaybackService::class.java)) }
+        http = null
     }
 
     fun stop(save: Boolean = true) {
         if (save && current != null) remember()
         loading?.cancel()
-        release()
-        current = null
         playing = false
+        player?.let { engine ->
+            pausingHere = true
+            try {
+                engine.pause()
+                engine.stop()
+                engine.clearMediaItems()
+            } finally { pausingHere = false }
+        }
+        current = null
         status = ""
         timer = 0
         recovery = null

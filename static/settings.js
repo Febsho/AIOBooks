@@ -1,14 +1,27 @@
 // Preferences of this device, and the reading trackers of the signed-in account.
 (()=>{
 const by=id=>document.getElementById(id);
-const DEFAULTS={accent:'',theme:'graphite',motion:'full',start:'Overview',skip:'15',speed:'1',rewind:'0',turn:'flip'};
+const DEFAULTS={accent:'',theme:'graphite',motion:'full',start:'Overview',covers:'medium',shortTitles:true,
+ homeStats:true,homeGoal:true,homeRecent:true,homeWishlist:true,discoveryKind:'audio',hideOwned:false,
+ skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,sleep:'0',awake:true,textSize:'medium'};
+const VALUES={theme:['graphite','black','midnight','forest','plum'],motion:['full','reduced'],
+ start:['Overview','My Library','Discovery','Statistics'],covers:['small','medium','large'],
+ discoveryKind:['audio','ebook','comic','manga'],skip:['10','15','30','45'],
+ speed:['0.8','1','1.15','1.25','1.5','1.75','2'],rewind:['0','5','10','30'],
+ turn:['flip','fade','none'],sleep:['0','15','30','45','60'],textSize:['small','medium','large']};
 let stored={};try{stored=JSON.parse(localStorage.getItem('aio.prefs'))||{}}catch{}
-const prefs=window.prefs={...DEFAULTS,...stored};
+const prefs=window.prefs={...DEFAULTS};
+for(const [key,fallback] of Object.entries(DEFAULTS)){
+ const value=stored[key];
+ if(VALUES[key]?.includes(value)||typeof fallback==='boolean'&&typeof value==='boolean'||
+    key==='accent'&&typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value))prefs[key]=value
+}
 const THEMES={graphite:['Graphite','#0e0e11'],black:['Black','#000000'],midnight:['Midnight','#0a0f1f'],forest:['Forest','#0a1411'],plum:['Plum','#150d18']};
 const ACCENTS={'':'Automatic',"#f7bd83":'Peach','#ffd365':'Gold','#94dfce':'Mint','#8ab8ff':'Blue','#c6a4ff':'Lilac','#ff9bb3':'Rose','#ff8f70':'Coral','#a8e06c':'Lime'};
 function apply(){
  const root=document.documentElement,theme=THEMES[prefs.theme]||THEMES.graphite;
- root.style.setProperty('--bg',theme[1]);document.body.style.background=theme[1];
+ root.style.setProperty('--bg',theme[1]);
+ root.dataset.theme=prefs.theme;root.dataset.covers=prefs.covers;
  // Inline on body, so that it wins over the colour of the open category.
  if(/^#[0-9a-f]{6}$/i.test(prefs.accent))document.body.style.setProperty('--accent',prefs.accent);
  else document.body.style.removeProperty('--accent');
@@ -18,8 +31,13 @@ function apply(){
 function set(key,value){
  prefs[key]=value;
  try{localStorage.setItem('aio.prefs',JSON.stringify(prefs))}catch{}
- apply()
+ apply();
+ if(['homeStats','homeGoal','homeRecent','homeWishlist'].includes(key))window.refreshDashboard?.();
+ if(['shortTitles','hideOwned'].includes(key)&&!by('discovery').hidden)loadShelves();
+ if(key==='discoveryKind'){kind=value;if(!by('discovery').hidden)loadShelves()}
 }
+window.setAppPref=set;
+kind=prefs.discoveryKind;
 apply();
 
 const dialog=text('dialog','','prefs');dialog.id='prefsDialog';dialog.setAttribute('aria-label','Settings');document.body.append(dialog);
@@ -34,39 +52,77 @@ function choose(options,value,change){
  for(const [key,label] of options)select.add(new Option(label,key));
  select.value=value;select.onchange=()=>change(select.value);return select
 }
+const sizes=[['small','Small'],['medium','Medium'],['large','Large']];
+const flag=(label,key)=>row(label,Object.assign(text('input'),{type:'checkbox',checked:prefs[key],
+ onchange:event=>set(key,event.target.checked)}));
 const pref=(label,key,options,hint)=>row(label,choose(options,prefs[key],v=>set(key,v)),hint);
 function button(label,action,cls=''){const b=text('button',label,cls);b.type='button';b.onclick=action;return b}
 
 function appearance(){
  const themes=text('div','','swatches');
  for(const [key,[name,color]] of Object.entries(THEMES)){
-   const b=button('',()=>{set('theme',key);draw()},'theme');b.style.background=color;b.append(text('span',name));
+   const b=button('',()=>{set('theme',key);for(const option of themes.children)option.setAttribute('aria-pressed',String(option===b))},'theme');
+   b.style.background=color;b.append(text('span',name));
    b.setAttribute('aria-pressed',String(prefs.theme===key));themes.append(b)
  }
  const accents=text('div','','swatches');
  for(const [color,name] of Object.entries(ACCENTS)){
-   const b=button('',()=>{set('accent',color);draw()},'accent'+(color?'':' auto'));b.title=name;b.setAttribute('aria-label',name);
+   const b=button('',()=>{set('accent',color);custom.value=color||'#f7bd83';paintAccent()},'accent'+(color?'':' auto'));
+   b.dataset.color=color;b.title=name;b.setAttribute('aria-label',name);
    if(color)b.style.background=color;b.setAttribute('aria-pressed',String(prefs.accent===color));accents.append(b)
  }
  const custom=text('input','','custom');custom.type='color';custom.title='Own colour';custom.setAttribute('aria-label','Own colour');
- custom.value=prefs.accent||'#f7bd83';custom.oninput=()=>set('accent',custom.value);custom.onchange=draw;
- custom.classList.toggle('chosen',!!prefs.accent&&!(prefs.accent in ACCENTS));accents.append(custom);
+ function paintAccent(){
+   for(const option of accents.querySelectorAll('button'))option.setAttribute('aria-pressed',String(option.dataset.color===prefs.accent));
+   custom.classList.toggle('chosen',!!prefs.accent&&!(prefs.accent in ACCENTS))
+ }
+ custom.value=prefs.accent||'#f7bd83';custom.oninput=()=>{set('accent',custom.value);paintAccent()};
+ accents.append(custom);paintAccent();
  return group('Appearance',text('p','Background','prefLabel'),themes,text('p','Accent colour','prefLabel'),accents,
-   pref('Animations','motion',[['full','Full'],['reduced','Reduced']]))
+   pref('Animations','motion',[['full','Full'],['reduced','Reduced']]),pref('Cover size','covers',sizes),flag('Short titles','shortTitles'))
 }
-function general(){
- const language=by('sourceLang');
- const goal=choose([15,30,45,60,90,120].map(n=>[String(n),n+' min']),localStorage.getItem('aio.goal.'+by('user').textContent)||'30',
-   v=>{localStorage.setItem('aio.goal.'+by('user').textContent,v);window.refreshDashboard?.()});
- return group('General',pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']]),
-   row('Source language',choose([...language.options].map(o=>[o.value,o.textContent]),localStorage.getItem('sourceLanguage')??language.value,v=>setSourceLanguage(v))),
-   row('Daily goal',goal))
+function overview(){
+ return group('Overview',flag('Statistics','homeStats'),flag('Yearly goal','homeGoal'),
+   flag('Recently added','homeRecent'),flag('Wishlist','homeWishlist'),
+   pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']]))
 }
-const playback=()=>group('Listening and reading',
+function discoveryPreferences(saved){
+ const language=by('discoveryLanguage');
+ return group('Discovery',pref('Start category','discoveryKind',Object.entries(singular)),
+   row('Language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,value=>{
+     language.value=value;language.onchange()
+   })),flag('Hide titles in my library','hideOwned'),saved)
+}
+function goals(saved){
+ const key='aio.goal.'+by('user').textContent;
+ const goal=choose([15,30,45,60,90,120].map(n=>[String(n),n+' min']),localStorage.getItem(key)||'30',
+   value=>{localStorage.setItem(key,value);window.refreshDashboard?.()});
+ return group('Goals',row('Daily goal',goal),saved)
+}
+window.setSkipSilence=value=>set('skipSilence',value);
+const listening=()=>group('Listening',
+ ...(window.AudioContext||window.webkitAudioContext?[flag('Skip silence','skipSilence')]:[]),
  pref('Skip buttons','skip',[['10','10 sec'],['15','15 sec'],['30','30 sec'],['45','45 sec']]),
  pref('Playback speed','speed',[.8,1,1.15,1.25,1.5,1.75,2].map(n=>[String(n),n+'×'])),
  pref('Rewind after a pause','rewind',[['0','Off'],['5','5 sec'],['10','10 sec'],['30','30 sec']],'When you resume after 30 seconds or more'),
- pref('Page turn','turn',[['flip','Curl'],['fade','Fade'],['none','Instant']],'For titles you have not set yourself'));
+ pref('Default sleep timer','sleep',[['0','Off'],...[15,30,45,60].map(n=>[String(n),n+' min'])],'Starts with playback between 22:00 and 05:00'));
+const reading=()=>group('Reading',pref('Page turn','turn',[['flip','Curl'],['fade','Fade'],['none','Instant']]),
+ ...('wakeLock' in navigator?[flag('Keep screen on while reading','awake')]:[]),pref('Default text size','textSize',sizes));
+function storage(){
+ const usage=text('p',quantity(previews.size,'cover preview')+' in memory','prefLabel');
+ return group('Storage',usage,row('Clear cover cache',button('Clear',async()=>{
+   if(!await ask('Clear cover cache?','Cached cover previews will be fetched again when needed.','Clear'))return;
+   previews.clear();window.clearCoverPalettes?.();usage.textContent='Cover preview cache cleared.'
+ })))
+}
+function reset(){
+ return button('Reset',async()=>{
+   if(!await ask('Reset settings to defaults?','This resets settings on this device. Your account, progress and history stay.','Reset'))return;
+   for(const key of Object.keys(localStorage))if(key.startsWith('aio.goal.')||key.startsWith('aio.reader.'))localStorage.removeItem(key);
+   for(const key of ['aio.prefs','aio.discoveryLanguage','aio.searchLanguage','sourceLanguage'])localStorage.removeItem(key);
+   location.reload()
+ })
+}
 
 function backup(){
  const keys=()=>Object.keys(localStorage).filter(k=>k.startsWith('aio.')||k==='sourceLanguage');
@@ -88,21 +144,21 @@ function backup(){
    if(!await ask('Clear history?','Statistics and history are deleted on all your devices. Your reading positions stay.','Clear'))return;
    try{await window.clearHistory();location.reload()}catch(e){notify(e.message)}
  },'danger');
- return group('Your data',row('Backup',save,'Progress, history and settings'),row('Restore',button('Import',()=>file.click())),file,row('History and statistics',clear))
+ return group('Backup',row('Backup',save,'Progress, history and settings'),row('Restore',button('Import',()=>file.click())),file,row('History and statistics',clear))
 }
 
 // Trackers
 let tracking=null,trackingUser='',rules=null,rulesUser='';
 async function call(data){
  const user=by('user').textContent,result=await api('/tracking',data);
- if(result.accounts){tracking=result;trackingUser=user;window.updateTrackerTabs?.(result.accounts)}
+ if(user===by('user').textContent&&result.accounts){tracking=result;trackingUser=user;window.updateTrackerTabs?.(result.accounts)}
  return result
 }
 const SERVICES={
  anilist:{name:'AniList',what:'Manga and light novels'},
  hardcover:{name:'Hardcover',what:'Books, audiobooks and comics'}
 };
-function link(label,href){const a=text('a',label);a.href=href;a.target='_blank';a.rel='noopener';return a}
+function link(label,href){const a=text('a',label);a.href=href;a.target='_blank';a.rel='noopener';a.append(glyph('link'));return a}
 function account(service){
  const {name,what}=SERVICES[service],card=text('div','','tracker '+service),head=text('div','','trackerHead');
  const who=tracking.accounts[service],title=text('span');title.append(text('strong',name),text('small',who!==undefined?'Connected as '+who:what));
@@ -117,14 +173,14 @@ function account(service){
  const step=(...parts)=>{const li=text('li');li.append(...parts);steps.append(li)};
  if(service==='anilist'){
    const id=text('input');id.inputMode='numeric';id.placeholder='Client ID';id.setAttribute('aria-label','AniList client ID');
-   const get=link('Get your token ↗','#');get.onclick=e=>{
+   const get=link('Get your token','#');get.onclick=e=>{
      if(!/^\d+$/.test(id.value.trim())){e.preventDefault();message.textContent='Enter the client ID first.';return}
      get.href='https://anilist.co/api/v2/oauth/authorize?client_id='+id.value.trim()+'&response_type=token'
    };
-   step(link('Create an API client ↗','https://anilist.co/settings/developer'),' with the redirect URL https://anilist.co/api/v2/oauth/pin');
+   step(link('Create an API client','https://anilist.co/settings/developer'),' with the redirect URL https://anilist.co/api/v2/oauth/pin');
    step('Enter its ID: ',id);step(get,' and paste it below.')
  }else{
-   step(link('Create an API key ↗','https://hardcover.app/account/api/key/new?scope=read:me+read:me:content+read:catalog+read:library+write:library'),' with the preselected permissions.');
+   step(link('Create an API key','https://hardcover.app/account/api/key/new?scope=read:me+read:me:content+read:catalog+read:library+write:library'),' with the preselected permissions.');
    step('Copy it and paste it below.')
  }
  const submit=text('button','Connect','primary');form.append(input,submit);
@@ -384,11 +440,22 @@ function draw(){
  if(!rules||rulesUser!==by('user').textContent){rules=releases();rulesUser=by('user').textContent;rules.load()}
  const close=button('×',()=>dialog.close());close.setAttribute('data-close','');close.setAttribute('aria-label','Close');
  head.append(text('h2','Settings'),close);
- dialog.replaceChildren(head,appearance(),general(),playback(),rules.box,host.box,sync.box,track.box,backup());
+ const saved=text('div'),year=text('div');saved.id='savedSettings';year.id='savedGoals';
+ savedBooks.settings(saved,year);
+ const language=by('sourceLang');
+ const data=group('Account and data',sync.box,track.box,
+   row('Connections',button('Manage',()=>{dialog.close();by('settings').click()})),
+   row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage)),
+   backup(),row('Reset settings to defaults',reset()),host.box,rules.box);
+ const about=group('About',text('p','AIOBooks 1.1.0','prefLabel'),link('Release notes and updates','https://github.com/Febsho/AIOBooks-Server/releases'));
+ dialog.replaceChildren(head,appearance(),overview(),discoveryPreferences(saved),listening(),reading(),goals(year),storage(),data,about);
  dialog.scrollTop=top;
  // Redrawn after a change of appearance, so both lists load again.
  sync.load();host.load();return track
 }
+document.addEventListener('savedBooksChanged',()=>{
+ const root=by('savedSettings');if(dialog.open&&root)savedBooks.settings(root,by('savedGoals'))
+});
 by('prefsBtn').onclick=()=>{const track=draw();dialog.showModal();dialog.scrollTop=0;track.load()};
 
 // Send progress a few seconds after it changes; a title is not sent again until it moves on.
@@ -403,12 +470,12 @@ window.trackProgress=(item,file,extra)=>{
  timers.set(item.id,setTimeout(async()=>{
    try{
      if(!tracking||trackingUser!==user)await call({action:'status'});
-     if(!Object.keys(tracking.accounts).length)return;
+     if(user!==by('user').textContent||!Object.keys(tracking?.accounts||{}).length)return;
      await call({action:'sync',item:{id:item.id,title:item.title,author:item.author,kind:item.kind,file:item.files[file]?.name,files:item.files.length,done,fileDone}})
    }catch{setTimeout(()=>sent.delete(item.id),120000)}
  },6000))
 };
 window.refreshTrackerTabs=()=>call({action:'status'}).catch(()=>{});
 window.forgetTracking=()=>{tracking=null;sent.clear()};
-window.addEventListener('mediaLogout',()=>{timers.forEach(clearTimeout);window.forgetTracking()})
+window.addEventListener('mediaLogout',()=>{timers.forEach(clearTimeout);timers.clear();window.forgetTracking()})
 })();

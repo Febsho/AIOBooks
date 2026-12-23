@@ -20,7 +20,7 @@ struct OwnedDetail: View {
         ExploreLinks(title: item.title, author: item.author, kind: item.kind,
                      series: metadata["series"] ?? item.facets["series"],
                      subjects: names(metadata["genres"] ?? item.facets["genres"]))
-      }.padding(20).frame(maxWidth: 720, alignment: .leading)
+      }.padding(16).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
     }.livingCanvas().navigationTitle(item.medium).navigationBarTitleDisplayMode(.inline)
       .task(id: item.id) {
         guard !model.offline else { return }
@@ -48,6 +48,7 @@ struct AuthorLink: View {
           ExploreList(query: author, mode: .author, seed: seed)
         } label: {
           HStack { Text(author); Image(systemName: "chevron.right").font(.caption) }
+            .frame(minHeight: 44).contentShape(Rectangle())
         }
       }
     }

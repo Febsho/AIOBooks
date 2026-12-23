@@ -190,17 +190,22 @@ def _library_items(kind='', query=''):
             continue
         if q and q not in (title+' '+author+' '+entry.name).casefold():
             continue
+        try:
+            added = int(entry.stat(follow_symlinks=False).st_mtime)
+        except FileNotFoundError:
+            continue
+        item_id = _item_id(directory)
         item = {
-            'id': _item_id(directory),
+            'id': item_id,
             'folder': entry.name,
             'title': title,
             'author': author,
             'kind': media_kind,
-            'added': int(entry.stat(follow_symlinks=False).st_mtime),
+            'added': added,
             'stream': (directory/streaming.MANIFEST).is_file(),
             'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series')},
-            'cover': url_for('aio_library_cover', item_id=_item_id(directory)) if cover else '',
-            'files': [{'name': name, 'url': url_for('aio_library_media', item_id=_item_id(directory), file_index=i),
+            'cover': url_for('aio_library_cover', item_id=item_id) if cover else '',
+            'files': [{'name': name, 'url': url_for('aio_library_media', item_id=item_id, file_index=i),
                        'ext': suffix}
                       for i, (name, suffix) in enumerate(files)],
         }
@@ -211,7 +216,7 @@ def _library_items(kind='', query=''):
         if isinstance(language, str) and language.strip():
             item['language'] = language.strip()[:32]
         items.append(item)
-    items.sort(key=lambda x: natural_key(x['title']))
+    items.sort(key=lambda x: (natural_key(x['title']), natural_key(x['folder']), x['folder']))
     return items
 
 
@@ -406,7 +411,11 @@ def install(app, sessions):
     @app.post('/library')
     def aio_library_list():
         _authenticated(sessions)
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            abort(400)
         kind = data.get('kind', '')
         query = data.get('q', '')
         if kind not in ('', 'audio', 'ebook', 'comic', 'manga') or not isinstance(query, str):

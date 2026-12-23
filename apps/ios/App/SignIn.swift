@@ -27,8 +27,6 @@ struct SignInView: View {
           }
           VStack(spacing: 6) {
             Text("Sign in").font(.title2.bold())
-            Text("Sign in with your AIOBooks account.").foregroundStyle(.secondary)
-              .multilineTextAlignment(.center)
           }
           if !session.profiles.isEmpty {
             ScrollView(.horizontal) {
@@ -44,7 +42,7 @@ struct SignInView: View {
                       Text(profile.username).font(.caption).lineLimit(1)
                     }.frame(width: 76)
                   }
-                  .buttonStyle(.plain)
+                  .buttonStyle(HomePressStyle())
                   .contextMenu {
                     Button("Remove from this device", systemImage: "trash", role: .destructive) {
                       session.forget(profile)
@@ -71,18 +69,16 @@ struct SignInView: View {
             row("key") {
               SecureField("Password", text: $password).textContentType(.password).focused(
                 $focus, equals: .password
-              ).submitLabel(.go).onSubmit(submit)
+              ).submitLabel(.done).onSubmit(submit)
             }
           }
           .submitLabel(.next).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(
             session.busy
           )
-          .padding(.horizontal, 18).background(
-            Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 24)
-          )
-          .overlay { RoundedRectangle(cornerRadius: 24).stroke(.primary.opacity(0.1)) }
+          .padding(.horizontal, 16)
+          .glassEffect(.regular, in: .rect(cornerRadius: 24))
           if let message = session.message {
-            Text(message).foregroundStyle(.red).font(.callout).multilineTextAlignment(.center)
+            Text(message).foregroundStyle(message == "Please sign in again." ? Color.secondary : Color.red).font(.callout).multilineTextAlignment(.center)
           }
           Button(action: submit) {
             Group { if session.busy { ProgressView() } else { Text("Sign in").bold() } }

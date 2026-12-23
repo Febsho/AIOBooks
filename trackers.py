@@ -256,7 +256,7 @@ def install(app):
     def tracking():
         d,user=request.json,request.user['username']
         action,service=d.get('action'),d.get('service')
-        if action not in ('status','sync') and service not in URLS:abort(400)
+        if action not in ('status','sync') and (not isinstance(service,str) or service not in URLS):abort(400)
         try:
             if action=='sync':return jsonify(results=sync(user,clean(d.get('item'))),**overview(user))
             if action=='list':return jsonify(entries=listing(user,service))
@@ -279,7 +279,7 @@ def install(app):
                     found=search(service,settings['token'],str(d.get('query') or '')[:200])
                     return jsonify(found=[{k:f[k] for k in ('id','title','detail')} for f in found])
                 try:link=dict(id=int(d['id']),title=str(d.get('title') or '')[:300],at=time.time())
-                except (KeyError,TypeError,ValueError):abort(400)
+                except (KeyError,TypeError,ValueError,OverflowError):abort(400)
                 item_id=str(d.get('item') or '')[:300]
                 change(user,lambda a:a.setdefault('links',{}).setdefault(service,{}).__setitem__(item_id,link))
             elif action!='status':abort(400)

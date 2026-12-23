@@ -21,10 +21,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
 import kotlin.math.roundToInt
 
 @Stable
@@ -62,8 +58,8 @@ fun TopFade(offset: Float, modifier: Modifier = Modifier, barHeight: Dp = 52.dp)
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Spacer(modifier.fillMaxWidth().height(status + barHeight + 24.dp)
         .alpha(((offset - 24) / 32).coerceIn(0f, 1f))
-        .background(Brush.verticalGradient(0f to canvas.copy(alpha = .92f),
-            .6f to canvas.copy(alpha = .66f), 1f to canvas.copy(alpha = 0f))))
+        .background(Brush.verticalGradient(0f to canvas.copy(alpha = .97f),
+            .7f to canvas.copy(alpha = .88f), 1f to canvas.copy(alpha = 0f))))
 }
 
 @Composable
@@ -171,16 +167,14 @@ private fun TabLens(tabs: List<GlassTab>, selected: Int, select: (Int) -> Unit) 
         val position = animated(drag ?: selected.coerceAtMost(n - 1).toFloat(),
             if (drag == null) Motion.snappy(.35f) else androidx.compose.animation.core.snap())
         val lift = animated(if (drag == null) 0f else 1f)
-        val icons = rememberLayerBackdrop()
-        val opaque = LocalReducedTransparency.current
         val frame = Modifier.offset(x = cell * position).width(cell).fillMaxHeight()
             .graphicsLayer { scaleX = 1 + .08f * lift; scaleY = 1 + .12f * lift }
         val hasSelection = selected < n || drag != null
-        if (opaque && hasSelection) Spacer(frame.background(Color(0xff515155), CircleShape))
-        Row(Modifier.fillMaxSize().then(if (opaque) Modifier else Modifier.layerBackdrop(icons))) {
+        if (hasSelection) Spacer(frame.background(Color.Black.copy(alpha = .34f), CircleShape))
+        Row(Modifier.fillMaxSize()) {
             tabs.forEachIndexed { index, tab ->
                 val color = if (index == (drag?.let { it.roundToInt() } ?: selected)) accent else Color.White
-                Column(Modifier.weight(1f).fillMaxHeight().selectable(selected == index, role = Role.Tab) { select(index) },
+                Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(selected == index, role = Role.Tab) { select(index) },
                     Arrangement.Center, Alignment.CenterHorizontally) {
                     Icon(tab.icon, null, Modifier.size(24.dp), tint = color)
                     Text(tab.title, color = color, fontSize = 10.sp, lineHeight = 13.sp,
@@ -188,11 +182,7 @@ private fun TabLens(tabs: List<GlassTab>, selected: Int, select: (Int) -> Unit) 
                 }
             }
         }
-        if (!opaque && hasSelection) {
-            Spacer(frame.drawBackdrop(icons, shape = { CircleShape }, effects = {
-                lens((5 + 6 * lift).dp.toPx(), (2 + 8 * lift).dp.toPx(), depthEffect = true)
-            }, onDrawSurface = { drawRect(Color.White.copy(alpha = .11f + .1f * lift)) }))
-        }
+
     }
 }
 

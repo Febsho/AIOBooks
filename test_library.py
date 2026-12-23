@@ -55,7 +55,8 @@ class LocalLibraryTests(unittest.TestCase):
         result = self.client.post('/library', json={'kind': 'ebook'}).json['items']
         self.assertEqual([x['title'] for x in result], ['The Story', 'The Story'])
         self.assertEqual(result[0]['language'], 'en')
-        self.assertEqual(result[0]['folder'], 'Writer - Story 10 [E-Book]')
+        self.assertEqual([x['folder'] for x in result],
+                         ['Writer - Story 2 [E-Book]', 'Writer - Story 10 [E-Book]'])
         self.assertEqual(result[0]['files'][0]['ext'], 'txt')
         cover_response = self.client.get(result[0]['cover'])
         self.assertEqual(cover_response.data, b'cover')

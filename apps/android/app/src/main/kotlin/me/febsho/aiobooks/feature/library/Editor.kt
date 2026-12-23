@@ -10,7 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -174,7 +174,9 @@ fun MetadataEditorView(model: AppModel, itemID: String, insets: PaddingValues) {
             fields.forEach { (key, name) ->
                 item(key) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(draft[key].orEmpty(), { draft[key] = it }, Modifier.fillMaxWidth(),
+                        TextField(draft[key].orEmpty(), { draft[key] = it }, Modifier.fillMaxWidth(),
+                            shape = me.febsho.aiobooks.feature.settings.FieldShape,
+                            colors = me.febsho.aiobooks.feature.settings.fieldColors(),
                             enabled = !busy, label = { Text(name) })
                         val value = match?.values?.get(key)?.takeIf { it.isNotEmpty() }
                         if (value != null) SelectionContainer { Secondary(value) }

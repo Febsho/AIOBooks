@@ -28,6 +28,9 @@ private struct SettingsBackupDocument: FileDocument {
     var result: [String: String] = [:]
     for (key, value) in raw where key.hasPrefix("aio.") || key == "sourceLanguage" {
       if case let .string(string) = value { result[key] = string }
+      else if key == "aio.prefs", case .object = value {
+        result[key] = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+      }
     }
     guard !result.isEmpty else { throw SettingsBackupError.invalid }
     return result
@@ -83,7 +86,7 @@ struct BackupView: View {
       if busy { ProgressView("Please wait …") }
       if let error { SettingsStatus(message: error, isError: true) }
     }
-    .settingsPage("Data on this device")
+    .settingsPage("Backup")
     .fileExporter(isPresented: $exporting, document: document, contentType: .json,
                   defaultFilename: "aiobooks-backup") { result in
       if case let .failure(error) = result { self.error = errorMessage(error) }
@@ -118,7 +121,8 @@ struct BackupView: View {
       let defaults = UserDefaults.standard
       var values = (defaults.dictionary(forKey: archiveKey) as? [String: String]) ?? [:]
       for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix("aio.") {
-        if key == "aio.volume", let number = value as? NSNumber {
+        if (key == "aio.volume" || key.hasPrefix("aio.textSize." + model.accountID + ".")),
+           let number = value as? NSNumber {
           values[key] = number.stringValue
         } else if !key.hasPrefix("aio.media."), !key.hasPrefix("aio.history."),
                   !key.hasPrefix("aio.goal."), !key.hasPrefix("aio.reader."), let string = value as? String {
@@ -132,6 +136,8 @@ struct BackupView: View {
       }
       values["aio.prefs"] = try encode(theme.prefs)
       values["sourceLanguage"] = theme.language
+      values["aio.discoveryLanguage"] = theme.prefs.discoveryLanguage
+      values["aio.searchLanguage"] = theme.prefs.searchLanguage
       values["aio.goal." + model.username] = String(model.goal)
       values["aio.history." + model.username] = try encode(model.history)
       document = try SettingsBackupDocument(values: values)
@@ -180,12 +186,17 @@ struct BackupView: View {
 
       guard model.active else { return }
       try SettingsBackupReader.restore(values, accountID: model.accountID, username: model.username)
+      let languages = DiscoveryLanguageMenu.options.map(\.0)
       let restoredPositionKeys = Set(positions.map { prefix + $0.0 })
       var passthrough = (defaults.dictionary(forKey: archiveKey) as? [String: String]) ?? [:]
       for (key, value) in values {
         switch key {
         case "aio.prefs":
-          theme.prefs = preferences(value)
+          if let prefs = Preferences.parse(value) { theme.prefs = prefs }
+        case let fontKey where fontKey.hasPrefix("aio.textSize." + model.accountID + "."):
+          if let points = Int(value), [14, 17, 20, 24].contains(points) { defaults.set(points, forKey: fontKey) }
+        case "aio.discoveryLanguage", "aio.searchLanguage":
+          break
         case "sourceLanguage":
           theme.language = SettingsView.languages.contains { $0.0 == value } ? value : ""
         case goalKey:
@@ -201,6 +212,12 @@ struct BackupView: View {
           if !key.hasPrefix("aio.media."), !key.hasPrefix("aio.history."),
              !key.hasPrefix("aio.goal."), !key.hasPrefix("aio.reader.") { defaults.set(value, forKey: key) }
         }
+      }
+      if let language = values["aio.discoveryLanguage"], languages.contains(language) {
+        theme.prefs.discoveryLanguage = language
+      }
+      if let language = values["aio.searchLanguage"], languages.contains(language) {
+        theme.prefs.searchLanguage = language
       }
       defaults.set(passthrough, forKey: archiveKey)
     } catch {
@@ -227,29 +244,6 @@ struct BackupView: View {
       }
     }
     return history
-  }
-
-  private func preferences(_ value: String) -> Preferences {
-    guard let fields = try? JSONDecoder().decode([String: JSONValue].self, from: Data(value.utf8)) else {
-      return Preferences.load()
-    }
-    func option(_ key: String, allowed: [String], fallback: String) -> String {
-      guard case let .string(value) = fields[key], allowed.contains(value) else { return fallback }
-      return value
-    }
-    var result = Preferences()
-    if case let .string(accent) = fields["accent"],
-       accent.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil {
-      result.accent = accent.lowercased()
-    }
-    result.theme = option("theme", allowed: Array(Theme.backgrounds.keys), fallback: result.theme)
-    result.motion = option("motion", allowed: ["full", "reduced"], fallback: result.motion)
-    result.start = option("start", allowed: AppTab.allCases.filter { $0 != .search }.map(\.rawValue), fallback: result.start)
-    result.skip = option("skip", allowed: ["10", "15", "30", "45"], fallback: result.skip)
-    result.speed = option("speed", allowed: ["0.8", "1", "1.15", "1.25", "1.5", "1.75", "2"], fallback: result.speed)
-    result.rewind = option("rewind", allowed: ["0", "5", "10", "30"], fallback: result.rewind)
-    result.turn = option("turn", allowed: ["flip", "fade", "none"], fallback: result.turn)
-    return result
   }
 
   private func encode<Value: Encodable>(_ value: Value) throws -> String {

@@ -85,7 +85,7 @@ struct MetadataEditorView: View {
         ForEach(fields, id: \.0) { key, name in field(key, name) }
       }
     }.disabled(busy)
-      .navigationTitle("Edit metadata").navigationBarTitleDisplayMode(.inline)
+      .settingsPage("Edit metadata").navigationBarTitleDisplayMode(.inline)
       .navigationBarBackButtonHidden()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

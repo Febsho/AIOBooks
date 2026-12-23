@@ -4,39 +4,81 @@ import SwiftUI
 struct DiscoveryView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.reducedMotion) private var reduce
-  @State private var kind = BookKind.audio
+  @State private var kind = BookKind(rawValue: Preferences.load().discoveryKind)
   @State private var loadedKind: BookKind?
   @State private var votes = CatalogVotes()
   @State private var state: CatalogLoad<[CatalogGroup]> = .loading
   @State private var reload = 0
   @State private var collection: CatalogCollection?
   @State private var recent: [BookKind: [String]] = [:]
+  @State private var random = false
+  @Environment(Theme.self) private var theme
+  private var language: String { theme.prefs.discoveryLanguage }
+
+  fileprivate static let charts = ["Across the Charts", "Trending", "Voices Around the World", "Top 10", "Popular"]
+
+  private var visibleGroups: [CatalogGroup] {
+    guard loadedKind == kind, case .value(let groups) = state else { return [] }
+    let hidden = Set(model.saved.state?.hidden.map(\.id) ?? [])
+    return groups.compactMap { group in
+      let books = group.items.filter { allowed($0, hidden: hidden) }
+      return books.isEmpty ? nil : CatalogGroup(title: group.title, items: books)
+    }
+  }
+
+  private func allowed(_ book: Book, hidden: Set<String>) -> Bool {
+    !hidden.contains(book.id) &&
+      (language.isEmpty || book.lang.isEmpty || book.lang == language) &&
+      (!theme.prefs.hideOwned || model.ownedBook(book) == nil)
+  }
 
   var body: some View {
+    @Bindable var theme = theme
+    let groups = visibleGroups
+    let prefixes = Self.charts + ["Apple Books", "Masterpieces"]
+    let charts = groups.filter { group in prefixes.contains { group.title.hasPrefix($0) } }
+      .flatMap(\.items).filter { $0.kind == kind }
+    let pool = catalogUnique(charts.isEmpty ? groups.flatMap(\.items).filter { $0.kind == kind } : charts)
     GeometryReader { viewport in
       ScrollView {
-        VStack(alignment: .leading, spacing: 26) {
-          CatalogCategoryChips(kind: $kind, hover: preload).padding(.horizontal, 20)
-          if loadedKind == kind, case .value(let groups) = state, !groups.isEmpty {
-            CatalogHero(kind: kind, groups: groups, height: viewport.size.height * 0.64,
-                        wide: viewport.size.width >= 700, paused: collection != nil,
-                        recent: $recent)
+        VStack(alignment: .leading, spacing: 16) {
+          HStack(spacing: 8) {
+            CatalogCategoryChips(kind: $kind, hover: preload)
+            DiscoveryLanguageMenu(selection: $theme.prefs.discoveryLanguage)
+          }.padding(.horizontal, 16)
+          if !groups.isEmpty {
+            CatalogHero(groups: groups, height: viewport.size.height * 0.5,
+                        wide: viewport.size.width >= 700, paused: collection != nil || random,
+                        random: pool.isEmpty ? nil : { random = true })
               .id(kind)
               .transition(.opacity)
           }
           VStack(alignment: .leading, spacing: 26) {
-            introduction
-            switch state {
+            let hidden = Set(model.saved.state?.hidden.map(\.id) ?? [])
+            SavedBookShelf(title: "New from your authors",
+                           books: model.saved.followedNews.filter { allowed($0, hidden: hidden) },
+                           source: "discovery/authors", showsOwnership: true)
+            if hasLibraryLinks { introduction }
+            switch loadedKind == kind ? state : .loading {
             case .loading:
-              LoadingView(message: "Loading catalog …").frame(minHeight: 180)
+              CatalogShelfPlaceholder()
             case .failed(let message):
               ErrorView(message: message) { reload += 1 }
-            case .value(let groups):
-              if groups.isEmpty {
+            case .value(let allGroups):
+              if allGroups.isEmpty {
                 ContentUnavailableView {
                   Label("The catalog is temporarily unavailable.", systemImage: "books.vertical")
                 } actions: {
                   Button("Retry") { reload += 1 }.buttonStyle(.glass)
+                }
+              } else if groups.isEmpty {
+                ContentUnavailableView {
+                  Label("No titles match your Discovery filters", systemImage: "books.vertical")
+                } actions: {
+                  Button("Reset filters") {
+                    theme.prefs.discoveryLanguage = ""
+                    theme.prefs.hideOwned = false
+                  }.buttonStyle(.glass)
                 }
               } else {
                 CatalogDiscoveryContent(kind: kind, groups: groups, votes: votes, collection: $collection)
@@ -48,28 +90,49 @@ struct DiscoveryView: View {
           }
           .padding(.horizontal, 20).frame(maxWidth: 1200).frame(maxWidth: .infinity)
         }
-        .padding(.vertical, 16)
+        .padding(.vertical, 12)
       }
     }
-    .livingCanvas(paused: collection != nil)
+    .livingCanvas(paused: collection != nil || random)
+    .sheet(isPresented: $random) {
+      CatalogRandomPicker(pool: pool, loading: loadedKind != kind || isLoading, recent: Binding(
+        get: { recent[kind, default: []] },
+        set: { recent[kind] = $0 }
+      )) { book in
+        model.router.detail(book)
+      }
+    }
+    .onChange(of: model.router.randomRequested, initial: true) {
+      guard model.router.randomRequested else { return }
+      model.router.randomRequested = false
+      random = true
+    }
     .sheet(item: $collection) { selection in
       CatalogCollectionView(collection: selection, kind: kind, votes: votes)
     }
     .task(id: [kind.rawValue, String(reload), String(catalogUTCDay)]) { await load(kind) }
     .refreshable { await load(kind) }
+    .onChange(of: theme.prefs.discoveryKind, initial: true) {
+      kind = BookKind(rawValue: theme.prefs.discoveryKind)
+    }
     .onAppear { model.category = kind }
   }
 
+  private var isLoading: Bool {
+    if case .loading = state { return true }
+    return false
+  }
+
   private var introduction: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Discover").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-      Text(CatalogKinds.plural(kind)).font(.bookHeading).accessibilityAddTraits(.isHeader)
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 14) { libraryLinks }
-        VStack(alignment: .leading, spacing: 8) { libraryLinks }
-      }
-      .font(.subheadline.weight(.semibold))
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 14) { libraryLinks }
+      VStack(alignment: .leading, spacing: 8) { libraryLinks }
     }
+    .font(.subheadline.weight(.semibold))
+  }
+
+  private var hasLibraryLinks: Bool {
+    siblingURL("bookorbit", path: "/library/1") != nil || siblingURL("bookshelf") != nil
   }
 
   @ViewBuilder private var libraryLinks: some View {
@@ -106,6 +169,7 @@ struct DiscoveryView: View {
 }
 
 private struct CatalogDiscoveryContent: View {
+  @Environment(\.accent) private var accent
   let kind: BookKind
   let groups: [CatalogGroup]
 
@@ -147,9 +211,13 @@ private struct CatalogDiscoveryContent: View {
     let books = catalogUnique(groups.flatMap(\.items))
     let publishers = kind == .comic ? groups.filter { Self.publishers.contains($0.title) } : []
     LazyVStack(alignment: .leading, spacing: 27) {
-      Button("All \(catalogCount(books.count)) titles ↗") {
-        collection = .init(title: CatalogKinds.plural(kind), books: books)
-      }.buttonStyle(.glass)
+      HStack {
+        Text(CatalogKinds.plural(kind)).font(.shelfHeading).accessibilityAddTraits(.isHeader)
+        Spacer()
+        Button("View all · \(catalogCount(books.count))") {
+          collection = .init(title: CatalogKinds.plural(kind), books: books)
+        }.buttonStyle(.glass)
+      }
       deck("Browse by Publisher", cards: publishers.map {
         Card(title: $0.title, books: $0.items, tally: "\($0.items.count) comics ↗")
       })
@@ -174,7 +242,7 @@ private struct CatalogDiscoveryContent: View {
         } label: {
           VStack(alignment: .leading, spacing: 7) {
             if let icon = card.icon {
-              Image(systemName: icon).font(.title2).foregroundStyle(card.color ?? .accentColor)
+              Image(systemName: icon).font(.title2).foregroundStyle(card.color ?? accent)
                 .frame(height: 30)
                 .accessibilityHidden(true)
             } else {
@@ -276,38 +344,29 @@ private struct CatalogCoverStack: View {
 }
 
 private struct CatalogHero: View {
-  let kind: BookKind
   let groups: [CatalogGroup]
   let height: CGFloat
   let wide: Bool
   let paused: Bool
-  @Binding var recent: [BookKind: [String]]
-  @Environment(AppModel.self) private var model
+  let random: (() -> Void)?
   @Environment(\.reducedMotion) private var reduce
   @Environment(\.effectsPaused) private var effectsPaused
   @Environment(\.scenePhase) private var phase
   @State private var selection = 0
   @State private var visible = false
-  @State private var picker = false
   @GestureState private var touching = false
 
-  private static let charts = ["Across the Charts", "Trending", "Voices Around the World", "Top 10", "Popular"]
-
   var body: some View {
-    let ordered = Self.charts.lazy.compactMap { prefix in
+    let ordered = DiscoveryView.charts.lazy.compactMap { prefix in
       groups.first { $0.title.hasPrefix(prefix) && !$0.items.isEmpty }
     }.first?.items ?? groups.first?.items ?? []
     let picks = Array(catalogUnique(ordered).prefix(8))
-    let prefixes = Self.charts + ["Apple Books", "Masterpieces"]
-    let categoryGroups = groups.filter { group in prefixes.contains { group.title.hasPrefix($0) } }
-    let chartBooks = categoryGroups.flatMap(\.items).filter { $0.kind == kind }
-    let pool = catalogUnique(chartBooks.isEmpty ? groups.flatMap(\.items).filter { $0.kind == kind } : chartBooks)
-    let playing = !reduce && !effectsPaused && visible && phase == .active && !paused && !picker && !touching
+    let playing = !reduce && !effectsPaused && visible && phase == .active && !paused && !touching
     if !picks.isEmpty {
       let index = min(selection, picks.count - 1)
       ZStack(alignment: .bottom) {
         CatalogHeroSlide(book: picks[index], rank: index + 1, wide: wide, height: height, playing: playing,
-                         random: pool.isEmpty ? nil : { picker = true })
+                         paged: picks.count > 1, random: random)
           .id(picks[index].id).transition(.opacity)
         if picks.count > 1 {
           HStack(spacing: 0) {
@@ -315,7 +374,7 @@ private struct CatalogHero: View {
               Button { select(i) } label: {
                 Capsule().fill(i == index ? Color.white : .white.opacity(0.45))
                   .frame(width: i == index ? 20 : 7, height: 7)
-                  .frame(minWidth: 28, minHeight: 40)
+                  .frame(minWidth: 32, minHeight: 44)
                   .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
@@ -340,19 +399,11 @@ private struct CatalogHero: View {
         select((index + 1) % picks.count)
       }
       .onChange(of: picks.map(\.id)) { selection = 0 }
-      .sheet(isPresented: $picker) {
-        CatalogRandomPicker(pool: pool, recent: Binding(
-          get: { recent[kind, default: []] },
-          set: { recent[kind] = $0 }
-        )) { book in
-          model.router.detail(book)
-        }
-      }
     }
   }
 
   private func select(_ index: Int) {
-    withAnimation(reduce ? nil : .easeInOut(duration: 0.55)) { selection = index }
+    withAnimation(reduce ? nil : .easeInOut(duration: 0.28)) { selection = index }
   }
 }
 
@@ -362,6 +413,7 @@ private struct CatalogHeroSlide: View {
   let wide: Bool
   let height: CGFloat
   let playing: Bool
+  let paged: Bool
   let random: (() -> Void)?
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
@@ -382,8 +434,8 @@ private struct CatalogHeroSlide: View {
       copy
       if horizontal { cover }
     }
-    .padding(.horizontal, horizontal ? 44 : 20).padding(.top, 16).padding(.bottom, 42)
-    .frame(maxWidth: 1200).frame(maxWidth: .infinity, minHeight: height)
+    .padding(.horizontal, horizontal ? 44 : 16).padding(.top, 16).padding(.bottom, paged ? 44 : 16)
+    .frame(maxWidth: 1200).frame(maxWidth: .infinity, alignment: .top)
     .background {
       GeometryReader { geometry in
         ZStack {
@@ -437,9 +489,10 @@ private struct CatalogHeroSlide: View {
     VStack(alignment: .leading, spacing: 7) {
       Text("#\(rank) Popular today").font(.caption.weight(.bold))
         .padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.48), in: Capsule())
-      Text(book.title).font(.bookHeading).lineLimit(type.isAccessibilitySize ? nil : 2)
+      Text(theme.prefs.shortTitles ? book.shortTitle : book.title).font(.bookHeading).lineLimit(type.isAccessibilitySize ? nil : 2)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
+      if model.ownedBook(book) != nil { InYourLibraryBadge() }
       let info = enriched ?? book
       let facts = [info.author, catalogText(info.year) ?? "", info.subjects.first ?? ""].filter { !$0.isEmpty }
       if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.subheadline).lineLimit(2) }
@@ -455,7 +508,12 @@ private struct CatalogHeroSlide: View {
   }
 
   @ViewBuilder private var actions: some View {
-    Button("Details") { model.router.detail(book, source: source) }.buttonStyle(.glassProminent)
+    if let owned = model.ownedBook(book) {
+      Button { model.open(owned, source: source) } label: { Text("Open in My Library").foregroundStyle(.black) }.buttonStyle(.glassProminent)
+    } else {
+      Button { model.router.detail(book, source: source) } label: { Text("Details").foregroundStyle(.black) }.buttonStyle(.glassProminent)
+    }
+    WishlistButton(book: book)
     if let random {
       Button(action: random) { Label("Random", systemImage: "die.face.5") }.buttonStyle(.glass)
     }
@@ -463,7 +521,10 @@ private struct CatalogHeroSlide: View {
 }
 
 private struct CatalogRandomPicker: View {
+  @Environment(\.accent) private var accent
+  @Environment(Theme.self) private var theme
   let pool: [Book]
+  let loading: Bool
   @Binding var recent: [String]
   let detail: (Book) -> Void
   @Environment(AppModel.self) private var model
@@ -474,6 +535,19 @@ private struct CatalogRandomPicker: View {
   @State private var images: [String: UIImage] = [:]
   @State private var offset: CGFloat = 0
   @State private var winner: Book?
+  @State private var genre = ""
+  private var available: [Book] {
+    let hidden = Set(model.saved.state?.hidden.map(\.id) ?? [])
+    return pool.filter { !hidden.contains($0.id) }
+  }
+  private var genres: [String] { Set(available.flatMap(\.genres)).sorted() }
+  private var eligible: [Book] {
+    genre.isEmpty ? available : available.filter { $0.genres.contains(genre) }
+  }
+  private var result: Book? {
+    guard let winner, eligible.contains(where: { $0.id == winner.id }) else { return nil }
+    return winner
+  }
   private let step: CGFloat = 102
 
   var body: some View {
@@ -484,6 +558,14 @@ private struct CatalogRandomPicker: View {
           Spacer()
           Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly).buttonStyle(.glass)
         }
+        if !genres.isEmpty {
+          ScrollView(.horizontal) {
+            HStack {
+              genreChip("All", value: "")
+              ForEach(genres, id: \.self) { genreChip($0, value: $0) }
+            }
+          }.scrollIndicators(.hidden).accessibilityLabel("Genres")
+        }
         GeometryReader { viewport in
           Color.clear.overlay(alignment: .leading) {
             HStack(spacing: 10) {
@@ -492,7 +574,7 @@ private struct CatalogRandomPicker: View {
                 let landed = index == (reel.count == 1 ? 0 : 24) && winner != nil && !reduce
                 reelCover(book)
                   .frame(width: 92).scaleEffect(landed ? 1.12 : 1)
-                  .shadow(color: landed ? .accentColor : .clear, radius: 12)
+                  .shadow(color: landed ? accent : .clear, radius: 12)
               }
             }.fixedSize().offset(x: viewport.size.width / 2 - 46 - offset)
           }
@@ -500,32 +582,55 @@ private struct CatalogRandomPicker: View {
                                        .init(color: .black, location: 0.81), .init(color: .clear, location: 1)],
                                startPoint: .leading, endPoint: .trailing))
         }.frame(height: 168).accessibilityHidden(true)
-        if let winner {
+        if let winner = result {
           VStack(spacing: 4) {
-            Text(winner.title).font(.headline)
+            Text(theme.prefs.shortTitles ? winner.shortTitle : winner.title).font(.headline)
             Text(winner.author).foregroundStyle(.secondary)
+            if model.ownedBook(winner) != nil { InYourLibraryBadge() }
           }.multilineTextAlignment(.center)
         } else {
-          Text("Shuffling …").foregroundStyle(.secondary)
+          Text(loading ? "Loading catalog …" : eligible.isEmpty ? "No matching titles" : "Shuffling …")
+            .foregroundStyle(.secondary)
         }
         ViewThatFits(in: .horizontal) {
-          HStack { actions }
-          VStack { actions }
+          HStack { mainActions }
+          VStack { mainActions }
         }
+        HStack { sideActions }
       }.padding(24)
     }
     .presentationDetents([.medium, .large])
-    .task(id: attempt) { await spin() }
+    .onChange(of: genres) { if !genres.contains(genre) { genre = "" } }
+    .task(id: [String(attempt), genre] + eligible.map(\.id)) { await spin() }
   }
 
-  @ViewBuilder private var actions: some View {
+  private func genreChip(_ label: String, value: String) -> some View {
+    Button(label) { genre = value }
+      .buttonStyle(.glass)
+      .tint(genre == value ? accent : Color.primary)
+      .accessibilityAddTraits(genre == value ? .isSelected : [])
+  }
+
+  @ViewBuilder private var mainActions: some View {
     Button("Shuffle again") { winner = nil; attempt += 1 }
-      .buttonStyle(.glass).disabled(winner == nil || pool.count < 2)
-    Button("View details") {
-      guard let winner else { return }
+      .buttonStyle(.glass).disabled(result == nil || eligible.count < 2)
+    Button {
+      guard let winner = result else { return }
       dismiss()
       detail(winner)
-    }.buttonStyle(.glassProminent).disabled(winner == nil)
+    } label: { Text("View details").foregroundStyle(.black) }
+      .buttonStyle(.glassProminent).disabled(result == nil)
+  }
+
+  @ViewBuilder private var sideActions: some View {
+    if let winner = result {
+      WishlistButton(book: winner)
+      if model.saved.state != nil {
+        Button("Not interested", systemImage: "eye.slash") {
+          Task { await model.saved.update(.hide(winner), model: model) }
+        }.buttonStyle(.glass).disabled(model.saved.updating)
+      }
+    }
   }
 
   private func reelCover(_ book: Book) -> some View {
@@ -540,6 +645,11 @@ private struct CatalogRandomPicker: View {
   }
 
   private func spin() async {
+    winner = nil
+    reel = []
+    images = [:]
+    offset = 0
+    let pool = eligible
     let fresh = pool.filter { !recent.contains($0.id) }
     let different = pool.filter { $0.id != recent.first }
     guard let chosen = (fresh.isEmpty ? (different.isEmpty ? pool : different) : fresh).randomElement()
@@ -574,15 +684,11 @@ private struct CatalogRandomPicker: View {
     offset = 0
     do {
       try await Task.sleep(for: .milliseconds(30))
-      withAnimation(.timingCurve(0.12, 0.72, 0.24, 1, duration: 2.5)) {
+      withAnimation(.timingCurve(0.12, 0.72, 0.24, 1, duration: 0.32)) {
         offset = step * 24
       }
-      let haptic = UISelectionFeedbackGenerator()
-      haptic.prepare()
-      for interval in [65, 75, 90, 110, 150, 210, 300, 450, 550, 500] {
-        try await Task.sleep(for: .milliseconds(interval))
-        if !reduce { haptic.selectionChanged() }
-      }
+      try await Task.sleep(for: .milliseconds(320))
+      if theme.prefs.haptics { UISelectionFeedbackGenerator().selectionChanged() }
     } catch { return }
     land(chosen)
   }

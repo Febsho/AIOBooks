@@ -49,9 +49,13 @@ extension AppModel {
         let time = DownloadTime()
         let pages = title.hasRenderedPages
         defer { time.end() }
-        do { try await covers.persist(item.cover, client: client) }
-        catch ClientError.http(404, _) { /* Use the generated jacket for missing artwork. */ }
-        let result = try await title.transfer(client: client, downloader: BackgroundDownloads.shared) { fraction in
+        let allowsCellular = !Preferences.load().wifiOnly
+        if allowsCellular {
+          do { try await covers.persist(item.cover, client: client) }
+          catch ClientError.http(404, _) { /* Use the generated jacket for missing artwork. */ }
+        }
+        let result = try await title.transfer(client: client, downloader: BackgroundDownloads.shared,
+                                              allowsCellular: allowsCellular) { fraction in
           await MainActor.run {
             if !pages { time.end() }
             guard self.active, let current = self.fractions[id], fraction > current,

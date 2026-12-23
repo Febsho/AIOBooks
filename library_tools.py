@@ -173,11 +173,14 @@ def search_auto(query,author,kind,language):
 
 
 def catalog_host(url):
-    parts=urlsplit(url)
-    host=parts.hostname or ''
-    return (parts.scheme=='https' and parts.port in (443,None) and parts.username is None and
-            (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co','assets.hardcover.app')
-             or host.endswith(('.mzstatic.com','.archive.org'))))
+    try:
+        parts=urlsplit(url)
+        host=parts.hostname or ''
+        return (parts.scheme=='https' and parts.port in (443,None) and parts.username is None and
+                (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co','assets.hardcover.app')
+                 or host.endswith(('.mzstatic.com','.archive.org'))))
+    except ValueError:
+        return False
 
 
 def provider_image(url):

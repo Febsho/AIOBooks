@@ -12,6 +12,9 @@ import me.febsho.aiobooks.feature.library.PlaybackController
 import me.febsho.aiobooks.feature.settings.TrackingController
 import me.febsho.aiobooks.kit.*
 
+internal const val ACTION_CONTINUE = "me.febsho.aiobooks.CONTINUE"
+internal const val ACTION_RANDOM = "me.febsho.aiobooks.RANDOM"
+
 enum class AppTab(val title: String) {
     overview("Overview"), library("My Library"), discovery("Discovery"), statistics("Statistics"), search("Search")
 }
@@ -91,6 +94,7 @@ class AppModel internal constructor(
     val playback = PlaybackController()
     val catalog = CatalogController()
     val tracking = TrackingController()
+    val saved = SavedController(this)
     internal val widget = ContinueWriter(app)
     internal val transfers = mutableMapOf<String, Job>()
     val fractions = mutableStateMapOf<String, Double>()
@@ -106,10 +110,19 @@ class AppModel internal constructor(
     var active by mutableStateOf(true)
         private set
     var category by mutableStateOf(BookKind.audio)
+    var discoveryCategory by mutableStateOf(
+        listOf(BookKind.audio, BookKind.ebook, BookKind.comic, BookKind.manga)
+            .firstOrNull { it.rawValue == theme.prefs.discoveryKind } ?: BookKind.audio
+    )
+    var randomRequested by mutableStateOf(false)
+    private var continueRequested = false
+    private var receivedPositions = false
+    private var finishCheck: Job? = null
     var toast by mutableStateOf<String?>(null)
     var failure by mutableStateOf<String?>(null)
     private var revision = 0
-    private var ready = false
+    var libraryReady by mutableStateOf(false)
+        private set
     private var requestedTitle: String? = null
     private var goalValue by mutableIntStateOf(app.storage.getInt("aio.goal.$accountID", 30))
     var goal: Int
@@ -141,6 +154,7 @@ class AppModel internal constructor(
         if (!active) return
         router.media = null
         playback.stop()
+        playback.dispose()
         playback.reading = null
         active = false
         cancelDownloads()
@@ -166,7 +180,9 @@ class AppModel internal constructor(
             currentCoroutineContext().ensureActive()
             if (!active || request != revision) return
             library = items
+            val wasOffline = offline
             offline = false
+            if (wasOffline) scope.launch { saved.start() }
             updateDownloads(items)
             if (!active || request != revision) return
             resumeDownloads()
@@ -188,20 +204,28 @@ class AppModel internal constructor(
         } finally {
             if (active && request == revision) {
                 loadingLibrary = false
-                ready = true
+                libraryReady = true
                 if (libraryError == null && !offline) widget.update(this)
                 openRequestedTitle()
+                openContinue()
             }
         }
     }
 
     fun refreshPositions() {
         positions = progress.snapshot.positions
-        if (active && ready) widget.update(this)
+        if (active && libraryReady) widget.update(this)
+        if (active && finishCheck?.isActive != true) finishCheck = scope.launch { saved.checkFinishes() }
     }
 
     suspend fun pullPositions() {
-        try { syncPositions() } catch (e: Exception) { currentCoroutineContext().ensureActive(); expired(e) }
+        try { syncPositions() }
+        catch (e: Exception) { currentCoroutineContext().ensureActive(); expired(e) }
+        finally {
+            receivedPositions = true
+            openContinue()
+        }
+        if (active) saved.retryStart()
     }
 
     suspend fun syncPositions(itemID: String? = null, pull: Boolean = true) {
@@ -216,6 +240,7 @@ class AppModel internal constructor(
                 if (itemID == null && !playback.playing && id != null) {
                     positions[id]?.takeIf { it.at > (previous[id]?.at ?: 0L) }?.let(playback::adopt)
                 }
+                openContinue()
                 return
             } catch (e: ProgressError.syncInProgress) {
                 if (attempt == 3) throw e
@@ -225,8 +250,45 @@ class AppModel internal constructor(
     }
 
     internal fun startOffline() {
-        ready = true
+        libraryReady = true
         resumeDownloads()
+        openContinue()
+    }
+
+    fun playableAudio() = library.filter {
+        it.kind == BookKind.audio && it.files.isNotEmpty() && (!offline || local(it.id) != null)
+    }
+
+    fun continuingAudio() = playableAudio().filter { item ->
+        positions[item.id]?.let { it.reset != true && it.done < .98 } == true
+    }.sortedByDescending { positions[it.id]?.at ?: 0L }
+
+    fun requestShortcut(action: String) {
+        router.media = null
+        when (action) {
+            ACTION_CONTINUE -> {
+                continueRequested = true
+                openContinue()
+            }
+            ACTION_RANDOM, ACTION_AUTHOR_NEWS -> {
+                router.select(AppTab.discovery)
+                while (router.top.route != null) router.pop()
+                randomRequested = action == ACTION_RANDOM
+            }
+        }
+    }
+
+    private fun openContinue() {
+        if (!continueRequested || !libraryReady || !active) return
+        val item = playback.current?.takeIf { (positions[it.id]?.done ?: 0.0) < .98 }
+            ?: continuingAudio().firstOrNull()
+        if (item != null) {
+            continueRequested = false
+            open(item)
+        } else if (offline || receivedPositions || libraryError != null) {
+            continueRequested = false
+            toast = "No audiobook to continue."
+        }
     }
 
     fun requestTitle(token: String) {
@@ -246,7 +308,7 @@ class AppModel internal constructor(
             }
             requestedTitle = null
             if (shown == null) open(item)
-        } else if (ready) {
+        } else if (libraryReady) {
             requestedTitle = null
             toast = libraryError ?: if (offline) "This title isn’t downloaded." else "Title not found in My Library."
         }

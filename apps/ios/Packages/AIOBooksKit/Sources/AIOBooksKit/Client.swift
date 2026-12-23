@@ -182,8 +182,10 @@ public actor AIOBooksClient {
 
     /// Builds a same-origin GET with the current cookie, for consumers such as a media loader.
     public func resourceRequest(_ path: String, range: String? = nil,
-                                ifNoneMatch: String? = nil, ifModifiedSince: String? = nil) throws -> URLRequest {
+                                ifNoneMatch: String? = nil, ifModifiedSince: String? = nil,
+                                allowsCellular: Bool = true) throws -> URLRequest {
         var request = try makeRequest(path)
+        request.allowsCellularAccess = allowsCellular
         request.setValue(range, forHTTPHeaderField: "Range")
         request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
         request.setValue(ifModifiedSince, forHTTPHeaderField: "If-Modified-Since")
@@ -191,15 +193,17 @@ public actor AIOBooksClient {
     }
 
     public func resource(_ path: String, range: String? = nil,
-                         ifNoneMatch: String? = nil, ifModifiedSince: String? = nil) async throws -> ResourceResponse {
-        try await execute(resourceRequest(path, range: range, ifNoneMatch: ifNoneMatch, ifModifiedSince: ifModifiedSince))
+                         ifNoneMatch: String? = nil, ifModifiedSince: String? = nil,
+                         allowsCellular: Bool = true) async throws -> ResourceResponse {
+        try await execute(resourceRequest(path, range: range, ifNoneMatch: ifNoneMatch,
+                                          ifModifiedSince: ifModifiedSince, allowsCellular: allowsCellular))
     }
 
     /// Writes a resource to a caller-supplied destination without buffering the file in memory.
     @discardableResult
-    public func downloadResource(_ path: String, to destination: URL,
+    public func downloadResource(_ path: String, to destination: URL, allowsCellular: Bool = true,
                                  progress: (@Sendable (Double) -> Void)? = nil) async throws -> HTTPURLResponse {
-        let request = try resourceRequest(path)
+        let request = try resourceRequest(path, allowsCellular: allowsCellular)
         let sentRevision = revision
         let (temporary, response) = try await transport.download(for: request, delegate: NoRedirects(report: progress))
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -247,10 +251,10 @@ public actor AIOBooksClient {
         return ResourceResponse(data: data, response: http)
     }
 
-    func downloadFiles(_ paths: [URL: String], using downloader: any OfflineFileDownloader,
+    func downloadFiles(_ paths: [URL: String], using downloader: any OfflineFileDownloader, allowsCellular: Bool,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
         let sentRevision = revision
-        let requests = try paths.mapValues { try resourceRequest($0) }
+        let requests = try paths.mapValues { try resourceRequest($0, allowsCellular: allowsCellular) }
         do {
             try await downloader.download(requests, progress: progress)
         } catch ClientError.unauthorized {

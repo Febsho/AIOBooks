@@ -34,7 +34,7 @@ struct ChapterCache: Codable, Sendable {
 
 enum ChapterLookup {
   static let preference = "aio.onlineChapters"
-  static var enabled: Bool { UserDefaults.standard.object(forKey: preference) as? Bool ?? true }
+  @MainActor static var enabled: Bool { Preferences.load().onlineChapters }
 
   @MainActor
   static func embedded(in asset: AVAsset) async throws -> [AudioChapter] {
@@ -91,7 +91,7 @@ enum ChapterLookup {
     var seen = Set<String>()
     for store in stores {
       for keywords in [false, true] {
-        guard !Task.isCancelled, enabled else { return nil }
+        guard !Task.isCancelled, await enabled else { return nil }
         let query = keywords ? name + " " + author : name
         guard let results = try? await search(query, store: store, author: keywords ? nil : author) else { continue }
         let matches = BookChapters.matches(results, title: title, author: author, duration: duration, language: language)
@@ -109,7 +109,7 @@ enum ChapterLookup {
 
   private static func fetch(_ url: URL) async throws -> Data {
     try Task.checkCancellation()
-    guard enabled else { throw CancellationError() }
+    guard await enabled else { throw CancellationError() }
     let (bytes, response) = try await session.bytes(from: url)
     defer { bytes.task.cancel() }
     guard (response as? HTTPURLResponse)?.statusCode == 200,

@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.kit.*
+import me.febsho.aiobooks.feature.catalog.WishlistShelf
 import me.febsho.aiobooks.shell.*
 
 private val kinds = listOf<BookKind?>(null, BookKind.audio, BookKind.ebook, BookKind.comic, BookKind.manga)
@@ -97,29 +98,34 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
             }
         }
         else PullToRefreshBox(model.loadingLibrary, { model.scope.launch { model.refreshLibrary() } }, Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Adaptive(145.dp), Modifier.fillMaxSize(), gridState, contentPadding = merge(insets, 16),
+        LazyVerticalGrid(GridCells.Adaptive(when (model.theme.prefs.covers) {
+            "small" -> 110.dp
+            "large" -> 170.dp
+            else -> 145.dp
+        }), Modifier.fillMaxSize(), gridState, contentPadding = merge(insets, 16),
             horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SearchField(query, { query = it }, "Find a title or author")
                     filterChips()
                     val sorts = listOf("Recently opened", "Title A–Z", "Author", "Series", "Genre")
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Secondary("${items.size} ${if (items.size == 1) "title" else "titles"}", Modifier.weight(1f))
                         DropDown(sorts[sort], sorts, sort) { sort = it; facet = "" }
-                        if (facets.isNotEmpty()) DropDown(facet.ifEmpty { "All groups" }, listOf("All groups") + facets,
-                            facets.indexOf(facet) + 1) { facet = if (it == 0) "" else facets[it - 1] }
                     }
+                    if (facets.isNotEmpty()) DropDown(facet.ifEmpty { "All groups" }, listOf("All groups") + facets,
+                            facets.indexOf(facet) + 1) { facet = if (it == 0) "" else facets[it - 1] }
                     if (model.offline) Secondary("Offline. Showing downloaded titles.")
                     model.libraryError?.let { Secondary(it) }
-                    if (items.isNotEmpty()) Secondary("${items.size} ${if (items.size == 1) "title" else "titles"}")
                     val resume = items.firstOrNull { (position(it)?.done ?: 1.0) < .95 }
                     if (query.isBlank() && sort == 0 && resume != null) GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
                         val source = "resume/${resume.id}"
-                        Row(Modifier.clickable { model.open(resume, source) }.padding(12.dp),
+                        Row(Modifier.fillMaxWidth().clickable { model.open(resume, source) }.padding(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             model.Cover(resume.cover, resume.title, resume.author, resume.kind, Modifier.width(68.dp), source)
-                            Column {
-                                Secondary(if (resume.kind == BookKind.audio) "Continue listening" else "Continue reading")
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(if (resume.kind == BookKind.audio) "Continue listening" else "Continue reading",
+                                    style = Theme.caption, color = LocalAccent.current)
                                 Text(resume.title, style = Theme.bookCaption, maxLines = 2)
                                 Secondary((if (resume.files.size > 1) "Part ${(position(resume)?.file ?: 0) + 1} · " else "") +
                                     "${((position(resume)?.done ?: 0.0) * 100).toInt()} %")
@@ -128,8 +134,15 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                     }
                 }
             }
+            if (kind == null && !downloaded && query.isBlank() && !model.saved.state?.wishlist.isNullOrEmpty()) {
+                item("wishlist", span = { GridItemSpan(maxLineSpan) }) { WishlistShelf(model, horizontal = 0) }
+            }
             if (items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                if (model.loadingLibrary) LoadingView() else EmptyView("No titles here", Icons.Default.MenuBook)
+                if (model.loadingLibrary) ShelfLoading()
+                else EmptyView("No titles here", Icons.Default.MenuBook) {
+                    if (query.isNotBlank()) GlassButton({ query = "" }) { Text("Clear search") }
+                    else GlassButton({ model.router.select(AppTab.discovery) }) { Text("Open Discovery") }
+                }
             }
             items(items, key = { it.id }) { item ->
                 val source = "library/${item.id}"
@@ -155,7 +168,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                             var menu by remember { mutableStateOf(false) }
                             Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
                                 GlassMenu(menu, { menu = false }, actions) {
-                                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f))
+                                    Box(Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f))
                                         .clickable { menu = true }, contentAlignment = Alignment.Center) {
                                         Icon(Icons.Default.MoreHoriz, "Actions for ${item.title}", Modifier.size(20.dp), tint = Color.White)
                                     }

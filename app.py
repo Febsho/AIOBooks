@@ -1,4 +1,5 @@
-from flask import Flask,request,send_file,jsonify,abort
+from flask import Flask,request,send_file,send_from_directory,jsonify,abort
+from werkzeug.exceptions import HTTPException
 import covers
 import chapters
 from urllib.parse import urlsplit
@@ -85,16 +86,45 @@ def home():
     response=send_file('index.html',conditional=False)
     response.headers['Cache-Control']='no-store'
     return response
+_PWA_FILES = ('manifest.webmanifest', 'sw.js', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png')
+
+def pwa_asset():
+    name = request.path.rsplit('/', 1)[-1]
+    mimetype = {'manifest.webmanifest':'application/manifest+json', 'sw.js':'text/javascript'}.get(name)
+    return send_from_directory(app.static_folder, name, mimetype=mimetype, max_age=0)
+
+for _asset in _PWA_FILES:
+    app.add_url_rule('/'+_asset, view_func=pwa_asset)
+
 def same_origin():
     origin=request.headers.get('Origin')
     if origin is None:return True
     host=os.getenv('AIOBOOKS_HOSTNAME')
     return origin.partition('://')[2]==request.host or bool(host) and origin=='https://'+host
+@app.errorhandler(HTTPException)
+def http_error(error):
+    if request.method != 'POST' or not error.code or error.code < 400:
+        return error
+    response = error.get_response()
+    response.set_data(app.json.dumps(dict(error=error.description)))
+    response.content_type = 'application/json'
+    return response
+
+
+def string_field(data, key, default=None):
+    value = data.get(key, default)
+    if value is not None and not isinstance(value, str):
+        abort(400, description=f'{key} must be a string.')
+    return value
+
+
 @app.before_request
 def check():
     signed=sessions.get(request.cookies.get('sid',''))
     profiles.current.set(signed.get('username') if signed and signed['until']>=time.time() else profiles.NOBODY)
     if request.method=='GET':return
+    if request.method=='HEAD' and request.endpoint in ('static','pwa_asset'):
+        if request.path.rsplit('/',1)[-1] in _PWA_FILES:return
     if not request.is_json or not same_origin():abort(403)
     if not isinstance(request.json,dict):abort(400)
     request.sid=request.cookies.get('sid','')
@@ -147,16 +177,18 @@ def setup():
 def login():
     d=request.json
     if throttled():return jsonify(error='Too many attempts. Wait a few minutes.'),429
-    username,password=str(d.get('username','')),str(d.get('password',''))
+    username,password=string_field(d,'username'),string_field(d,'password')
+    if not username or not password:abort(400,description='Enter your username and password.')
     if server.check(username,password):return start_session(username)
     # Audiobookshelf administrators may still sign in when that server is configured.
     url=server.get()['abs_url']
     if url and username not in server.users():
         try:
             r=requests.post(url+'/login',json={'username':username,'password':password},timeout=12,allow_redirects=False)
-            u=r.json().get('user',{}) if r.ok else {}
+            body=r.json() if r.ok else {}
+            u=body.get('user',{}) if isinstance(body,dict) else {}
         except (requests.RequestException,ValueError):u={}
-        if u.get('type') in ('root','admin'):return start_session(u['username'],u.get('token') or u.get('accessToken'))
+        if isinstance(u,dict) and isinstance(u.get('username'),str) and u.get('type') in ('root','admin'):return start_session(u['username'],u.get('token') or u.get('accessToken'))
     failed.append(time.time())
     return jsonify(error='Wrong username or password'),401
 @app.post('/session')
@@ -240,9 +272,28 @@ def artwork():
     return data,200,{'Content-Type':library._mime(data),'Cache-Control':'private, max-age=604800'}
 
 
+def remember_catalog(u,groups,shelf_kind=None,*,replace=True):
+    with gate:
+        if 'catalog' not in u:u['catalog']={}
+        # Keep prefetched shelves available while users run unrelated searches.
+        if shelf_kind:
+            u.setdefault('shelf_ids',{})[shelf_kind]={b['id'] for _,rows in groups for b in rows}
+        if len(u['catalog'])>5000:
+            keep=set().union(*u.get('shelf_ids',{}).values(),list(u['catalog'])[-500:])
+            u['catalog']={k:v for k,v in u['catalog'].items() if k in keep}
+        for _,rows in groups:
+            for b in rows:
+                if replace or b['id'] not in u['catalog']:u['catalog'][b['id']]=b
+                key=covers.cover_id(b)
+                if key:
+                    cache=u.setdefault('covers',{})
+                    cache[key]=dict(cover=b['cover'],coverEdition=b.get('coverEdition'),coverIsbns=b.get('coverIsbns'))
+                    if len(cache)>6000:cache.pop(next(iter(cache)))
+
+
 @app.post('/catalog')
 def catalog_api():
-    d=request.json;kind=d.get('kind','audio');lang='global';q=(d.get('q') or '').strip()[:130]
+    d=request.json;kind=d.get('kind','audio');lang='global';q=(string_field(d,'q') or '').strip()[:130]
     if kind not in ('audio','ebook','comic','manga'):abort(400)
     try:
         groups=[('Search results',catalog.search(q,kind,lang))] if q else catalog.shelves(kind,lang)
@@ -251,35 +302,33 @@ def catalog_api():
         return jsonify(error='Metadata catalog temporarily unavailable'),502
     if kind=='comic':
         groups=[(t,[b for b in rows if not catalog.excluded_comic(b['title'],b.get('author'))]) for t,rows in groups]
-    u=request.user
-    with gate:
-        if 'catalog' not in u:u['catalog']={}
-        # Keep prefetched shelves available while users run unrelated searches.
-        if not q:
-            u.setdefault('shelf_ids',{})[kind]={b['id'] for _,rows in groups for b in rows}
-        if len(u['catalog'])>5000:
-            keep=set().union(*u.get('shelf_ids',{}).values(),list(u['catalog'])[-500:])
-            u['catalog']={k:v for k,v in u['catalog'].items() if k in keep}
-        for _,rows in groups:
-            for b in rows:
-                b['catalogLang']=lang
-                u['catalog'][b['id']]=b
-                key=covers.cover_id(b)
-                if key:
-                    cache=u.setdefault('covers',{})
-                    cache[key]=dict(cover=b['cover'],coverEdition=b.get('coverEdition'),coverIsbns=b.get('coverIsbns'))
-                    if len(cache)>6000:cache.pop(next(iter(cache)))
+    presented={}
+    def display(book):
+        key=id(book)
+        if key not in presented:presented[key]=dict(catalog.present(book),catalogLang=lang)
+        return presented[key]
+    groups=[(title,[display(book) for book in rows]) for title,rows in groups]
+    remember_catalog(request.user,groups,kind if not q else None)
     if kind=='comic':
         # Start fetching the first row before the browser requests individual images.
         for b in next((rows[:8] for _,rows in groups if rows),[]):
             if covers.cover_id(b):covers.preview(b)
-    response=jsonify(groups=[dict(title=t,items=r) for t,r in groups])
-    if request.accept_encodings['gzip'] and response.content_length>4096:
-        import gzip
-        response.set_data(gzip.compress(response.get_data(),compresslevel=2))
-        response.headers['Content-Encoding']='gzip'
+    return jsonify(groups=[dict(title=t,items=r) for t,r in groups])
+
+
+@app.after_request
+def catalog_response(response):
+    if request.endpoint not in ('catalog_api','saved_api'):
+        return response
+    response.headers['Cache-Control']='private, no-store'
+    if response.content_length is not None and response.content_length>4096:
         response.vary.add('Accept-Encoding')
+        if request.accept_encodings['gzip']>0:
+            import gzip
+            response.set_data(gzip.compress(response.get_data(),compresslevel=2))
+            response.headers['Content-Encoding']='gzip'
     return response
+
 
 @app.post('/ratings')
 def ratings_api():
@@ -291,9 +340,9 @@ def ratings_api():
 
 @app.post('/detail')
 def catalog_detail():
-    b=request.user.get('catalog',{}).get(request.json.get('id'))
+    b=request.user.get('catalog',{}).get(string_field(request.json,'id'))
     if not b:return jsonify(error='Please reopen the catalog'),404
-    return jsonify(book=catalog.detail(b))
+    return jsonify(book=catalog.present(catalog.detail(b)))
 
 def source_kind(book):
     return 'comic' if book['kind']=='manga' else book['kind']
@@ -313,20 +362,23 @@ def requested_chapters():
 
 @app.post('/search')
 def search():
-    q=request.json['q'].strip()[:130];lang=request.json.get('lang')
-    if len(q)<2 and not request.json.get('catalogId'):return jsonify(error='Enter at least two characters'),400
+    q=(string_field(request.json,'q') or '').strip()[:130];lang=request.json.get('lang')
+    catalog_id=string_field(request.json,'catalogId')
+    if len(q)<2 and not catalog_id:return jsonify(error='Enter at least two characters'),400
     data=[];books=[];warnings=[]
-    marker=secrets.token_hex(8);request.user['searching']=marker
     kind=request.json.get('kind','')
     if kind not in ('','audio','ebook','comic') or lang not in ('',None,*languages.SUPPORTED):abort(400)
     target=None
-    if request.json.get('catalogId'):
-        target=request.user.get('catalog',{}).get(request.json['catalogId'])
+    if catalog_id:
+        target=request.user.get('catalog',{}).get(catalog_id)
         if not target or source_kind(target)!=kind:return jsonify(error='Reopen the title'),400
-        target=catalog.detail(target)
-        q=target['title']
     selected=requested_chapters()
     if selected and (not target or target['kind']!='manga'):abort(400)
+    marker=secrets.token_hex(8)
+    with gate:request.user['searching']=marker
+    if target:
+        target=catalog.detail(target)
+        q=target['title']
     # BookOrbit search uses the server's own key, so it follows the host's connections.
     local=pool.submit(orbit.search if profiles.uses_host() else lambda *_:[],q,kind,lang)
     localized=[]
@@ -421,8 +473,6 @@ def search():
     if hidden:warnings.append(f'{hidden} release{"" if hidden==1 else "s"} hidden by your filters')
     if problem:warnings.append(problem)
     if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
-    if request.user.get('searching')!=marker:return jsonify(error='A new search has started'),409
-    request.user.update(books=books,matchedCatalog=request.json.get('catalogId') if target else None,results={x['id']:dict(x,requested=lang) for x in data})
     try:stored=local.result()
     except Exception:
         stored=[];warnings.append('BookOrbit is temporarily unavailable.')
@@ -430,6 +480,10 @@ def search():
         checked=chapters.matching_rows([dict(x,sourceAuthor=x.get('author','')) for x in stored if x['kind']==kind],target,selected)
         stored=[dict(x,match=dict(status='library',issues=[],sourceYears=[])) for x in checked
                 if x['match']['status'] in ('confirmed','plausible') or x.get('chapterNumber')]
+    results={x['id']:dict(x,requested=lang) for x in data}
+    with gate:
+        if request.user.get('searching')!=marker:return jsonify(error='A new search has started'),409
+        request.user.update(books=books,matchedCatalog=catalog_id if target else None,results=results)
     return jsonify(results=stored+data,books=[],warnings=list(dict.fromkeys(warnings)),searched=len(dict.fromkeys(asked)))
 def download_sources(x,alternatives,tmp,update):
     errors=[]
@@ -462,11 +516,15 @@ def import_metadata(book,language):
     return {k:v for k,v in data.items() if v and v!=['']}
 
 def add_cover(b,folder):
-    if (b.get('cover') or '').startswith('https://'):
+    url=b.get('cover') or ''
+    if url.startswith('https://'):
         try:
-            r=requests.get(b['cover'],timeout=10)
-            if r.ok and r.content.startswith(b'\xff\xd8'):Path(folder,'cover.jpg').write_bytes(r.content)
-        except requests.RequestException:pass
+            image=library_tools.provider_image(url)
+            if len(image)<=5<<20 and image.startswith(b'\xff\xd8\xff'):
+                Path(folder,'cover.jpg').write_bytes(image)
+        except Exception as error:
+            print('import cover',type(error).__name__,flush=True)
+
 
 def stream_sources(x,alternatives,update):
     """The first release that can be streamed, and the NZBs kept as a way back."""
@@ -699,7 +757,7 @@ def delete_title(item_id):
 
 @app.post('/job')
 def job_action():
-    k=request.json.get('id');action=request.json.get('action')
+    k=string_field(request.json,'id');action=request.json.get('action')
     with gate:
         j=jobs.get(k)
         if not j or j.get('user','')!=profiles.key():return jsonify(error='Entry no longer available'),404
@@ -723,6 +781,8 @@ HOST_ONLY_SOURCE='Only the host can manage extensions.'
 @app.post('/aidoku')  # Older apps.
 def manga_sources():
     d=request.json
+    string_field(d,'action')
+    if not d.get('action'):abort(400,description='Choose a source action.')
     added=None
     try:
         kind=None
@@ -791,6 +851,8 @@ def manga_sources():
         # Catalog addresses and sign-ins stay on the server.
         entries=[{k:v for k,v in e.items() if k not in ('feed','auth','titles')} for e in entries]
         return jsonify(entries=entries,index=index,host=profiles.is_host(),**({'added':added} if added else {}))
+    except HTTPException:
+        raise
     except Exception as error:
         print('source',d.get('action'),type(error).__name__,error,flush=True)
         return jsonify(error=source_problem(error)),400
@@ -810,7 +872,7 @@ def source_problem(error):
 
 @app.post('/chapterlist')
 def all_chapters():
-    book=request.user.get('catalog',{}).get(request.json.get('id'))
+    book=request.user.get('catalog',{}).get(string_field(request.json,'id'))
     if not book or book['kind']!='manga':abort(400)
     detail=catalog.detail(book)
     return jsonify(numbers=chapters.known_numbers(detail))
@@ -820,7 +882,7 @@ def all_chapters():
 def chapter_list():
     d=request.json
     u=request.user
-    book=u.get('catalog',{}).get(d.get('id'))
+    book=u.get('catalog',{}).get(string_field(d,'id'))
     offset=d.get('offset',0)
     lang=d.get('lang','en')
     if not book or book['kind'] not in ('manga','comic') or lang not in ('',*languages.SUPPORTED) or type(offset)!=int or not 0<=offset<10000:abort(400)
@@ -895,14 +957,22 @@ def review_fields(book,source):
 @app.post('/download/review')
 @app.post('/download')
 def download():
-    u=request.user;x=u['results'].get(request.json['id']);b=request.json.get('book')
-    if not x:x=u.get('chapters',{}).get(request.json['id'])
+    u=request.user
+    result_id=string_field(request.json,'id')
+    catalog_id=string_field(request.json,'catalogId')
+    lang=string_field(request.json,'lang')
+    b=request.json.get('book')
+    with gate:
+        results=u.get('results',{})
+        x=results.get(result_id) or u.get('chapters',{}).get(result_id)
+        books=u.get('books',[])
+        matched_catalog=u.get('matchedCatalog')
     if not x:return jsonify(error='Please search again'),400
-    if x.get('chapterBook') and x['chapterBook']!=request.json.get('catalogId'):abort(409)
-    if x.get('match') and request.json.get('catalogId')!=u.get('matchedCatalog'):
+    if x.get('chapterBook') and x['chapterBook']!=catalog_id:abort(409)
+    if x.get('match') and catalog_id!=matched_catalog:
         return jsonify(error='Search for the title again'),409
-    if request.json.get('catalogId'):
-        b=u.get('catalog',{}).get(request.json['catalogId'])
+    if catalog_id:
+        b=u.get('catalog',{}).get(catalog_id)
         if not b or source_kind(b)!=x['kind']:return jsonify(error='Reopen the title'),400
         b=catalog.detail(b)
         if x.get('chapterBook'):
@@ -910,14 +980,14 @@ def download():
             b=dict(b,title=b['title']+' · '+x['title']+suffix)
         elif x.get('chapterNumber'):b=dict(b,title=b['title']+' · Chapter '+x['chapterNumber'])
         elif b['kind']=='manga':b=manga_edition(b,x['title'])
-    elif b and (b not in u['books'] or b['kind']!=x['kind']):return jsonify(error='Please search again'),400
+    elif b and (b not in books or b['kind']!=x['kind']):return jsonify(error='Please search again'),400
     stated=x['lang'] if 'lang' in x else languages.identify(x)
     if x['requested'] and (x['requested']!=stated or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Language selection changed. Search again.'),409
     title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
     if x['kind']=='ebook':title+=' [E-Book]'
     if x['kind']=='comic':title+=' [Manga]' if b and b['kind']=='manga' else ' [Comic]'
     if title and len(title.encode())>223:title=title.encode()[:223].decode(errors='ignore')
-    binding=(x['id'],request.json.get('catalogId'),request.json.get('lang'),title)
+    binding=(x['id'],catalog_id,lang,title)
     if request.path=='/download/review':
         fields=review_fields(u.get('catalog',{}).get(x.get('chapterBook')) or b or {},x)
         with gate:
@@ -956,7 +1026,7 @@ def download():
         if request.json.get('allowFallback') is True and x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):
             seen={tuple(matching.tokens(x['title']))}
             years=set(x['match'].get('sourceYears',[]))
-            for candidate in u['results'].values():
+            for candidate in results.values():
                 m=candidate.get('match') or {}
                 key=tuple(matching.tokens(candidate['title']))
                 other=set(m.get('sourceYears',[]))
@@ -982,7 +1052,8 @@ def forget_profile(name):
         persist()
     profiles.forget(name,Path('/local'))
     for module,store_lock,path in ((sync,sync.lock,sync.store),(stats,stats.lock,stats.store),
-                                   (trackers,trackers.lock,trackers.store),(releasefmt,releasefmt._lock,releasefmt.PATH)):
+                                   (trackers,trackers.lock,trackers.store),(releasefmt,releasefmt._lock,releasefmt.PATH),
+                                   (saved,saved.lock,saved.store)):
         with store_lock:
             data=server._load(path)
             if data.pop(name,None) is not None:server._store(path,data)
@@ -997,5 +1068,7 @@ import stats
 stats.install(app)
 import trackers
 trackers.install(app)
+import saved
+saved.install(app,remember_catalog)
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
     threading.Thread(target=catalog.daily_refresh,daemon=True).start()

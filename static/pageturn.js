@@ -58,7 +58,7 @@ function create(paper,{old,next,side,unfold}){
  under.append(frontShade);stage.append(under,leaf);
  for(const child of paper.children)child.style.visibility='hidden';
  paper.append(stage);
- let grabY=h*.8,point=[edge,h*.8];
+ let grabY=h*.8,point=[edge,h*.8],finishTurn;
  const rect=[[0,0],[w,0],[w,h],[0,h]];
  function strip(node,m,n,ox,oy,width){
    node.style.width=width+'px';node.style.height=(w+h)*2+'px';
@@ -103,23 +103,30 @@ function create(paper,{old,next,side,unfold}){
    },
    progress:()=>Math.min(1,Math.abs(point[0]-edge)/(2*w)),
    rest(){draw(unfold&&!paired?away():home())},
-   settle(complete,ms=520){
+   settle(complete,ms=320){
      const turned=unfold&&!paired?!complete:complete,end=turned?away():home(),begin=point.slice();
      const arc=Math.abs(end[0]-begin[0])/(2*w)*h*.14*(grabY>h/2?-1:1),duration=Math.max(160,ms*Math.abs(end[0]-begin[0])/(2*w));
      return new Promise(done=>{
        const t0=performance.now();
        let finished=false;
-       const finish=()=>{if(!finished){finished=true;draw(end);done()}};
-       setTimeout(finish,duration+120); // Hidden tabs do not run animation frames.
+       let frame,timer;
+       const finish=(drawEnd=true)=>{
+         if(finished)return;
+         finished=true;clearTimeout(timer);cancelAnimationFrame(frame);finishTurn=null;
+         if(drawEnd)draw(end);
+         done()
+       };
+       finishTurn=finish;
+       timer=setTimeout(finish,duration+120); // Hidden tabs do not run animation frames.
        (function step(now){
          if(finished)return;
          const t=Math.min(1,Math.max(0,(now-t0)/duration)),e=1-Math.pow(1-t,3);
          draw([begin[0]+(end[0]-begin[0])*e,begin[1]+(end[1]-begin[1])*e+Math.sin(e*Math.PI)*arc]);
-         if(t<1)requestAnimationFrame(step);else finish()
+         if(t<1)frame=requestAnimationFrame(step);else finish()
        })(t0)
      })
    },
-   remove(){stage.remove();for(const child of paper.children)child.style.visibility=''}
+   remove(){finishTurn?.(false);stage.remove();for(const child of paper.children)child.style.visibility=''}
  }
 }
 // A still copy of what is on screen, to fade out above the next spread.

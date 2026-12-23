@@ -61,7 +61,7 @@ def fetch(kind, market):
         except (KeyError, TypeError, AttributeError, IndexError, ValueError):
             continue
         if book:
-            rows.append(book)
+            rows.append(dict(book, market=market))
     if kind == 'audio' and rows:
         try:
             ids = ','.join(book['id'].split(':')[1] for book in rows)
@@ -86,7 +86,7 @@ def _update(path, kind, day, old):
     for market in MARKETS:
         try:
             rows = fetch(kind, market)
-        except (requests.RequestException, KeyError, TypeError, ValueError):
+        except (requests.RequestException, KeyError, TypeError, ValueError, AttributeError):
             continue
         if rows:
             charts[market] = rows

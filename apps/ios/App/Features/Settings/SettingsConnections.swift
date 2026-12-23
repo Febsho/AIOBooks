@@ -50,15 +50,20 @@ struct ConnectionsView: View {
       SettingsStatus(message: warning, isError: true)
     }
     Section("Download servers · \(config.active.count)") {
-      if config.active.isEmpty { Text("Configure a TLS server for Usenet downloads.").foregroundStyle(.secondary) }
+      if config.active.isEmpty {
+        Label("No download servers configured", systemImage: "server.rack").foregroundStyle(.secondary)
+      }
       ForEach(Array(config.active.enumerated()), id: \.element.name) { index, server in
         let draft = SettingsConnectionDraft(server: server)
         let priority = index == 0 ? "Primary" : "Backup \(index)"
-        row(draft, detail: "\(priority) · TLS \(draft.port) · \(draft.count) Connections")
+        row(draft, detail: "\(priority) · TLS \(draft.port) · \(draft.count) " + (draft.count == "1" ? "connection" : "connections"))
       }
     }
     Section("Indexer") {
       let hosts = Set(config.sources.compactMap { URLComponents(string: $0.url)?.host?.lowercased() })
+      if config.builtins.isEmpty && config.sources.isEmpty {
+        Text("Add an indexer to search for titles.").foregroundStyle(.secondary)
+      }
       ForEach(config.builtins.filter { !hosts.contains($0.host.lowercased()) }, id: \.id) { builtin in
         row(SettingsConnectionDraft(builtin: builtin), detail: "Prowlarr")
       }

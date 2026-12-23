@@ -11,7 +11,8 @@ import java.util.UUID
 import javax.net.ssl.SSLHandshakeException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.*
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.*
+import okio.Buffer
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -105,6 +106,37 @@ class CoreTests {
 
     private fun session(host: String, name: String = "tester", sid: String = "test") = MemorySessionStore().apply {
         save(StoredSession(sid, name, Instant.now().plusSeconds(600)), "https://$host")
+    }
+
+    @Test fun savedCatalogFieldsAndOlderServer() = runBlocking {
+        val host = "saved.example"
+        val client = stubClient(host, session(host)) { request ->
+            assertEquals("POST", request.method)
+            assertEquals("/saved", request.url.encodedPath)
+            assertEquals("sid=test", request.header("Cookie"))
+            val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+            val fields = kitJson.parseToJsonElement(body).jsonObject
+            when (fields.getValue("action").jsonPrimitive.content) {
+                "wish" -> {
+                    assertEquals(JsonPrimitive("extra"), fields.getValue("book").jsonObject["providerId"])
+                    response(request, body = """{"wishlist":[{"id":"one","title":"A Novel (Unabridged)",
+                        "short":"A Novel","lang":"en","genres":["Fantasy"],"added":100}],"yearGoal":20}""")
+                }
+                "news" -> response(request, body = """{"books":[{"id":"two","title":"News"}]}""")
+                else -> response(request, 404)
+            }
+        }
+        val book = kitJson.decodeFromString<Book>("""{"id":"one","title":"A Novel","providerId":"extra"}""")
+        val saved = client.saved("wish") { put("book", kitJson.encodeToJsonElement(book)) }
+        assertEquals(20, saved.yearGoal)
+        assertEquals("A Novel", saved.wishlist.single().displayTitle)
+        assertEquals("en", saved.wishlist.single().lang)
+        assertEquals(listOf("Fantasy"), saved.wishlist.single().genres)
+        val news = client.authorNews().single()
+        assertEquals("News", news.displayTitle)
+        assertEquals("", news.lang)
+        assertTrue(news.genres.isEmpty())
+        assertEquals(404, assertFailsWith<ClientError.http> { client.saved() }.status)
     }
 
     @Test fun previewRetryAndSessionExpiry() = runBlocking {

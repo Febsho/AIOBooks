@@ -183,7 +183,7 @@ def install(app, sessions):
                 add_user(data.get('username'), data.get('password'))
                 profiles.set_sharing(data['username'], data.get('share') is not False)
             elif action == 'share':
-                if data.get('username') not in users():
+                if not valid_name(data.get('username')) or data['username'] not in users():
                     raise ValueError('Unknown profile.')
                 profiles.set_sharing(data['username'], data.get('share') is True)
             elif action in ('removeuser', 'password'):
@@ -191,7 +191,7 @@ def install(app, sessions):
                     stored = users()
                     name = data.get('username') if action == 'removeuser' else user
                     if action == 'removeuser':
-                        if name == user or name not in stored or name == profiles.host_name():
+                        if not valid_name(name) or name == user or name not in stored or name == profiles.host_name():
                             raise ValueError('You cannot remove this account.')
                         for hook in removal_hooks:
                             hook(name)
@@ -199,9 +199,9 @@ def install(app, sessions):
                     else:
                         if not check(user, data.get('current')):
                             raise ValueError('The current password is wrong.')
-                        if len(str(data.get('password') or '')) < 8:
+                        if not isinstance(data.get('password'), str) or not 8 <= len(data['password']) <= 200:
                             raise ValueError('The password needs at least 8 characters.')
-                        stored[name] = generate_password_hash(str(data['password']))
+                        stored[name] = generate_password_hash(data['password'])
                     _store(USERS, stored)
                 # Signed-in browsers of that account have to sign in again.
                 for key, value in list(sessions.items()):
