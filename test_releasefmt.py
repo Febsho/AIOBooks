@@ -70,6 +70,26 @@ class CleanNameTests(unittest.TestCase):
                                      description='M4B · 64 kbps · Ungekürzt · 610.0 MB\n🇩🇪 Deutsch\nSceneNZBs'))
 
 
+class TitleWordTests(unittest.TestCase):
+    def test_words_of_the_title_are_kept(self):
+        for name in ('Digital Fortress', 'The English Patient', 'The Complete Sherlock Holmes', 'The German Girl'):
+            self.assertEqual(releasefmt.parse('Some Author - ' + name)['clean'], 'Some Author – ' + name)
+
+    def test_the_same_words_as_tags_are_removed(self):
+        for release in ('Some Author - Story German', 'Some Author - Story [German]', 'Some.Author.-.Story.GERMAN.2020.MP3-GRP',
+                        'Some Author - Story German Retail EPUB', 'Some Author - Story (Retail) 2019'):
+            self.assertEqual(releasefmt.parse(release)['clean'], 'Some Author – Story', release)
+
+
+class AIOStreamsNameTests(unittest.TestCase):
+    def test_copied_template_renders(self):
+        data = releasefmt._data(dict(facts=releasefmt.facts(dict(title='A - B M4B', size=2_000_000, source='Usenet · X')),
+                                     preferred=''), None)
+        text = releasefmt.render('{addon.name} {stream.title} {stream.size::bytes}{stream.resolution::exists[" x"||""]}'
+                                 '{? [{service.shortName}]?}{? {stream.seeders}?}', data)
+        self.assertEqual(text, 'Usenet A – B 2.0 MB [Usenet]')
+
+
 class FilterTests(unittest.TestCase):
     def test_regex_filters_and_preference(self):
         self.assertEqual(titles(releasefmt.select(rules(excludedRegex=['sample']), ROWS))[-1], ROWS[1]['title'])
@@ -119,6 +139,15 @@ class AccountTests(unittest.TestCase):
             self.assertNotIn('Unabridged', plain[0][0]['display']['name'])
             releasefmt.save('me', rules(name='{release.nope}'))
             self.assertIn('ignored', releasefmt.apply('me', ROWS)[2])
+
+    def test_broken_template_keeps_the_filters(self):
+        stored = rules(name='{release.nope}', excludedRegex=['sample'])
+        plain = rules()
+        rows = [dict(title=t, size=1, source='Usenet · A', lang='', kind='audio') for t in ('Book', 'Book sample')]
+        with patch.object(releasefmt, 'load', lambda user: dict(stored if user else plain)):
+            shown, hidden, warning = releasefmt.apply('me', rows)
+        self.assertEqual(([x['title'] for x in shown], hidden), (['Book'], 1))
+        self.assertIn('layout', warning)
 
 
 if __name__ == '__main__':

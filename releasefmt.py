@@ -73,8 +73,25 @@ _QUALITY = re.compile(r'\b(320\s?kbps|256\s?kbps|192\s?kbps|128\s?kbps|64\s?kbps
 # Words in a release name that describe the file, not the book.
 _NOISE = re.compile(r'\b(?:m4b|mp3|m4a|aac|flac|opus|ogg|epub|pdf|mobi|azw3|cbz|cbr|\d{2,3}\s?k(?:bps|bit)?|vbr|cbr|'
                     r'unabridged|abridged|ungek(?:ü|ue)rzte?|gek(?:ü|ue)rzte?|ungek|audiobooks?|h(?:ö|oe)rb(?:u|ü|ue)ch(?:er)?|hoerspiel|hörspiel|'
-                    r'e-?books?|german|deutsch(?:e[rs]?)?|ger|english|eng|french|spanish|italian|retail|repost|repack|proper|complete|web-?rip|'
-                    r'digital|lossless|hi-?res|nfo|par2|yenc)\b', re.I)
+                    r'e-?books?|web-?rip|nfo|par2|yenc)\b', re.I)
+# Tags that are also ordinary words: "The English Patient", "Digital Fortress".
+_WORDS = r'(?:german|deutsch(?:e[rs]?)?|ger|english|eng|french|spanish|italian|retail|repost|repack|proper|complete|digital|lossless|hi-?res)'
+_AMBIGUOUS = re.compile(r'\b' + _WORDS + r'\b', re.I)
+_GAP = '\x01'
+# Such a word is a tag when only other tags, a year or punctuation follow it.
+_TRAILING = re.compile(r'\b' + _WORDS + r'\b(?=(?:[\s.,+|()\[\]{}\x01–-]|(?:19|20)\d\d(?!\d))*$|[\s.,+|()\[\]{}–-]*(?:(?:19|20)\d\d[\s)\]]*)?\x01)', re.I)
+
+
+def _denoise(text):
+    '''Remove the words that describe the file, but keep the same words inside a title.'''
+    text = _BITRATE.sub(_GAP, _NOISE.sub(_GAP, text))
+    text = re.sub(r'\[[^\]]*\]|\([^)]*\)|\{[^}]*\}', lambda m: _AMBIGUOUS.sub(_GAP, m[0]), text)
+    # Scene releases shout their tags.
+    text = _AMBIGUOUS.sub(lambda m: _GAP if m[0].isupper() else m[0], text)
+    found = 1
+    while found:
+        text, found = _TRAILING.subn(_GAP, text)
+    return text.replace(_GAP, ' ')
 _BITRATE = re.compile(r'(?<!\d)(32|48|56|62|64|80|96|112|128|160|192|224|256|320)\s?k(?:bps|bit)?(?![a-z])', re.I)
 _YEAR = re.compile(r'(?<!\d)(19\d\d|20\d\d)(?!\d)')
 _NARRATOR = re.compile(r'\b(?:gelesen von|gesprochen von|read by|narrated by)\s+([^-–()\[\]{}|,]{3,40}?)(?=\s*(?:[-–()\[\]{}|,]|$|\b(?:19|20)\d\d\b))', re.I)
@@ -97,12 +114,12 @@ def parse(title):
     reader = ''
     if narrator:
         # The reader's name ends where the file details begin.
-        reader = _NOISE.split(_BITRATE.split(narrator[1])[0])[0].strip(' .')
+        reader = _AMBIGUOUS.split(_NOISE.split(_BITRATE.split(narrator[1])[0])[0])[0].strip(' .')
     years = _YEAR.findall(text)
     edition = 'Ungekürzt' if re.search(r'\b(unabridged|ungek\w*)', text, re.I) else (
         'Gekürzt' if re.search(r'\b(abridged|gek(?:ü|ue)rzt\w*)', text, re.I) else '')
     name = text if not reader else re.sub(r'\b(?:gelesen von|gesprochen von|read by|narrated by)\s+' + re.escape(reader), ' ', text, flags=re.I)
-    name = _BITRATE.sub(' ', _NOISE.sub(' ', name))
+    name = _denoise(name)
     name = re.sub(r'[\[({]\s*(?:19|20)\d\d\s*[\])}]', ' ', name)
     bracketed = re.findall(r'[\[({]\s*((?:19|20)\d\d)\s*[\])}]', text)
     year = bracketed[-1] if bracketed else ''
@@ -503,6 +520,13 @@ def _modify(value, text):
 
 
 _REMOVE = '\0'
+_FOREIGN = ('stream', 'addon', 'service', 'config', 'metadata', 'debug')
+_ALIASES = {
+    'stream.filename': 'title', 'stream.foldername': 'title', 'stream.title': 'clean', 'stream.size': 'size',
+    'stream.quality': 'quality', 'stream.year': 'year', 'stream.indexer': 'indexer', 'stream.encode': 'format',
+    'stream.languages': 'languageName', 'stream.languageemojis': 'flag', 'stream.releasegroup': 'author',
+    'addon.name': 'source', 'service.name': 'source', 'service.shortname': 'source', 'metadata.title': 'clean',
+}
 
 
 def _expression(body, data, depth):
@@ -527,10 +551,17 @@ def _expression(body, data, depth):
 
     def lookup(name):
         section, _, key = name.strip().partition('.')
-        group = data.get(section.lower())
+        section, key = section.lower(), key.lower()
+        if section in _FOREIGN:
+            # AIOStreams names: use ours where one fits, otherwise there is simply no value.
+            if not re.fullmatch(r'\w+', key):
+                return None
+            alias = _ALIASES.get(f'{section}.{key}')
+            return data['release'].get(alias, '') if alias else ''
+        group = data.get(section)
         if group is None:
             return None
-        return next((v for k, v in group.items() if k.lower() == key.lower()), None)
+        return next((v for k, v in group.items() if k.lower() == key), None)
 
     first = lookup(parts[0])
     if first is None:
@@ -631,15 +662,19 @@ def _shown(rules, data):
 def apply(user, rows, book=None):
     """The account's rules applied to search results. Returns (rows, hidden, warning)."""
     rules = load(user)
-    warning = ''
+    plain = {**load(''), 'name': '', 'description': ''}
+    warnings = []
     try:
         streams, hidden = select(rules, rows, book)
-        return [dict(s['row'], display=_shown(rules, _data(s, book))) for s in streams], hidden, ''
     except RuleError as e:
-        warning = f'Release list rules were ignored: {e}'
-    plain = {**load(''), 'name': '', 'description': ''}
-    streams, _ = select(plain, rows, book)
-    return [dict(s['row'], display=_shown(plain, _data(s, book))) for s in streams], 0, warning
+        warnings.append(f'Release list filters were ignored: {e}')
+        streams, hidden = select(plain, rows, book)
+    try:
+        shown = [_shown(rules, _data(s, book)) for s in streams]
+    except RuleError as e:
+        warnings.append(f'Release list layout was ignored: {e}')
+        shown = [_shown(plain, _data(s, book)) for s in streams]
+    return [dict(s['row'], display=d) for s, d in zip(streams, shown)], hidden, ' · '.join(warnings)
 
 
 SAMPLES = [
