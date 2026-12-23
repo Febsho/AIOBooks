@@ -56,8 +56,8 @@ function appearance(){
 }
 function general(){
  const language=by('sourceLang');
- const goal=choose([15,30,45,60,90,120].map(n=>[String(n),n+' min']),localStorage.getItem('aio.goal.'+by('user').textContent)||'30',
-   v=>{localStorage.setItem('aio.goal.'+by('user').textContent,v);window.refreshDashboard?.()});
+ const goal=choose([15,30,45,60,90,120].map(n=>[String(n),n+' min']),localStorage.getItem('aio.goal.'+userKey())||'30',
+   v=>{localStorage.setItem('aio.goal.'+userKey(),v);window.refreshDashboard?.()});
  return group('General',pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']]),
    row('Source language',choose([...language.options].map(o=>[o.value,o.textContent]),localStorage.getItem('sourceLanguage')??language.value,v=>setSourceLanguage(v))),
    row('Daily goal',goal))
@@ -94,7 +94,7 @@ function backup(){
 // Trackers
 let tracking=null,trackingUser='',rules=null,rulesUser='';
 async function call(data){
- const user=by('user').textContent,result=await api('/tracking',data);
+ const user=userKey(),result=await api('/tracking',data);
  if(result.accounts){tracking=result;trackingUser=user;window.updateTrackerTabs?.(result.accounts)}
  return result
 }
@@ -171,7 +171,7 @@ function trackers(){
  const content=text('div');box.append(content);
  const fill=()=>{content.replaceChildren(account('anilist'),account('hardcover'));
    if(tracking.log.length)content.append(text('p','Recently tracked','prefLabel'),trackedList())};
- if(tracking&&trackingUser===by('user').textContent)fill();
+ if(tracking&&trackingUser===userKey())fill();
  else content.append(text('p','Loading …','prefLabel'));
  return {box,load:()=>call({action:'status'}).then(fill).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
 }
@@ -363,7 +363,7 @@ count(language(streams,'de')) > 0 ? language(streams,'de') : streams`;
 function draw(){
  const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers(),sync=servers(),host=serverSettings();
  // Kept across redraws, so unsaved rules survive a change of appearance.
- if(!rules||rulesUser!==by('user').textContent){rules=releases();rulesUser=by('user').textContent;rules.load()}
+ if(!rules||rulesUser!==userKey()){rules=releases();rulesUser=userKey();rules.load()}
  const close=button('×',()=>dialog.close());close.setAttribute('data-close','');close.setAttribute('aria-label','Close');
  head.append(text('h2','Settings'),close);
  dialog.replaceChildren(head,appearance(),general(),playback(),rules.box,host.box,sync.box,track.box,backup());
@@ -376,7 +376,7 @@ by('prefsBtn').onclick=()=>{const track=draw();dialog.showModal();dialog.scrollT
 // Send progress a few seconds after it changes; a title is not sent again until it moves on.
 const sent=new Map(),timers=new Map();
 window.trackProgress=(item,file,extra)=>{
- const user=by('user').textContent;
+ const user=userKey();
  if(!user||!item?.id)return;
  const done=Math.min(1,extra?.done||0),fileDone=!!extra?.fileDone;
  const state=user+':'+Math.floor(done*50)+':'+(fileDone?file:-1)+':'+(done>=.95);

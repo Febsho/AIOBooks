@@ -11,6 +11,7 @@ Your own web app for books, audiobooks, comics and manga. Discover titles, find 
 - **Download or stream** a release with the built-in Usenet downloader. Streaming starts without downloading the whole file.
 - **Read and listen** in the browser, on a phone or a computer.
 - **Sync** your position with Audiobookshelf and BookOrbit.
+- **Share** one account with several profiles, like on a streaming service.
 
 | My Library | Reader |
 | --- | --- |
@@ -66,6 +67,14 @@ Under **Settings → Server**:
 - **Download folder:** where downloads are unpacked. It must be a folder mounted into the container.
 - **Audiobookshelf:** optional. With an address and API key, AIOBooks also updates that library.
 - **Users:** add or remove accounts and change your password
+
+## Accounts and profiles
+
+Every **account** has its own username and password. Sign out with the button at the top right; on a phone, tap your profile and choose **Sign out**.
+
+One account can hold up to 6 **profiles**. After signing in you choose who is reading; later, click the name at the top to switch, add, rename or delete profiles.
+
+Each profile has its own reading positions, history, statistics, release rules, and connections for sync and tracking. The library, downloads and server settings are shared. Profiles have no password or PIN: anyone signed in to the account can open each of them.
 
 ## Behind Traefik
 

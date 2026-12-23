@@ -101,7 +101,7 @@ function clock(value){
  const t=Math.max(0,Math.floor(value||0)),hours=Math.floor(t/3600);
  return (hours?hours+':':'')+String(Math.floor(t/60)%60).padStart(hours?2:1,'0')+':'+String(t%60).padStart(2,'0')
 }
-function progressKey(item){return 'aio.media.'+by('user').textContent+'.'+(item.progressKey||item.id)}
+function progressKey(item){return 'aio.media.'+userKey()+'.'+(item.progressKey||item.id)}
 function saved(item){
  try{return JSON.parse(localStorage.getItem(progressKey(item)))||{}}catch{return {}}
 }
@@ -131,10 +131,10 @@ function send(id,record){
 }
 function flush(){
  clearTimeout(sendTimer);sendTimer=0;
- if(!by('user').textContent)return outbox.clear();
+ if(!userKey())return outbox.clear();
  for(const [id,record] of outbox){
    outbox.delete(id);
-   fetch('/progress',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
+   fetch('/progress',{method:'POST',headers:postHeaders(),keepalive:true,
      body:JSON.stringify(record.reset?{action:'reset',item:id,at:record.at}:{action:'save',item:id,record})})
      // Offline: kept and retried with the next pull.
      .then(r=>{if(!r.ok&&r.status>=500&&!outbox.has(id))outbox.set(id,record)}).catch(()=>{if(!outbox.has(id))outbox.set(id,record)})
@@ -142,10 +142,10 @@ function flush(){
 }
 // Takes over every position that is newer than the one on this device, and returns their ids.
 async function pull(item=''){
- if(!by('user').textContent)return new Set();
+ if(!userKey())return new Set();
  flush();
- const user=by('user').textContent,{items}=await api('/progress',{action:'pull',item}),changed=new Set();
- if(by('user').textContent!==user)return changed;
+ const user=userKey(),{items}=await api('/progress',{action:'pull',item}),changed=new Set();
+ if(userKey()!==user)return changed;
  for(const [id,record] of Object.entries(items)){
    const local=saved({id});
    if(record.at<=(local.at||0))continue;
@@ -279,7 +279,7 @@ async function applyRemote(item){
 }
 let refreshing=false;
 async function refresh(){
- if(refreshing||document.hidden||!by('user').textContent)return;
+ if(refreshing||document.hidden||!userKey())return;
  refreshing=true;
  try{
    const changed=await pull();
@@ -1073,10 +1073,10 @@ async function edit(item){
  by('matchBook').onclick()
 }
 let view='Overview',stats={},lastTick=Date.now(),lastRead=0;
-const accountKey=key=>'aio.'+key+'.'+by('user').textContent;
+const accountKey=key=>'aio.'+key+'.'+userKey();
 const dayKey=date=>[date.getFullYear(),date.getMonth()+1,date.getDate()].join('-');
 function record(item,seconds=0,pages=0){
- if(!item||!by('user').textContent)return;
+ if(!item||!userKey())return;
  const day=own[dayKey(new Date())]??={};
  const entry=day[item.id]??={seconds:0,pages:0,kind:item.kind,title:item.title};
  entry.seconds+=seconds;entry.pages+=pages;entry.at=Date.now();
@@ -1103,7 +1103,7 @@ function device(){
  return id
 }
 async function syncStats(){
- const user=by('user').textContent;
+ const user=userKey();
  if(!user||syncingStats)return;
  syncingStats=true;
  try{
@@ -1113,7 +1113,7 @@ async function syncStats(){
      const batch=[...dirty].slice(0,3),days=Object.fromEntries(batch.filter(d=>own[d]).map(d=>[d,own[d]]));
      const sent=JSON.stringify(days);
      result=await api('/stats',{device:device(),days});
-     if(by('user').textContent!==user)return;
+     if(userKey()!==user)return;
      for(const d of batch)if(!own[d]||JSON.stringify(own[d])===JSON.stringify(JSON.parse(sent)[d]))dirty.delete(d);
      if(batch.length<3)break
    }while(dirty.size);
@@ -1703,5 +1703,5 @@ document.addEventListener('click',e=>{if(held&&!menu.contains(e.target)){e.preve
 for(const name of ['wheel','touchmove'])addEventListener(name,closeMenu,{passive:true});
 addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
 window.addEventListener('mediaLogout',()=>{closeMenu();updateTrackerTabs()});
-if(by('user').textContent)window.mediaHome();
+if(userKey())window.mediaHome();
 })();

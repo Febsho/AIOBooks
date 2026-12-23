@@ -165,7 +165,7 @@ def install(app, sessions):
 
     @app.post('/server')
     def server_settings():
-        data, user = request.json, request.user['username']
+        data, user = request.json, request.user.get('account', request.user['username'])
         action = data.get('action', 'load')
         try:
             if action == 'save':
@@ -189,7 +189,7 @@ def install(app, sessions):
                     _store(USERS, stored)
                 # Signed-in browsers of that account have to sign in again.
                 for key, value in list(sessions.items()):
-                    if value['username'] == name and key != request.sid:
+                    if value.get('account', value['username']) == name and key != request.sid:
                         sessions.pop(key, None)
             elif action != 'load':
                 abort(400)

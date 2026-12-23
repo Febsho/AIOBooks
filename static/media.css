@@ -617,3 +617,19 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
 #prefsDialog .ruleForm{gap:14px}
 #prefsDialog .prefGroup>div>button{margin-top:14px}
 @media(max-width:520px){#prefsDialog{padding:0 12px 18px}#prefsDialog .prefHead{margin:0 -12px;padding-inline:14px}#prefsDialog .prefGroup{padding:16px 14px}}
+.profileButton{display:flex;align-items:center;gap:7px}
+.profileAvatar{width:28px;height:28px;flex:none;border-radius:8px;display:grid;place-items:center;font-weight:700;color:#fff;background:#ffffff17}
+#profiles{position:fixed;inset:0;z-index:11;overflow-y:auto;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:22px;padding:32px 16px;background:var(--bg)}
+#profiles[hidden]{display:none}
+#profiles h2{margin:0;font-size:30px;letter-spacing:-.03em;text-align:center}
+#profiles .error{margin:0;min-height:1.5em}
+.profileList{display:flex;flex-wrap:wrap;justify-content:center;gap:22px;max-width:620px}
+.profileTile{display:flex;flex-direction:column;align-items:center;gap:9px;width:112px;border:0;background:none;color:var(--muted);padding:0;cursor:pointer;overflow-wrap:anywhere}
+.profileTile .profileAvatar{width:96px;height:96px;border-radius:20px;font-size:38px;transition:transform .15s}
+.profileTile:is(:hover,:focus-visible){color:#fff}
+.profileTile:is(:hover,:focus-visible) .profileAvatar{transform:scale(1.06);outline:3px solid #fff}
+.profileTile[aria-current] .profileAvatar{outline:3px solid var(--accent,#a7eddb)}
+.profileForm,.profileActions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.profileForm input{background:var(--panel);border:1px solid var(--line);border-radius:10px;color:var(--fg);padding:8px 12px}
+/* No room in the header: signing out moves to the profile screen. */
+@media(max-width:600px){.tools #logout{display:none}}

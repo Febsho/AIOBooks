@@ -3,6 +3,8 @@ import covers
 import chapters
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releasefmt
 import server
+import profiles
+from urllib.parse import unquote
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -97,13 +99,37 @@ def check():
     request.user=sessions.get(request.sid)
     if request.path not in ('/login','/setup') and (not request.user or request.user['until']<time.time()):
         return jsonify(error='Please sign in',setup=not server.users()),401
+    # A page that still shows another profile must not write into the current one.
+    shown=request.headers.get('X-Profile')
+    if shown and request.user and request.path not in ('/login','/setup','/session','/logout','/profiles') \
+            and unquote(shown)!=request.user.get('username'):
+        return jsonify(error='The profile was changed in another tab. Reload the page.',switched=True),409
+def who(session):
+    account=session.get('account',session['username'])
+    rows=profiles.listing(account)
+    ident=session.get('profile','')
+    if ident not in (r['id'] for r in rows):
+        # The profile was removed from another device.
+        use_profile(session,'',chosen=False)
+        ident=''
+    name=next(r['name'] for r in rows if r['id']==ident)
+    return dict(username=account,key=session['username'],name=name,profile=ident,profiles=rows,
+                chosen=session.get('chosen',False) or len(rows)==1)
+def use_profile(session,ident,chosen=True):
+    account=session.setdefault('account',session['username'])
+    # An Audiobookshelf sign-in belongs to the first profile only.
+    token='' if ident else session.get('signin','')
+    session.update(profile=ident,username=profiles.key(account,ident),token=token,chosen=chosen,
+                   books=[],results={})
+    if token:sync.signed_in(account,token)
 def start_session(username,token=''):
     for key,v in list(sessions.items()):
         if v['until']<time.time():sessions.pop(key,None)
     sid=secrets.token_urlsafe(32)
-    sessions[sid]=dict(username=username,token=token,until=time.time()+43200,books=[],results={})
+    sessions[sid]=dict(username=username,account=username,profile='',chosen=False,token=token,signin=token,
+                       until=time.time()+43200,books=[],results={})
     if token:sync.signed_in(username,token)
-    res=jsonify(username=username)
+    res=jsonify(who(sessions[sid]))
     # Plain HTTP is only used when the app is opened that way, e.g. inside a home network.
     res.set_cookie('sid',sid,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=43200)
     return res
@@ -140,7 +166,30 @@ def login():
     failed.append(time.time())
     return jsonify(error='Wrong username or password'),401
 @app.post('/session')
-def session():return jsonify(username=request.user['username'])
+def session():return jsonify(who(request.user))
+@app.post('/profiles')
+def profile_api():
+    d,session=request.json,request.user
+    action,ident=d.get('action'),d.get('id','')
+    account=session.get('account',session['username'])
+    if not isinstance(ident,str):abort(400)
+    try:
+        if action=='select':
+            if ident not in (r['id'] for r in profiles.listing(account)):
+                raise ValueError('That profile no longer exists.')
+            use_profile(session,ident)
+        elif action=='add':profiles.add(account,d.get('name'))
+        elif action=='rename':profiles.rename(account,ident,d.get('name'))
+        elif action=='remove':
+            if ident==session.get('profile',''):raise ValueError('Switch to another profile first.')
+            profiles.remove(account,ident)
+            profiles.forget_picks(picks_db,profiles.key(account,ident))
+        elif action!='list':abort(400)
+    except ValueError as e:return jsonify(error=str(e)),400
+    except OSError as e:
+        print('profiles',type(e).__name__,e,flush=True)
+        return jsonify(error='The server cannot write to /settings. Check the volume permissions.'),400
+    return jsonify(who(session))
 @app.post('/logout')
 def logout():
     sessions.pop(request.sid,None)
