@@ -1,0 +1,100 @@
+package me.febsho.aiobooks.shell
+
+import me.febsho.aiobooks.design.LocalAccent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import me.febsho.aiobooks.core.*
+import me.febsho.aiobooks.design.*
+import me.febsho.aiobooks.kit.*
+
+fun merge(insets: PaddingValues, horizontal: Int = 0) = PaddingValues(
+    start = horizontal.dp, end = horizontal.dp,
+    top = insets.calculateTopPadding() + 8.dp, bottom = insets.calculateBottomPadding() + 24.dp)
+
+/** A scrolling page under the glass bars, over the living canvas. */
+@Composable
+fun Page(insets: PaddingValues, horizontal: Int = 16, content: LazyListScope.() -> Unit) {
+    LivingCanvas {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = merge(insets, horizontal),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+    }
+}
+
+@Composable
+fun Heading(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, style = Theme.shelfHeading)
+
+@Composable
+fun Secondary(text: String, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE) =
+    Text(text, modifier, color = Theme.secondary, style = Theme.caption, maxLines = lines,
+        overflow = TextOverflow.Ellipsis)
+
+@Composable
+fun Chips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { i, label ->
+            val on = i == selected
+            GlassButton({ onSelect(i) }, Modifier.semantics { this.selected = on },
+                tint = if (on) LocalAccent.current.copy(alpha = .2f) else Color.Transparent) {
+                Text(label, color = if (on) LocalAccent.current else Color.White,
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+fun BookKind.singular() = when (this) {
+    BookKind.audio -> "Audiobook"
+    BookKind.comic -> "Comic"
+    BookKind.manga -> "Manga"
+    else -> "Book"
+}
+
+/** Cover with two lines of caption, sized by the caller. */
+@Composable
+fun AppModel.Tile(title: String, author: String, cover: String, kind: BookKind, source: String,
+                  modifier: Modifier = Modifier, progress: Double? = null, onClick: () -> Unit) {
+    Column(modifier.clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Cover(cover, title, author, kind, Modifier.fillMaxWidth(), source)
+        if (progress != null && progress > 0) androidx.compose.material3.LinearProgressIndicator(
+            progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth().height(3.dp))
+        Text(title, style = Theme.bookCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Secondary(author, lines = 1)
+    }
+}
+
+fun BookKind.label() = when (this) {
+    BookKind.audio -> "Audiobooks"
+    BookKind.ebook -> "Books"
+    BookKind.comic -> "Comics"
+    BookKind.manga -> "Manga"
+    else -> "Books"
+}
+
+fun duration(seconds: Double): String {
+    val total = seconds.toLong().coerceAtLeast(0)
+    val h = total / 3600
+    val m = total % 3600 / 60
+    return if (h > 0) "${h}h ${m}m" else "${m}m"
+}
+
+fun clock(seconds: Double): String {
+    val t = seconds.toLong().coerceAtLeast(0)
+    return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t % 3600 / 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
+}

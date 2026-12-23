@@ -1,0 +1,438 @@
+package me.febsho.aiobooks.feature.library
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import java.io.ByteArrayOutputStream
+import java.time.Instant
+import kotlinx.coroutines.*
+import kotlinx.coroutines.Job
+import me.febsho.aiobooks.core.*
+import me.febsho.aiobooks.kit.*
+
+class PlaybackService : MediaSessionService() {
+    companion object { var session: MediaSession? = null }
+    override fun onCreate() {
+        super.onCreate()
+        session?.let(::addSession)
+    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+}
+
+/** Audio engine of one signed-in account. The queue holds one media item per file. */
+class PlaybackController {
+    var current by mutableStateOf<LibraryItem?>(null)
+        private set
+    var reading by mutableStateOf<LibraryItem?>(null)
+    private var lastWasAudio by mutableStateOf(false)
+    val accessory get() = if (playing || lastWasAudio) current ?: reading else reading ?: current
+    fun preferReading() { lastWasAudio = false }
+    var readPage by mutableIntStateOf(0)
+    var state = PlayerState(0)
+        private set
+    /** Bumped whenever [state] changes, so readers of the plain object recompose. */
+    var revision by mutableIntStateOf(0)
+        private set
+    var location by mutableStateOf(PlaybackLocation(0, 0.0))
+        private set
+    var duration by mutableDoubleStateOf(0.0)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var status by mutableStateOf("")
+        private set
+    var timer by mutableIntStateOf(0)
+        private set
+    var recovery by mutableStateOf<SleepRecovery?>(null)
+        private set
+    private var timerStart: PlaybackLocation? = null
+
+    private var model: AppModel? = null
+    private var player: ExoPlayer? = null
+    private val clock = ActivityClock()
+    private var lastSave = 0L
+    private var pausedAt = 0L
+    private var loading: Job? = null
+    var pendingSave: Job? = null
+        private set
+
+    val skip get() = model?.theme?.prefs?.skip?.toIntOrNull()?.takeIf { it in 1..3600 } ?: 15
+    val index get() = state.timeline?.chapterIndex(location) ?: location.file
+    val sections get() = state.timeline?.chapters?.size ?: state.fileCount
+    val speed get() = revision.let { state.speed }
+    fun title(i: Int): String = state.timeline?.chapterTitle(i, current?.title.orEmpty()) ?: "Part ${i + 1}"
+    fun section(i: Int) = state.section(i, duration)
+
+    fun attach(model: AppModel) { this.model = model }
+
+    suspend fun run() {
+        var count = 0
+        try {
+            while (true) {
+                delay(250)
+                count++
+                if (current != null) tick()
+                if (count % 240 == 0 && model?.active == true) model?.scope?.launch {
+                    if (model?.offline == true) model?.refreshLibrary() else model?.pullPositions()
+                }
+            }
+        } finally {
+            stop()
+            reading = null
+        }
+    }
+
+    private fun tick() {
+        val model = model ?: return
+        val p = player ?: return
+        if (p.playbackState == Player.STATE_READY) {
+            location = PlaybackLocation(p.currentMediaItemIndex, p.currentPosition / 1000.0)
+            duration = p.duration.takeIf { it != C.TIME_UNSET }?.let { it / 1000.0 } ?: duration
+        }
+        model.record {
+            clock.tick(current.takeIf { playing }, false, p.playbackState == Player.STATE_READY,
+                null, true, false, it)
+        }
+        val sleep = state.sleepTimer
+        if (sleep is PlayerState.SleepTimer.deadline) {
+            timer = maxOf(0, (sleep.date.epochSecond - Instant.now().epochSecond).toInt())
+            if (state.timerExpired()) fallAsleep()
+        }
+        if (playing && System.currentTimeMillis() - lastSave > 10_000) remember()
+    }
+
+    private fun fallAsleep() {
+        timerStart?.let { keep(SleepRecovery(it, location)) }
+        pause()
+        status = "Sleep timer ended"
+        timer = 0
+        revision++
+    }
+
+    fun start(item: LibraryItem) {
+        val model = model ?: return
+        lastWasAudio = true
+        model.record { it.record(item) }
+        if (current?.id == item.id) {
+            if (!playing && recovery == null) play()
+            return
+        }
+        stop()
+        current = item
+        state = PlayerState(item.files.size)
+        state.setSpeed(model.theme.prefs.speed.toDoubleOrNull() ?: 1.0)
+        revision++
+        val mark = model.positions[item.id]
+        location = state.resume(mark)
+        volume = model.app.storage.getFloat("aio.volume", 1f)
+        recovery = recoveryKey?.let { model.app.storage.getString(it, null) }
+            ?.let { runCatching { kitJson.decodeFromString(SleepRecovery.serializer(), it) }.getOrNull() }
+        markAwake()
+        prepare(true)
+        loading = model.scope.launch {
+            val tracks = try {
+                model.local(item.id)?.timeline()?.tracks ?: model.client.timeline(item.id).tracks
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { model.expired(e); emptyList() }
+            if (current?.id != item.id) return@launch
+            val speed = state.speed
+            this@PlaybackController.tracks = tracks
+            val next = PlayerState(item.files.size, tracks)
+            next.setSpeed(speed)
+            next.setSleepTimer(state.sleepTimer)
+            // Chapters stored in the files win over generated file names; official ones over both.
+            BookChapters.embedded(tracks.filterNotNull())?.takeIf { tracks.all { it != null } }?.let(next::setChapters)
+            state = next
+            revision++
+            next.timeline?.let { timeline -> findChapters(model, item, timeline.duration) }
+            val before = model.positions[item.id]?.at ?: 0L
+            model.syncPositionsQuietly(item.id)
+            val latest = model.positions[item.id]
+            if (current?.id == item.id && latest != null && latest.at > before && latest.at > (mark?.at ?: 0L)) adopt(latest)
+        }
+    }
+
+    var chapterSource by mutableStateOf("")
+        private set
+
+    private suspend fun findChapters(model: AppModel, item: LibraryItem, length: Double) {
+        chapterSource = ""
+        val file = ChapterLookup.file(model, item, length)
+        val cached = ChapterLookup.read(file)
+        cached?.let { apply(it) }
+        if (cached?.manual != true && ChapterLookup.enabled(model)) model.scope.launch {
+            val found = ChapterLookup.online(item, length) ?: return@launch
+            if (current?.id != item.id) return@launch
+            apply(found)
+            ChapterLookup.save(file, found)
+        }
+    }
+
+    private fun apply(cache: ChapterCache) {
+        state.setChapters(cache.cuts)
+        chapterSource = cache.source
+        revision++
+    }
+
+    suspend fun chooseEdition(edition: BookChapters.Edition) {
+        val model = model ?: return
+        val item = current ?: return
+        val length = state.timeline?.duration ?: return
+        val (result, _) = ChapterLookup.chapters(edition, length, true)
+        if (current?.id != item.id) return
+        apply(result)
+        ChapterLookup.save(ChapterLookup.file(model, item, length), result)
+    }
+
+    private suspend fun AppModel.syncPositionsQuietly(id: String) {
+        if (offline) return
+        try { withTimeoutOrNull(5000) { syncPositions(id) } }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { expired(e) }
+    }
+
+    private fun prepare(autoplay: Boolean) {
+        val model = model ?: return
+        val item = current ?: return
+        val local = model.local(item.id)
+        val http = OkHttpDataSource.Factory(model.endpoint.transport)
+        if (local == null && item.files.isNotEmpty()) {
+            val cookie = model.client.mediaRequest(item.id, 0, null).header("Cookie")
+            if (cookie != null) http.setDefaultRequestProperties(mapOf("Cookie" to cookie))
+        }
+        val engine = ExoPlayer.Builder(model.app)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(model.app, http)))
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
+            .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekBackIncrementMs(skip * 1000L).setSeekForwardIncrementMs(skip * 1000L).build()
+        val art = model.covers.cached(item.cover)?.asAndroidBitmap()?.let { bitmap ->
+            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        }
+        engine.setMediaItems(item.files.indices.map { file ->
+            val uri = local?.audio(file)?.let(Uri::fromFile)
+                ?: Uri.parse(model.client.mediaRequest(item.id, file, null).url.toString())
+            MediaItem.Builder().setUri(uri).setMediaId("${item.id}/$file").setMediaMetadata(
+                MediaMetadata.Builder().setTitle(item.title).setArtist(item.author)
+                    .setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()).build()
+        })
+        engine.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playing == playWhenReady) return
+                playing = playWhenReady
+                if (!playWhenReady) {
+                    if (!pausingHere && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) remotePause()
+                    paused()
+                }
+            }
+            override fun onPlaybackStateChanged(value: Int) {
+                status = if (value == Player.STATE_BUFFERING) "Loading …" else ""
+                if (value == Player.STATE_ENDED) {
+                    playing = false
+                    remember(finished = true)
+                }
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                    && state.sleepTimer == PlayerState.SleepTimer.endOfTrack) {
+                    state.setSleepTimer(PlayerState.SleepTimer.off)
+                    revision++
+                    engine.pause()
+                }
+                location = PlaybackLocation(engine.currentMediaItemIndex, 0.0)
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                playing = false
+                status = "Audio unavailable. Check your session or file format."
+            }
+        })
+        player = engine
+        engine.setPlaybackSpeed(state.speed.toFloat())
+        engine.volume = volume
+        engine.seekTo(location.file, (location.seconds * 1000).toLong())
+        engine.prepare()
+        engine.playWhenReady = autoplay
+        playing = autoplay
+        if (autoplay) clock.audioStarted(Instant.now())
+        PlaybackService.session = MediaSession.Builder(model.app, engine).build()
+        runCatching { model.app.startService(Intent(model.app, PlaybackService::class.java)) }
+    }
+
+    fun useDownload(id: String) {
+        if (current?.id != id || model?.local(id) == null) return
+        val resume = playing
+        release()
+        prepare(resume)
+    }
+
+    fun play() {
+        val engine = player ?: return
+        lastWasAudio = true
+        dismissRecovery()
+        markAwake()
+        // Step back a little after a longer pause, as chosen in settings.
+        val back = model?.theme?.prefs?.rewind?.toIntOrNull() ?: 0
+        if (back > 0 && pausedAt > 0 && System.currentTimeMillis() - pausedAt > 30_000) seekBy(-back.toDouble())
+        pausedAt = 0
+        if (engine.playbackState == Player.STATE_IDLE) engine.prepare()
+        engine.play()
+        clock.audioStarted(Instant.now())
+    }
+    fun pause() {
+        pausingHere = true
+        player?.pause()
+        pausingHere = false
+    }
+    fun toggle() { markAwake(); if (playing) pause() else play() }
+
+    private fun paused() {
+        pausedAt = System.currentTimeMillis()
+        val model = model ?: return
+        val item = current
+        model.record { clock.audioPaused(item, true, it) }
+        remember()
+    }
+
+    fun seek(target: PlaybackLocation) {
+        location = target
+        markAwake()
+        player?.seekTo(target.file, (target.seconds * 1000).toLong())
+        remember()
+    }
+    fun seekBy(seconds: Double) = seek(state.seek(location, seconds, duration))
+    fun scrub(seconds: Double) { state.scrub(index, seconds, duration)?.let(::seek) }
+    fun jump(section: Int) { state.scrub(section, 0.0, duration)?.let(::seek) }
+
+    fun speed(value: Double) {
+        state.setSpeed(value)
+        player?.setPlaybackSpeed(state.speed.toFloat())
+        revision++
+    }
+
+    /** minutes > 0 is a countdown, -1 the end of the file, 0 off. */
+    fun sleep(minutes: Int) {
+        state.setSleepTimer(when {
+            minutes > 0 -> PlayerState.SleepTimer.deadline(Instant.now().plusSeconds(minutes * 60L))
+            minutes < 0 -> PlayerState.SleepTimer.endOfTrack
+            else -> PlayerState.SleepTimer.off
+        })
+        timerStart = location.takeIf { minutes != 0 }
+        timer = maxOf(0, minutes * 60)
+        revision++
+    }
+
+    private val recoveryKey get() = current?.let { "sleep.${model?.accountID}.${it.id}" }
+
+    private fun keep(record: SleepRecovery) {
+        recovery = record
+        val key = recoveryKey ?: return
+        model?.app?.storage?.edit()?.putString(key, kitJson.encodeToString(SleepRecovery.serializer(), record))?.apply()
+    }
+
+    fun dismissRecovery() {
+        recovery = null
+        recoveryKey?.let { model?.app?.storage?.edit()?.remove(it)?.apply() }
+    }
+
+    fun recover(minutesBack: Int? = null) {
+        val offer = recovery ?: return
+        val target = offer.target(state, minutesBack)
+        dismissRecovery()
+        seek(target)
+        play()
+    }
+
+    private var awakeAt = System.currentTimeMillis()
+    private var awake = PlaybackLocation(0, 0.0)
+    private var pausingHere = false
+    private fun markAwake() { awakeAt = System.currentTimeMillis(); awake = location }
+
+    /** Earbuds pause with an ordinary command when the listener nods off; offer a way back after a long quiet stretch. */
+    private fun remotePause() {
+        val audio = model?.app?.getSystemService(android.media.AudioManager::class.java) ?: return
+        val bluetooth = audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET }
+        if (bluetooth && System.currentTimeMillis() - awakeAt >= 600_000) keep(SleepRecovery(awake, location, true))
+    }
+
+    var volume by mutableFloatStateOf(1f)
+        private set
+    fun volume(value: Float) {
+        volume = value
+        player?.volume = value
+        model?.app?.storage?.edit()?.putFloat("aio.volume", value)?.apply()
+    }
+
+    private var tracks: List<AudioTrack?> = emptyList()
+
+    fun useFileChapters() {
+        val model = model ?: return
+        val item = current ?: return
+        val next = PlayerState(item.files.size, tracks)
+        next.setSpeed(state.speed)
+        next.setSleepTimer(state.sleepTimer)
+        BookChapters.embedded(tracks.filterNotNull())?.takeIf { tracks.all { it != null } }?.let(next::setChapters)
+        state = next
+        chapterSource = "From your files"
+        revision++
+        next.timeline?.let { ChapterLookup.save(ChapterLookup.file(model, item, it.duration), ChapterCache(emptyList(), "From your files", true)) }
+    }
+
+    fun adopt(mark: Position) {
+        if (playing || current == null) return
+        location = state.resume(mark)
+        player?.seekTo(location.file, (location.seconds * 1000).toLong())
+    }
+
+    private fun remember(finished: Boolean = false) {
+        val model = model ?: return
+        val item = current ?: return
+        if (player?.playbackState == Player.STATE_IDLE) return
+        lastSave = System.currentTimeMillis()
+        var mark = state.progress(location, duration)
+        if (finished) mark = mark.copy(done = 1.0, left = 0.0)
+        val previous = pendingSave
+        pendingSave = model.scope.launch {
+            previous?.join()
+            try {
+                if (!model.progress.save(item.id, item.kind, mark)) return@launch
+                model.refreshPositions()
+                model.tracking.sync(item, mark, model)
+                if (!model.offline) model.progress.flush()
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { model.expired(e) }
+        }
+    }
+
+    private fun release() {
+        PlaybackService.session?.release()
+        PlaybackService.session = null
+        player?.release()
+        player = null
+        model?.app?.let { it.stopService(Intent(it, PlaybackService::class.java)) }
+    }
+
+    fun stop(save: Boolean = true) {
+        if (save && current != null) remember()
+        loading?.cancel()
+        release()
+        current = null
+        playing = false
+        status = ""
+        timer = 0
+        recovery = null
+        duration = 0.0
+        location = PlaybackLocation(0, 0.0)
+    }
+}

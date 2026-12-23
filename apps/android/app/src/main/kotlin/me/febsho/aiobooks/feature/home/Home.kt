@@ -1,0 +1,467 @@
+package me.febsho.aiobooks.feature.home
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.util.Locale
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import me.febsho.aiobooks.core.*
+import me.febsho.aiobooks.design.*
+import me.febsho.aiobooks.kit.*
+import me.febsho.aiobooks.shell.*
+
+
+private val readColor = Color(0xff40c8e0)
+private val listenColor = Color(0xff5e5ce6)
+
+private fun rounded(number: Double) = Math.floor(number + .5).toLong().toString()
+
+private fun time(seconds: Double): String {
+    val value = if (seconds.isFinite()) maxOf(0.0, seconds) else 0.0
+    val minutes = Math.floor(value / 60)
+    return when {
+        minutes >= 60 -> "${rounded(Math.floor(minutes / 60))}h ${rounded(minutes % 60)}m"
+        minutes >= 1 -> "${rounded(minutes)} min"
+        else -> "${rounded(Math.floor(value))} sec"
+    }
+}
+
+private fun date(value: LocalDate, pattern: String) = value.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
+
+private fun change(current: Double, previous: Double): String {
+    val percent = ActivityHistory.periodChangePercent(current, previous)
+        ?: return if (current > 0) "New this period" else "No activity yet"
+    val direction = if (percent > 0) "▲ ${rounded(percent)}%" else if (percent < 0) "▼ ${rounded(-percent)}%" else "Same"
+    return "$direction vs previous period"
+}
+
+@Composable
+private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) =
+    GlassSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = Theme.shelfHeading)
+            content()
+        }
+    }
+
+private fun added(item: LibraryItem): LocalDate {
+    val stamp = item.added.toDouble()
+    val millis = if (stamp > 1e11) stamp else stamp * 1000
+    return java.time.Instant.ofEpochMilli(millis.toLong()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+}
+
+@Composable
+fun OverviewView(model: AppModel, insets: PaddingValues) {
+    val greeting = when (LocalTime.now().hour) {
+        in 0..4 -> "Good night"
+        in 5..11 -> "Good morning"
+        in 12..17 -> "Good afternoon"
+        else -> "Good evening"
+    }
+    val recent = model.library.filter { model.positions[it.id]?.let { p -> p.reset != true && p.done < .995 } == true }
+        .sortedByDescending { model.positions[it.id]?.at ?: 0 }.take(8)
+    val report = model.history.report(ActivityHistory.Range.week, model.library, model.positions)
+    val today = report.days.lastOrNull()?.totals?.seconds ?: 0.0
+    Page(insets, horizontal = 0) {
+        item { Text("$greeting, ${model.username}", Modifier.padding(horizontal = 16.dp), fontSize = 22.sp,
+            fontWeight = FontWeight.Bold) }
+        if (recent.isNotEmpty()) item("hero") {
+            BookDeck(recent, { it.id }) { item, current ->
+                val source = "overview/hero/${item.id}"
+                Column(Modifier.fillMaxWidth().clickable { model.open(item, source) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    model.Cover(item.cover, item.title, item.author, item.kind,
+                        Modifier.width(230.dp).driftingCover(), source, illuminate = current, pixelLimit = 1000)
+                    Text(item.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
+                    val done = (model.positions[item.id]?.done ?: 0.0).coerceIn(0.0, 1.0)
+                    Secondary("${item.author.ifEmpty { "Unknown author" }}  •  ${rounded(done * 100)}% complete")
+                    GlassButton({ model.open(item, source) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        padding = PaddingValues(vertical = 16.dp)) {
+                        Icon(if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (item.kind == BookKind.audio) "Continue listening" else "Continue reading")
+                    }
+                }
+            }
+        }
+        else item("empty-hero") {
+            if (model.library.isEmpty() && model.loadingLibrary) LoadingView()
+            else Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 146.dp)
+                .clip(RoundedCornerShape(24.dp)).background(LocalAccent.current.copy(alpha = .16f))
+                .clickable { if (model.library.isEmpty()) model.router.select(AppTab.discovery) else model.router.showLibrary() }
+                .padding(16.dp), contentAlignment = Alignment.Center) {
+                Text(if (model.library.isEmpty()) "Find your first title in Discovery →" else "Explore your library →",
+                    style = Theme.shelfHeading, textAlign = TextAlign.Center)
+            }
+        }
+        item("tiles") {
+            val accent = LocalAccent.current
+            val dim = Color.White.copy(alpha = .16f)
+            val goal = if (model.goal > 0) model.goal else ActivityHistory.defaultGoalMinutes
+            val done = ActivityHistory.goalFraction(today, goal).toFloat()
+            val most = maxOf(report.days.maxOfOrNull { it.totals.seconds } ?: 0.0, 1.0)
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                @Composable
+                fun RowScope.tile(value: String, label: String, action: () -> Unit, graphic: @Composable () -> Unit) {
+                    GlassSurface(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).clickable(onClick = action),
+                        RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.height(32.dp), contentAlignment = Alignment.CenterStart) { graphic() }
+                            Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(label, style = Theme.caption, color = Theme.secondary, maxLines = 1)
+                        }
+                    }
+                }
+                tile("${report.streak.current}", "day streak", { model.router.select(AppTab.statistics) }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        report.days.forEach {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (it.totals.seconds > 0) accent else dim))
+                        }
+                    }
+                }
+                tile(time(report.totals.seconds), "this week", { model.router.select(AppTab.statistics) }) {
+                    Row(Modifier.height(32.dp), verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        report.days.forEach {
+                            Box(Modifier.width(8.dp).height((5 + 25 * it.totals.seconds / most).dp).clip(CircleShape)
+                                .background(Color.White.copy(alpha = .35f)))
+                        }
+                    }
+                }
+                tile(time(today), "of $goal min today", {
+                    val steps = ActivityHistory.goalMinutes
+                    model.goal = steps[(steps.indexOf(goal) + 1) % steps.size]
+                }) {
+                    val sweep by animateFloatAsState(360f * done, Motion.smooth(.4f), label = "goal")
+                    Canvas(Modifier.size(27.dp)) {
+                        drawCircle(dim, style = Stroke(5.dp.toPx()))
+                        drawArc(accent, -90f, sweep, false, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
+                    }
+                }
+            }
+        }
+        val items = model.library.sortedWith(compareByDescending<LibraryItem> { it.added }.thenBy { it.id }).take(12)
+        if (items.isNotEmpty()) item("recent") {
+            val month = model.library.count { added(it).let { d -> d.year == LocalDate.now().year && d.month == LocalDate.now().month } }
+            Column(Modifier.rise(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { model.router.showLibrary() }.padding(horizontal = 16.dp).heightIn(min = 44.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Recently added", Modifier.weight(1f), style = Theme.shelfHeading)
+                    Text(if (month > 0) "$month this month" else "All ${model.library.size}", style = Theme.bookCaption,
+                        color = LocalAccent.current)
+                    Icon(Icons.Default.ChevronRight, null, Modifier.size(18.dp))
+                }
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Bottom) {
+                    items(items, key = { it.id }) { item ->
+                        val source = "overview/recent/${item.id}"
+                        model.Cover(item.cover, item.title, item.author, item.kind,
+                            Modifier.width(if (item.kind == BookKind.audio) 118.dp else 80.dp)
+                                .clickable { model.open(item, source) }, source)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Stacked reading and listening columns; tapping one shows its numbers underneath. */
+@Composable
+private fun Chart(columns: List<Triple<String, Pair<Double, Double>, String>>, stacked: Boolean) {
+    var picked by remember(columns.size) { mutableStateOf<Int?>(null) }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val grow by animateFloatAsState(if (shown || LocalReducedMotion.current) 1f else 0f, Motion.spring(.8f, .15f), label = "bars")
+    val max = maxOf(columns.maxOfOrNull { it.second.first + it.second.second } ?: 0.0, 1.0)
+    Canvas(Modifier.fillMaxWidth().height(156.dp).pointerInput(columns.size) {
+        detectTapGestures { point ->
+            val index = (point.x / (size.width.toFloat() / columns.size)).toInt().coerceIn(0, columns.lastIndex)
+            picked = if (picked == index) null else index
+        }
+    }) {
+        val step = size.width / columns.size.coerceAtLeast(1)
+        val width = step * .62f
+        columns.forEachIndexed { i, column ->
+            val (reading, listening) = column.second
+            val alpha = if (picked == null || picked == i) 1f else .35f
+            val x = i * step + (step - width) / 2
+            val corner = CornerRadius(minOf(width / 2, 6.dp.toPx()))
+            val total = ((reading + listening) / max).toFloat() * size.height * grow
+            drawRoundRect(listenColor.copy(alpha = alpha),
+                Offset(x, size.height - total.coerceAtLeast(2f)), Size(width, total.coerceAtLeast(2f)), corner)
+            if (stacked && reading > 0) {
+                val top = (reading / max).toFloat() * size.height * grow
+                drawRoundRect(readColor.copy(alpha = alpha), Offset(x, size.height - total), Size(width, top), corner)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth()) {
+        columns.filter { it.first.isNotEmpty() }.let { labels ->
+            labels.forEach { Text(it.first, Modifier.weight(1f), style = Theme.caption, color = Theme.secondary, maxLines = 1,
+                textAlign = TextAlign.Center) }
+        }
+    }
+    picked?.let { columns.getOrNull(it) }?.let { Secondary(it.third) }
+}
+
+@Composable
+private fun Tile(name: String, value: String, note: String?, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .045f)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(name, fontSize = 14.sp, color = Theme.secondary)
+        Text(value, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        if (note != null) Text(note, fontSize = 13.sp, color = Theme.secondary)
+    }
+}
+
+@Composable
+private fun Meter(title: String, value: Double, maximum: Double, note: String, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2)
+            Text(note, color = Theme.secondary, fontSize = 14.sp)
+        }
+        val fraction = if (maximum > 0) (value / maximum).toFloat().coerceIn(0f, 1f) else 0f
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = .1f))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(readColor))
+        }
+    }
+}
+
+@Composable
+private fun Heatmap(days: List<ActivityHistory.HeatDay>) {
+    var picked by remember { mutableStateOf<ActivityHistory.HeatDay?>(null) }
+    fun color(level: Int) = if (level == 0) Color.White.copy(alpha = .08f) else readColor.copy(alpha = level * .22f + .1f)
+    Card("Last 52 weeks") {
+        val scroll = rememberScrollState()
+        LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+        Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            days.chunked(7).forEachIndexed { index, week ->
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val first = week.first().day.date
+                    Box(Modifier.size(18.dp)) {
+                        if (index == 0 || first.dayOfMonth <= 7) Text(date(first, "MMM"),
+                            Modifier.wrapContentWidth(Alignment.Start, unbounded = true), fontSize = 10.sp,
+                            color = Theme.secondary, maxLines = 1, softWrap = false)
+                    }
+                    week.forEach { cell ->
+                        Box(Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(color(cell.level))
+                            .clickable { picked = cell })
+                    }
+                }
+            }
+        }
+        picked?.let { Secondary("${date(it.day.date, "MMM d")} · ${time(it.day.totals.seconds)} · ${it.day.rows.size} titles") }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Secondary("Less")
+            repeat(5) { Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(color(it))) }
+            Secondary("More")
+        }
+    }
+}
+
+@Composable
+private fun Legend() {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        listOf("Reading" to readColor, "Listening" to listenColor).forEach { (name, color) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                Text(name, style = Theme.caption, color = Theme.secondary)
+            }
+        }
+    }
+}
+
+@Composable
+fun StatisticsView(model: AppModel, insets: PaddingValues) {
+    var range by remember { mutableIntStateOf(1) }
+    var table by remember { mutableStateOf(false) }
+    val ranges = ActivityHistory.Range.entries
+    val report = model.history.report(ranges[range], model.library, model.positions)
+    val total = report.totals
+    Page(insets) {
+        item {
+            Text("On this device", style = Theme.bookCaption, color = Theme.secondary)
+        }
+        item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
+        item("tiles") {
+            val longest = report.longestDay
+            val longestTime = longest?.totals?.seconds ?: 0.0
+            fun share(value: Double) = if (total.seconds > 0) "${rounded(value / total.seconds * 100)}% of total" else null
+            val tiles = listOf(
+                Triple("Total time", time(total.seconds), report.previous?.let { change(total.seconds, it.seconds) }),
+                Triple("Reading", time(total.reading), share(total.reading)),
+                Triple("Listening", time(total.listening), share(total.listening)),
+                Triple("Pages viewed", "${total.pages}", if (total.activeDays > 0)
+                    "${rounded(total.pages.toDouble() / total.activeDays)} per active day" else null),
+                Triple("Titles opened", "${report.titlesOpened}", "${report.finishedTitles} finished overall"),
+                Triple("Active days", "${total.activeDays}", "of ${report.days.size}"),
+                Triple("Daily average", time(total.dailyAverage), "on active days"),
+                Triple("Longest day", time(longestTime), if (longestTime > 0) longest?.let { date(it.date, "MMM d") } else null),
+                Triple("Current streak", "${report.streak.current}", "days in a row"),
+                Triple("Best streak", "${report.streak.best}", "days"),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                tiles.chunked(2).forEach { pair ->
+                    Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { Tile(it.first, it.second, it.third, Modifier.weight(1f).fillMaxHeight()) }
+                    }
+                }
+            }
+        }
+        item("periods") {
+            val unit = if (report.days.size <= 31) "day" else if (report.days.size <= 92) "week" else "month"
+            val axis = if (unit == "month") "MMM" else "MMM d"
+            val detail = if (unit == "month") "MMM yyyy" else "MMM d"
+            val periods = report.periods
+            val step = maxOf(1, (periods.size + 3) / 4)
+            Card("Time per $unit") {
+                Legend()
+                Chart(periods.mapIndexed { index, period ->
+                    Triple(if ((periods.size - 1 - index) % step == 0) date(period.start, axis) else "",
+                        period.totals.reading to period.totals.listening,
+                        "${date(period.start, detail)} · Reading ${time(period.totals.reading)} · Listening ${time(period.totals.listening)}")
+                }, true)
+                Row(Modifier.fillMaxWidth().clickable { table = !table }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show as table", Modifier.weight(1f), style = Theme.bookCaption, color = LocalAccent.current)
+                    Icon(if (table) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = LocalAccent.current)
+                }
+                if (table) Column {
+                    @Composable
+                    fun row(a: String, b: String, c: String, weight: FontWeight) {
+                        Row(Modifier.padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(a, b, c).forEach { Text(it, Modifier.weight(1f), fontSize = 14.sp, fontWeight = weight) }
+                        }
+                    }
+                    row("Period", "Reading", "Listening", FontWeight.SemiBold)
+                    periods.asReversed().forEach {
+                        row(date(it.start, detail), time(it.totals.reading), time(it.totals.listening), FontWeight.Normal)
+                    }
+                }
+            }
+        }
+        item("formats") {
+            Card("By format") {
+                val most = report.secondsByKind.values.maxOrNull() ?: 0.0
+                listOf(BookKind.audio to "Audiobook", BookKind.ebook to "E-book", BookKind.comic to "Comic",
+                    BookKind.manga to "Manga").forEach { (kind, name) ->
+                    val seconds = report.secondsByKind[kind] ?: 0.0
+                    Meter(name, seconds, most, "${time(seconds)} · ${report.libraryCountByKind[kind] ?: 0} in library")
+                }
+            }
+        }
+        item("weekdays") {
+            Card("By weekday") {
+                val names = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+                Chart(names.zip(report.secondsByWeekday).map { (name, seconds) ->
+                    Triple(name.take(1), seconds to 0.0, "$name · ${time(seconds)}")
+                }, false)
+            }
+        }
+        item("hours") {
+            Card("Time of day") {
+                if (report.secondsByHour.any { it > 0 }) Chart(report.secondsByHour.mapIndexed { hour, seconds ->
+                    val label = String.format(Locale.US, "%02d", hour)
+                    Triple(if (hour % 6 == 0) label else "", seconds to 0.0, "$label:00 · ${time(seconds)}")
+                }, false)
+                else Secondary("Collected from now on. Read or listen and the pattern appears here.")
+            }
+        }
+        if (report.topTitles.isNotEmpty()) {
+            item("titles") {
+                Card("Top titles") {
+                    val most = report.topTitles.first().seconds
+                    report.topTitles.forEach { title ->
+                        val note = time(title.seconds) + if (title.pages == 0) "" else " · ${title.pages} pages"
+                        val item = model.library.find { it.id == title.id }
+                        if (item == null) Meter(title.title, title.seconds, most, note)
+                        else {
+                            val source = "statistics/top/${item.id}"
+                            Row(Modifier.clickable { model.open(item, source) },
+                                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(38.dp), source)
+                                Meter(title.title, title.seconds, most, note, Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            item("authors") {
+                Card("Top authors") {
+                    if (report.topAuthors.isEmpty()) Secondary("No author information yet.")
+                    report.topAuthors.forEach {
+                        Meter(it.author, it.seconds, report.topAuthors.first().seconds, time(it.seconds))
+                    }
+                }
+            }
+        }
+        item("heatmap") { Heatmap(report.heatmap) }
+        item {
+            Secondary("Activity on this device. Reading pauses after five idle minutes. Pages include repeat views.")
+        }
+    }
+}
+
+@Composable
+fun HistoryView(model: AppModel, insets: PaddingValues) {
+    val days = model.history.history().filter { it.rows.isNotEmpty() }.sortedByDescending { it.date }
+    Page(insets) {
+        item { Text("On this device", style = Theme.bookCaption, color = Theme.secondary) }
+        if (days.isEmpty()) item { EmptyView("Your reading and listening history will appear here.", Icons.Default.Schedule) }
+        items(days, key = { it.date.toString() }) { day ->
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(date(day.date, "MMMM d, yyyy"), style = Theme.shelfHeading)
+                day.rows.sortedWith(compareByDescending<ActivityHistory.Row> { it.entry.at }.thenBy { it.id }).forEach { row ->
+                    val entry = row.entry
+                    val item = model.library.find { it.id == row.id }
+                    val clock = java.time.Instant.ofEpochMilli(entry.at.toLong()).atZone(java.time.ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+                    val detail = "$clock · ${time(entry.seconds)}" + if (entry.pages == 0) "" else " · ${entry.pages} pages"
+                    if (item == null) Text("${entry.title} · $detail", Modifier.padding(10.dp), fontSize = 14.sp)
+                    else {
+                        val source = "history/${day.date}/${item.id}"
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .045f))
+                            .clickable { model.open(item, source) }.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(46.dp), source)
+                            Column {
+                                Text(item.title, style = Theme.bookCaption, maxLines = 2)
+                                Secondary(detail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

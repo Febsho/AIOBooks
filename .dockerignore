@@ -6,3 +6,4 @@ data
 settings
 *.key
 *.sqlite*
+apps

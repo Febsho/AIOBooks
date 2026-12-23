@@ -1,0 +1,498 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import AIOBooksKit
+
+@Test func serverAddressAndSparseModels() throws {
+    #expect(try ServerAddress(" Books.Example:443/ ").url.absoluteString == "https://books.example")
+    #expect(try ServerAddress("http://[::1]:8598").url.port == 8598)
+    #expect(try ServerAddress("http://127.0.0.1:8598").url.port == 8598)
+    for invalid in ["http://example.org", "http://localhost.example", "https://user@localhost", "https://host/path"] {
+        #expect(throws: ClientError.invalidServerURL) { try ServerAddress(invalid) }
+    }
+    let decoder = JSONDecoder()
+    let book = try decoder.decode(Book.self, from: Data(#"{"id":"abc","kind":"new-kind","year":2024,"future":true}"#.utf8))
+    #expect(book.title.isEmpty)
+    #expect(book.kind.rawValue == "new-kind")
+    #expect(book.year == .integer(2024))
+    let search = try decoder.decode(SearchResponse.self, from: Data(#"{"results":[{"orbit":3},{"id":"opaque"}]}"#.utf8))
+    guard case .library(let orbit) = search.results.first,
+          case .release(let release) = search.results.last else { Issue.record("Wrong search result variants"); return }
+    #expect(orbit.orbit == 3)
+    #expect(release.id == "opaque")
+    let chapterRows = try decoder.decode(ChaptersResponse.self, from: Data(#"{"rows":[{"chapterNumber":"2.5"},{"id":"ticket","pages":5}]}"#.utf8))
+    guard case .menu(let menu) = chapterRows.rows.first,
+          case .chapter(let chapter) = chapterRows.rows.last else { Issue.record("Wrong chapter variants"); return }
+    #expect(menu.chapterNumber == "2.5")
+    #expect(chapter.pages == 5)
+}
+
+@Test func playbackAndReaderPositions() throws {
+    let tracks = [AudioTrack(duration: 100, chapters: [.init(start: 30, title: "Chapter 2 - The_signal.mp3")]),
+                  AudioTrack(duration: 80)]
+    var player = PlayerState(fileCount: 2, tracks: tracks)
+    let timeline = try #require(player.timeline)
+    #expect(timeline.offsets == [0, 100])
+    #expect(timeline.chapterTitle(at: 1, bookTitle: "Book") == "Chapter 2 · The signal")
+    #expect(player.seek(from: .init(file: 0, seconds: 95), by: 15, trackDuration: 100) == .init(file: 1, seconds: 10))
+    #expect(player.progress(at: .init(file: 1, seconds: 10), trackDuration: 80).left == 70)
+    #expect(player.scrub(section: 1, seconds: 100)?.seconds == 99.7)
+    player.setSpeed(1.75)
+    #expect(player.speed == 1.75)
+    player.setSleepTimer(.endOfTrack)
+    #expect(player.trackEnded(file: 0) == .pause)
+    #expect(player.trackEnded(file: 0) == .advance(.init(file: 1, seconds: 0)))
+    let now = Date()
+    player.setSleepTimer(.deadline(now))
+    let expired = player.timerExpired(at: now)
+    #expect(expired)
+    #expect(player.sleepTimer == .off)
+    let fallback = PlayerState(fileCount: 2, tracks: [tracks[0], nil])
+    #expect(fallback.timeline == nil)
+    #expect(fallback.progress(at: .init(file: 1, seconds: 40), trackDuration: 80).done == 0.75)
+
+    let mark = ReaderProgress.position(file: 1, files: 2, page: 9, count: 20)
+    #expect(mark.done == 0.75)
+    #expect(ReaderProgress.resumePage(mark, file: 1, files: 2, count: 40) == 19)
+    #expect(ReaderProgress.resumeFile(Position(done: 0.75), files: 2) == 1)
+}
+
+@Test func webActivityRulesAndReports() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+    let monday = try #require(calendar.date(from: .init(year: 2026, month: 1, day: 5, hour: 10)))
+    let tuesday = monday.addingTimeInterval(86_400)
+    let wednesday = tuesday.addingTimeInterval(86_400)
+    let audio = LibraryItem(id: "audio", title: "Audio", author: "A", kind: .audio)
+    let reader = LibraryItem(id: "book", title: "Book", author: "A", kind: .ebook)
+    var history = ActivityHistory()
+    var clock = ActivityClock(at: monday)
+    clock.viewedPages(2, of: reader, into: &history, at: monday, calendar: calendar)
+    clock.tick(playing: audio, reading: reader, into: &history,
+               at: monday.addingTimeInterval(5), calendar: calendar)
+    clock.tick(playing: audio, seeking: true, reading: reader, into: &history,
+               at: monday.addingTimeInterval(300), calendar: calendar)
+    history.record(audio, seconds: 10, at: tuesday, calendar: calendar)
+    let report = history.report(range: .week, library: [audio, reader], positions: ["book": Position(done: 0.95)],
+                                at: wednesday, calendar: calendar)
+    #expect(report.streak == .init(current: 2, best: 2))
+    #expect(report.totals.listening == 15)
+    #expect(report.totals.reading == 5)
+    #expect(report.totals.pages == 2)
+    #expect(report.totals.activeDays == 2)
+    #expect(report.finishedTitles == 1)
+    #expect(report.secondsByWeekday.prefix(2) == [10, 10])
+    #expect(report.secondsByHour[10] == 20)
+    #expect(report.topAuthors.first?.seconds == 20)
+    #expect(history.history(calendar: calendar).first?.rows.first?.id == audio.id)
+    let roundTrip = try JSONDecoder().decode(ActivityHistory.self, from: JSONEncoder().encode(history))
+    #expect(roundTrip.days == history.days)
+}
+
+private final class StubProtocol: URLProtocol, @unchecked Sendable {
+    struct Result: Sendable {
+        let status: Int
+        var headers: [String: String] = [:]
+        var body = ""
+    }
+
+    typealias Handler = @Sendable (URLRequest) throws -> Result
+    private static let handlers = Mutex<[String: Handler]>([:])
+
+    static func register(_ host: String, handler: @escaping Handler) {
+        handlers.withLock { $0[host] = handler }
+    }
+
+    static func unregister(_ host: String) {
+        handlers.withLock { _ = $0.removeValue(forKey: host) }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let host = url.host,
+              let handler = Self.handlers.withLock({ $0[host] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        do {
+            let result = try handler(request)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: result.status,
+                                                        httpVersion: nil, headerFields: result.headers))
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(result.body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private func stubClient(host: String, store: any SessionStore = MemorySessionStore()) throws -> AIOBooksClient {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [StubProtocol.self]
+    return try AIOBooksClient(server: ServerAddress(host), store: store, configuration: config)
+}
+
+@Test func previewRetryAndSessionExpiry() async throws {
+    let host = "preview.example"
+    let count = Mutex(0)
+    let store = MemorySessionStore()
+    StubProtocol.register(host) { request in
+        if request.url?.path == "/login" {
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            return .init(status: 200, headers: ["Set-Cookie": "sid=opaque; Secure; HttpOnly; Max-Age=43200"],
+                         body: #"{"username":"tester"}"#)
+        }
+        #expect(request.value(forHTTPHeaderField: "Cookie") == "sid=opaque")
+        if request.url?.path == "/cover/1" {
+            let next = count.withLock { $0 += 1; return $0 }
+            return next == 1 ? .init(status: 202, headers: ["Retry-After": "0"]) : .init(status: 200, body: "image")
+        }
+        return .init(status: 401, body: "<html>expired</html>")
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host, store: store)
+    try await client.login(username: "tester", password: "example")
+    let cover = try await client.coverPreview(key: 1)
+    #expect(cover.data == Data("image".utf8))
+    #expect(count.withLock { $0 } == 2)
+    await #expect(throws: ClientError.invalidResourceURL) { try await client.resource("https://elsewhere.example/media") }
+    await #expect(throws: ClientError.unauthorized(nil)) { try await client.media(itemID: "book", file: 0) }
+    #expect(await client.username == nil)
+    #expect(store.load(origin: "https://preview.example") == nil)
+}
+
+@Test func progressRetainsOfflineWritesAndResolvesConflict() async throws {
+    let host = "progress.example"
+    let store = MemorySessionStore()
+    store.save(.init(sid: "test", username: "tester", expiresAt: .distantFuture), origin: "https://" + host)
+    let fail = Mutex(true)
+    let id = String(repeating: "a", count: 32)
+    StubProtocol.register(host) { request in
+        #expect(request.url?.path == "/progress")
+        if fail.withLock({ $0 }) { throw URLError(.notConnectedToInternet) }
+        return .init(status: 200, body: #"{"ok":true,"newer":{"at":100,"done":0.8,"file":0,"value":80}}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host, store: store)
+    let sync = try ProgressSync(client: client, account: "tester")
+    try await sync.save(itemID: id, kind: .audio, position: .init(at: 10, done: 0.1, value: 10))
+    await #expect(throws: URLError.self) { try await sync.flush() }
+    #expect(await sync.snapshot.pending[id]?.value == 10)
+    try await sync.save(itemID: id, kind: .audio, position: .init(at: 20, done: 0.2, value: 20))
+    fail.withLock { $0 = false }
+    try await sync.flush()
+    #expect(await sync.snapshot.pending.isEmpty)
+    #expect(await sync.position(for: id)?.value == 80)
+    try await sync.reset(itemID: id)
+    #expect(await sync.position(for: id) == nil)
+    #expect(await sync.snapshot.pending[id]?.reset == true)
+}
+
+@Test func jobPollRecoversAfterTemporaryFailure() async throws {
+    enum Stop: Error { case received }
+    let host = "jobs.example"
+    let count = Mutex(0)
+    StubProtocol.register(host) { request in
+        #expect(request.url?.path == "/jobs")
+        let attempt = count.withLock { $0 += 1; return $0 }
+        if attempt == 1 { return .init(status: 503) }
+        return .init(status: 200, body: #"{"jobs":[{"id":"job","active":true}]}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host)
+    await #expect(throws: Stop.received) {
+        try await client.pollJobs(every: .milliseconds(50)) { update in
+            #expect(update.jobs.first?.id == "job")
+            throw Stop.received
+        }
+    }
+    #expect(count.withLock { $0 } == 2)
+}
+
+@Test func playbackAndReaderFeedTheSameHistoryAndProgress() async throws {
+    let audio = LibraryItem(id: String(repeating: "a", count: 32), title: "Audio", kind: .audio)
+    let book = LibraryItem(id: String(repeating: "b", count: 32), title: "Book", kind: .comic)
+    let now = Date()
+    let client = try stubClient(host: "local.example")
+    let sync = try ProgressSync(client: client, account: "test")
+    let state = PlayerState(fileCount: 2, tracks: [AudioTrack(duration: 1000), AudioTrack(duration: 1000)])
+    for time in [899.5, 900] {
+        let mark = state.progress(at: .init(file: 1, seconds: time), trackDuration: 1000)
+        let saved = try await sync.save(itemID: audio.id, kind: .audio, position: mark, at: now)
+        #expect(saved)
+    }
+    let spread = ReaderProgress.position(file: 1, files: 2, page: 16, count: 20, viewed: 2)
+    try await sync.save(itemID: book.id, kind: .comic, position: spread, at: now)
+    let positions = await sync.snapshot.positions
+    #expect(state.resume(positions[audio.id]).seconds == 900)
+    #expect(positions[audio.id]?.left == 100)
+    let page = try #require(positions[book.id])
+    #expect(ReaderProgress.resumePage(page, file: 1, files: 2, count: 20) == 16)
+    #expect(ReaderProgress.resumePage(page, file: 1, files: 2, count: 40) == 35)
+
+    var history = ActivityHistory()
+    var clock = ActivityClock(at: now)
+    clock.audioPaused(audio, ready: true, into: &history, at: now.addingTimeInterval(8))
+    clock.viewedPages(2, of: book, into: &history, at: now.addingTimeInterval(8))
+    clock.tick(reading: book, readerVisible: false, into: &history, at: now.addingTimeInterval(68))
+    clock.tick(reading: book, into: &history, at: now.addingTimeInterval(73))
+    let end = now.addingTimeInterval(73)
+    let report = history.report(range: .week, library: [audio, book], positions: positions, at: end)
+    #expect(report.totals.listening == 5)
+    #expect(report.totals.reading == 5)
+    #expect(report.totals.pages == 2)
+    #expect(report.finishedTitles == 2)
+    #expect(history.history().first?.rows.first?.id == book.id)
+    try await sync.reset(itemID: book.id)
+    let afterReset = history.report(library: [audio, book], positions: await sync.snapshot.positions, at: end)
+    #expect(afterReset.finishedTitles == 1)
+    #expect(afterReset.titlesOpened == 2)
+}
+
+@Test func stalePullDoesNotReplaceNewerLocalEdit() async throws {
+    let host = "stale.example"
+    let store = MemorySessionStore()
+    let id = String(repeating: "a", count: 32)
+    store.save(.init(sid: "test", username: "tester", expiresAt: .distantFuture), origin: "https://" + host)
+    let requestNumber = Mutex(0)
+    StubProtocol.register(host) { _ in
+        let n = requestNumber.withLock { $0 += 1; return $0 }
+        if n == 1 { return .init(status: 200, body: #"{"ok":true,"newer":null}"#) }
+        return .init(status: 200, body: #"{"items":{"\#(id)":{"at":5,"done":0.1,"value":10}},"now":100}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let sync = try ProgressSync(client: stubClient(host: host, store: store), account: "tester")
+    try await sync.save(itemID: id, kind: .audio, position: Position(at: 20, done: 0.6, value: 60))
+    try await sync.synchronize()
+    #expect(await sync.position(for: id)?.value == 60)
+    #expect(await sync.snapshot.pending[id]?.at == 20)
+}
+
+@Test func staleClientCannotEraseReplacementSession() async throws {
+    let host = "session.example"
+    let origin = "https://" + host
+    let store = MemorySessionStore()
+    store.save(.init(sid: "old", username: "one", expiresAt: .distantFuture), origin: origin)
+    let old = try stubClient(host: host, store: store)
+    let replacement = StoredSession(sid: "new", username: "two", expiresAt: .distantFuture)
+    store.save(replacement, origin: origin)
+    StubProtocol.register(host) { _ in .init(status: 401) }
+    defer { StubProtocol.unregister(host) }
+    await #expect(throws: ClientError.unauthorized(nil)) { try await old.validateSession() }
+    #expect(store.load(origin: origin) == replacement)
+    #expect(await old.username == nil)
+}
+
+@Test func closedWriterCannotOverwriteReopenedProgress() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let store = FileProgressStore(url: url)
+    let id = String(repeating: "b", count: 32)
+    let client = try stubClient(host: "reopen.example")
+    let first = try ProgressSync(client: client, account: "test", store: store)
+    try await first.save(itemID: id, kind: .comic, position: .init(value: 2))
+    await first.close()
+    let second = try ProgressSync(client: client, account: "test", store: store)
+    try await second.reset(itemID: id)
+    await #expect(throws: ClientError.sessionChanged) {
+        try await first.save(itemID: id, kind: .comic, position: .init(value: 3))
+    }
+    #expect(try store.load().pending[id]?.reset == true)
+}
+
+@Test func sparseTrackerNamesDoNotDiscardTheList() throws {
+    let data = Data(#"{"entries":[{"id":7,"title":null,"names":[null,"Alternate"],"authors":[null]}]}"#.utf8)
+    let entries = try JSONDecoder().decode(TrackerEntries.self, from: data).entries
+    #expect(entries.first?.names == ["Alternate"])
+    #expect(entries.first?.authors.isEmpty == true)
+}
+
+@Test func offlinePagesResumeAndPublishAtomically() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let account = root.appending(path: "a")
+    var library = try OfflineLibrary(account: account)
+    let item = LibraryItem(id: "book", kind: .ebook, files: [.init(name: "a.epub"), .init(name: "b.epub")])
+    try library.update([item])
+    let pending = try library.prepare(item, options: .init(width: 1200, layout: "360x780x20"))
+    let host = "offline.example"
+    let paths = Mutex<[String]>([])
+    StubProtocol.register(host) { request in
+        let url = try #require(request.url)
+        #expect(url.query?.contains("layout=360x780x20") == true)
+        let attempt = paths.withLock { $0.append(url.path); return $0.count }
+        if attempt == 3 { throw URLError(.notConnectedToInternet) }
+        return .init(status: 200, body: #"{"count":2,"text":"\#(url.path)"}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host)
+    await #expect(throws: URLError.self) { try await pending.transfer(client: client) { _ in } }
+    library = try OfflineLibrary(account: account)
+    #expect(library.items == [item])
+    #expect(library.titles[item.id]?.complete == false)
+    #expect(try OfflineLibrary(account: root.appending(path: "b")).titles.isEmpty)
+    let resumed = try library.prepare(item, options: .init(width: 800))
+    #expect(resumed.options.width == 1200)
+    let result = try await resumed.transfer(client: client) { _ in }
+    #expect(paths.withLock { $0.count } == 5)
+    #expect(try OfflineLibrary(account: account).titles[item.id]?.complete == false)
+    try library.publish(result)
+    let local = try #require(try OfflineLibrary(account: account).titles[item.id])
+    #expect(local.complete)
+    #expect(try await local.page(file: 1, page: 1).text == "/reader/book/1/1")
+    try library.update([])
+    #expect(try OfflineLibrary(account: account).titles.isEmpty)
+    #expect(throws: CancellationError.self) { try library.publish(result) }
+}
+
+@Test func offlineAudioFilesAndTimeline() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var library = try OfflineLibrary(account: root)
+    let item = LibraryItem(id: "audio", kind: .audio, files: [.init(ext: ".mp3"), .init(ext: "m4b")])
+    let host = "audio-cache.example"
+    StubProtocol.register(host) { request in
+        let path = try #require(request.url?.path)
+        if path == "/timeline/audio" {
+            return .init(status: 200, body: #"{"tracks":[{"duration":10},null]}"#)
+        }
+        return .init(status: 200, body: path)
+    }
+    defer { StubProtocol.unregister(host) }
+    let pending = try library.prepare(item, options: .init())
+    #expect(pending.audio(0) == nil)
+    let client = try stubClient(host: host)
+    try library.publish(await pending.transfer(client: client) { _ in })
+    let restored = try #require(try OfflineLibrary(account: root).titles[item.id])
+    #expect(try restored.timeline().tracks.first??.duration == 10)
+    for index in 0...1 {
+        let path = try #require(restored.audio(index))
+        #expect(try String(contentsOf: path, encoding: .utf8) == "/media/audio/\(index)")
+    }
+    try library.remove(item.id)
+    #expect(try OfflineLibrary(account: root).titles.isEmpty)
+}
+
+@Test func offlineIdentitySurvivesOnlyConnectivityFailure() async throws {
+    let host = "offline-identity.example"
+    let store = MemorySessionStore()
+    store.save(.init(sid: "expired", username: "reader", expiresAt: .distantPast), origin: "https://" + host)
+    let client = try stubClient(host: host, store: store)
+    StubProtocol.register(host) { request in
+        #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+        throw URLError(.notConnectedToInternet)
+    }
+    defer { StubProtocol.unregister(host) }
+    do {
+        _ = try await client.validateSession()
+        Issue.record("Expected an offline error")
+    } catch let error as URLError { #expect(error.isConnectivityFailure) }
+    #expect(await client.storedUsername == "reader")
+    #expect(!URLError(.serverCertificateUntrusted).isConnectivityFailure)
+    StubProtocol.register(host) { _ in .init(status: 401) }
+    await #expect(throws: ClientError.unauthorized(nil)) { try await client.validateSession() }
+    #expect(await client.storedUsername == nil)
+}
+
+@Test func offlineCancellationAndOriginalFileFallback() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var library = try OfflineLibrary(account: root)
+    let item = LibraryItem(id: "comic", kind: .comic, files: [.init(name: "one.CBR"), .init(ext: "cbz")])
+    let host = "cancel.example"
+    StubProtocol.register(host) { request in
+        if request.url?.path == "/media/comic/0" { return .init(status: 200, body: "original") }
+        #expect(request.url?.path == "/reader/comic/1/0")
+        return .init(status: 200, body: #"{"count":1,"image":"data:image/png;base64,YQ=="}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host)
+    let pending = try library.prepare(item, options: .init())
+    let transfer = Task {
+        try await pending.transfer(client: client) { fraction in
+            if fraction >= 0.5 { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+    }
+    await #expect(throws: CancellationError.self) { try await transfer.value }
+    #expect(try OfflineLibrary(account: root).titles[item.id]?.complete == false)
+    try library.remove(item.id)
+    let retry = try library.prepare(item, options: .init())
+    #expect(retry.identity != pending.identity)
+    try library.publish(await retry.transfer(client: client) { _ in })
+    let title = try #require(library.titles[item.id])
+    let file = try #require(title.original(0))
+    #expect(try String(contentsOf: file, encoding: .utf8) == "original")
+    #expect(try await title.page(file: 1, page: 0).inlineImage == Data("a".utf8))
+    #expect(title.original(1) == nil)
+}
+
+@Test func offlineFileSurvivesRelocationAndValidatesBeforeInstall() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let manager = FileManager.default
+    defer { try? manager.removeItem(at: root) }
+    let old = root.appending(path: "old")
+    let current = root.appending(path: "new")
+    let path = "account/offline/\(UUID().uuidString)/file-0.mp3"
+    let task = try OfflineFile(destination: old.appending(path: path), root: old)
+    #expect(task.path == path)
+    let file = try OfflineFile(path: task.path, root: current)
+    #expect(file.url.path == current.appending(path: path).path)
+    #expect(throws: ClientError.invalidResourceURL) { try OfflineFile(path: "../" + path, root: current) }
+    #expect(throws: ClientError.invalidResourceURL) { try OfflineFile(destination: file.url, root: old) }
+
+    let directory = file.url.deletingLastPathComponent()
+    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+    let temporary = root.appending(path: "part")
+    let original = try #require(URL(string: "https://books.example/media/id/0"))
+    func install(_ status: Int, final: URL? = nil) throws {
+        let response = HTTPURLResponse(url: final ?? original, statusCode: status, httpVersion: nil, headerFields: nil)
+        try file.install(temporary, original: original, response: response)
+    }
+    try Data().write(to: temporary)
+    #expect(throws: ClientError.invalidResponse) { try install(200) }
+    let bytes = Data("track".utf8)
+    try bytes.write(to: temporary)
+    #expect(throws: ClientError.unauthorized(nil)) { try install(401) }
+    #expect(throws: ClientError.http(status: 206, message: nil)) { try install(206) }
+    #expect(throws: ClientError.invalidResourceURL) {
+        try install(200, final: URL(string: "https://books.example:8443/media/id/0"))
+    }
+    try install(200)
+    #expect(try Data(contentsOf: file.url) == bytes)
+    #expect(!manager.fileExists(atPath: temporary.path))
+    try manager.removeItem(at: directory)
+    try bytes.write(to: temporary)
+    try install(200)
+    #expect(!manager.fileExists(atPath: directory.path))
+}
+
+@Test func offlineFileBatchUsesSessionAndExpiresOnUnauthorized() async throws {
+    struct RejectingDownloader: OfflineFileDownloader {
+        func download(_ files: [URL: URLRequest], progress: @escaping @Sendable (Double) -> Void) async throws {
+            #expect(Set(files.values.compactMap { $0.url?.path }) == ["/media/book/0", "/media/book/2"])
+            #expect(files.values.allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == "sid=reader" })
+            throw ClientError.unauthorized(nil)
+        }
+    }
+
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var library = try OfflineLibrary(account: root)
+    let item = LibraryItem(id: "book", kind: .ebook,
+                           files: [.init(name: "a.azw"), .init(name: "b.epub"), .init(name: "c.azw3")])
+    let title = try library.prepare(item, options: .init())
+    let store = MemorySessionStore()
+    let host = "batch.example"
+    store.save(.init(sid: "reader", username: "reader", expiresAt: .distantFuture), origin: "https://" + host)
+    let client = try stubClient(host: host, store: store)
+    await #expect(throws: ClientError.unauthorized(nil)) {
+        try await title.transfer(client: client, downloader: RejectingDownloader()) { _ in }
+    }
+    #expect(await client.storedUsername == nil)
+    #expect(library.titles[item.id]?.complete == false)
+}

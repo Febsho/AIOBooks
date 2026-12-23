@@ -1,0 +1,88 @@
+name: AIOBooks
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  AIOBooksKit:
+    path: Packages/AIOBooksKit
+targets:
+  AIOBooks:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: [CONTRACTS.md]
+      - Shared/ContinueSnapshot.swift
+    dependencies:
+      - target: ContinueWidget
+        embed: true
+      - package: AIOBooksKit
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Shared/App.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: me.febsho.aiobooks
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationQueriesSchemes: [sidestore]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Book club notes
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [me.febsho.aiobooks.club]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: me.febsho.aiobooks.club
+            UTTypeDescription: Book club notes
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [aioclub]
+        CFBundleURLTypes:
+          - CFBundleURLName: me.febsho.aiobooks.continue
+            CFBundleURLSchemes: [aiobooks]
+        UILaunchScreen: {}
+        LSSupportsOpeningDocumentsInPlace: false
+        NSPhotoLibraryAddUsageDescription: Save comic and manga panels to your photo library.
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes: [audio]
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            localhost:
+              NSExceptionAllowsInsecureHTTPLoads: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+  ContinueWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - Shared/ContinueSnapshot.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.febsho.aiobooks.continue
+        CODE_SIGN_ENTITLEMENTS: Shared/Widget.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Continue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

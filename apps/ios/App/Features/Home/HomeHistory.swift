@@ -1,0 +1,62 @@
+import AIOBooksKit
+import SwiftUI
+
+struct HistoryView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let library = Dictionary(model.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = model.history.days.sorted { left, right in
+            let l = date(left.key, entries: left.value)
+            let r = date(right.key, entries: right.value)
+            return l == r ? left.key > right.key : l > r
+        }.filter { !$0.value.isEmpty }
+        HomePage {
+            Text("On this device").font(.bookCaption).foregroundStyle(.secondary)
+            HomeLibraryStatus()
+            if groups.isEmpty {
+                ContentUnavailableView {
+                    Label("Your reading and listening history will appear here.", systemImage: "clock")
+                }
+            }
+            ForEach(groups, id: \.key) { group in
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(HomeText.date(date(group.key, entries: group.value), "MMMM d, yyyy"))
+                        .font(.shelfHeading).accessibilityAddTraits(.isHeader)
+                    ForEach(group.value.sorted {
+                        $0.value.at == $1.value.at ? $0.key < $1.key : $0.value.at > $1.value.at
+                    }, id: \.key) { row in
+                        historyRow(row.value, item: library[row.key], day: group.key)
+                    }
+                }
+            }
+        }
+        .navigationTitle("History")
+        .livingCanvas()
+        .refreshable { await model.refreshLibrary() }
+    }
+
+    @ViewBuilder private func historyRow(_ entry: ActivityHistory.Entry, item: LibraryItem?, day: String) -> some View {
+        let timestamp = Date(timeIntervalSince1970: Double(entry.at) / 1000)
+        let detail = HomeText.date(timestamp, "h:mm a") + " · " + HomeText.duration(entry.seconds)
+            + (entry.pages == 0 ? "" : " · \(entry.pages) pages")
+        if let item {
+            let source = "home/history/\(day)/" + item.id
+            Button { model.open(item, source: source) } label: {
+                HomeTitleRow(item: item, detail: detail, source: source)
+            }.buttonStyle(HomePressStyle())
+        } else {
+            Text(entry.title + " · " + detail).font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+        }
+    }
+
+    private func date(_ key: String, entries: [String: ActivityHistory.Entry]) -> Date {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        if parts.count == 3,
+           let localDay = Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) {
+            return localDay
+        }
+        return Date(timeIntervalSince1970: Double(entries.values.map(\.at).max() ?? 0) / 1000)
+    }
+}

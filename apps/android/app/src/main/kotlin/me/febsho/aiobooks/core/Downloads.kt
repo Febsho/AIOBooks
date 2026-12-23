@@ -1,0 +1,165 @@
+package me.febsho.aiobooks.core
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.work.*
+import java.io.File
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import me.febsho.aiobooks.design.BookAction
+import me.febsho.aiobooks.kit.*
+
+private fun workName(identity: String) = "offline.$identity"
+private fun AIOBooksClient.credential() = hash(resourceRequest("/").header("Cookie").orEmpty())
+
+class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    private val app = applicationContext as BooksApp
+
+    private fun foreground(title: String): ForegroundInfo {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("offline", "Offline downloads", NotificationManager.IMPORTANCE_LOW))
+        val notification = Notification.Builder(app, "offline").setContentTitle(title)
+            .setContentText("Offline download").setSmallIcon(android.R.drawable.stat_sys_download)
+            .setOngoing(true).setOnlyAlertOnce(true).build()
+        return ForegroundInfo(id.hashCode(), notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            val profile = Profile(requireNotNull(inputData.getString("server")), requireNotNull(inputData.getString("user")))
+            val endpoint = Endpoint(profile.server)
+            val client = app.client(endpoint, profile.username)
+            val library = app.library(profile.accountID)
+            val title = synchronized(library) {
+                library.titles.values.find { it.identity == inputData.getString("identity") }
+            } ?: return@withContext Result.failure()
+            if (title.complete) return@withContext Result.success()
+            if (client.credential() != inputData.getString("credential")) throw ClientError.sessionChanged
+            // A background restart may have no foreground service launch exemption.
+            try { setForeground(foreground(title.item.title)) } catch (_: IllegalStateException) { ensureActive() }
+            val covers = CoverCache(File(app.noBackupFilesDir, "${profile.accountID}/offline/covers"),
+                listOf(title.item), client, endpoint)
+            try { covers.persist(title.item.cover) } catch (e: ClientError.http) { if (e.status != 404) throw e }
+            var last = 0
+            val result = title.transfer(client) { fraction ->
+                val step = (fraction * 1000).toInt()
+                if (step > last) {
+                    last = step
+                    setProgress(workDataOf("fraction" to fraction))
+                }
+            }
+            ensureActive()
+            library.publish(result)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(workDataOf("error" to errorMessage(e).take(1000),
+                "expired" to (e is ClientError.unauthorized), "credential" to inputData.getString("credential")))
+        }
+    }
+}
+
+fun AppModel.local(id: String) = titles[id]?.takeIf { it.complete }
+
+internal fun AppModel.resumeDownloads() {
+    for ((id, title) in titles) {
+        if (!title.complete && id !in downloadErrors && (!offline || !title.hasRenderedPages))
+            download(title.item, title.options)
+    }
+}
+
+private val AppModel.work get() = WorkManager.getInstance(app)
+
+internal fun AppModel.cancelDownloads() {
+    transfers.values.toList().forEach { it.cancel() }
+    work.cancelAllWorkByTag(accountID)
+}
+
+private fun AppModel.cancelTransfer(id: String, title: OfflineTitle?) {
+    transfers.remove(id)?.cancel()
+    title?.let { work.cancelUniqueWork(workName(it.identity)) }
+    fractions.remove(id)
+    downloadErrors.remove(id)
+}
+
+internal suspend fun AppModel.updateDownloads(items: List<LibraryItem>) {
+    val previous = titles
+    try { withContext(Dispatchers.IO) { downloads.update(items) } } catch (e: Exception) { report(e) }
+    titles = downloads.titles
+    for ((id, title) in previous) if (titles[id]?.identity != title.identity) cancelTransfer(id, title)
+}
+
+fun AppModel.download(item: LibraryItem, options: ReaderOptions = ReaderOptions()) {
+    val id = item.id
+    if (!active || id in transfers || local(id) != null) return
+    fractions[id] = 0.0
+    downloadErrors.remove(id)
+    val transfer = scope.launch(start = CoroutineStart.LAZY) {
+        try {
+            val title = withContext(Dispatchers.IO) { downloads.prepare(item, options) }
+            titles = downloads.titles
+            if (!active || title.complete || titles[id]?.identity != title.identity) return@launch
+            val name = workName(title.identity)
+            val request = OneTimeWorkRequestBuilder<DownloadWorker>().addTag(accountID)
+                .setInputData(workDataOf("identity" to title.identity, "server" to profile.server,
+                    "user" to username, "credential" to client.credential()))
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+            // KEEP reattaches to a job restored by WorkManager after process death.
+            val operation = work.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request)
+            withContext(Dispatchers.IO) { operation.result.get() }
+            val done = work.getWorkInfosForUniqueWorkFlow(name).mapNotNull { list ->
+                list.firstOrNull { !it.state.isFinished } ?: list.find { it.id == request.id } ?: list.lastOrNull()
+            }.first { info ->
+                val value = info.progress.getDouble("fraction", 0.0)
+                if (value > (fractions[id] ?: 0.0)) fractions[id] = value
+                info.state.isFinished
+            }
+            titles = downloads.titles
+            if (!active || titles[id]?.identity != title.identity) return@launch
+            if (local(id) != null) playback.useDownload(id)
+            else if (done.state == WorkInfo.State.FAILED) {
+                val data = done.outputData
+                if (data.getBoolean("expired", false) && data.getString("credential") == client.credential())
+                    expired(ClientError.unauthorized())
+                else downloadErrors[id] = data.getString("error") ?: "Download failed."
+            }
+        } catch (e: Exception) {
+            ensureActive()
+            if (!expired(e)) downloadErrors[id] = errorMessage(e)
+        } finally {
+            if (transfers[id] === coroutineContext[kotlinx.coroutines.Job]) {
+                transfers.remove(id)
+                fractions.remove(id)
+            }
+        }
+    }
+    transfers[id] = transfer
+    transfer.start()
+}
+
+fun AppModel.removeDownload(id: String) {
+    cancelTransfer(id, titles[id])
+    scope.launch {
+        try {
+            withContext(Dispatchers.IO) { downloads.remove(id) }
+            titles = downloads.titles
+        } catch (e: Exception) { report(e) }
+    }
+}
+
+fun AppModel.downloadActions(item: LibraryItem, options: ReaderOptions = ReaderOptions()): List<BookAction> = buildList {
+    val id = item.id
+    if (local(id) != null) add(BookAction("Remove download", Icons.Default.RemoveCircleOutline) { removeDownload(id) })
+    else {
+        downloadErrors[id]?.let { add(BookAction(it, enabled = false) {}) }
+        if (id !in fractions) add(BookAction(if (id in titles) "Resume download" else "Download",
+            Icons.Default.ArrowCircleDown) { download(item, options) })
+        if (id in fractions || id in titles) add(BookAction("Cancel download", Icons.Default.Cancel) { removeDownload(id) })
+    }
+}

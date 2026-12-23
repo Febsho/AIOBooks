@@ -1,0 +1,249 @@
+import CryptoKit
+import AIOBooksKit
+import ImageIO
+import SwiftUI
+
+actor CoverCache {
+  private final class Entry {
+    let image: UIImage
+    let limit: Int
+    init(_ image: UIImage, limit: Int) { self.image = image; self.limit = limit }
+  }
+  private let images = NSCache<NSString, Entry>()
+  // The actual bitmap may come from an alternate URL or a newer edition.
+  // Weak keys can't keep evicted covers alive or reuse another image's palette.
+  private let palettes = NSMapTable<UIImage, NSArray>(keyOptions: [.weakMemory, .objectPointerPersonality],
+                                                     valueOptions: .strongMemory)
+  func palette(image: UIImage) -> [CatalogCoverColor] {
+    if let colors = palettes.object(forKey: image) as? [CatalogCoverColor] {
+      return colors
+    }
+    let colors = image.cgImage.map(CatalogArtwork.extractColors) ?? []
+    palettes.setObject(colors as NSArray, forKey: image)
+    return colors
+  }
+  private let external: URLSession
+  private let directory: URL
+  private var paths: Set<String>
+  init(directory: URL, items: [LibraryItem]) {
+    self.directory = directory
+    paths = Set(items.map(\.cover))
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let config = URLSessionConfiguration.ephemeral
+    config.urlCache = nil
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    external = URLSession(configuration: config)
+    images.countLimit = 120
+    images.totalCostLimit = 32 * 1024 * 1024
+  }
+  private struct Request {
+    let token: UUID
+    let task: Task<Void, Never>
+    var limit: Int
+    var waiters: [UUID: CheckedContinuation<UIImage?, Error>]
+  }
+  private var pending: [String: Request] = [:]
+
+  func cached(_ path: String, limit: Int) -> UIImage? {
+    guard let entry = images.object(forKey: path as NSString), entry.limit >= limit else { return nil }
+    return entry.image
+  }
+
+  func image(_ path: String, client: AIOBooksClient, limit: Int = 800) async throws -> UIImage? {
+    guard !path.isEmpty else { return nil }
+    try Task.checkCancellation()
+    if let image = cached(path, limit: limit) { return image }
+    // A catalog fallback may win while another view still needs the preview.
+    // Cancel each waiter independently so the race can finish immediately.
+    let id = UUID()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if let current = pending[path]?.limit {
+          pending[path]?.limit = max(current, limit)
+          pending[path]?.waiters[id] = continuation
+          return
+        }
+        let token = UUID()
+        let task = Task {
+          let result: Result<UIImage?, Error>
+          do {
+            let data = try await load(path, client: client)
+            try Task.checkCancellation()
+            guard let request = pending[path], request.token == token else { return }
+            result = .success(data.flatMap { thumbnail($0, limit: request.limit) })
+          } catch { result = .failure(error) }
+          guard pending[path]?.token == token, let request = pending.removeValue(forKey: path)
+          else { return }
+          if case .success(let image?) = result, let bitmap = image.cgImage {
+            images.setObject(Entry(image, limit: request.limit), forKey: path as NSString,
+                             cost: bitmap.bytesPerRow * bitmap.height)
+          }
+          for waiter in request.waiters.values { waiter.resume(with: result) }
+        }
+        pending[path] = Request(token: token, task: task, limit: limit, waiters: [id: continuation])
+      }
+    } onCancel: {
+      Task { await self.cancel(path, id: id) }
+    }
+  }
+
+  private func cancel(_ path: String, id: UUID) {
+    pending[path]?.waiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+    if pending[path]?.waiters.isEmpty == true { pending.removeValue(forKey: path)?.task.cancel() }
+  }
+
+  func cancelPending() {
+    for path in Array(pending.keys) { cancelRequest(path) }
+  }
+
+  private func cancelRequest(_ path: String) {
+    guard let request = pending.removeValue(forKey: path) else { return }
+    request.task.cancel()
+    for waiter in request.waiters.values { waiter.resume(throwing: CancellationError()) }
+  }
+
+  private func file(_ path: String) -> URL {
+    directory.appending(path: SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined())
+  }
+
+  func persist(_ path: String, client: AIOBooksClient) async throws {
+    guard !path.isEmpty else { return }
+    paths.insert(path)
+    if !FileManager.default.fileExists(atPath: file(path).path) {
+      _ = try await load(path, client: client)
+    }
+  }
+
+  func update(_ items: [LibraryItem], client: AIOBooksClient) async {
+    let next = Set(items.map(\.cover))
+    for path in paths.subtracting(next) { invalidate(path) }
+    paths = next
+    for path in next where !path.isEmpty && paths.contains(path) {
+      if Task.isCancelled { return }
+      if !FileManager.default.fileExists(atPath: file(path).path) {
+        try? await persist(path, client: client)
+      }
+    }
+  }
+
+  private func load(_ path: String, client: AIOBooksClient) async throws -> Data? {
+    try Task.checkCancellation()
+    if paths.contains(path), let data = try? Data(contentsOf: file(path)) { return data }
+    let data: Data
+    if let key = Int(path) {
+      data = try await client.coverPreview(key: key).data
+    } else if let url = URL(string: path), url.scheme == "https", url.host != client.server.url.host
+    {
+      // Apple's artwork host renders any size from the same address.
+      let sharp = url.host?.hasSuffix("mzstatic.com") == true
+        ? URL(string: path.replacingOccurrences(of: "400x400", with: "1200x1200")) ?? url : url
+      let (bytes, response) = try await external.data(from: sharp)
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+      data = bytes
+    } else {
+      data = try await client.resource(path).data
+    }
+    if paths.contains(path), CGImageSourceCreateWithData(data as CFData, nil) != nil {
+      try data.write(to: file(path), options: .atomic)
+    }
+    return data
+  }
+
+  private func thumbnail(_ data: Data, limit: Int) -> UIImage? {
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: limit,
+    ]
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+      min(bitmap.width, bitmap.height) > 8
+    else { return nil }
+    return UIImage(cgImage: bitmap)
+  }
+  func invalidate(_ path: String) {
+    try? FileManager.default.removeItem(at: file(path))
+    cancelRequest(path)
+    images.removeObject(forKey: path as NSString)
+  }
+}
+
+struct CoverView: View {
+  let path: String
+  let title: String
+  let author: String
+  let kind: BookKind
+  var source: String? = nil
+  var natural = false
+  var illuminate = false
+  var pixelLimit = 800
+  @State private var tones: [Color] = []
+  @Environment(AppModel.self) private var model
+  @Environment(\.coverNamespace) private var zoom
+  @Environment(\.reducedMotion) private var reduce
+  @State private var loaded: (String, UIImage)?
+  var body: some View {
+    Group {
+      if natural {
+        // Keep the grid stable during decoding, but zoom from the bitmap's actual frame.
+        Color.clear.aspectRatio(kind == .audio ? 1 : 0.65, contentMode: .fit)
+          .overlay(alignment: .top) { art }
+      } else {
+        art
+      }
+    }
+    .accessibilityElement(children: .ignore).accessibilityLabel(title + ", " + author)
+    .preference(key: ArtworkLight.self, value: illuminate ? tones : [])
+    .task(id: illuminate ? loaded?.1 : nil) {
+      guard illuminate, let loaded, loaded.0 == path else { return }
+      let colors = await model.covers.palette(image: loaded.1)
+      if !Task.isCancelled { tones = colors.map(\.color) }
+    }
+    .onDisappear { loaded = nil }
+    .task(id: path) {
+      if loaded?.0 != path { loaded = nil; tones = [] }
+      do {
+        let image = try await model.covers.image(path, client: model.client, limit: pixelLimit)
+        try Task.checkCancellation()
+        withAnimation(reduce ? nil : .easeOut(duration: 0.22)) { loaded = image.map { (path, $0) } }
+      } catch { model.expired(error) }
+    }
+  }
+  @ViewBuilder private var art: some View {
+    if let zoom, let source, !reduce {
+      jacket.matchedTransitionSource(id: source, in: zoom)
+    } else {
+      jacket
+    }
+  }
+  private var jacket: some View {
+    let size = natural && loaded?.0 == path ? loaded?.1.size : nil
+    let hue = Double(title.utf8.reduce(0) { ($0 * 31 + Int($1)) % 360 }) / 360
+    return Rectangle().fill(
+      LinearGradient(
+        colors: [
+          Color(hue: hue, saturation: 0.55, brightness: 0.62),
+          Color(hue: hue, saturation: 0.78, brightness: 0.21),
+        ], startPoint: .topLeading, endPoint: .bottomTrailing)
+    )
+    .aspectRatio(
+      size.map { $0.width / $0.height } ?? (kind == .audio ? 1 : 0.68), contentMode: .fit
+    )
+    .overlay {
+      if let loaded, loaded.0 == path {
+        Image(uiImage: loaded.1).resizable().scaledToFill()
+      } else {
+        VStack(spacing: 8) {
+          Text(title).font(.system(.headline, design: .serif)).lineLimit(4)
+          Capsule().frame(width: 24, height: 2)
+          Text(author).font(.caption).lineLimit(2)
+        }.minimumScaleFactor(0.55).foregroundStyle(.white).multilineTextAlignment(.center).padding(
+          8)
+      }
+    }
+    .clipShape(.rect(cornerRadius: 10))
+    .overlay { RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.15)) }
+    .background { RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.18)).shadow(radius: 3, y: 2) }
+  }
+}

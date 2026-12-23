@@ -3,6 +3,8 @@ name: Publish Docker image
 on:
   push:
     branches: [main]
+    # The native apps live in apps/ and are not part of the image.
+    paths-ignore: ['apps/**', '.dockerignore', '.github/workflows/publish-image.yml']
     tags: ['v*']
   workflow_dispatch:
 
