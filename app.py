@@ -755,7 +755,8 @@ def download_sources(x,alternatives,tmp,update):
         update(None,'Source '+str(n+1)+' is downloading')
         try:
             p.download(source['id'],tmp,source['kind'],update,
-                       torrent_url=source.get('_torrentUrl'),torrent_shared=source.get('_torrentShared',False))
+                       torrent_url=source.get('_torrentUrl'),torrent_shared=source.get('_torrentShared',False),
+                       torrent_hash=source.get('_torrentHash'))
             if not any(Path(tmp).iterdir()):
                 raise p.UsenetFailed('No supported book files found')
             return

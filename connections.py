@@ -152,7 +152,8 @@ def direct(src,q,kind,broad=False,protocol='usenet'):
             url=download_link(src,x['downloadUrl'])
             if protocol=='torrent':
                 yield dict(p._result(x['title'],x.get('size') or 0,'Torrent · '+src['name']+' / '+x.get('indexer',''),('torrent',url),kind),
-                            _torrentUrl=url,_torrentShared=bool(src.get('shared')))
+                            _torrentUrl=url,_torrentShared=bool(src.get('shared')),
+                            _torrentHash=(x.get('infoHash') or '').lower())
             else:
                 yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('shared-nzb' if src.get('shared') else 'direct',url),kind)
         return

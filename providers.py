@@ -270,12 +270,17 @@ def _stage(kind, ident, folder, ext, update):
                 if file.get('size') and out.tell() != int(file['size']):
                     raise RuntimeError('File size mismatch.')
 
-def torrent_download(id,folder,ext,update,torrent_url=None,torrent_shared=False):
+def torrent_download(id,folder,ext,update,torrent_url=None,torrent_shared=False,torrent_hash=None):
     import qbt
-    update(None,'Fetching authenticated torrent from Prowlarr')
-    raw=torrent_payload(id,torrent_url,torrent_shared)
-    digest=qbt.add_file(raw,'mam-'+qbt.info_hash(raw)[:12]+'.torrent')
-    update(4,'Torrent added to qBittorrent · waiting for the book files')
+    digest=torrent_hash if re.fullmatch('[a-f0-9]{40}',torrent_hash or '') else ''
+    existing=qbt.request('info',hash=digest) if digest else None
+    if not existing:
+        update(None,'Fetching authenticated torrent from Prowlarr')
+        raw=torrent_payload(id,torrent_url,torrent_shared)
+        digest=qbt.add_file(raw,'mam-'+qbt.info_hash(raw)[:12]+'.torrent')
+        update(4,'Torrent added to qBittorrent · waiting for the book files')
+    else:
+        update(4,'Using the torrent already in qBittorrent')
     deadline=time.monotonic()+7*24*3600
     found_deadline=time.monotonic()+30
     while True:
@@ -341,12 +346,12 @@ def nzb(id):
 def extensions(kind):
     return AUDIO if kind=='audio' else COMIC|{'.pdf'} if kind=='comic' else EBOOK-COMIC
 
-def download(id, folder,kind,update,torrent_url=None,torrent_shared=False):
+def download(id, folder,kind,update,torrent_url=None,torrent_shared=False,torrent_hash=None):
     if torrent_url:
         folder=Path(folder)
         folder.mkdir(parents=True,exist_ok=True)
         if folder.is_symlink() or any(folder.iterdir()):raise RuntimeError('Destination folder must be empty.')
-        return torrent_download(id,folder,extensions(kind),update,torrent_url,torrent_shared)
+        return torrent_download(id,folder,extensions(kind),update,torrent_url,torrent_shared,torrent_hash)
     with _lock:
         expiry, ref = _refs.get(id, (0, None))
     if expiry <= time.monotonic():
