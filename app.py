@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releases,folders
 import server
 import profiles
-import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
+import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile,qbt
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
@@ -661,6 +661,15 @@ def search():
                 add('Usenet · '+name,('prowlarr',request.profile,ident,k,broad),lambda k=k,ident=ident:p._newznab(term,k,broad,ident))
             for src in own:
                 add(src['name'],('own',request.profile,src['id'],src['url'],k,broad),lambda k=k,src=src:connections.direct(src,term,k,broad))
+            # Private torrent trackers are profile-scoped through each user's Prowlarr connection.
+            for src in own:
+                if src.get('type')=='prowlarr':
+                    add('Torrent · '+src['name'],('own-torrent',request.profile,src['id'],k,broad),
+                        lambda k=k,src=src:connections.direct(src,term,k,broad,'torrent'))
+            if os.getenv('NEWZNAB_URL') and os.getenv('NEWZNAB_API_KEY'):
+                host_indexer=dict(type='prowlarr',name='Host Prowlarr',url=os.environ['NEWZNAB_URL'].rstrip('/'),key=os.environ['NEWZNAB_API_KEY'],shared=True)
+                add('Host torrents',('host-torrent',request.profile,k,broad),
+                    lambda k=k:connections.direct(host_indexer,term,k,broad,'torrent'))
         return jobs
     own=connections.read()['sources']
     own_torbox=connections.own().get('torbox')
@@ -1348,6 +1357,29 @@ def download():
 def status():
     mine=profiles.key()
     with gate:return jsonify(jobs=[{k:v for k,v in j.items() if k!='user'} for j in reversed(jobs.values()) if j.get('user','')==mine])
+
+@app.post('/seed')
+def seed_api():
+    d=request.json;action=d.get('action')
+    try:
+        if action=='add':
+            ident=string_field(d,'id')
+            result=request.user.get('results',{}).get(ident)
+            if not result or not result.get('source','').startswith('Torrent ·'):
+                return jsonify(error='Search for a torrent result again.'),400
+            qbt.request('add-url',url=p.torrent_link(ident))
+            return jsonify(ok=True)
+        if not profiles.is_host():return jsonify(error='Only server admins can manage seeding.'),403
+        if action=='list':return jsonify(torrents=qbt.request('list'))
+        if action=='add-magnet':
+            link=string_field(d,'url')
+            if not link.startswith('magnet:?xt=urn:btih:') or len(link)>4096:return jsonify(error='Enter a valid magnet link.'),400
+            qbt.request('add-url',url=link);return jsonify(ok=True)
+        if action in ('pause','resume','delete'):
+            qbt.request(action,hash=string_field(d,'hash'));return jsonify(ok=True)
+        return jsonify(error='Unknown seeding action.'),400
+    except Exception as e:
+        return jsonify(error=str(e)[:180]),502
 
 def forget_profile(name):
     with gate:

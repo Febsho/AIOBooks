@@ -1,4 +1,22 @@
 services:
+  aiobooks-qbt:
+    image: lscr.io/linuxserver/qbittorrent:5.0.4
+    restart: unless-stopped
+    environment:
+      PUID: "1001"
+      PGID: "1001"
+      TZ: Europe/Berlin
+      WEBUI_PORT: "8080"
+      TORRENTING_PORT: "6881"
+    volumes:
+      - ./data/qbittorrent:/config
+      - ./data/torrents:/seed
+    ports:
+      - "6881:6881/tcp"
+      - "6881:6881/udp"
+    labels:
+      - "traefik.enable=false"
+    networks: [aio]
   aiobooks-sab:
     image: lscr.io/linuxserver/sabnzbd:latest
     restart: unless-stopped
@@ -17,6 +35,7 @@ services:
       - ./data/library:/local
       - ./data/settings:/settings
       - ./data/inbox:/downloads
+      - ./data/torrents:/seed
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.aiobooks.rule=Host(`${AIOBOOKS_HOSTNAME}`)"

@@ -117,12 +117,12 @@ def prowlarr(src,path,params=None):
     return data
 
 _enabled={}
-def enabled(src):
-    cached=_enabled.get((src['url'],src['key']))
+def enabled(src,protocol='usenet'):
+    cached=_enabled.get((src['url'],src['key'],protocol))
     if cached and cached[0]>time.monotonic():return cached[1]
-    ids=[i['id'] for i in prowlarr(src,'indexer') if i.get('enable') and i.get('protocol')=='usenet']
-    if not ids:raise RuntimeError('No active Usenet indexers in Prowlarr')
-    _enabled[src['url'],src['key']]=(time.monotonic()+300,ids)
+    ids=[i['id'] for i in prowlarr(src,'indexer') if i.get('enable') and i.get('protocol')==protocol]
+    if not ids:raise RuntimeError('No active '+protocol+' indexers in Prowlarr')
+    _enabled[src['url'],src['key'],protocol]=(time.monotonic()+300,ids)
     return ids
 
 def download_link(src,link):
@@ -138,16 +138,19 @@ def query(src,q,cat):
     if root.tag.endswith('error'):raise RuntimeError('Newznab error '+str(root.get('code',''))+' · Check API key and account limits')
     if not root.tag.endswith('rss'):raise ValueError()
     return root.findall('.//item')
-def direct(src,q,kind,broad=False):
+def direct(src,q,kind,broad=False,protocol='usenet'):
     import providers as p
     cats=p.CATEGORIES[broad][kind]
     cat=','.join(map(str,cats))
     if src.get('type')=='prowlarr':
-        params=dict(query=q,categories=cats,type='search',limit=100,indexerIds=enabled(src))
+        params=dict(query=q,categories=cats,type='search',limit=100,indexerIds=enabled(src,protocol))
         for x in prowlarr(src,'search',params):
-            if not x.get('downloadUrl') or x.get('protocol','usenet')!='usenet' or not p.usable(x['title'],kind):continue
+            if not x.get('downloadUrl') or x.get('protocol',protocol)!=protocol or (protocol=='usenet' and not p.usable(x['title'],kind)):continue
             url=download_link(src,x['downloadUrl'])
-            yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('shared-nzb' if src.get('shared') else 'direct',url),kind)
+            if protocol=='torrent':
+                yield p._result(x['title'],x.get('size') or 0,'Torrent · '+src['name']+' / '+x.get('indexer',''),('torrent',url),kind)
+            else:
+                yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('shared-nzb' if src.get('shared') else 'direct',url),kind)
         return
     for i in query(src,q,cat):
         enc=i.find('enclosure')
@@ -321,7 +324,12 @@ def install(app):
                     return jsonify(ok=True)
                 if not key:raise RuntimeError('Enter an API key.')
                 src=dict(type=kind,name=d['name'].strip()[:60] or u.hostname,url=url,key=key,id=old['id'] if old else secrets.token_hex(8))
-                if kind=='prowlarr':enabled(src)
+                if kind=='prowlarr':
+                    available=False
+                    for protocol in ('usenet','torrent'):
+                        try:enabled(src,protocol);available=True
+                        except RuntimeError:pass
+                    if not available:raise RuntimeError('No active Usenet or torrent indexers in Prowlarr')
                 else:query(src,'Odyssey',3030)
             elif kind=='server':
                 server_action(d,editing,action,key)

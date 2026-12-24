@@ -1468,6 +1468,10 @@ async function reviewDownload(btn,r,another=false){
    if(stream)window.primeAudio?.();
    leaveReview();
    try{
+     if(r.source?.startsWith('Torrent ·')){
+       await api('/seed',{action:'add',id:r.id});
+       transfers.delete(r.id);paintDownload(btn);notify('Added to qBittorrent for seeding');return
+     }
      const result=await api('/download',payload);
      if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
      transfers.set(r.id,{active:true,id:result.jobId});

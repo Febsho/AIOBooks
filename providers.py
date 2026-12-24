@@ -301,6 +301,14 @@ def download(id, folder,kind,update):
     except Exception:
         raise RuntimeError('Download failed. Check provider and free space.') from None
 
+def torrent_link(id):
+    """Return a short-lived tracker download URL from this profile's latest search."""
+    with _lock:
+        expiry, ref = _refs.get(id, (0, None))
+    if expiry <= time.monotonic() or not ref or ref[0] != 'torrent':
+        raise RuntimeError('Torrent result expired. Search again.')
+    return ref[1]
+
 def librivox(q,lang):
     term=re.sub(r'[^\w -]',' ',q).strip()
     if not term:return

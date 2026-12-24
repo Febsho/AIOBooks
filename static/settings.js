@@ -351,7 +351,31 @@ function serverSettings(){
      try{serverData=await api('/server',{action:'save',downloader:downloader.value,download_dir:folder.value,sab_url:sabUrl.value,sab_key:sabKey.value,abs_url:absUrl.value,abs_key:absKey.value,abs_library:absLib.value});fill();notify('Server settings saved.')}
      catch(err){message.textContent=err.message;save.disabled=false}
    };
-   content.replaceChildren(form,accounts(fill))
+   const seeding=group('Seeding',text('p','Torrents added from search stay in qBittorrent. Admins can pause, resume, or remove them here.','prefLabel'));
+   const seedBody=inside(seeding),magnet=field('Add magnet link','text'),seedMessage=text('p','','prefLabel'),seedRows=text('div');
+   const addMagnet=button('Add to qBittorrent',async()=>{
+     addMagnet.disabled=true;seedMessage.textContent='Adding …';
+     try{await api('/seed',{action:'add-magnet',url:magnet.value.trim()});magnet.value='';seedMessage.textContent='Added.';await refreshSeeds()}
+     catch(error){seedMessage.textContent=error.message}
+     finally{addMagnet.disabled=false}
+   });
+   const refreshSeeds=async()=>{
+     try{
+       const result=await api('/seed',{action:'list'});seedRows.replaceChildren();
+       for(const torrent of result.torrents){
+         const line=text('div','','connectionRow'),info=text('div','','info');
+         info.append(text('strong',torrent.name),text('div',Math.round(torrent.progress*100)+'% · ↑ '+formatBytes(torrent.upspeed)+'/s · '+torrent.state,'small'));
+         line.append(info);
+         const action=(label,name)=>line.append(button(label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}}));
+         if(torrent.state==='pausedDL'||torrent.state==='pausedUP')action('Resume','resume');else action('Pause','pause');
+         action('Remove','delete');seedRows.append(line)
+       }
+       if(!result.torrents.length)seedRows.append(text('p','No active torrents.','prefLabel'))
+     }catch(error){seedRows.replaceChildren(text('p',error.message,'prefLabel'))}
+   };
+   function formatBytes(value){return value>=1048576?(value/1048576).toFixed(1)+' MiB':Math.round(value/1024)+' KiB'}
+   const refresh=button('Refresh',refreshSeeds);seedBody.append(magnet,addMagnet,seedMessage,refresh,seedRows);
+   content.replaceChildren(form,accounts(fill),seeding);refreshSeeds()
  };
  content.append(text('p','Loading …','prefLabel'));
  return {box,load:()=>api('/server').then(r=>{serverData=r;fill()}).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
