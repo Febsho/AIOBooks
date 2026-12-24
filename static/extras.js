@@ -75,7 +75,17 @@ function badgeCard(streak){
  draw();check().then(draw);
  return box
 }
+function countUp(element){
+ const final=element.textContent,start=performance.now();
+ const step=now=>{
+   const t=Math.min(1,(now-start)/900);
+   element.textContent=t<1?final.replace(/\d+/g,n=>String(Math.round(n*(1-(1-t)**3)))):final;
+   if(t<1&&element.isConnected)requestAnimationFrame(step)
+ };
+ requestAnimationFrame(step)
+}
 function statistics(root,streak){
+ if(!still())root.querySelectorAll('.dTile strong').forEach(countUp);
  const actions=node('div','actions extraActions');
  actions.append(press('Quotes ('+bookmarks.quotes().length+')',()=>showQuotes()));
  const share=press('',async()=>{try{together((await api('/together',{share:!sharing})).share)}catch(e){notify(e.message)}});
@@ -170,9 +180,25 @@ async function companions(){
 }
 
 // ---- A book that opens ----
+let opened=null;
+function closeBook(){
+ const from=opened;opened=null;
+ if(!from||still())return;
+ const {rect,image}=from,stage=node('div','bookOpen'),book=node('div','bookLeaf'),page=node('div','bookPaper'),front=image.cloneNode();
+ stage.setAttribute('aria-hidden','true');book.append(page,front);stage.append(book);document.body.append(stage);
+ Object.assign(book.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
+ const scale=Math.min(innerWidth*.7/rect.width,innerHeight*.75/rect.height);
+ const x=innerWidth/2-rect.left-rect.width/2,y=innerHeight/2-rect.top-rect.height/2;
+ const middle='translate('+x+'px,'+y+'px) scale('+scale+')';
+ front.animate([{transform:'rotateY(-165deg)'},{transform:'rotateY(0)'}],{duration:380,easing:'ease-in-out',fill:'both'});
+ book.animate([{transform:middle},{transform:'none'}],{delay:340,duration:300,easing:'cubic-bezier(.2,.7,.2,1)',fill:'both'});
+ stage.animate([{opacity:1},{opacity:1,offset:.85},{opacity:0}],{duration:720,fill:'forwards'}).onfinish=()=>stage.remove();
+ setTimeout(()=>stage.remove(),1100)
+}
 function openBook(cover){
  const rect=cover?.getBoundingClientRect?.(),image=cover?.querySelector?.('img');
  if(still()||!rect?.width||!image)return;
+ opened={rect,image};
  const stage=node('div','bookOpen'),book=node('div','bookLeaf'),page=node('div','bookPaper'),front=image.cloneNode();
  stage.setAttribute('aria-hidden','true');book.append(page,front);stage.append(book);reader.append(stage);
  Object.assign(book.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
@@ -227,8 +253,8 @@ document.addEventListener('click',e=>{
 });
 
 setInterval(()=>{if(!document.hidden&&owner()){companions();ring()}},1000);
-reader.addEventListener('close',()=>{saveSelection.hidden=true;setTimeout(check,1500)});
+reader.addEventListener('close',()=>{closeBook();saveSelection.hidden=true;setTimeout(check,1500)});
 player.addEventListener('close',()=>setTimeout(check,1500));
 addEventListener('mediaLogout',()=>{badges=[];sharing=false;shownItem=''});
-return {statistics,goal,openBook,showQuotes,readerMark,check}
+return {downloaded(){toast('Download finished');buzz([15,40,15])},statistics,goal,openBook,showQuotes,readerMark,check}
 })();

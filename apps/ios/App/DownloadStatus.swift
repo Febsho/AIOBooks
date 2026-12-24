@@ -15,6 +15,7 @@ struct DownloadStatus: ViewModifier {
 
   func body(content: Content) -> some View {
     content.task(id: state) { await show(state) }
+      .sensoryFeedback(.success, trigger: model.finishedDownloads)
   }
 
   private nonisolated func show(_ state: DownloadActivity.ContentState?) async {

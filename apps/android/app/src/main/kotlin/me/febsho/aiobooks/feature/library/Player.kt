@@ -1,6 +1,7 @@
 package me.febsho.aiobooks.feature.library
 
 import me.febsho.aiobooks.feature.extras.SoundWave
+import me.febsho.aiobooks.feature.extras.popWhen
 import me.febsho.aiobooks.feature.extras.SleepRing
 import me.febsho.aiobooks.feature.extras.TogetherLine
 import androidx.compose.animation.core.animateFloatAsState
@@ -267,7 +268,8 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
 
                     }
                     if (p.sections > 0) GlassIconButton(Icons.Default.FormatListBulleted, "Chapters", { chapters = true })
-                    GlassIconButton(Icons.Default.Bookmark, "Bookmarks", { bookmarks = true })
+                    GlassIconButton(Icons.Default.Bookmark, "Bookmarks", { bookmarks = true },
+                        Modifier.popWhen(model.account.bookmarks.bookmarks(item.id).size))
                 }
                 p.nextTitle?.let { next ->
                     FormRow("Next in series", subtitle = next.title, icon = Icons.Default.SkipNext, onClick = p::openNext)

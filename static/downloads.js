@@ -125,6 +125,7 @@ const offlineTitles=(()=>{
      }
      await navigator.serviceWorker.ready;
      row.state='Downloaded';delete row.done;persist();
+     window.extras?.downloaded();
      window.refreshLibraryFromJobs?.()
    }catch(error){
      if(row.state==='Downloading'){row.state=run.signal.aborted?'Paused':'Failed';row.error=run.signal.aborted?'':error.message}

@@ -333,3 +333,35 @@ struct BookOpening: ViewModifier {
     }
   }
 }
+
+/// The numbers of a statistic run up from zero.
+struct CountingText: View {
+  let value: String
+  @Environment(\.reducedMotion) private var reduce
+  @State private var progress = 0.0
+
+  var body: some View {
+    Color.clear.modifier(Counting(value: value, progress: reduce ? 1 : progress))
+      .onAppear { withAnimation(.easeOut(duration: 0.9)) { progress = 1 } }
+      .accessibilityLabel(value)
+  }
+
+  private struct Counting: ViewModifier, @MainActor Animatable {
+    let value: String
+    var progress: Double
+    var animatableData: Double {
+      get { progress }
+      set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+      // The final text keeps the width, so nothing around it moves.
+      Text(value).hidden().overlay(alignment: .leading) { Text(shown).fixedSize() }
+    }
+
+    private var shown: String {
+      guard progress < 1 else { return value }
+      return value.replacing(/\d+/) { String(Int((Double($0.output) ?? 0) * progress)) }
+    }
+  }
+}

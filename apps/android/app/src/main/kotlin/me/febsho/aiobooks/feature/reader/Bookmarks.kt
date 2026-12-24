@@ -1,5 +1,7 @@
 package me.febsho.aiobooks.feature.reader
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import me.febsho.aiobooks.feature.extras.QuotesSheet
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +28,7 @@ fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bo
                   allowAdd: Boolean = true, startEditing: Boolean = false, onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf(draft.takeIf { startEditing && allowAdd }) }
     var quoting by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
     if (quoting) QuotesSheet(model, draft.copy(title = item.title, author = item.author)) { quoting = false }
     val bookmarks = model.account.bookmarks.bookmarks(item.id)
     val dates = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
@@ -47,6 +50,7 @@ fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bo
                                 model.account.change {
                                     if (current.created == 0L) it.add(current.copy(text = note)) else it.edit(current.id, note)
                                 }
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 editing = null
                             }, prominent = true) { Text("Save") }
                         }

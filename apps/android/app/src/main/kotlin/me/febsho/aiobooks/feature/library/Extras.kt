@@ -1,5 +1,8 @@
 package me.febsho.aiobooks.feature.library
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import me.febsho.aiobooks.feature.extras.popWhen
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,13 +61,16 @@ internal fun SearchPicker(title: String, options: List<String>, selected: String
 @Composable
 internal fun StarRow(model: AppModel, item: LibraryItem, title: String? = "Your rating") {
     val stars = model.saved.rating(item)
+    val haptics = LocalHapticFeedback.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         title?.let { Secondary(it, Modifier.padding(end = 8.dp)) }
         for (value in 1..5) Box(Modifier.size(38.dp, 44.dp).clickable(enabled = !model.offline) {
             model.saved.rate(item, if (value == stars) 0 else value)
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         }, contentAlignment = Alignment.Center) {
             Icon(if (value <= stars) Icons.Default.Star else Icons.Default.StarBorder,
                 if (value == stars) "Remove rating" else "Rate $value of 5",
+                Modifier.popWhen(if (value <= stars) stars else 0),
                 tint = if (value <= stars) starColor else Color.White.copy(alpha = .5f))
         }
     }

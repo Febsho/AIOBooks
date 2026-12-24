@@ -181,7 +181,7 @@ struct HomeTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(name).font(.subheadline).foregroundStyle(.secondary)
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit().contentTransition(.numericText())
+            CountingText(value: value).font(.title2.weight(.semibold)).monospacedDigit()
             if let note {
                 Text(note).font(.footnote).foregroundStyle(.secondary)
             }

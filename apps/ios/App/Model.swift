@@ -92,6 +92,7 @@ func errorMessage(_ error: Error) -> String {
   var downloads: OfflineLibrary
   var offline = false
   var fractions: [String: Double] = [:]
+  var finishedDownloads = 0
   var downloadErrors: [String: String] = [:]
   var pausedDownloads: Set<String> {
     didSet { UserDefaults.standard.set(Array(pausedDownloads), forKey: "aio.pausedDownloads." + accountID) }

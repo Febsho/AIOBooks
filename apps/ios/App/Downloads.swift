@@ -90,6 +90,7 @@ extension AppModel {
         }
         try Task.checkCancellation()
         try downloads.publish(result)
+        finishedDownloads += 1
         if !library.contains(where: { $0.id == id }) { library.append(result.item) }
         playback.useDownload(id)
         publishWidget()

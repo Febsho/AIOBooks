@@ -60,6 +60,33 @@ import kotlin.random.Random
 
 private val spark = Color(0xfff7bd83)
 
+/** The numbers of a statistic run up from zero. */
+@Composable
+fun countingUp(value: String): String {
+    val calm = LocalReducedMotion.current
+    val progress = remember(value) { Animatable(if (calm) 1f else 0f) }
+    LaunchedEffect(value) { progress.animateTo(1f, tween(900, easing = LinearOutSlowInEasing)) }
+    return if (progress.value >= 1f) value
+        else Regex("\\d+").replace(value) { ((it.value.toLongOrNull() ?: 0) * progress.value).toLong().toString() }
+}
+
+/** A short swell whenever [count] grows. */
+@Composable
+fun Modifier.popWhen(count: Int): Modifier {
+    val calm = LocalReducedMotion.current
+    val scale = remember { Animatable(1f) }
+    var before by remember { mutableIntStateOf(count) }
+    LaunchedEffect(count) {
+        val grew = count > before
+        before = count
+        if (grew && !calm) {
+            scale.animateTo(1.35f, tween(130))
+            scale.animateTo(1f, spring(dampingRatio = .35f))
+        }
+    }
+    return graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+}
+
 /** Watches for a finished title, a new achievement and the daily goal, and lets confetti fall. */
 @Composable
 fun Celebrations(model: AppModel) {
@@ -87,6 +114,16 @@ fun Celebrations(model: AppModel) {
         }
         storage.edit().putStringSet("aio.achievements.${model.accountID}", earned.map { it.id }.toSet())
             .putInt("aio.finished.${model.accountID}", result.finished).apply()
+    }
+    val complete = model.titles.values.count { it.complete }
+    var downloaded by remember(model.accountID) { mutableIntStateOf(-1) }
+    LaunchedEffect(complete) {
+        // Only a transfer that was running counts, not the list being read at start.
+        if (downloaded >= 0 && complete > downloaded && model.transfers.isNotEmpty()) {
+            model.toast = "Download finished"
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        downloaded = complete
     }
     val today = model.activityReport(ActivityHistory.Range.week, emptySet()).days.lastOrNull()?.totals?.seconds ?: 0.0
     val reached = model.goal > 0 && today >= model.goal * 60

@@ -60,12 +60,13 @@ struct StarRow: View {
         Button { model.rate(item, stars: value == stars ? 0 : value) } label: {
           Image(systemName: value <= stars ? "star.fill" : "star")
             .foregroundStyle(value <= stars ? Color.yellow : Color.secondary)
+            .symbolEffect(.bounce, value: value <= stars ? stars : 0)
             .frame(width: 34, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(value == stars ? "Remove rating" : "Rate \(value) of 5")
       }
-    }.disabled(model.offline)
+    }.disabled(model.offline).sensoryFeedback(.selection, trigger: stars)
   }
 }
 

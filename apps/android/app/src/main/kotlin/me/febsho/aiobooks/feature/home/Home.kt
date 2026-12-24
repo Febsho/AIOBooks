@@ -1,6 +1,7 @@
 package me.febsho.aiobooks.feature.home
 
 import me.febsho.aiobooks.feature.extras.AchievementsCard
+import me.febsho.aiobooks.feature.extras.countingUp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -364,7 +365,7 @@ private fun Tile(name: String, value: String, note: String?, modifier: Modifier)
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .045f)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(name, fontSize = 14.sp, color = Theme.secondary)
-        Text(value, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text(countingUp(value), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         if (note != null) Text(note, fontSize = 13.sp, color = Theme.secondary)
     }
 }
