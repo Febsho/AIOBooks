@@ -18,6 +18,8 @@ function close(refocus=false){
 
 // Below the button if there is room, else above it; always inside the window.
 function place(from){
+ // A dropdown is as wide as its button.
+ if(from.classList?.contains('pickerButton'))box.style.width=box.style.maxWidth=Math.min(from.offsetWidth,innerWidth-20)+'px';
  const gap=8,edge=10,width=box.offsetWidth,rect=from.getBoundingClientRect?.()||{left:from.x,right:from.x,top:from.y,bottom:from.y,width:0};
  const below=innerHeight-rect.bottom-gap-edge,above=rect.top-gap-edge,up=below<Math.min(box.scrollHeight,240)&&above>below;
  box.style.maxHeight=Math.max(120,Math.min(up?above:below,520))+'px';
