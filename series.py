@@ -83,24 +83,27 @@ def identity_for(book):
 
 
 def group(items):
+    from library import natural_key
     result = {}
     for item in items:
         chapter = item.get('chapter')
         if chapter:
             folder = result.setdefault(chapter['id'], dict(id=chapter['id'], title=chapter['title'],
-                                                           author=chapter['author'], cover='', chapters=[]))
+                                                           author=chapter['author'], cover='', chapters=[],
+                                                           custom=bool(chapter.get('custom'))))
             folder['chapters'].append(item)
     for folder in result.values():
         folder['chapters'].sort(key=lambda i: (
             float(i['chapter']['number']) if i['chapter']['number'] is not None else float('inf'),
-            float(i['chapter']['volume']) if i['chapter']['volume'] is not None else float('inf'), i['title']))
+            float(i['chapter']['volume']) if i['chapter']['volume'] is not None else float('inf'),
+            natural_key(i['title'])))
         folder['cover'] = url_for('aio_series_cover', series_id=folder['id'])
     return result
 
 
 def locate(series_id):
     import library
-    found = group(library._library_items('manga')).get(series_id)
+    found = group(library._library_items()).get(series_id)
     if found is None:
         abort(404)
     return found
@@ -220,9 +223,12 @@ def install(app, remove, gate):
                         deleted.append(ident)
                         cover_page(user, ident, {})
             return jsonify(deleted=deleted, failed=failed)
-        if action not in ('load', 'find-chapter', 'gaps'):
+        if action not in ('load', 'find-chapter', 'gaps', 'details'):
             abort(400)
         book = book_for(folder)
+        if action == 'details':
+            request.user.setdefault('catalog', {})[book['id']] = book
+            return jsonify(book=book)
         if action == 'find-chapter':
             number = chapters.number(request.json.get('number'))
             if number is None:

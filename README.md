@@ -150,7 +150,7 @@ If the package is private, first run `docker login ghcr.io` with a GitHub token 
 The [guide](docs/guide.md) explains each feature in detail:
 
 - [Indexers and daily catalogs](docs/guide.md#indexers-and-daily-catalogs)
-- [Formatting and filtering the release list](docs/guide.md#release-list-formatter-regex-and-expressions)
+- [Choosing a release](docs/guide.md#choosing-a-release)
 - [Streaming from Usenet](docs/guide.md#streaming-from-usenet)
 - [Manga chapters and sources](docs/guide.md#manga-chapters-and-sources)
 - [My Library](docs/guide.md#my-library)

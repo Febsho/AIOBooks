@@ -175,6 +175,35 @@ def abs_libraries(url, headers):
     return [x for x in r.json()['libraries'] if x.get('mediaType') == 'book']
 
 
+def machine():
+    """Disk space and load of the server, for the admin's overview."""
+    import shutil
+    status = dict(disks=[], cpus=os.cpu_count() or 1, load=None, memory=None, uptime=None)
+    seen = set()
+    for label, folder in (('Downloads', get().get('download_dir')), ('Library', '/local'), ('Settings', '/settings')):
+        try:
+            usage, device = shutil.disk_usage(folder), os.stat(folder).st_dev
+        except (OSError, TypeError):
+            continue
+        if device not in seen:
+            seen.add(device)
+            status['disks'].append(dict(name=label, total=usage.total, used=usage.used, free=usage.free))
+    try:
+        status['load'] = round(os.getloadavg()[0], 2)
+    except (OSError, AttributeError):
+        pass
+    try:
+        with open('/proc/meminfo') as handle:
+            rows = dict(line.split(':', 1) for line in handle)
+        total, free = (int(rows[k].split()[0]) * 1024 for k in ('MemTotal', 'MemAvailable'))
+        status['memory'] = dict(total=total, used=total - free, free=free)
+        with open('/proc/uptime') as handle:
+            status['uptime'] = int(float(handle.read().split()[0]))
+    except (OSError, ValueError, KeyError):
+        pass
+    return status
+
+
 # Called with the name of an account that is about to be removed.
 removal_hooks = []
 
@@ -267,21 +296,28 @@ def install(app, sessions, verify_external):
                       and n not in state.get('retired', []) and find_name(n, accounts) is None})
         return dict(settings=public(), users=sorted(known), me=name, host=True, pendingCount=len(queue),
                     pending=[dict(name=n, requestedAt=row['at']) for n, row in queue.items()],
-                    profiles=[dict(name=n, host=profiles.is_host(known[n]),
-                                   shared=profiles.uses_host(known[n])) for n in sorted(known)])
+                    profiles=[dict(name=n, host=profiles.is_owner(known[n]), admin=profiles.is_host(known[n]),
+                                   shared=profiles.uses_host(known[n])) for n in sorted(known)],
+                    status=machine())
 
     @app.post('/server')
     def server_settings():
         data, user = request.json, request.profile
         action = data.get('action', 'load')
         host = profiles.is_host(user)
-        if action in ('save', 'adduser', 'removeuser', 'share', 'approve', 'reject') and not host:
+        if action in ('save', 'adduser', 'removeuser', 'share', 'approve', 'reject', 'admin') and not host:
             return jsonify(error='Only the host can do this.'), 403
         try:
             if action == 'save':
                 save(data)
             elif action == 'adduser':
                 add_user(data.get('username'), data.get('password'), data.get('share') is True)
+            elif action == 'admin':
+                accounts = users()
+                name = find_name(data.get('username'), accounts)
+                if name is None or profiles.is_owner(identity(name, accounts[name])):
+                    raise ValueError('This account cannot be changed.')
+                profiles.set_manager(identity(name, accounts[name]), data.get('admin') is True)
             elif action in ('share', 'approve', 'reject', 'removeuser', 'password', 'rename'):
                 existing = users()
                 current = data.get('current')
@@ -311,7 +347,7 @@ def install(app, sessions, verify_external):
                                 raise ValueError('Unknown guest profile.')
                             profiles.set_sharing(legacy, shared)
                         else:
-                            if profiles.is_host(identity(name, accounts[name])):
+                            if profiles.is_owner(identity(name, accounts[name])):
                                 raise ValueError('Unknown guest profile.')
                             row = accounts[name]
                             if isinstance(row, str):
@@ -326,7 +362,7 @@ def install(app, sessions, verify_external):
                                 raise ValueError('You cannot remove this account.')
                         else:
                             account_id = identity(name, accounts[name])
-                        if profiles.is_host(account_id):
+                        if profiles.is_owner(account_id) or account_id == user:
                             raise ValueError('You cannot remove this account.')
                         profiles.retire(account_id)
                         if name is not None:

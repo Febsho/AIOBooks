@@ -226,8 +226,13 @@ def titles(book):
 
 def dex_id(book):
     wanted=titles(book)
-    for title in [book['title'],*book.get('aliases',[])][:3]:
+    key=str(book.get('id') or '')
+    for title in [book['title'],*book.get('aliases',[])][:5]:
         results=dex('/manga',title=title,limit=20)['data']
+        if key.startswith(('AniList:','MyAnimeList:')):
+            field='al' if key.startswith('AniList:') else 'mal'
+            for row in results:
+                if str((row['attributes'].get('links') or {}).get(field))==key.split(':')[1]:return str(UUID(row['id']))
         hits=[]
         for row in results:
             a=row['attributes']
@@ -235,16 +240,31 @@ def dex_id(book):
             names=[v for field in [a['title'],*a.get('altTitles',[])] for v in field.values()]
             if not any(tuple(matching.tokens(n)) in wanted for n in names):continue
             links=a.get('links') or {}
-            key=book['id']
-            if key.startswith(('AniList:','MyAnimeList:')):
-                external=links.get('al' if key.startswith('AniList:') else 'mal')
-                if external:
-                    if str(external)==key.split(':')[1]:return str(UUID(row['id']))
-                    continue
+            if key.startswith(('AniList:','MyAnimeList:')) and links.get('al' if key.startswith('AniList:') else 'mal'):
+                continue
             if book.get('year') and a.get('year') and int(book['year'])!=a['year']:continue
             hits.append(row)
         if len(hits)==1:return str(UUID(hits[0]['id']))
     return None
+
+
+UPDATES='https://api.mangaupdates.com/v1/series'
+
+
+def latest_chapter(book):
+    """The newest released chapter, also for series whose chapters no source may list."""
+    wanted=titles(book)
+    for title in [book['title'],*book.get('aliases',[])][:3]:
+        r=requests.post(UPDATES+'/search',json=dict(search=title,perpage=10),headers={'User-Agent':'AIOBooks/1.0'},timeout=8)
+        r.raise_for_status()
+        for row in r.json().get('results') or []:
+            record=row.get('record') or {}
+            if 'novel' in str(record.get('type') or '').lower():continue
+            if not any(tuple(matching.tokens(n)) in wanted for n in (record.get('title'),row.get('hit_title'))):continue
+            detail=requests.get(UPDATES+'/'+str(int(record['series_id'])),headers={'User-Agent':'AIOBooks/1.0'},timeout=8)
+            detail.raise_for_status()
+            return int(detail.json().get('latest_chapter') or 0)
+    return 0
 
 
 def known_numbers(book):
@@ -263,6 +283,13 @@ def known_numbers(book):
                     n=number(row.get('chapter'))
                     if n is not None:found.add(n)
     except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):pass
+    latest=0
+    if str(book.get('id') or '').startswith(('AniList:','MyAnimeList:')):
+        try:latest=cached(('latest',book['id']),lambda:latest_chapter(book),21600)
+        except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):pass
+    # Chapters are numbered through: up to the newest one, every number exists.
+    newest=max([latest,*(int(float(n)) for n in found)],default=0)
+    if newest<=5000:found.update(str(i) for i in range(1,newest+1))
     return sorted(found,key=float)
 
 

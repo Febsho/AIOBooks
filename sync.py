@@ -696,7 +696,7 @@ def overview(user):
                               url=(connection or stored.get(name, {})).get('url') or DEFAULT_URLS[name],
                               name=(connection or {}).get('name', ''), signin=bool((connection or {}).get('signin')),
                               status=data.get('status', {}).get(name) if connection else None)
-    return dict(services=services, syncing=busy(user), serverKey=profiles.is_host(user) and Path('/settings/orbit.key').exists())
+    return dict(services=services, syncing=busy(user), serverKey=profiles.is_owner(user) and Path('/settings/orbit.key').exists())
 
 
 def connect(user, service, data):

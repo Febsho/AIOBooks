@@ -28,7 +28,7 @@ function place(from){
  box.style.transformOrigin=(rect.left+rect.width/2-left)+'px '+(up?'100%':'0')
 }
 
-function open(from,sections,{label='Menu'}={}){
+function open(from,sections,{label='Menu',search=false}={}){
  const again=box&&anchor===from;close();
  if(again)return;
  anchor=from.nodeType?from:null;
@@ -53,19 +53,34 @@ function open(from,sections,{label='Menu'}={}){
    }
    box.append(group)
  }
+ let field=null;
+ if(search){
+   field=make('input','menuSearch');field.type='search';field.placeholder='Search';field.setAttribute('aria-label','Search '+label);
+   field.inputMode=sections.every(s=>s.items.every(i=>!isNaN(i.label.split(' ').pop())))?'decimal':'search';
+   field.oninput=()=>{
+     const words=field.value.trim().toLowerCase();
+     for(const row of box.querySelectorAll('.menuRow'))row.hidden=!row.querySelector('.menuWords').textContent.toLowerCase().includes(words);
+     for(const group of box.querySelectorAll('.menuGroup'))group.hidden=!group.querySelector('.menuRow:not([hidden])')
+   };
+   field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();box.querySelector('.menuRow:not([hidden]):not(:disabled)')?.click()}};
+   box.prepend(field)
+ }
  // A modal dialog makes everything outside of it inert, so the menu lives inside the dialog.
  (from.host||anchor?.closest('dialog[open]')||document.body).append(box);
  if(box.showPopover){box.popover='manual';box.showPopover()}
  place(from);anchor?.setAttribute('aria-expanded','true');
- const start=box.querySelector('[aria-checked=true]')||box.querySelector('.menuRow:not(:disabled)');
- start?.focus({preventScroll:true});start?.scrollIntoView({block:'nearest'})
+ const chosen=box.querySelector('[aria-checked=true]'),start=chosen||box.querySelector('.menuRow:not(:disabled)');
+ // On touch screens the keyboard opens only when the field is pressed.
+ if(field&&matchMedia('(pointer:fine)').matches)field.focus({preventScroll:true});else if(!field)start?.focus({preventScroll:true});
+ (field?chosen:start)?.scrollIntoView({block:'nearest'})
 }
 
-const rows=()=>[...box.querySelectorAll('.menuRow:not(:disabled)')];
+const rows=()=>[...box.querySelectorAll('.menuRow:not(:disabled):not([hidden])')];
 addEventListener('keydown',e=>{
  if(!box)return;
  const list=rows(),at=list.indexOf(document.activeElement);
  const focus=index=>{const row=list[(index+list.length)%list.length];row?.focus();row?.scrollIntoView({block:'nearest'})};
+ if(document.activeElement?.classList.contains('menuSearch')&&!['Escape','Tab','ArrowDown','ArrowUp'].includes(e.key)){return}
  if(e.key==='Escape'||e.key==='Tab')close(true);
  else if(e.key==='ArrowDown')focus(at+1);
  else if(e.key==='ArrowUp')focus(at<0?list.length-1:at-1);
@@ -88,7 +103,7 @@ document.addEventListener('pointerdown',e=>{
 document.addEventListener('click',e=>{if(swallow){swallow=false;e.preventDefault();e.stopPropagation()}},true);
 for(const name of ['wheel','touchmove'])addEventListener(name,e=>{if(box&&!box.contains(e.target))close()},{passive:true,capture:true});
 addEventListener('scroll',e=>{if(box&&anchor&&!box.contains(e.target)&&e.target!==box){const r=anchor.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)close()}},true);
-addEventListener('resize',()=>close());
+addEventListener('resize',()=>{if(!document.activeElement?.classList.contains('menuSearch'))close()});
 document.addEventListener('close',()=>close(),true);
 
 // Native selects ---------------------------------------------------------------------------

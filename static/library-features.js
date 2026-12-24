@@ -1,6 +1,6 @@
 /* Overview editing, collections, author pages and shareable statistics. */
 const libraryFeatures=(()=>{
- const labels={continue:'Continue',stats:'Statistics',goal:'Yearly goal',recent:'Recently added',next:'Up next in series',downloads:'Downloads',
+ const labels={continue:'Continue',stats:'Statistics',goal:'Yearly goal',recent:'Recently added',next:'Next up',downloads:'Downloads',
    collections:'Collections',wishlist:'Wishlist',finished:'Finished this year',library:'Your library'};
  const button=(label,action,cls='btn')=>Object.assign(text('button',label,cls),{type:'button',onclick:action});
  function sheet(title){
@@ -33,12 +33,16 @@ const libraryFeatures=(()=>{
  }
  const series=item=>String(item.facets?.series||item.series||'').split(',')[0].trim();
  function seriesInfo(item){
-   const facet=series(item),pattern=/\s+(?:#\s*|(?:book|volume|vol\.?|part)\s+)(\d+(?:\.\d+)?)\b/i;
+   if(item.chapter?.custom&&item.chapter.number!=null)return {name:nameKey(item.chapter.title),number:Number(item.chapter.number)};
+   const facet=series(item),pattern=/\s+(?:#\s*|(?:book|volume|vol\.?|part|band|teil|tome|issue)\s+)(\d+(?:\.\d+)?)\b/i;
    for(const input of [facet,item.title]){
      const match=pattern.exec(input||'');if(!match)continue;
      const name=nameKey(input===item.title&&facet&&facet!==item.title?facet:input.slice(0,match.index));
      if(name)return {name,number:Number(match[1])}
    }
+   // Comic issues are often just "Saga 004".
+   const issue=item.kind==='comic'&&/^(.*?\D)\s+0*(\d{1,4})(?:\s*\(\d{4}\))?$/.exec(item.title||'');
+   if(issue&&nameKey(issue[1]))return {name:nameKey(issue[1]),number:Number(issue[2])};
    return null
  }
  function next(item,items){

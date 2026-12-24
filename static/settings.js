@@ -172,7 +172,7 @@ function backup(){
 }
 
 // Trackers
-let tracking=null,trackingUser='',rules=null,rulesUser='';
+let tracking=null,trackingUser='';
 async function call(data){
  const user=by('user').textContent,result=await api('/tracking',data);
  if(user===by('user').textContent&&result.accounts){tracking=result;trackingUser=user;window.updateTrackerTabs?.(result.accounts)}
@@ -383,8 +383,24 @@ function toggle(checked,label,change){
  const line=text('label','','toggle'),input=text('input');input.type='checkbox';input.checked=checked;if(change)input.onchange=()=>change(input.checked);
  line.append(input,' '+label);return [line,input]
 }
+function statusBox(status){
+ const box=text('div');if(!status)return box;
+ const size=n=>n>=1e12?(n/1e12).toFixed(2)+' TB':(n/1e9).toFixed(1)+' GB';
+ const line=(label,value,share)=>{
+   const row=text('div','','prefRow'),words=text('span','','rowWords');words.append(text('strong',label),text('small',value));row.append(words);
+   if(share!=null){const bar=text('progress','','libProgress');bar.max=1;bar.value=share;bar.setAttribute('aria-label',label);row.append(bar)}
+   box.append(row)
+ };
+ box.append(text('h3','Server'));
+ for(const disk of status.disks)line('Storage · '+disk.name,size(disk.free)+' free of '+size(disk.total),disk.used/disk.total);
+ if(status.memory)line('Memory',size(status.memory.used)+' of '+size(status.memory.total),status.memory.used/status.memory.total);
+ if(status.load!=null)line('Processor',status.load+' load on '+status.cpus+' cores',Math.min(1,status.load/status.cpus));
+ if(status.uptime)line('Running for',Math.floor(status.uptime/86400)+' d '+Math.floor(status.uptime%86400/3600)+' h');
+ return box
+}
 function accounts(redraw){
  const box=text('div'),message=text('p','','prefLabel'),send=sender(message,redraw);
+ box.append(statusBox(serverData.status));
  const registrations=text('div');
  registrations.append(text('h3','Pending registrations · '+serverData.pendingCount));
  if(!serverData.pendingCount)registrations.append(text('p','No pending requests.','prefLabel'));
@@ -396,16 +412,18 @@ function accounts(redraw){
  }
  box.append(registrations,text('p','Profiles','prefLabel'),text('p','Each profile has its own library, progress, trackers and connections.','prefLabel'));
  for(const profile of serverData.profiles){
-   const name=profile.name,control=text('span');
-   if(name===serverData.me)control.append('You');
-   else{
-     if(!profile.host)control.append(toggle(profile.shared,'Uses my connections',share=>send({action:'share',username:name,share},'Profile updated.'))[0]);
-     control.append(' ',button('Remove',async()=>{
+   const name=profile.name,own=name===serverData.me,control=text('span','','profileControls');
+   if(!own){
+     if(!profile.host){
+       control.append(toggle(profile.admin,'Admin',admin=>send({action:'admin',username:name,admin},admin?name+' is now an admin.':name+' is no longer an admin.'))[0]);
+       if(!profile.admin)control.append(toggle(profile.shared,'Uses my connections',share=>send({action:'share',username:name,share},'Profile updated.'))[0]);
+     }
+     if(!profile.host)control.append(button('Remove',async()=>{
        if(await ask('Remove '+name+'?','Its sign-in, connections, trackers and progress are deleted. Titles only this profile has move to your library.','Remove'))send({action:'removeuser',username:name},'Profile removed.')
      },'danger'))
    }
    // Not a label: clicking the name must not toggle anything.
-   const line=text('div','','prefRow');line.append(text('span',name),control);box.append(line)
+   const line=text('div','','prefRow profileRow'),who=text('strong',name+(own?' · You':profile.host?' · Owner':''));line.append(who,control);box.append(line)
  }
  const add=text('form','','serverForm'),name=field('New profile name','text'),pass=field('Password (8+ characters)','password');
  const [shareLine,share]=toggle(false,'Uses my Usenet, indexers and sources');
@@ -415,71 +433,6 @@ function accounts(redraw){
  box.append(renameForm(message,redraw),passwordForm(message,redraw));
  box.append(message);return box
 }
-// How releases are shown, filtered and ordered, stored on the server for this account.
-const PRESETS={
- // Empty means the built-in clean layout.
- 'Clean (default)':['',''],
- 'Compact':['{release.name}','{release.format}{? · {release.bitrate}?} · {release.size::bytes}{? · {release.flag}?}'],
- 'Format first':['{release.format::default(\'?\')}{? · {release.bitrate}?}{? · {release.edition}?}',
-   '{release.name}\n{release.size::bytes}{? · {release.flag} {release.languageName}?}{? · {release.indexer}?}'],
- 'Raw release name':['{release.title}','{release.source} · {release.size::bytes}']
-};
-const RULES=[
- ['excludedRegex','Exclude (regex)','sample|\\babridged\\b'],
- ['requiredRegex','Require (regex)','m4b|mp3'],
- ['preferredRegex','Prefer (regex), best first','/* Unabridged */ unabridged|ungek'],
- ['excludedExpressions','Exclude (expressions)',"size(streams, '0B', '20MB')"],
- ['requiredExpressions','Require (expressions)',"language(streams, 'de', 'en')"],
- ['preferredExpressions','Prefer (expressions), best first',"/* German M4B */ format(language(streams, 'de'), 'M4B')"]
-];
-function releases(){
- const box=group('Release list',text('p','Design how search results look and which ones you see. Works like the formatter, regex filters and stream expressions of AIOStreams. One rule per line; /* a name */ before a rule names it.','prefLabel'));
- const form=text('form','','ruleForm'),message=text('p','','prefLabel'),preview=text('div','','rulePreview'),inputs={};
- const area=(key,label,placeholder,rows)=>{
-   const wrap=text('label'),input=text('textarea');input.rows=rows;input.placeholder=placeholder;input.spellcheck=false;
-   wrap.append(text('span',label),input);inputs[key]=input;return wrap
- };
- const preset=choose([['','Choose a preset …'],...Object.keys(PRESETS).map(n=>[n,n])],'',name=>{
-   if(PRESETS[name])[inputs.name.value,inputs.description.value]=PRESETS[name]
- });
- form.append(preset,area('name','Name template','empty = clean default',3),area('description','Description template','empty = clean default',6));
- const help=text('details'),list=text('pre');help.append(text('summary','Variables and functions'),list);
- list.textContent=`{release.name} .clean .title (raw) .bitrate .edition .narrator .flag .languageName
-{release.title} .size .format .quality .language .source .indexer
-.year .author .match .preferred .kind .assumed
-{book.title} .author .year .kind
-{release.size::bytes}  ::upper ::lower ::title ::truncate(40)
-::replace('a','b') ::default('?')
-{release.language::=de["German"||"Other"]}
-also ::exists ::~text ::>500MB ::in('a','b') ::and:: ::or::
-{? · {release.year}?}  shown only when filled
-{tools.newLine}  {tools.removeLine}
-
-streams, language() format() quality() service() indexer()
-title() author() match() size(s,'1MB','2GB') regex()
-negate(remove, s) merge() slice() sort(s,'size') count()
-count(language(streams,'de')) > 0 ? language(streams,'de') : streams`;
- form.append(help);
- for(const [key,label,placeholder] of RULES)form.append(area(key,label,placeholder,2));
- const values=()=>Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,k==='name'||k==='description'?i.value:i.value.split('\n')]));
- const send=async action=>{
-   message.textContent='Checking …';
-   try{
-     const result=await api('/rules',{action,rules:values()});
-     message.textContent=(action==='save'?'Saved. Search again to apply. ':'')+result.hidden+' of '+result.total+' sample releases hidden.';
-     preview.replaceChildren(...result.preview.map(p=>{
-       const row=text('div','','ruleRow');row.append(text('strong',p.name||p.title),text('small',p.description));return row
-     }))
-   }catch(e){message.textContent=e.message;preview.replaceChildren()}
- };
- const save=text('button','Save','primary');form.append(button('Preview',()=>send('preview')),save,message,preview);
- form.onsubmit=e=>{e.preventDefault();send('save')};
- inside(box).append(form);
- const load=()=>api('/rules',{action:'load'}).then(({rules})=>{
-   for(const [k,i] of Object.entries(inputs))i.value=Array.isArray(rules[k])?rules[k].join('\n'):rules[k]
- }).catch(e=>message.textContent=e.message);
- return {box,load}
-}
 // One page for each topic. Wide windows show the topics beside the page, phones open them from a list.
 const PAGES=[
  ['appearance','Appearance','Background, colour and covers','M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3s0-3 2-3h2a4 4 0 0 0 4-4c0-4-4-8-9-8ZM7.5 11h.1M10 7.5h.1M15 7.5h.1'],
@@ -488,7 +441,7 @@ const PAGES=[
  ['listening','Listening','Speed, skipping and sleep timer','M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'],
  ['goals','Goals and saved','Daily and yearly goal, authors','M12 3a9 9 0 1 0 9 9M12 8a4 4 0 1 0 4 4M12 12l8-8M16 4v4h4'],
  ['sync','Sync and tracking','Other servers, AniList, Hardcover','M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5'],
- ['downloads','Downloads and sources','Offline storage, connections and release list','M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
+ ['downloads','Downloads and sources','Offline storage and connections','M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
  ['data','Storage and backup','Backup, history and reset','M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0'],
  ['account','Account and server','Profiles, password and server','M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 5 0 0 1 16 0v2'],
  ['about','About','Version and updates','M12 11v6M12 7h.1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z']
@@ -499,8 +452,6 @@ const GROUPS=[['appearance','home'],['reading','listening','goals'],['sync','dow
 let chosenPage='appearance',listed=false;
 function draw(){
  const top=dialog.querySelector('.prefPages')?.scrollTop||0,track=trackers(),sync=servers(),host=serverSettings();
- // Kept across redraws, so unsaved rules survive a change of appearance.
- if(!rules||rulesUser!==by('user').textContent){rules=releases();rulesUser=by('user').textContent;rules.load()}
  const saved=text('div'),year=text('div');saved.id='savedSettings';year.id='savedGoals';
  savedBooks.settings(saved,year);if(!year.childElementCount)year.hidden=true;
  const language=by('sourceLang'),data=backup();
@@ -508,7 +459,7 @@ function draw(){
    appearance:appearance(),home:[...overview(),discoveryPreferences()],reading:[reading()],listening:listening(),goals:[...goals(year),saved],
    sync:[sync.box,track.box],
    downloads:[group('Downloads',row('Manage downloads',button('Open',offlineTitles.manager))),group('Sources',row('Connections',button('Manage',()=>{dialog.close();by('settings').click()}),'Usenet, indexers, debrid and sources'),
-     row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage))),rules.box],
+     row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage)))],
    data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
      group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
    account:[host.box],

@@ -4,7 +4,7 @@ import covers
 import chapters
 import series
 from urllib.parse import urlsplit
-import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releasefmt
+import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releases,folders
 import server
 import profiles
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile
@@ -79,8 +79,9 @@ def rank(data,books,q):
         if options:
             best=max(options,key=lambda pair:pair[0])[1]
             x['cover']=best['cover'];x['author']=best['author'];score+=5
-        matches.append((score,x))
-    return [x for _,x in sorted(matches,key=lambda item:-item[0])]
+        matches.append((score,x,coverage))
+    if any(row[2]==1 for row in matches):matches=[row for row in matches if row[2]>=.75]
+    return [row[1] for row in sorted(matches,key=lambda item:-item[0])]
 
 pool=ThreadPoolExecutor(8)
 worker=profiles.Pool(1)
@@ -716,9 +717,7 @@ def search():
         except Exception as e:
             print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
     data=judge()
-    data,hidden,problem=releasefmt.apply(request.profile,data,target)
-    if hidden:warnings.append(f'{hidden} release{"" if hidden==1 else "s"} hidden by your filters')
-    if problem:warnings.append(problem)
+    data=releases.present(data,target)
     if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
     try:stored=local.result()
     except Exception:
@@ -906,6 +905,7 @@ def stream_run(x,b,j,alternatives=()):
                 j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
         finally:shutil.rmtree(stage,ignore_errors=True)
         j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was downloaded')
+        pool.submit(contextvars.copy_context().run,library_tools.enrich,dest,x.get('chapterLang') or x['requested'])
         threading.Thread(target=contextvars.copy_context().run,args=(warm,dest),daemon=True).start()
     except p.Cancelled:j.update(status='Canceled',progress=0,detail='Stopped')
     except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
@@ -962,6 +962,7 @@ def run(x,b,j,alternatives=()):
                     stage.rename(dest)
                     j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
             finally:shutil.rmtree(stage,ignore_errors=True)
+        library_tools.enrich(dest,x.get('chapterLang') or x['requested'])
         connected=server.audiobookshelf() if profiles.is_host() else None
         if not connected:
             j.update(status='Saved',progress=100,detail='Available in My Library')
@@ -1237,7 +1238,7 @@ def free_version(title,take=False):
     with gate:
         busy={j['title'] for j in jobs.values() if j.get('active') and j.get('user','')==profiles.key()}
         def free(name):return not (download_root()/name).exists() and name not in busy
-        path = VERSIONS if profiles.is_host() else profiles.connections_file(profiles.key()).with_suffix('.versions')
+        path = VERSIONS if profiles.is_owner() else profiles.connections_file(profiles.key()).with_suffix('.versions')
         used=server._load(path)
         if title not in used and free(title):return title
         number=next(n for n in itertools.count(used.get(title,1)+1) if free(f'{title} (Version {n})'))
@@ -1369,7 +1370,7 @@ def forget_profile(name):
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='picks'").fetchone():
                 db.execute('DELETE FROM picks WHERE user=?', (name,))
     for module,store_lock,path in ((sync,sync.lock,sync.store),(stats,stats.lock,stats.store),
-                                   (trackers,trackers.lock,trackers.store),(releasefmt,releasefmt._lock,releasefmt.PATH),
+                                   (trackers,trackers.lock,trackers.store),(folders,folders.lock,folders.store),
                                    (saved,saved.lock,saved.store),(bookmarks,bookmarks.lock,bookmarks.store),
                                    (preferences,preferences.lock,preferences.store)):
         with store_lock:
@@ -1378,7 +1379,7 @@ def forget_profile(name):
 server.removal_hooks.append(forget_profile)
 server.install(app,sessions,external_password)
 connections.install(app)
-releasefmt.install(app)
+folders.install(app)
 import library
 library.install(app,sessions)
 series.install(app,remove_folder,gate)

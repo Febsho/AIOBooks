@@ -229,7 +229,11 @@ const savedBooks=(()=>{
  }
  const followed=name=>state.authors.some(entry=>entry.name.toLowerCase()===name.toLowerCase());
  const discoveryVersion=()=>JSON.stringify([available,state.hidden,state.authors]);
- return {start,refresh,news,visible,isHidden,completionKey,discoveryVersion,short,libraryKey,button,apply,bookmark,detail,wishlist,goal,settings,finish,finished,setAside,isFinished,finishedList,followed,hasGoal:()=>state.yearGoal>0,get available(){return available}};
+ // The reader's own stars, one to five.
+ const rating=book=>(state.ratings||[]).find(row=>row.key===completionKey(book.title,book.author||''))?.stars||0;
+ const rate=(book,stars)=>change(stars?'rate':'unrate',{key:completionKey(book.title,book.author||''),stars,title:book.title,author:book.author||'',kind:book.kind});
+ const ratings=()=>state.ratings||[];
+ return {rating,rate,ratings,start,refresh,news,visible,isHidden,completionKey,discoveryVersion,short,libraryKey,button,apply,bookmark,detail,wishlist,goal,settings,finish,finished,setAside,isFinished,finishedList,followed,hasGoal:()=>state.yearGoal>0,get available(){return available}};
 })();
 
 window.startSavedBooks=savedBooks.start;

@@ -2,6 +2,7 @@
 
 Every device owns its own numbers, so time spent on two devices adds up. Listening time
 is also sent to Audiobookshelf when that account is connected."""
+import hashlib
 import json
 import math
 import os
@@ -15,6 +16,9 @@ from pathlib import Path
 import profiles
 from flask import abort, jsonify, request
 
+import covers
+import library
+import library_tools
 import sync
 
 store = Path('/settings/stats.json')
@@ -74,6 +78,44 @@ def others(account, device):
     return total
 
 
+# ---- covers and authors that outlive the library ----
+
+def cover_folder(user):
+    return store.with_name('statcovers') / hashlib.sha256(user.encode()).hexdigest()[:32]
+
+
+def keep_titles(user, account, limit=20):
+    """Remember cover and author of titles in the history, while they are still in the library."""
+    titles = account.setdefault('titles', {})
+    wanted = {item for days in account.get('devices', {}).values() for rows in days.values() for item in rows} - titles.keys()
+    if not wanted:
+        return False
+    try:
+        items = {item['id']: item for item in library._library_items() if item['id'] in wanted}
+    except OSError:
+        return False
+    for ident, item in list(items.items())[:limit]:
+        directory, _, cover = library._locate(ident)
+        image = library_tools.manual_cover(directory) or (directory / cover.name if cover else None)
+        content = None
+        try:
+            if image and not image.is_symlink() and image.stat().st_size <= 5 << 20:
+                content = image.read_bytes()
+            elif item['kind'] in ('comic', 'manga'):
+                content = library.chapter_image(ident).get_data()
+            else:
+                found = covers.ranked(library_tools.cover_book(directory, library._metadata(directory), item['kind']), timeout=0)
+                content = found[0][1] if found else None
+        except Exception as error:
+            print('statistics cover', type(error).__name__, flush=True)
+        if content:
+            path = cover_folder(user) / ident
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        titles[ident] = dict(title=item['title'], author=item['author'], kind=item['kind'])
+    return bool(items)
+
+
 # ---- Audiobookshelf listening time ----
 
 def send_listening(user, device, days):
@@ -126,6 +168,18 @@ def install(app):
             if clearing:
                 account.clear()
                 account['cleared'] = int(time.time() * 1000)
+            removed = account.setdefault('removed', {})
+            removing = data.get('action') == 'remove'
+            if removing:
+                item = data.get('item')
+                if not isinstance(item, str) or not _ID.fullmatch(item):
+                    abort(400)
+                removed[item] = int(time.time() * 1000)
+                for recorded_days in account.get('devices', {}).values():
+                    for rows in recorded_days.values():
+                        rows.pop(item, None)
+                account.get('titles', {}).pop(item, None)
+                (cover_folder(user) / item).unlink(missing_ok=True)
             days = {}
             try:
                 raw_days = data.get('days', {})
@@ -136,7 +190,8 @@ def install(app):
                         date(*map(int, day.split('-')))
                         rows = clean(rows)
                         # History cleared elsewhere must not come back from this device.
-                        qualifying = {k: v for k, v in rows.items() if v['at'] > account.get('cleared', 0)}
+                        qualifying = {k: v for k, v in rows.items()
+                                      if v['at'] > account.get('cleared', 0) and v['at'] > removed.get(k, 0)}
                         if qualifying:
                             days[day] = qualifying
             except (AttributeError, TypeError, ValueError, OverflowError):
@@ -151,9 +206,22 @@ def install(app):
                     if newer:
                         previous.update(newer)
                         changed[day] = newer
-            if clearing or changed:
+            if clearing:
+                removed.clear()
+            kept = keep_titles(user, account)
+            if clearing or changed or removing or kept:
                 write(everything)
-            result = dict(others=others(account, device), cleared=account.get('cleared', 0))
+            result = dict(others=others(account, device), cleared=account.get('cleared', 0),
+                          removed=removed, titles=account.get('titles', {}))
         if changed:
             threading.Thread(target=send_listening, args=(user, device, changed), daemon=True).start()
         return jsonify(result)
+
+    @app.get('/stats/cover/<item_id>')
+    def stats_cover(item_id):
+        if not _ID.fullmatch(item_id):
+            abort(404)
+        path = cover_folder(profiles.request_key()) / item_id
+        if path.is_symlink() or not path.is_file():
+            abort(404)
+        return library_tools.cover_response(path)

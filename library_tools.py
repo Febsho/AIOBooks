@@ -177,6 +177,42 @@ def search_auto(query,author,kind,language):
     return found[:12]
 
 
+def enrich(directory, language=''):
+    """Fill in what a new download lacks from the best matching catalog entry. No sure match, no change."""
+    try:
+        import library
+        files, cover = library._find_files(directory)
+        metadata = library._metadata(directory)
+        if not files or metadata.get('chapterSeries'):
+            return False
+        kind = library._kind(directory.name, files, metadata)
+        if kind not in ('audio', 'ebook', 'comic'):
+            return False
+        book = cover_book(directory, metadata, kind)
+        title, author = book['title'], str(book['author'] or '').split(',')[0]
+        matches = search_auto(title[:180], author[:80], kind, language or metadata.get('language') or '')
+        if not matches or matches[0][0] < .82 or _core(matches[0][2].get('title')) != _core(title) and not author:
+            return False
+        row = matches[0][2]
+        data = dict(metadata)
+        for key, value in values(row).items():
+            if value and key not in ('title', 'authors') and not data.get(key):
+                data[key] = [x.strip() for x in value.split(',') if x.strip()] if key in LISTS else value
+        if data != metadata:
+            atomic(directory / 'metadata.json', json.dumps(data, ensure_ascii=False, indent=2).encode())
+        url = row.get('cover') or ''
+        if not cover and url.startswith('https://'):
+            image = provider_image(url)
+            if image.startswith((b'\xff\xd8\xff', b'\x89PNG\r\n\x1a\n')) and len(image) <= 5 << 20:
+                target = directory / ('cover.jpg' if image.startswith(b'\xff') else 'cover.png')
+                atomic(target, image)
+                atomic(directory / '.aio-cover', target.name.encode())
+        return True
+    except Exception as error:
+        print('metadata', type(error).__name__, flush=True)
+        return False
+
+
 def catalog_host(url):
     try:
         parts=urlsplit(url)

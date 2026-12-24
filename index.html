@@ -244,11 +244,8 @@ header{background:#0e0e11e8}
 .disc{display:block;box-sizing:border-box;-webkit-mask-image:radial-gradient(transparent 8%,black 9%);background-color:#b9c9de}
 .disc:after{content:'';position:absolute;inset:11%;border:1px solid #fff9;border-radius:50%;border-top-color:#50497599;border-right-color:transparent}
 #chapterSection{margin:22px 0}
-#chapterRanges{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-bottom:12px}
-#chapterRanges:empty{display:none}
-#chapterRanges button,#chapterSort{white-space:nowrap;border:0;border-radius:30px;padding:7px 13px;background:#ffffff10;color:inherit;font:600 13px system-ui;cursor:pointer}
-#chapterRanges button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 24%,#ffffff12);color:var(--accent)}
-#chapterChoices{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;max-height:44svh;overflow:auto;overscroll-behavior:contain}
+#chapterSort{white-space:nowrap;border:0;border-radius:30px;padding:7px 13px;background:#ffffff10;color:inherit;font:600 13px system-ui;cursor:pointer}
+#chapterChoices{display:grid;gap:8px}
 .chapterOption{display:grid;place-items:center;min-height:48px;padding:6px;border:0;border-radius:13px;background:#ffffff0f;color:inherit;font:600 16px system-ui;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .15s,transform .15s}
 .chapterOption:hover{background:#ffffff20}
 .chapterOption.missing:not([aria-pressed=true]){opacity:.4}
@@ -327,7 +324,6 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 <dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><button class="btn" type="button" id="detailBack" aria-label="Previous title" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
 <section id="chapterSection" hidden>
 <div class="top"><h2>Chapters</h2><button type="button" class="chip" id="chapterSort">Newest first</button></div>
-<div id="chapterRanges"></div>
 <div id="chapterChoices"></div>
 <p id="chapterCount" class="small" role="status"></p>
 </section><section id="sourceSection"><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
@@ -1132,7 +1128,7 @@ let drawOwned=()=>{};
 document.addEventListener('libraryChanged',()=>{if(dialog.open)drawOwned()});
 function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate);cover.append(poster);let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',savedBooks.short(b)),Object.assign(text('p','','muted'),{id:'detailAuthor'}));
  const actions=text('div','','actions ownActions');
- info.querySelector('#detailAuthor').append(libraryFeatures.authorButton(b));info.querySelector('#detailAuthor').after(actions);
+ info.querySelector('#detailAuthor').append(libraryFeatures.authorButton(b));info.querySelector('#detailAuthor').after(actions);if(window.starRow&&savedBooks.available)actions.after(starRow(b));
  const more=text('div','','extraInfo');
  info.append(more);fillExtra(more,b,loading);
  const ownedActions=text('span','','ownedActions'),versions=text('div','','ownedVersions');
@@ -1516,7 +1512,7 @@ function bindDownload(btn,r){
    btn.closest('.source').querySelector('.transferDetail').textContent=error.message
  })
 }
-let selectedChapters='',chapterOrder=1,chapterRange=0;
+let selectedChapters='',chapterOrder=1;
 function setupChapters(book){
  selectedChapters='';
  for(const [id,label] of [['formatFilter','All formats'],['qualityFilter','Any quality']])$(id).replaceChildren(new Option(label,''));
@@ -1526,8 +1522,8 @@ function setupChapters(book){
 }
 let chapterChoices=new Map(),knownChapters=new Set(),menuRevision=0,menuBusy=false,menuNote='';
 function clearChapterMenu(){
- ++menuRevision;chapterChoices.clear();knownChapters.clear();chapterRange=0;menuBusy=false;menuNote='';
- $('chapterRanges').replaceChildren();$('chapterChoices').replaceChildren();$('chapterCount').textContent=''
+ ++menuRevision;chapterChoices.clear();knownChapters.clear();menuBusy=false;menuNote='';
+ $('chapterChoices').replaceChildren();$('chapterCount').textContent=''
 }
 function rememberChapters(rows){
  for(const r of rows){
@@ -1538,34 +1534,25 @@ function rememberChapters(rows){
  }
  if(!menuBusy)drawChapters()
 }
-// Every chapter of the series as one tile; picking a tile looks up its downloads.
+// Every chapter of the series in one dropdown with a search field.
 function drawChapters(){
  // Catalogs only list what they host, so count up to the newest known chapter.
  const found=[...knownChapters,...[...chapterChoices.keys()].filter(k=>!isNaN(k))];
  const last=found.reduce((max,n)=>+n<=5000?Math.max(max,Math.floor(n)):max,0);
  const numbers=[...new Set([...Array.from({length:last},(_,i)=>String(i+1)),...found])].sort((a,b)=>chapterOrder*(a-b));
- const size=100,pages=Math.ceil(numbers.length/size);
- chapterRange=Math.min(chapterRange,Math.max(0,pages-1));
- $('chapterRanges').replaceChildren(...(pages>1?Array.from({length:pages},(_,i)=>{
-   const slice=numbers.slice(i*size,(i+1)*size),tab=text('button',slice[0]+'–'+slice.at(-1));
-   tab.type='button';tab.setAttribute('aria-pressed',String(i===chapterRange));
-   tab.onclick=()=>{chapterRange=i;drawChapters();$('chapterChoices').scrollTop=0};
-   return tab
- }):[]));
- const tiles=numbers.slice(chapterRange*size,(chapterRange+1)*size).map(number=>{
-   const tile=text('button',number,'chapterOption');tile.type='button';
-   tile.setAttribute('aria-pressed',String(selectedChapters===number));
-   tile.setAttribute('aria-label','Chapter '+number);
-   if(!menuBusy&&chapterChoices.size&&!chapterChoices.has(number)){tile.classList.add('missing');tile.title='Not found on your sources yet. Click to search the indexers.'}
-   tile.onclick=()=>pickChapter(number);
-   return tile
- });
+ const picker=text('button',selectedChapters?'Chapter '+selectedChapters:'Choose a chapter','pickerButton');
+ picker.type='button';picker.setAttribute('aria-haspopup','menu');picker.disabled=!numbers.length;
+ picker.onclick=()=>glassMenu.open(picker,[{items:numbers.map(number=>({
+   label:'Chapter '+number,checked:selectedChapters===number,
+   hint:!menuBusy&&chapterChoices.size&&!chapterChoices.has(number)?'Not on your sources yet · searches the indexers':'',
+   action:()=>pickChapter(number)}))}],{label:'Chapters',search:true});
+ const specials=[];
  for(const [key,row] of chapterChoices)if(isNaN(key)){
    const tile=text('button',row.title,'chapterOption special transfer');tile.type='button';tile.dataset.source=row.id;
-   tile.onclick=()=>reviewDownload(tile,row);tiles.push(tile)
+   tile.onclick=()=>reviewDownload(tile,row);specials.push(tile)
  }
- const top=$('chapterChoices').scrollTop;
- $('chapterChoices').replaceChildren(...tiles);$('chapterChoices').scrollTop=top;
+ // Redrawing while the dropdown is open would take its button away.
+ if(!$('chapterChoices').querySelector('.pickerButton[aria-expanded=true]'))$('chapterChoices').replaceChildren(picker,...specials);
  $('chapterSort').textContent=chapterOrder>0?'Oldest first':'Newest first';
  $('chapterCount').textContent=[numbers.length?quantity(numbers.length,'chapter'):menuBusy?'':'No chapter list available yet.',menuBusy&&!numbers.length?'Loading …':menuNote].filter(Boolean).join(' · ')
 }
@@ -1574,7 +1561,7 @@ function pickChapter(number){
  drawChapters();findSources();
  if(selectedChapters)$('rescan').parentElement.scrollIntoView({block:'start',behavior:motionOK()?'smooth':'auto'})
 }
-$('chapterSort').onclick=()=>{chapterOrder*=-1;chapterRange=0;drawChapters();$('chapterChoices').scrollTop=0};
+$('chapterSort').onclick=()=>{chapterOrder*=-1;drawChapters()};
 async function chapterRequests(entries,run,valid){
  const queue=entries.slice();
  async function next(){while(queue.length&&valid())await run(queue.shift())}

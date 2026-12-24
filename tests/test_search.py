@@ -99,7 +99,7 @@ class SearchRouteTests(unittest.TestCase):
 
         def newznab(term, kind='audio', broad=False, indexer=None):
             self.asked.append((term, broad))
-            yield dict(id=term, kind=kind, size=1, source='Usenet · X', title='Brandon Sanderson - Mistborn 01 - The Final Empire')
+            yield dict(id=term, kind=kind, size=2_000_000, source='Usenet · X', title='Brandon Sanderson - Mistborn 01 - The Final Empire')
         for patcher in (patch('catalog.detail', lambda b: b), patch('orbit.search', lambda *a: []),
                         patch('connections.read', lambda: {'sources': []}), patch('providers.prowlarr_ids', lambda: {1: 'X'}),
                         patch('providers._newznab', newznab), patch('providers.cached', lambda *a: []),

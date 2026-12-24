@@ -11,7 +11,6 @@ import connections
 import covers
 import library
 import profiles
-import releasefmt
 import saved
 import signins
 import series
@@ -34,7 +33,7 @@ class ProfileTests(unittest.TestCase):
                     (profiles, 'STATE', 'profiles.json'), (profiles, 'FOLDER', 'profiles'),
                     (connections, 'cfg', 'connections.json'), (signins, 'store', 'signins.json'), (sync, 'store', 'progress.json'),
                     (stats, 'store', 'stats.json'), (trackers, 'store', 'tracking.json'),
-                    (releasefmt, 'PATH', 'rules.json'), (saved, 'store', 'saved.json'), (app, 'history', 'jobs.json')]
+                    (__import__("folders"), "store", "folders.json"), (saved, 'store', 'saved.json'), (app, 'history', 'jobs.json')]
         for module, name, value in replaced:
             patcher = patch.object(module, name, root / value)
             patcher.start()

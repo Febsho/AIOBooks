@@ -52,7 +52,28 @@ def host_name():
     return next(iter(server.users()), None)
 
 
+def managers():
+    value = state().get('managers', [])
+    return value if isinstance(value, list) else []
+
+
+def set_manager(name, manager):
+    def edit(data):
+        others = [x for x in data.get('managers', []) if x != name]
+        data['managers'] = others + [name] if manager else others
+    _change(edit)
+
+
 def is_host(name=_ACTIVE):
+    """Whether a profile has the host's rights: the first account, and everyone it made an admin."""
+    name = current.get() if name is _ACTIVE else name
+    if name is not None and name != NOBODY and name in managers():
+        return True
+    return is_owner(name)
+
+
+def is_owner(name=_ACTIVE):
+    """The first account. Titles and lists without a profile name are its own."""
     name = current.get() if name is _ACTIVE else name
     if name is None:
         return True
@@ -109,7 +130,7 @@ def add_admin(name):
 def key(name=_ACTIVE):
     """The name a profile is filed under. All hosts share one."""
     name = current.get() if name is _ACTIVE else name
-    return HOST if is_host(name) else name
+    return HOST if is_owner(name) else name
 
 
 def connections_file(name):
@@ -163,6 +184,7 @@ def forget(name, library):
     """Remove everything filed for a deleted profile, so a new one of that name starts empty."""
     with lock:
         set_sharing(name, True)
+        set_manager(name, False)
         connections_file(name).unlink(missing_ok=True)
         if not library.is_dir():
             return

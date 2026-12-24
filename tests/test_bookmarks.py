@@ -76,7 +76,6 @@ class Bookmarks(unittest.TestCase):
         with patch.object(app.profiles, 'forget'), patch.object(app, 'persist'):
             for module in ('sync', 'stats', 'trackers', 'saved'):
                 self.enterContext(patch.object(getattr(app, module), 'store', self.store.with_name(module + '.json')))
-            self.enterContext(patch.object(app.releasefmt, 'PATH', self.store.with_name('rules.json')))
             app.forget_profile('alice')
         self.assertEqual(set(json.loads(self.store.read_text())), {'bob'})
 

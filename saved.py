@@ -47,7 +47,7 @@ def write(data):
 
 
 def state():
-    return dict(wishlist=[], authors=[], hidden=[], yearGoal=0, finished=[])
+    return dict(wishlist=[], authors=[], hidden=[], yearGoal=0, finished=[], ratings=[])
 
 
 def field(data, name, limit, required=True, *, strip=False):
@@ -130,6 +130,26 @@ def change(account, action, data):
         if account['yearGoal'] == books:
             return False
         account['yearGoal'] = books
+        return True
+    elif action in ('rate', 'unrate'):
+        parts = field(data, 'key', 2048).split('|')
+        if len(parts) != 2 or not normal(parts[0]):
+            abort(400)
+        key = '|'.join(map(normal, parts))
+        rows = account['ratings']
+        previous = next((row for row in rows if row['key'] == key), None)
+        if action == 'unrate':
+            return update(rows, key, lambda row: row['key'], None)
+        stars, kind = data.get('stars'), data.get('kind')
+        if type(stars) is not int or not 1 <= stars <= 5 or kind not in KINDS:
+            abort(400)
+        if previous and previous['stars'] == stars:
+            return False
+        if previous:
+            rows.remove(previous)
+        rows.insert(0, dict(key=key, stars=stars, kind=kind, title=field(data, 'title', 600),
+                            author=field(data, 'author', 600, False), at=int(time.time() * 1000)))
+        del rows[5000:]
         return True
     elif action in ('finish', 'unfinish'):
         parts = field(data, 'key', 2048).split('|')

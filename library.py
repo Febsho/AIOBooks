@@ -8,6 +8,7 @@ import sys
 import library_tools
 import profiles
 import series
+import folders
 import streaming
 import translation
 import hashlib
@@ -208,6 +209,7 @@ def _item_id(directory):
 def _library_items(kind='', query=''):
     items = []
     q = query.casefold().strip()
+    own_folders = folders.mine()
     for entry in directories():
         directory = Path(entry.path)
         if not profiles.visible(directory):
@@ -259,6 +261,9 @@ def _library_items(kind='', query=''):
                 item['chapter'] = chapter
                 item['cover'] = url_for('aio_library_cover', item_id=item_id)
                 item['facets']['series'] = chapter['title']
+        if item_id in own_folders:
+            item['chapter'] = folders.entry(own_folders[item_id], title, author)
+            item['facets']['series'] = own_folders[item_id]
         if metadata.get('publishedYear'):
             item['facets']['year'] = str(metadata['publishedYear'])[:4]
         item['version'] = _version(directory, files, metadata, item['stream'])

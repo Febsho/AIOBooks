@@ -10,17 +10,9 @@ For private services set INDEXER_ORIGINS in .env to a comma-separated list of ex
 
 Catalog snapshots live in /settings/daily-*.json. Compose warms the catalog at startup and refreshes it at midnight UTC. Set DAILY_CATALOG_REFRESH=false for on-demand daily refresh instead. Failed refreshes retain previous results. Audio and book details come from iTunes and Open Library. Missing author and description fields can also be filled from Open Library author records, Google Books (matching ISBN and title), and the German National Library. External lookups send catalog identifiers to those services. Audible enrichment requires a unique title, author and year match. Imports write metadata.json and rename single media files. Multi-file releases retain their track names and order.
 
-## Release list: formatter, regex and expressions
+## Choosing a release
 
-Release names are shown cleaned up: the catalog title for sure matches, then format, bitrate, language, year and narrator read from the name. Usenet results have **Stream** next to **Download**.
-
-**Settings → Release list** changes how search results look and which ones appear, per account. The syntax follows AIOStreams where it fits books.
-
-- **Formatter:** name and description templates such as `{release.format} · {release.size::bytes}{? · {release.year}?}`, with modifiers, conditions like `{release.language::=de["German"||"Other"]}`, `{tools.newLine}` and `{tools.removeLine}`.
-- **Regex:** exclude, require or prefer releases by title, case-insensitive.
-- **Expressions:** a subset of the Stream Expression Language, for example `size(streams, '0B', '20MB')` or `count(language(streams,'de')) > 0 ? language(streams,'de') : streams`.
-
-`/* Name */` before a rule names it; `{release.preferred}` shows the name of the preferred rule that matched. Rules apply to title search, not to the chapter list or titles already in BookOrbit. AIOStreams configurations cannot be imported.
+Search results are cleaned up and sorted for you: the best match is marked **Recommended**, junk posts and duplicates are left out, and every entry says in plain words what it is (format, size, language) and how sure the match is.
 
 ## Downloader
 
@@ -128,7 +120,7 @@ Choose **Register** on the sign-in screen and enter a username and password. The
 | --- | --- |
 | Library | Only the titles the profile downloaded or streamed. Different accounts keep independent copies of new downloads. Existing shared files are deleted when the last owner removes them. |
 | Activity, progress, statistics, history | Own |
-| AniList, Hardcover, Audiobookshelf, BookOrbit, release list | Own |
+| AniList, Hardcover, Audiobookshelf, BookOrbit | Own |
 | Usenet servers, indexers, TorBox, manga and comic sources | Own. With **Uses my connections** the profile can also use the host’s configured Usenet, indexers and sources. TorBox uses the profile’s own token. Credentials stay on the server. |
 
 A profile with a Usenet server of its own downloads with the built-in downloader, because SABnzbd belongs to the host. Only the host installs, updates or signs in to source extensions, which run as code on the server.
