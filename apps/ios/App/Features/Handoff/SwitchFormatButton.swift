@@ -10,7 +10,7 @@ struct SwitchFormatButton: View {
   @State private var offeringEstimate = false
 
   var body: some View {
-    if let other = FormatHandoff.counterpart(of: item, in: model.library) {
+    if let other = FormatHandoff.counterpart(of: item, in: model.titles) {
       let reading = item.kind == .audio
       let audio = reading ? item : other
       VStack(alignment: .leading, spacing: 8) {

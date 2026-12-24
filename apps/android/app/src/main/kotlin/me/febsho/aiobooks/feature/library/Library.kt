@@ -1,6 +1,5 @@
 package me.febsho.aiobooks.feature.library
 
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -20,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -35,17 +35,18 @@ private val kinds = listOf<BookKind?>(null, BookKind.audio, BookKind.ebook, Book
 
 @Composable
 fun LibraryView(model: AppModel, insets: PaddingValues) {
-    var kind by remember(model.router.libraryVisit) { mutableStateOf(model.router.libraryKind) }
-    var query by remember { mutableStateOf("") }
-    var downloaded by remember(model.router.libraryVisit) { mutableStateOf(false) }
+    var kindCode by rememberSaveable { mutableStateOf(model.router.libraryKind?.rawValue.orEmpty()) }
+    val kind = kindCode.takeIf(String::isNotBlank)?.let(::BookKind)
+    var query by rememberSaveable { mutableStateOf("") }
+    var downloaded by rememberSaveable { mutableStateOf(false) }
     val configuration = model.preferences.value<LibraryLayout>("library") ?: LibraryLayout()
     val view = configuration.view.takeIf { it in listOf("grid", "list", "shelves") } ?: "grid"
     val sort = configuration.sort
     val group = configuration.group.ifBlank { if (view == "shelves") "series" else "" }
     fun configure(next: LibraryLayout) = model.preferences.put("library", next)
-    var facet by remember(model.router.libraryVisit) { mutableStateOf("") }
+    var facet by rememberSaveable { mutableStateOf("") }
     var deleting by remember { mutableStateOf<LibraryItem?>(null) }
-    var details by remember { mutableStateOf<LibraryItem?>(null) }
+    var versions by remember { mutableStateOf<LibraryItem?>(null) }
     var collection by remember { mutableStateOf<LibraryItem?>(null) }
     var bookmark by remember { mutableStateOf<LibraryItem?>(null) }
     /** Stops anything that could write over the new state first. A null mark resets the progress. */
@@ -63,42 +64,53 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         }
     }
     fun position(item: LibraryItem) = model.positions[item.id]?.takeIf { it.reset != true }
-    val matches = model.library.filter { item ->
-        (kind == null || item.kind == kind) && (!(downloaded || model.offline) || model.local(item.id) != null) &&
-            (query.isBlank() || "${item.title} ${item.author} ${item.folder}".contains(query.trim(), true))
+    val available = model.library.filter { item ->
+        (kind == null || item.kind == kind) && (!(downloaded || model.offline) || model.local(item.id) != null)
     }
+    val term = searchText(query)
+    val matchingWorks = if (term.isEmpty()) emptySet() else available.filter {
+        term in searchText("${it.title} ${it.author} ${it.folder}")
+    }.mapTo(mutableSetOf(), model.works::key)
+    val matches = model.works.collapse(available).filter { term.isEmpty() || model.works.key(it) in matchingWorks }
     val facets = matches.map { libraryGroup(it, group) }.filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
     val items = sortLibrary(matches.filter { facet !in facets || facet == libraryGroup(it, group) }, sort, model.positions)
     fun actions(item: LibraryItem, source: String): List<BookAction> = listOf(
         BookAction(if (item.kind == BookKind.audio) "Play" else "Open",
             if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook) { model.open(item, source) },
-        BookAction("View details", Icons.Default.Info) { details = item },
+        BookAction("Details", Icons.Default.Info) { model.router.push(Route.libraryDetail(item.id, item)) },
+        BookAction("Versions", Icons.Default.Layers) { versions = item },
         BookAction("Collections", Icons.Default.CollectionsBookmark) { collection = item },
         BookAction("Bookmarks", Icons.Default.Bookmark) { bookmark = item },
         model.finishAction(item),
     ) + model.downloadActions(item) + listOfNotNull(
         BookAction("Edit metadata", Icons.Default.Edit, enabled = !model.offline) { model.router.push(Route.editor(item.id)) },
         BookAction("Reset progress", Icons.Default.Replay) { change(item, null) }.takeIf { position(item) != null },
-        BookAction("Delete from library", Icons.Default.Delete, destructive = true, enabled = !model.offline) { deleting = item })
+        BookAction(if (model.works.versions(item).size > 1) "Delete this version" else "Delete from library",
+            Icons.Default.Delete, destructive = true, enabled = !model.offline) { deleting = item })
     val connected = listOf(TrackerService.anilist to "AniList", TrackerService.hardcover to "Hardcover")
         .filter { !model.tracking.overview?.accounts?.get(it.first.rawValue).isNullOrEmpty() }
-    var tracker by remember(model.router.libraryVisit) { mutableStateOf<TrackerService?>(null) }
-    if (tracker != null && connected.none { it.first == tracker }) tracker = null
+    var trackerName by rememberSaveable { mutableStateOf("") }
+    val tracker = connected.firstOrNull { it.first.rawValue == trackerName }?.first
     val filterChips: @Composable () -> Unit = {
         val names = listOf("All", "Downloaded", "Audiobooks", "Books", "Comics", "Manga") + connected.map { it.second }
         val selected = tracker?.let { t -> 6 + connected.indexOfFirst { it.first == t } }
             ?: if (downloaded) 1 else kinds.indexOf(kind).let { if (it == 0) 0 else it + 1 }
         Chips(names, selected, { i ->
             downloaded = i == 1
-            tracker = if (i >= 6) connected[i - 6].first else null
+            trackerName = if (i >= 6) connected[i - 6].first.rawValue else ""
             if (i < 6) {
-                kind = if (i < 2) null else kinds[i - 1]
-                kind?.let { model.category = it }
+                val next = if (i < 2) null else kinds[i - 1]
+                kindCode = next?.rawValue.orEmpty()
+                next?.let { model.category = it }
             }
         })
     }
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    LaunchedEffect(model.router.libraryVisit, kind, downloaded) { gridState.scrollToItem(0) }
+    var previousFilter by rememberSaveable { mutableStateOf("$kindCode/$downloaded") }
+    LaunchedEffect(kindCode, downloaded) {
+        if (previousFilter != "$kindCode/$downloaded") gridState.scrollToItem(0)
+        previousFilter = "$kindCode/$downloaded"
+    }
     LivingCanvas {
         val service = tracker
         if (service != null) TrackerList(model, service, query, insets) {
@@ -146,7 +158,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(if (resume.kind == BookKind.audio) "Continue listening" else "Continue reading",
                                     style = Theme.caption, color = LocalAccent.current)
-                                Text(resume.title, style = Theme.bookCaption, maxLines = 2)
+                                Text(resume.title, style = Theme.bookCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Secondary((if (resume.files.size > 1) "Part ${(position(resume)?.file ?: 0) + 1} · " else "") +
                                     "${((position(resume)?.done ?: 0.0) * 100).toInt()} %")
                             }
@@ -172,12 +184,14 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                 shelves.forEach { (name, books) ->
                     item("shelf/$name") {
                         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Heading(name)
+                            ShelfHeading(name, { model.router.push(Route.Page(name) { padding ->
+                                ShelfGrid(model, books.map(::libraryRow), padding, "library/$name", libraryBacked = true, downloadedOnly = downloaded)
+                            }) })
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(books, key = { it.id }) { item ->
                                     val source = "library/shelf/${item.id}"
                                     LibraryCard(model, item, source, actions(item, source), position(item),
-                                        Modifier.width(122.dp), stacked = group == "series" && books.size > 1)
+                                        Modifier.width(122.dp))
                                 }
                             }
                         }
@@ -186,7 +200,11 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
             } else {
                 val sections = if (group.isEmpty()) mapOf("" to items) else shelves
                 sections.forEach { (name, books) ->
-                    if (name.isNotBlank()) item("group/$name", span = { GridItemSpan(maxLineSpan) }) { Heading(name) }
+                    if (name.isNotBlank()) item("group/$name", span = { GridItemSpan(maxLineSpan) }) {
+                        ShelfHeading(name, { model.router.push(Route.Page(name) { padding ->
+                            ShelfGrid(model, books.map(::libraryRow), padding, "library/$name", libraryBacked = true, downloadedOnly = downloaded)
+                        }) })
+                    }
                     items(books, key = { it.id }) { item ->
                         val source = "library/${item.id}"
                         LibraryCard(model, item, source, actions(item, source), position(item), list = view == "list")
@@ -196,7 +214,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         }
         }
     }
-    details?.let { BookDetails(model, it) { details = null } }
+    versions?.let { VersionsSheet(model, it) { versions = null } }
     collection?.let { CollectionPicker(model, it) { collection = null } }
     bookmark?.let { item ->
         val mark = position(item)
@@ -212,6 +230,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                 model.scope.launch {
                     try {
                         model.client.deleteLibraryItem(item.id)
+                        model.replaceInCollections(item)
                         model.refreshLibrary()
                     } catch (e: Exception) { model.report(e) }
                 }
@@ -221,15 +240,16 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
 
 @Composable
 private fun LibraryCard(model: AppModel, item: LibraryItem, source: String, actions: List<BookAction>,
-                        mark: Position?, modifier: Modifier = Modifier, list: Boolean = false, stacked: Boolean = false) {
+                        mark: Position?, modifier: Modifier = Modifier, list: Boolean = false) {
     @Composable fun cover(frame: Modifier) {
-        Box(frame) {
-            if (stacked) Spacer(Modifier.matchParentSize().padding(start = 5.dp).background(Color(0xff3f384a), RoundedCornerShape(10.dp)))
+        Box(frame.aspectRatio(.70f)) {
             model.Cover(item.cover, item.title, item.author, item.kind,
-                Modifier.fillMaxWidth().padding(end = if (stacked) 5.dp else 0.dp), source, ratio = .70f, pixelLimit = 520)
+                Modifier.matchParentSize(), source, ratio = .70f, pixelLimit = 520)
             if (mark != null) LinearProgressIndicator({ mark.done.toFloat().coerceIn(0f, 1f) },
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp).height(4.dp),
                 color = LocalAccent.current, trackColor = Color.Black.copy(alpha = .7f))
+            val count = model.works.versions(item).size
+            if (count > 1 && !list) VersionBadge("$count versions", Modifier.align(Alignment.BottomStart).padding(start = 5.dp, bottom = 13.dp, end = 5.dp))
             if (model.local(item.id) != null) Icon(Icons.Default.ArrowCircleDown, "Downloaded",
                 Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = .7f), CircleShape), tint = Color.White)
         }
@@ -244,6 +264,8 @@ private fun LibraryCard(model: AppModel, item: LibraryItem, source: String, acti
                 mark != null -> "${(mark.done * 100).toInt()}%"
                 else -> null
             }).joinToString(" · "), style = Theme.caption, color = LocalAccent.current, maxLines = 1)
+            val count = model.works.versions(item).size
+            if (list && count > 1) Secondary("$count versions")
             model.fractions[item.id]?.let { LinearProgressIndicator({ it.toFloat() }, Modifier.fillMaxWidth()) }
         }
     }

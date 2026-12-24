@@ -57,34 +57,6 @@ struct RatingView: View {
     }
   }
 }
-struct Shelf<Data: RandomAccessCollection, ID: Hashable, Tile: View>: View {
-  let title: String
-  let items: Data
-  let id: KeyPath<Data.Element, ID>
-  var viewAll: (() -> Void)? = nil
-  @ViewBuilder let tile: (Data.Element) -> Tile
-  @Environment(\.reducedMotion) private var reduce
-  var body: some View {
-    VStack(alignment: .leading) {
-      HStack {
-        Text(title).font(.shelfHeading).accessibilityAddTraits(.isHeader)
-        Spacer()
-        if let viewAll { Button("View all · \(items.count)", action: viewAll).buttonStyle(.glass) }
-      }.padding(.horizontal)
-      ScrollView(.horizontal) {
-        LazyHStack(alignment: .top, spacing: 16) {
-          ForEach(items, id: id) { item in
-            tile(item).scrollTransition(.interactive, axis: .horizontal) { [reduce] view, phase in
-              view.scaleEffect(reduce || phase.isIdentity ? 1 : 0.94).opacity(
-                reduce || phase.isIdentity ? 1 : 0.8)
-            }
-          }
-        }.scrollTargetLayout()
-      }.contentMargins(.horizontal, 16).scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
-    }
-  }
-}
-
 extension View {
   func quietCard() -> some View {
     background(.primary.opacity(0.045), in: .rect(cornerRadius: 20))

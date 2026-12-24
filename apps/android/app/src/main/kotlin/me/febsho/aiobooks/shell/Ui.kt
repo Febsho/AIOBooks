@@ -70,18 +70,31 @@ fun BookKind.singular() = when (this) {
     else -> "Book"
 }
 
-/** Cover with two lines of caption, sized by the caller. */
+/** A common crop and caption baseline for rails and grids. */
 @Composable
 fun AppModel.Tile(title: String, author: String, cover: String, kind: BookKind, source: String,
-                  modifier: Modifier = Modifier, progress: Double? = null, badge: String? = null, onClick: () -> Unit) {
-    Column(modifier.clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Cover(cover, title, author, kind, Modifier.fillMaxWidth(), source)
-        if (progress != null && progress > 0) androidx.compose.material3.LinearProgressIndicator(
-            progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth().height(3.dp))
-        Text(title, style = Theme.bookCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Secondary(author, lines = 1)
-        badge?.let { Text(it, color = LocalAccent.current, style = Theme.caption) }
+                  modifier: Modifier = Modifier, progress: Double? = null, badge: String? = null,
+                  versions: String? = null, onClick: (() -> Unit)? = null) {
+    Column(modifier.then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(.70f)) {
+            Cover(cover, title, author, kind, Modifier.matchParentSize(), source, ratio = .70f, pixelLimit = 520)
+            if (progress != null && progress > 0) androidx.compose.material3.LinearProgressIndicator(
+                progress = { progress.toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp).height(3.dp))
+            if (versions != null) VersionBadge(versions, Modifier.align(Alignment.TopStart).padding(5.dp))
+        }
+        Text(title, style = Theme.bookCaption, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Secondary(author.ifBlank { "Unknown author" }, lines = 1)
+        badge?.let { Text(it, color = LocalAccent.current, style = Theme.caption, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
+}
+
+@Composable
+internal fun VersionBadge(label: String, modifier: Modifier = Modifier) {
+    Text(label, modifier.clip(CircleShape).background(Color.Black.copy(alpha = .8f))
+        .padding(horizontal = 6.dp, vertical = 3.dp), color = Color.White, style = Theme.caption,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 fun BookKind.label() = when (this) {

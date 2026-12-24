@@ -13,11 +13,7 @@ struct OverviewView: View {
     var body: some View {
         MinuteClock { date in
             let report = model.activity.report(range: .week, at: date)
-            let recent = Array(model.library.filter { mark($0) != nil && !finished($0) }.sorted {
-                let left = mark($0)?.at ?? 0
-                let right = mark($1)?.at ?? 0
-                return left == right ? $0.id < $1.id : left > right
-            }.prefix(5))
+            let recent = Array(model.continuing.prefix(5))
             HomePage {
                 greeting(at: date)
                 HomeLibraryStatus()
@@ -58,15 +54,13 @@ struct OverviewView: View {
         case "goal": YearGoalCard(date: date)
         case "recent": recentShelf(at: date)
         case "next":
-            let next = (recent + model.library.filter(model.saved.isFinished)).compactMap(model.nextInSeries)
-            var seen = Set<String>()
-            LibraryTitleRail(title: "Up next in series", items: next.filter { seen.insert($0.id).inserted }, source: "overview/next")
+            LibraryTitleRail(title: "Up next in series", items: model.upNext, source: "overview/next", list: .upNext)
         case "downloads":
-            LibraryTitleRail(title: "Downloads", items: model.downloads.titles.values.filter(\.complete)
-                .sorted { $0.created > $1.created }.map(\.item), source: "overview/downloads")
+            LibraryTitleRail(title: "Downloads", items: model.downloadedTitles, source: "overview/downloads", list: .downloads)
         case "collections": CollectionsRail()
         case "wishlist":
-            SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [], source: "overview/wishlist")
+            SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [], source: "overview/wishlist",
+                           list: .wishlist, showsOwnership: true)
         case "finished":
             let count = model.saved.finishedThisYear(date).count
             NavigationLink(value: Route.finished) {
@@ -74,7 +68,7 @@ struct OverviewView: View {
             }.buttonStyle(.plain)
         case "library":
             Button(action: openLibrary) {
-                HomeTile(name: "Your library", value: String(model.library.count), note: "See all titles")
+                HomeTile(name: "Your library", value: String(model.titles.count), note: "See all titles")
             }.buttonStyle(.plain)
         default: EmptyView()
         }
@@ -99,6 +93,9 @@ struct OverviewView: View {
         let percent = "\(HomeText.rounded(fraction(item) * 100))% complete"
         let author = item.author.isEmpty ? "Unknown author" : item.author
         return VStack(spacing: 14) {
+            ShelfHeading("Continue") {
+                model.router.push(.titles(TitleList(title: "Continue", source: .continuing)))
+            }
             CoverRing(items: items, side: width == .regular ? 300 : 230, position: $position) {
                 model.open($0, source: $1)
             }
@@ -129,8 +126,11 @@ struct OverviewView: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(accent.opacity(0.3)).interactive(), in: .capsule)
+            .glassEffect(.regular.tint(accent.opacity(0.45)).interactive(), in: .capsule)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: accent)
         }
+        // The page takes the color of the cover in front.
+        .onChange(of: item.cover, initial: true) { _, cover in model.overviewArtwork = cover }
         .frame(maxWidth: .infinity)
     }
 
@@ -214,45 +214,12 @@ struct OverviewView: View {
         .accessibilityHint(hint)
     }
 
-    @ViewBuilder private func recentShelf(at date: Date) -> some View {
-        let items = Array(model.library.sorted {
-            $0.added == $1.added ? $0.id < $1.id : $0.added > $1.added
-        }.prefix(12))
-        if !items.isEmpty {
-            let side: CGFloat = typeSize.isAccessibilitySize ? 210 : (width == .regular ? 160 : 118)
-            let added = model.library.filter {
-                // Tolerates seconds as well as milliseconds.
-                let stamp = Double($0.added)
-                let time = Date(timeIntervalSince1970: stamp > 1e11 ? stamp / 1000 : stamp)
-                return Calendar.current.isDate(time, equalTo: date, toGranularity: .month)
-            }.count
-            VStack(alignment: .leading, spacing: 12) {
-                Button(action: openLibrary) {
-                    HStack {
-                        Text("Recently added").font(.shelfHeading).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Text(added > 0 ? "\(added) this month" : "All \(model.library.count)")
-                            .font(.bookCaption).foregroundStyle(theme.accent(.audio))
-                        Image(systemName: "chevron.right").font(.caption.bold())
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .bottom, spacing: 14) {
-                        ForEach(items, id: \.id) { item in
-                            let source = "home/overview/recent/" + item.id
-                            Button { model.open(item, source: source) } label: {
-                                HomeCover(item: item, source: source)
-                                    .frame(width: item.kind == .audio ? side : side * 0.68, height: side)
-                            }
-                            .buttonStyle(HomePressStyle())
-                            .accessibilityLabel("\(item.title), \(item.author)")
-                        }
-                    }.scrollTargetLayout()
-                }
-                .contentMargins(.horizontal, 16).padding(.horizontal, -16)
-                .scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned)
-            }
-        }
+    private func recentShelf(at date: Date) -> some View {
+        let added = model.titles.filter {
+            Calendar.current.isDate(Date(timeIntervalSince1970: Double($0.addedAt) / 1000), equalTo: date, toGranularity: .month)
+        }.count
+        return LibraryTitleRail(title: "Recently added", items: model.recentlyAdded, source: "home/overview/recent",
+                                list: .recentlyAdded, note: added > 0 ? "\(added) this month" : "All \(model.titles.count)")
     }
 
     private func openLibrary() {
@@ -267,10 +234,6 @@ struct OverviewView: View {
 
     private func fraction(_ item: LibraryItem) -> Double {
         min(1, max(0, mark(item)?.done ?? 0))
-    }
-
-    private func finished(_ item: LibraryItem) -> Bool {
-        model.saved.isSetAside(item, at: mark(item))
     }
 
 }

@@ -62,9 +62,10 @@ data class ReaderOptions(
 }
 
 data class ReleaseSelection(
-    val id: String, val catalogID: String? = null, val language: String? = null, val book: JSONObject? = null
+    val id: String, val catalogID: String? = null, val language: String? = null, val book: JSONObject? = null,
+    val another: Boolean = false
 ) {
-    internal val body get() = fields("id" to id, "catalogId" to catalogID, "lang" to language, "book" to book?.let(::JsonObject))
+    internal val body get() = fields("id" to id, "catalogId" to catalogID, "lang" to language, "book" to book?.let(::JsonObject), "another" to true.takeIf { another })
 }
 
 internal fun fields(vararg values: Pair<String, Any?>): JSONObject = buildJsonObject {

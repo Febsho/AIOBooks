@@ -3,6 +3,29 @@ import Foundation
 public struct AuthorCatalog: Decodable, Sendable {
     public let name: String
     public let books: [Entry]
+    public let about: About?
+
+    public struct About: Decodable, Sendable {
+        public let image: String
+        public let description: String
+        public let url: String
+
+        private enum CodingKeys: String, CodingKey { case image, description, url }
+        public init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            image = (try? fields.decode(String.self, forKey: .image)) ?? ""
+            description = (try? fields.decode(String.self, forKey: .description)) ?? ""
+            url = (try? fields.decode(String.self, forKey: .url)) ?? ""
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, books, about }
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? fields.decode(String.self, forKey: .name)) ?? ""
+        books = fields.lossyArray(Entry.self, forKey: .books)
+        about = try? fields.decode(About.self, forKey: .about)
+    }
 
     public struct Entry: Decodable, Identifiable, Sendable {
         public let book: Book
@@ -65,9 +88,10 @@ public enum TranslatedPage: Sendable {
 }
 
 public extension AIOBooksClient {
-    func author(name: String, language: String? = nil) async throws -> AuthorCatalog {
+    func author(name: String, language: String? = nil, kind: BookKind? = nil) async throws -> AuthorCatalog {
         var body: JSONObject = ["name": .string(String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)))]
         if let language, !language.isEmpty { body["lang"] = .string(language) }
+        if let kind { body["kind"] = .string(kind.rawValue) }
         return try await post("/author", body)
     }
 

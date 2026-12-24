@@ -242,7 +242,7 @@ by('guidedToggle').onchange=()=>{if(by('guidedToggle').checked){by('readSettings
 window.stopPanels=()=>{const on=panels.on;panels.stop();return on};
 
 // ---- Save or share ----
-function sharePage(){
+function sharePage(at){
  openTool('share','Save or share panel');
  const detect=node=>{
    if(!(node instanceof HTMLImageElement)||view().item.kind==='ebook')return [];
@@ -254,7 +254,28 @@ function sharePage(){
    for(let i=0;i<grey.length;i++)grey[i]=(rgba[i*4]*299+rgba[i*4+1]*587+rgba[i*4+2]*114)/1000;
    return findPanels(grey,w,h,view().rtl)
  };
- readerExtras.share(body,detect,panels.on?panels.panelIndex:0)
+ readerExtras.share(body,detect,panels.on?{guided:panels.panelIndex,guidedPage:panels.panelPage}:{at})
+}
+by('readShare').onclick=()=>{if(view().total)mode==='share'?quick():sharePage()};
+// A right click or a long press on a page of a comic opens it for the panel below the pointer.
+{
+ let timer=0,start=null,opened=0;
+ const target=e=>sheet.open&&e.target.closest?.('#paperView,#panelStage')&&view().total&&view().images().length;
+ const open=e=>{opened=Date.now();view().release();sharePage({x:e.clientX,y:e.clientY})};
+ document.addEventListener('contextmenu',e=>{
+   if(!target(e))return;
+   e.preventDefault();clearTimeout(timer);
+   if(Date.now()-opened>900)open(e)
+ },true);
+ document.addEventListener('pointerdown',e=>{
+   clearTimeout(timer);start=null;
+   if(e.pointerType==='mouse'||!e.isPrimary||!target(e))return;
+   start=e;timer=setTimeout(()=>{navigator.vibrate?.(12);open(e)},480)
+ },true);
+ document.addEventListener('pointermove',e=>{if(start&&Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)>10)clearTimeout(timer)},true);
+ for(const name of ['pointerup','pointercancel'])document.addEventListener(name,()=>clearTimeout(timer),true);
+ // The finger that is lifted after a long press must not turn the page or close the panel.
+ document.addEventListener('click',e=>{if(start&&opened>0&&Date.now()-opened<1500&&e.target.closest?.('#paperView,#panelStage')){e.preventDefault();e.stopPropagation()}},true);
 }
 // ---- Text of pages, translation and recap ----
 async function pageText(page){
@@ -367,7 +388,7 @@ function more(){
    row('Panel by panel',panels.on?'On':'One panel at a time',()=>{panels.on?panels.stop():panels.start();quick()});
 
  }
- row('Save or share panel','Full page or detected panel',sharePage);
+ row('Save or share panel','Full page or detected panel',()=>sharePage());
  row('Search in book','Find text on a page',()=>{openTool('search','Search in book');readerExtras.search(body,(file,page)=>{quick();v.go(file,page)})});
  row(readerExtras.translated?'Show original':'Translate page','In place',()=>{quick();readerExtras.translated?readerExtras.stop():readerExtras.start()});
  row('Previously on','A recap of the recent pages',recap);

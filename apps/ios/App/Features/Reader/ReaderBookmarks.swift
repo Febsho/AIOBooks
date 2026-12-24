@@ -8,7 +8,6 @@ struct ReaderBookmarks: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @State private var editing: Bookmark?
-  @State private var adding = false
 
   private var draft: Bookmark {
     let chapter = reader.chapter(at: reader.page).flatMap { reader.contents.starts[$0] }
@@ -23,7 +22,6 @@ struct ReaderBookmarks: View {
       List {
         Section {
           Button("Add bookmark on this page", systemImage: "bookmark") {
-            adding = true
             editing = draft
           }.disabled(reader.loading || reader.visible.isEmpty)
         }
@@ -40,10 +38,10 @@ struct ReaderBookmarks: View {
                 .foregroundStyle(.primary)
                 .swipeActions {
                   Button("Delete", systemImage: "trash", role: .destructive) { remove(mark) }
-                  Button("Edit note", systemImage: "pencil") { adding = false; editing = mark }
+                  Button("Edit note", systemImage: "pencil") { editing = mark }
                 }
                 .contextMenu {
-                  Button("Edit note", systemImage: "pencil") { adding = false; editing = mark }
+                  Button("Edit note", systemImage: "pencil") { editing = mark }
                   Button("Delete", systemImage: "trash", role: .destructive) { remove(mark) }
                 }
             }
@@ -53,6 +51,7 @@ struct ReaderBookmarks: View {
       .navigationTitle("Bookmarks").navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Close", systemImage: "xmark") { dismiss() } }
       .sheet(item: $editing) { mark in
+        let adding = !bookmarks.contains { $0.id == mark.id }
         BookmarkEditor(bookmark: mark, adding: adding) { text in
           model.account.change(model) {
             if adding {

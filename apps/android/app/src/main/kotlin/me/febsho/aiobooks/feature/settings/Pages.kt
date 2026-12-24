@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -19,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -62,14 +65,22 @@ private fun Swatches(title: String, swatches: List<Triple<String, String, Color>
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             swatches.forEach { (code, name, color) ->
-                Column(Modifier.width(74.dp).clickable { select(code) }.padding(vertical = 3.dp),
+                val selected = if (title == "Colour" && code.isBlank()) value.isBlank() || value == "Automatic" else value == code
+                Column(Modifier.width(82.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .selectable(selected, role = Role.RadioButton) { select(code) }.padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Box(Modifier.size(34.dp).then(if (value == code) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
+                    val rainbow = title == "Colour" && code.isBlank()
+                    Box(Modifier.size(44.dp).clip(CircleShape)
+                        .then(if (rainbow) Modifier.background(Brush.sweepGradient(listOf(
+                            Color(0xffff857a), Color(0xffffd66b), Color(0xff91dfad), Color(0xff8cb7ff),
+                            Color(0xffcb97ff), Color(0xffff857a),
+                        ))) else Modifier.background(color))
+                        .border(if (selected) 2.dp else 1.dp, Color.White.copy(alpha = if (selected) 1f else .4f), CircleShape),
                         contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(26.dp).clip(CircleShape).background(color)
-                            .border(1.dp, Color.White.copy(alpha = .35f), CircleShape))
+                        if (selected) Icon(Icons.Default.Check, "Selected",
+                            Modifier.size(25.dp).background(Color.Black.copy(alpha = .64f), CircleShape).padding(3.dp), tint = Color.White)
                     }
-                    Text(name, fontSize = 14.sp, maxLines = 1)
+                    Text(name, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
         }

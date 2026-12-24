@@ -205,7 +205,8 @@ class PlaybackController {
         if (autoplay) prepare(true)
         loading = model.scope.launch {
             val tracks = try {
-                model.local(item.id)?.timeline()?.tracks ?: model.client.timeline(item.id).tracks
+                model.local(item.id)?.timeline()?.tracks ?: if (model.offline) emptyList() else
+                    kotlinx.coroutines.withTimeoutOrNull(30_000) { model.client.timeline(item.id).tracks }.orEmpty()
             } catch (e: CancellationException) { throw e } catch (e: Exception) { model.expired(e); emptyList() }
             if (current?.id != item.id) return@launch
             val speed = state.speed
@@ -305,7 +306,7 @@ class PlaybackController {
                     engine.pause()
                     if (finished) current?.let { item ->
                         model.saved.mark(item, true)
-                        nextTitle = nextInSeries(item, model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) })
+                        nextTitle = nextInSeries(item, model.works.collapse(model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }))
                         if (nextTitle != null && model.router.media == null)
                             model.toast = "Finished ${item.title}. The next title is in the player."
                     }

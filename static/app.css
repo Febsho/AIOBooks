@@ -21,8 +21,7 @@ body{
 }
 :root[data-theme=black]{--sheet:#101012}
 :root[data-theme=black] body{background:#000}
-:is(#collection,#prefsDialog,#detailDialog,#drawer){background:var(--sheet)}
-.collectionTop,.prefHead{background:color-mix(in srgb,var(--sheet) 92%,transparent)}
+
 body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
 #appChrome{z-index:10;background:none;border:0;backdrop-filter:none}
 #appChrome .nav{display:contents}
@@ -71,15 +70,12 @@ body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
 .authorFollow{padding:3px 8px;margin-left:4px;font-size:12px;border-radius:20px}
 .discoveryFilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:22px}
 .discoveryFilters .tabs{margin:0;padding:0;border:0;background:none;gap:6px}
-#discoveryHero .spot{margin:0;border-radius:24px}
+
 #discovery .intro{padding-top:22px}
 .discoveryKicker{font-size:13px;color:var(--muted)}
-#heading,#searchDialog h2,.heroSlide h2{font-family:Georgia,serif;font-weight:700}
-.heroSlide .primary,.continueButton,.btn.primary{background:var(--accent);border-color:transparent;color:#19130f}
-.heroCover{justify-self:center}
-.heroBadge.ownedBadge{display:inline-block;margin-left:4px;color:#ffe0b9;letter-spacing:0;text-transform:none}
-.libraryBadge{position:absolute;z-index:1;right:5px;top:5px;background:#151515e8;color:#ffe0b9;border-radius:20px;padding:3px 7px;font-size:10px}
-.savedTitleActions{margin-block:8px}
+#heading,#searchDialog h2{font-family:Georgia,serif;font-weight:700}
+.continueButton,.btn.primary{background:var(--accent);border-color:transparent;color:#19130f}
+
 .randomResult .actions{justify-content:center;margin-top:8px}
 #randomGenres{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
 #randomGenres button{white-space:nowrap}
@@ -121,10 +117,7 @@ body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
 .yearGoal .btn{flex:none;padding:7px 10px}
 #yearGoalForm>.field{margin:15px 0 8px}
 #saveYearGoal{margin-top:14px}
-.savedPrefRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
-.savedPrefRow .btn{padding:6px 12px}
-#prefsDialog #savedSettings:empty{display:none}
-#listenSheet .skipSilence{justify-content:center;font-size:13px;margin:6px 0}
+
 #drawer{inset:0;margin:auto;width:min(600px,96vw);height:auto;max-height:88dvh;border-radius:24px}
 #sidebarToggle{display:none}
 @media(min-width:701px){
@@ -177,11 +170,7 @@ body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
  #libFilters{margin-right:-16px}
  #libStatus{margin-bottom:10px}
  #libResume .libArt{width:50px}
- .heroSlide{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:14px;padding:22px 20px 44px}
- .heroCover,.heroCover.audio{grid-row:1;grid-column:1;width:min(42vw,184px)}
- .heroCopy{grid-row:2;grid-column:1}
- .heroSlide h2{font-size:clamp(27px,7vw,37px)}
- .heroSlide .heroMeta,.heroSummary{font-size:13px}
+
  .discoveryFilters{margin-bottom:17px}
  .continueCovers{margin-inline:-16px;height:clamp(210px,60vw,290px)}
  .continueCover{width:clamp(118px,38vw,172px)}
@@ -205,7 +194,6 @@ body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
  dialog:not(#readSheet)[open]{animation:sheetIn .25s ease-out}
  #detailDialog{padding:0}
  #detailDialog #detailPanel{border-radius:25px 25px 0 0;padding-bottom:max(16px,env(safe-area-inset-bottom))}
- #detailDialog .savedTitleActions{grid-column:2}
  #listenSheet{height:min(825px,92dvh)}
  @keyframes sheetIn{from{transform:translateY(100%)}to{transform:translateY(0)}}
 }
@@ -223,7 +211,7 @@ body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
 .btn,.chip,.dChip{min-height:44px;border-radius:24px}
 .btn:active,.chip:active,.tile:active,.continueButton:active{transform:scale(.97)}
 .btn,.chip,.tile,.continueButton{transition:transform .23s ease-out}
-.btn.primary,.heroSlide .primary{
+.btn.primary{
  background:color-mix(in srgb,var(--accent,#f7bd83) 48%,#fff);
  color:#161616
 }
@@ -239,61 +227,36 @@ select{
  padding-right:29px;
  min-height:44px;
 }
-#discovery .languageMenu select,#searchDialog .languageMenu select{
- padding:0 25px 0 31px;
- background-image:var(--control-arrow);
- background-repeat:no-repeat;
- background-position:right 6px center;
- background-color:#ffffff20;
- color:var(--fg);
- max-width:100%;
- font-size:14px;
-}
-.languageMenu{position:relative;display:inline-flex;flex:none;max-width:100%}
-.languageMenu>.glyph{position:absolute;top:50%;left:9px;transform:translateY(-50%);width:16px;height:16px;pointer-events:none}
+
 .searchFilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #searchTabs{margin:0;gap:4px}
 #searchDialog .searchbar{margin:0 0 12px}
 #searchDialog #query,#libSearch{background:#ffffff0b;border-radius:24px}
 #heading,#searchDialog h2,.shelfhead h2,#dashboard h2{font-family:inherit;font-size:clamp(20px,3vw,24px);font-weight:700}
-.heroSlide h2,.detailhero h2,.brand{font-family:Georgia,serif}
+.detailhero h2,.brand{font-family:Georgia,serif}
 #discovery .intro{padding:24px 0 0}
 #discovery .intro>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:12px}
 #discovery .intro .libraries:empty{display:none}
-#discoveryHero .spot{background:var(--sheet);box-shadow:0 18px 44px #0006;min-height:clamp(400px,38vw,500px)}
-#discoveryHero .spot::after{content:'';position:absolute;inset:0;z-index:2;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff1f;pointer-events:none}
-.heroSlide::after{background:linear-gradient(to bottom,#0a0a0d2e,#0a0a0d8c 62%,#0a0a0dc9),linear-gradient(90deg,#0a0a0da8,transparent 75%)}
+
 /* The text grows upwards, so the buttons stay where they are for every title. */
-.heroSlide{align-items:stretch;padding:40px max(84px,8%) 56px}
-.heroCopy{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end}
-.heroCopy>*{margin:0;flex:none;max-width:100%}
-.heroCopy .actions{margin-top:12px;flex-wrap:nowrap}
-.heroCopy .actions .btn.primary{min-width:152px;white-space:nowrap}
-.heroCover{align-self:center}
-.heroArrow{position:absolute;z-index:3;top:50%;transform:translateY(-50%);width:46px;height:46px;display:grid;place-items:center;border:1px solid #ffffff26;border-radius:50%;background:#0b0b0f8c;color:#fff;backdrop-filter:blur(14px);cursor:pointer;transition:background-color .16s}
-.heroArrow:hover{background:#0b0b0fd9}
-.heroArrow.previous{left:20px}.heroArrow.next{right:20px}
-.heroArrow .glyph{width:22px;height:22px}
-.heroDots{z-index:3}
-.randomButton{display:inline-flex;align-items:center;gap:7px;margin-left:auto;background:var(--accent)!important;color:#19130f!important;min-height:44px;padding:0 17px!important}
-#discovery .randomButton+.languageMenu{margin-left:0}
+
 #randomPicker{width:min(640px,calc(100% - 24px))}
 .randomRing{position:relative;height:270px;margin:10px -24px;touch-action:pan-y;perspective:900px;overflow:hidden}
 .randomRing .randomCover{width:142px}
 .randomRing .randomCover .poster{border-radius:10px;box-shadow:0 14px 28px #0009}
 .randomRing.landed .front{filter:drop-shadow(0 0 16px color-mix(in srgb,var(--accent) 70%,transparent))!important}
-.heroSlide .actions .btn{display:inline-flex;align-items:center;justify-content:center;gap:5px}
-.heroDots button,.continueDots button{min-height:28px}
+
+.continueDots button{min-height:28px}
 #libSearch{margin:0 0 12px}
 #mediaLibrary .libHead{border:0}
 #mediaLibrary #libBody{padding:0;overflow:visible}
 .libToolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
 #libStatus{margin:0;color:var(--muted)}
-#libSort,#facet{background-color:#ffffff0b;color:var(--fg);border-color:#ffffff16;border-radius:24px}
+#facet{background-color:#ffffff0b;color:var(--fg);border-color:#ffffff16;border-radius:24px}
 #facet{margin-bottom:12px;max-width:100%}
-#libGrid,#allGrid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--grid-cover)),1fr))}
+#libGrid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--grid-cover)),1fr))}
 .wishlist .tile{flex-basis:clamp(108px,25vw,138px)}
-#libGrid>.emptyState,#libGrid>.skeleton,#allGrid>.emptyState{grid-column:1/-1}
+#libGrid>.emptyState,#libGrid>.skeleton{grid-column:1/-1}
 #dashboard .dGrid.three .dTile{min-height:0}
 #dashboard .dGrid.three .dTile strong{font-size:clamp(18px,4.2vw,24px)}
 #dashboard .dGrid.three .dTile small{font-size:12px;line-height:1.25}
@@ -309,7 +272,6 @@ button.yearGoal{width:100%;margin:12px 0 20px;min-height:76px;border:1px solid #
 .skeleton span{flex:0 0 clamp(85px,20vw,138px);aspect-ratio:3/4;border-radius:12px;background:#ffffff12}
 #detailPanel .filters .field{flex:1 1 140px}
 #detailPanel .field select{height:auto;min-height:44px;padding-left:9px}
-#detailPanel .extraInfo{height:auto;max-height:200px}
 #detailPanel .detailhero>div:last-child{min-width:0;overflow-wrap:anywhere}
 .poster img,.libArt img{animation:coverIn .24s ease-out}
 @keyframes coverIn{from{opacity:0}to{opacity:1}}
@@ -327,9 +289,9 @@ button.yearGoal{width:100%;margin:12px 0 20px;min-height:76px;border:1px solid #
 .loginProfile{display:grid;justify-items:center;gap:4px;border:0;border-radius:20px;background:transparent;padding:4px 8px;overflow-wrap:anywhere}
 .loginProfile .badge{width:44px;height:44px}
 #loginButton{min-height:48px}
-#prefsDialog .prefGroup .prefGroup{margin:12px 0;padding:0 0 0 12px;background:none;border:0;box-shadow:none}
-#prefsDialog select,#listenSheet select,#miniPanel select{background-image:var(--control-arrow);background-repeat:no-repeat;background-size:16px;background-position:right 8px center;padding-right:28px}
-:is(#activityDialog,#profileDialog,#drawer,#editBook,#randomPicker,#yearGoalDialog){border-radius:24px;background:color-mix(in srgb,var(--bg) 90%,#8c8c9f)}
+
+#listenSheet select,#miniPanel select{background-image:var(--control-arrow);background-repeat:no-repeat;background-size:16px;background-position:right 8px center;padding-right:28px}
+:is(#activityDialog,#profileDialog,#drawer,#editBook,#randomPicker,#yearGoalDialog){border-radius:24px;background:var(--sheet)}
 :is(.job,.connectionRow) .btn{min-height:44px;border-radius:24px}
 #listenSheet{background:linear-gradient(165deg,color-mix(in srgb,var(--c2,#183b30) 62%,#111),var(--c3,#111119))}
 #listenSheet::before{opacity:.42}
@@ -344,19 +306,16 @@ button.yearGoal{width:100%;margin:12px 0 20px;min-height:76px;border:1px solid #
  .discoveryFilters .tabs,#searchTabs{flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:none}
  .discoveryFilters .tabs button,#searchTabs button,#libFilters button{min-height:44px;padding-inline:8px}
  .discoveryFilters{margin-bottom:12px}
- #discovery .languageMenu{position:absolute;right:16px;top:calc(68px + env(safe-area-inset-top))}
+ 
  #discovery>.pageTitle{padding-right:128px}
- #discovery .languageMenu select{max-width:122px}
+ 
  #discovery .intro #heading{font-size:22px}
- #discovery .intro #browse{font-size:13px}
- #libGrid,#allGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
- :root[data-covers=small] :is(#libGrid,#allGrid){grid-template-columns:repeat(3,minmax(0,1fr))}
- :root[data-covers=large] :is(#libGrid,#allGrid){grid-template-columns:1fr}
- #libSort{max-width:62%}
+ 
+ #libGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+
  #dashboard .dGrid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
  #dashboard .dGrid.three .dTile{padding:10px}
  #listenSheet{border-radius:32px 32px 0 0}
- #listenSheet #albumArt{transform:none}
  #detailPanel .filters{gap:8px}
 }
 @media(prefers-reduced-motion:reduce){
@@ -369,50 +328,32 @@ button.yearGoal{width:100%;margin:12px 0 20px;min-height:76px;border:1px solid #
 /* One arrow for every native select, whatever background an older rule sets. */
 select:not([multiple]){appearance:none;-webkit-appearance:none;background-image:var(--control-arrow)!important;background-repeat:no-repeat!important;background-size:16px!important;background-position:right 10px center!important;padding-right:32px!important;text-overflow:ellipsis}
 .visuallyHidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);border:0;padding:0}
-.languageMenu{align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:24px;background:#ffffff12;border:1px solid #ffffff16;color:var(--accent);font-size:14px;font-weight:600}
-.languageMenu>.glyph{position:static;transform:none}
-.languageMenu select,#discovery .languageMenu select{position:absolute;inset:0;width:100%;max-width:none;height:100%;opacity:0;cursor:pointer}
-.languageMenu:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+
 .discoveryFilters{display:flex;align-items:center;gap:8px}
 .discoveryFilters .tabs{flex:0 1 auto;min-width:0}
 @media(max-width:700px){
- #discovery .languageMenu{position:relative;right:auto;top:auto;margin-left:auto}
+ 
  #discovery>.pageTitle{padding-right:0}
- .languageMenu{padding:0 10px}
+ 
  .searchFilters{flex-wrap:nowrap}
  .searchFilters #searchTabs{flex:1;min-width:0}
- :root[data-covers=large] :is(#libGrid,#allGrid){grid-template-columns:repeat(2,minmax(0,1fr))}
- :root[data-covers=medium] :is(#libGrid,#allGrid){grid-template-columns:repeat(2,minmax(0,1fr))}
+
 }
 /* Switches like the apps. */
-:is(#prefsDialog,#listenSheet) input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;position:relative;width:51px;height:31px;margin:0;padding:0;border:0;border-radius:31px;background:#ffffff2b;cursor:pointer;transition:background-color .22s ease-out}
-:is(#prefsDialog,#listenSheet) input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px #0005;transition:transform .22s ease-out}
-:is(#prefsDialog,#listenSheet) input[type=checkbox]:checked{background:var(--accent,#f7bd83)}
-:is(#prefsDialog,#listenSheet) input[type=checkbox]:checked::before{transform:translateX(20px)}
-:is(#prefsDialog,#listenSheet) input[type=checkbox]:disabled{opacity:.4;cursor:default}
-#prefsDialog .prefGroup>:last-child{margin-bottom:0}
+
 #shelves>.shelf:first-child{padding-top:24px}
-@media(prefers-reduced-motion:reduce){:is(#prefsDialog,#listenSheet) input[type=checkbox],:is(#prefsDialog,#listenSheet) input[type=checkbox]::before{transition:none}}
 /* The detail page opens with a large centred cover, as in the apps. */
 @media(max-width:700px){
- #detailDialog .detailhero{display:block}
  #detailDialog .detailcover{width:min(226px,62vw);margin:4px auto 18px}
- #detailDialog .detailhero>div:last-child{display:block}
  #detailPanel .detailhero h2{font-size:clamp(27px,8vw,34px);line-height:1.15;margin:4px 0 8px}
  #detailPanel .detailhero .description{font-size:15px;max-height:none}
 }
-#prefsDialog .setRow,#prefsDialog .prefGroup label{gap:12px}
-#prefsDialog .prefGroup label:has(>select){display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap}
-#prefsDialog .prefGroup label:has(>select)>select{flex:0 1 auto;width:auto;max-width:62%}
+
 .discoveryFilters .tabs{justify-content:flex-start;margin-inline:0}
-#discovery .languageMenu{margin-left:auto}
-#libGrid,#allGrid{justify-content:start}
-#detailPanel .extraInfo{height:auto;max-height:none;overflow:visible}
-#detailPanel .savedTitleActions{display:flex;align-items:center;gap:8px;margin:8px 0 14px}
-#detailPanel .savedTitleActions .btn{min-height:44px;background:#ffffff14;border:1px solid #ffffff1c;color:var(--accent)}
+
+#libGrid{justify-content:start}
 #discovery .tabs{margin:0;justify-content:flex-start}
 #discovery .intro>div:first-child{width:100%}
-#detailPanel .extraInfo{-webkit-mask-image:none;mask-image:none;padding-bottom:0}
 #detailPanel .extraInfo .description{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:7;overflow:hidden}
 #detailPanel .extraInfo.open .description{display:block}
 .showMore{border:0;background:none;color:var(--accent);font:inherit;font-weight:600;padding:8px 0;min-height:44px;cursor:pointer}
@@ -420,17 +361,10 @@ select:not([multiple]){appearance:none;-webkit-appearance:none;background-image:
 #activityDialog .job .btn.danger{color:#ff7a70}
 
 @media(max-width:700px){
- #discoveryHero .spot{margin:0;border-radius:26px;min-height:0}
- .heroSlide{padding:22px 20px 44px}
- .heroCover,.heroCover.audio{align-self:start}
- .heroCopy{gap:7px;align-items:center;text-align:center}
- .heroCopy .actions{justify-content:center}
- .heroArrow{top:34%;width:40px;height:40px}
- .heroArrow.previous{left:10px}.heroArrow.next{right:10px}
+
  .discoveryFilters{flex-wrap:nowrap}
  #discovery{position:relative}
- .randomButton{position:absolute;right:16px;top:calc(76px + env(safe-area-inset-top));min-height:38px}
- #discovery .randomButton+.languageMenu{margin-left:auto}
+
  .randomRing .randomCover{width:122px}
  .randomRing{height:240px}
 }

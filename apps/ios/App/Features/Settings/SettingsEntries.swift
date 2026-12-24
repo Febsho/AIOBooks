@@ -160,7 +160,7 @@ struct SettingsTopicView: View {
       SettingsSwatches(
         title: "Theme",
         swatches: ["graphite", "black", "midnight", "forest", "plum"].map {
-          SettingsSwatch(value: $0, name: $0.capitalized, color: Color(rgb: Theme.backgrounds[$0] ?? ""))
+          SettingsSwatch(value: $0, name: $0.capitalized, color: Color(rgb: Theme.backgrounds[$0] ?? ""), dark: true)
         },
         selection: $theme.prefs.theme
       )
@@ -171,7 +171,7 @@ struct SettingsTopicView: View {
         swatches: ["Automatic", "Peach", "Gold", "Mint", "Blue", "Lilac", "Rose", "Coral", "Lime"].map {
           let code = Theme.accents[$0] ?? ""
           return SettingsSwatch(value: code, name: $0,
-                                color: code.isEmpty ? theme.accent(model.category) : Color(rgb: code))
+                                color: Color(rgb: code))
         },
         selection: $theme.prefs.accent
       )
@@ -190,13 +190,17 @@ struct SettingsTopicView: View {
             }
           }), supportsOpacity: false)
         .accessibilityAddTraits(Theme.accents.values.contains(theme.prefs.accent) ? [] : .isSelected)
+      if theme.prefs.accent.isEmpty {
+        Text("Automatic follows the cover in front on Overview, and the title you opened last elsewhere.")
+          .font(.footnote).foregroundStyle(.secondary)
+      }
     }
     Section("Display") {
       Picker("Animations", selection: $theme.prefs.motion) {
         Text("Full").tag("full")
         Text("Reduced").tag("reduced")
-      }
-      picker("Cover size", $theme.prefs.covers, Self.sizes)
+      }.id("animations" + theme.prefs.accent)  // An open menu row keeps its old tint otherwise.
+      picker("Cover size", $theme.prefs.covers, Self.sizes).id("covers" + theme.prefs.accent)
       Toggle("Short titles", isOn: $theme.prefs.shortTitles)
       Toggle("Haptics", isOn: $theme.prefs.haptics)
     }
@@ -329,6 +333,10 @@ private struct SettingsSwatch: Identifiable {
   let value: String
   let name: String
   let color: Color
+  /// The background themes are dark, so their check mark is white.
+  var dark = false
+  /// "Automatic" has no color of its own.
+  var automatic: Bool { value.isEmpty }
   var id: String { value }
 }
 
@@ -337,8 +345,8 @@ private struct SettingsSwatches: View {
   let swatches: [SettingsSwatch]
   @Binding var selection: String
   @Environment(\.reducedMotion) private var reduce
-  @ScaledMetric(relativeTo: .subheadline) private var minimumWidth = 94.0
-  @Namespace private var outline
+  @ScaledMetric(relativeTo: .subheadline) private var minimumWidth = 64.0
+  private static let rainbow: [Color] = [.red, .orange, .yellow, .green, .teal, .blue, .purple, .pink, .red]
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -350,21 +358,28 @@ private struct SettingsSwatches: View {
               selection = swatch.value
             }
           } label: {
-            VStack(spacing: 5) {
-              ZStack {
-                Circle().fill(swatch.color).overlay { Circle().strokeBorder(.primary.opacity(0.35)) }
-                  .frame(width: 26, height: 26)
-                if selection == swatch.value {
-                  Circle().strokeBorder(.primary, lineWidth: 2)
-                    .frame(width: 34, height: 34)
-                    .matchedGeometryEffect(id: "selection", in: outline)
+            VStack(spacing: 6) {
+              Circle()
+                .fill(swatch.automatic
+                  ? AnyShapeStyle(AngularGradient(colors: Self.rainbow, center: .center))
+                  : AnyShapeStyle(swatch.color))
+                .overlay { Circle().strokeBorder(.white.opacity(0.25)) }
+                .frame(width: 44, height: 44)
+                .overlay {
+                  if selection == swatch.value {
+                    Image(systemName: "checkmark").font(.headline.bold())
+                      .foregroundStyle(swatch.dark ? .white : .black)
+                  }
                 }
-              }
-              .frame(height: 34)
-              Text(swatch.name).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                .padding(4)
+                .overlay {
+                  if selection == swatch.value { Circle().strokeBorder(.primary, lineWidth: 2) }
+                }
+              Text(swatch.name).font(.caption.weight(selection == swatch.value ? .semibold : .regular))
+                .lineLimit(1).minimumScaleFactor(0.7)
             }
-            .frame(maxWidth: .infinity, minHeight: 55)
-            .padding(.vertical, 3)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 2)
             .contentShape(.rect)
           }
           .buttonStyle(.plain)

@@ -75,15 +75,61 @@ public struct ProfilePreferences: Codable, Equatable, Sendable {
 public struct BookCollection: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var name: String
+    /// Titles added by hand. An automatic collection also shows what its rule finds.
     public var items: [String]
     public let created: Int64
+    public var icon: String?
+    public var rule: CollectionRule?
+    /// Keys of newer clients, kept when this one saves.
+    private var extra: JSONObject = [:]
 
-    enum CodingKeys: String, CodingKey { case name, items, created }
+    enum CodingKeys: String, CodingKey, CaseIterable { case name, items, created, icon, rule }
 
-    public init(name: String, items: [String] = [], created: Int64) {
+    public init(name: String, items: [String] = [], created: Int64, icon: String? = nil, rule: CollectionRule? = nil) {
         self.name = name
         self.items = items
         self.created = created
+        self.icon = icon
+        self.rule = rule
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        name = try fields.decode(String.self, forKey: .name)
+        items = try fields.decodeIfPresent([String].self, forKey: .items) ?? []
+        created = (try? fields.decode(Int64.self, forKey: .created)) ?? 0
+        icon = try? fields.decode(String.self, forKey: .icon)
+        rule = try? fields.decode(CollectionRule.self, forKey: .rule)
+        extra = try decoder.singleValueContainer().decode(JSONObject.self)
+        for key in CodingKeys.allCases {
+            // A rule or an icon this client cannot read stays as it is until it is replaced.
+            if key == .rule, rule == nil, extra[key.rawValue] != .null { continue }
+            if key == .icon, icon == nil, extra[key.rawValue] != .null { continue }
+            extra[key.rawValue] = nil
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var wire = extra
+        wire["name"] = .string(name)
+        wire["items"] = .array(items.map(JSONValue.string))
+        wire["created"] = .integer(created)
+        if let icon { wire["icon"] = .string(icon) }
+        if let rule {
+            wire["rule"] = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(rule))
+        }
+        try wire.encode(to: encoder)
+    }
+
+    /// The rule was written by a newer client in a form this one cannot read.
+    public var unreadableRule: Bool { rule == nil && extra["rule"] != nil }
+
+    /// Puts another version in the place of a deleted title.
+    /// - Returns: Whether the collection changed.
+    @discardableResult public mutating func replace(_ deleted: String, with versions: [String]) -> Bool {
+        guard let index = items.firstIndex(of: deleted), let next = versions.first else { return false }
+        if items.contains(where: versions.contains) { items.remove(at: index) } else { items[index] = next }
+        return true
     }
 
     public var key: String { "collection." + id.uuidString.lowercased() }

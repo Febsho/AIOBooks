@@ -96,6 +96,7 @@ struct UpdateSection: View {
     let updates = Updates.shared
     Section {
       LabeledContent("Version", value: updates.version)
+      LabeledContent("Widget data", value: ContinueSnapshot.sharingMethod)
       Button(updates.available.map { "Update to \($0.version)" } ?? "Check for updates",
              systemImage: "arrow.down.app") {
         if updates.available != nil { updates.install(open) } else { Task { await updates.check() } }

@@ -71,3 +71,13 @@ sealed interface ChapterRow {
         }
     }
 }
+
+internal object LibraryFacetsSerializer : JsonTransformingSerializer<Metadata>(
+    MapSerializer(String.serializer(), String.serializer()),
+) {
+    override fun transformDeserialize(element: JsonElement) = JsonObject(
+        element.jsonObject.mapNotNull { (key, value) ->
+            (value as? JsonPrimitive)?.contentOrNull?.let { key to JsonPrimitive(it) }
+        }.toMap(),
+    )
+}

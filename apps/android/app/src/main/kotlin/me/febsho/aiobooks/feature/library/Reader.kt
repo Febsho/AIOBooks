@@ -298,10 +298,11 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
         model.playback.reading = item
         model.record { it.record(item) }
     }
-    LaunchedEffect(item.id, file, attempt, request) {
+    LaunchedEffect(item.id, file, attempt, request, model.offline) {
         failure = null
         try {
-            val first = model.page(item, file, 0, request)
+            val first = withTimeoutOrNull(60_000) { model.page(item, file, 0, request) }
+                ?: error("The file took too long to open.")
             require(first.count > 0) { "This file has no readable pages." }
             val previous = count.takeIf { it > 0 }?.let { ReaderProgress.position(file, item.files.size, current, it) } ?: mark
             current = previous?.takeIf { it.file == file || it.value == null }
@@ -387,9 +388,12 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                         val pages = (starts[index]..last(index)).toList()
                         var loaded by remember { mutableStateOf<List<Loaded>?>(null) }
                         var error by remember { mutableStateOf<String?>(null) }
-                        LaunchedEffect(index, attempt, request) {
+                        LaunchedEffect(index, attempt, request, model.offline) {
                             error = null
-                            try { loaded = pages.map { model.page(item, file, it, request) } }
+                            try {
+                                loaded = withTimeoutOrNull(60_000) { pages.map { model.page(item, file, it, request) } }
+                                    ?: error("The page took too long to load.")
+                            }
                             catch (e: CancellationException) { throw e }
                             catch (e: Exception) { model.expired(e); error = errorMessage(e) }
                         }
@@ -440,7 +444,7 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                             val turned = !jumped && (lastDisplayed == index - 1 || naturalFile == file)
                             if (coverage.value.finished(file, item.files.size, end, turned)) model.saved.mark(item, true)
                             if (turned && file == item.files.lastIndex && end == count - 1) {
-                                nextTitle = nextInSeries(item, model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) })
+                                nextTitle = nextInSeries(item, model.works.collapse(model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }))
                             }
                             naturalFile = null
                             lastDisplayed = index

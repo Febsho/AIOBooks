@@ -13,15 +13,11 @@ import UserNotifications
   private var submitting = false
 
   static func normalized(_ value: String) -> String {
-    value.precomposedStringWithCompatibilityMapping
-      .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
-      .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    WorkKey.normalized(value)
   }
 
   static func key(title: String, author: String) -> String {
-    [title, author].map {
-      normalized($0).replacingOccurrences(of: "|", with: " ").split(separator: " ").joined(separator: " ")
-    }.joined(separator: "|")
+    WorkKey.key(title: title, author: author)
   }
 
   static func index(_ library: [LibraryItem]) -> [String: [LibraryItem]] {
@@ -231,7 +227,8 @@ extension AppModel {
     let short = SavedLibrary.key(title: book.shortTitle, author: book.author)
     let matches = ownershipIndex[key] ?? []
     let shortMatches = short == key ? [] : ownershipIndex[short] ?? []
-    return matches.first { $0.kind == book.kind } ?? shortMatches.first { $0.kind == book.kind }
+    let item = matches.first { $0.kind == book.kind } ?? shortMatches.first { $0.kind == book.kind }
       ?? matches.first ?? shortMatches.first
+    return item.map(current)
   }
 }

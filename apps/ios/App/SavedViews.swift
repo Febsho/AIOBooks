@@ -41,15 +41,18 @@ struct SavedBookShelf: View {
   let title: String
   let books: [Book]
   let source: String
+  let list: TitleList.Source
   var showsOwnership = false
-  var tileWidth: CGFloat = 126
+  var tileWidth: CGFloat = 118
+  @Environment(AppModel.self) private var model
 
   var body: some View {
     if !books.isEmpty {
       let entries = catalogUnique(books).enumerated().map { CatalogBookEntry(book: $1, index: $0) }
-      CatalogRail(items: entries, title: title) { entry in
+      CatalogRail(items: entries, title: title, total: entries.count,
+                  viewAll: { model.router.push(.titles(TitleList(title: title, source: list))) }) { entry in
         CatalogTile(book: entry.book, source: source + "/" + entry.id,
-                    shortTitle: true, showsOwnership: showsOwnership).frame(width: tileWidth)
+                    shortTitle: true, showsOwnership: showsOwnership, portrait: true).frame(width: tileWidth)
       }
     }
   }
@@ -138,7 +141,7 @@ struct SavedSettingsRows: View {
         if state.authors.isEmpty { Text("No followed authors").foregroundStyle(.secondary) }
         ForEach(state.authors) { author in
           HStack {
-            NavigationLink(author.name, value: Route.author(author.name))
+            NavigationLink(author.name, value: Route.author(.init(name: author.name)))
             Spacer()
             Button("Unfollow") { Task { await model.saved.update(.unfollow(author.name), model: model) } }
               .buttonStyle(.borderless).disabled(model.saved.updating)

@@ -226,6 +226,71 @@ class Chapters(unittest.TestCase):
             self.assertEqual(result.status_code,200)
             self.assertIn('Chapter 3.5 [DE]',submit.call_args.args[3]['title'])
 
+    def test_versions_get_their_own_numbers(self):
+        import app
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            real=app.Path
+            def path(*parts):return root.joinpath(*parts[1:]) if parts[0]=='/local' else real(*parts)
+            with patch.object(app,'Path',path),patch.object(app,'VERSIONS',root/'v.json'),patch.object(app,'jobs',{}) as jobs:
+                self.assertEqual(app.free_version('A - B'),'A - B')
+                (root/'A - B').mkdir()
+                self.assertEqual(app.free_version('A - B',True),'A - B (Version 2)')
+                self.assertEqual(app.free_version('A - B (Version 2)'),'A - B (Version 3)')
+                jobs['x']=dict(title='A - B (Version 3)',active=True)
+                self.assertEqual(app.free_version('A - B',True),'A - B (Version 4)')
+
+    def test_download_of_an_owned_title_needs_another(self):
+        import app,time
+        from types import SimpleNamespace
+        client=app.app.test_client()
+        client.set_cookie('sid','demo')
+        book=dict(id='AniList:1',kind='manga',title='Monster',author='Naoki Urasawa')
+        user=dict(catalog={book['id']:book},results={},until=time.time()+50,token='demo')
+        owned=[dict(title='Monster · Chapter 3.5 [DE]',author='Naoki Urasawa')]
+        real=app.Path
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            def path(*parts):return root.joinpath(*parts[1:]) if parts[0]=='/local' else real(*parts)
+            with patch.dict(app.sessions,demo=user),patch('connections.read',return_value=dict(aidoku=[dict(name='MangaDex',adapter='multi.mangadex')])), \
+                    patch('chapters.feed',return_value=([('3.5','','de',20,('dex','abc'))],False)), \
+                    patch('app.worker.submit') as submit,patch('shutil.disk_usage',return_value=SimpleNamespace(free=2**40)), \
+                    patch.object(app,'jobs',{}),patch.object(app,'Path',path),patch.object(app,'VERSIONS',root/'v.json'), \
+                    patch.object(app.library,'_library_items',return_value=owned),patch.object(app,'persist'), \
+                    patch.object(app.profiles,'visible',return_value=True):
+                row=client.post('/chapters',json=dict(id=book['id'],lang='de')).json['rows'][0]
+                body=dict(id=row['id'],catalogId=book['id'])
+                review=client.post('/download/review',json=body).json
+                (root/review['saveAs']).mkdir()
+                refused=client.post('/download',json=dict(body,reviewId=review['reviewId']))
+                self.assertEqual((refused.status_code,refused.json['exists']),(409,True))
+                submit.assert_not_called()
+                body['another']=True
+                again=client.post('/download/review',json=body).json
+                self.assertEqual(again['saveAs'],review['saveAs']+' (Version 2)')
+                accepted=client.post('/download',json=dict(body,reviewId=again['reviewId']))
+                self.assertEqual(accepted.status_code,200)
+                self.assertEqual(submit.call_args.args[3]['title'],again['saveAs'])
+
+    def test_owned_titles_are_found_in_any_folder(self):
+        import app
+        rows=[dict(title='Dune',author='Frank Herbert')]
+        with patch.object(app.library,'_library_items',return_value=rows) as items:
+            self.assertTrue(app.owns('audio',dict(title='DUNE',author='Frank Herbert',kind='audio')))
+            self.assertFalse(app.owns('audio',dict(title='Dune',author='Somebody',kind='audio')))
+            app.owns('comic',dict(title='Dune',author='',kind='manga'))
+            items.assert_called_with('manga')
+
+    def test_versions_chosen_on_two_devices_are_kept(self):
+        import preferences
+        a,b=dict(value={'x':'1'},at=10,rev=1),dict(value={'y':'2'},at=20)
+        self.assertEqual(preferences.merged(a,b),dict(value={'x':'1','y':'2'},at=20))
+        self.assertEqual(preferences.merged(dict(b,rev=1),a),dict(value={'x':'1','y':'2'},at=21))
+        self.assertEqual(preferences.merged(None,b),b)
+        both=dict(value={'x':'1','y':'1'},at=10,rev=1)
+        self.assertEqual(preferences.merged(both,dict(value={'x':'1'},at=20)),dict(value={'x':'1','y':'1'},at=20))
+        self.assertEqual(preferences.merged(both,dict(value={'x':'1'},at=5))['at'],5)
+
 
 class ExpandedCatalog(unittest.TestCase):
     def test_shelf_titles_survive_search_eviction(self):

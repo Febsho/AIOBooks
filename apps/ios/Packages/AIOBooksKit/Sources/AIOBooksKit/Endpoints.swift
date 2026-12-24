@@ -49,17 +49,22 @@ public struct ReleaseSelection: Sendable {
     public var catalogID: String?
     public var language: String?
     public var book: JSONObject?
+    /// Keeps the copy that is there already and saves this release as a further version.
+    public var another: Bool
 
-    public init(id: String, catalogID: String? = nil, language: String? = nil, book: JSONObject? = nil) {
+    public init(id: String, catalogID: String? = nil, language: String? = nil, book: JSONObject? = nil,
+                another: Bool = false) {
         self.id = id
         self.catalogID = catalogID
         self.language = language
         self.book = book
+        self.another = another
     }
 
     fileprivate var body: JSONObject {
         ["id": .string(id), "catalogId": catalogID.map(JSONValue.string),
-         "lang": language.map(JSONValue.string), "book": book.map(JSONValue.object)].compactMapValues { $0 }
+         "lang": language.map(JSONValue.string), "book": book.map(JSONValue.object),
+         "another": another ? .bool(true) : nil].compactMapValues { $0 }
     }
 }
 

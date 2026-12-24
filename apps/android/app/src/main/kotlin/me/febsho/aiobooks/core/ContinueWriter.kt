@@ -81,8 +81,11 @@ class ContinueWriter internal constructor(private val app: BooksApp) {
     fun update(model: AppModel) {
         if (!model.active) return
         val selected = model.playback.current
-        val candidates = model.library.filter { !model.saved.isSetAside(it) ||
-            (selected?.id == it.id && model.playback.playing) }
+        val candidates = model.works.collapse(model.library.filter { !model.saved.isSetAside(it) ||
+            (selected?.id == it.id && model.playback.playing) })
+            .map { item ->
+                selected?.takeIf { model.playback.playing && model.works.key(it) == model.works.key(item) } ?: item
+            }
         val recent = candidates.mapNotNull { item ->
             val position = model.positions[item.id]?.takeIf { it.reset != true && it.at > 0 }
                 ?: if (selected?.id == item.id || model.playback.reading?.id == item.id) Position(at = System.currentTimeMillis()) else null

@@ -243,10 +243,11 @@ data class LibraryItem(
     val author: String = "",
     val kind: BookKind = BookKind(""),
     val added: Long = 0,
-    val facets: Metadata = emptyMap(),
+    @Serializable(with = LibraryFacetsSerializer::class) val facets: Metadata = emptyMap(),
     val cover: String = "",
     val files: List<LibraryFile> = emptyList(),
     val language: String? = null,
+    val version: String? = null,
 )
 
 @Serializable

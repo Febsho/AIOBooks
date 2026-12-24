@@ -703,7 +703,7 @@ struct ReaderChapters: View {
             }
             if reader.indexing { ProgressView("Reading contents…") }
             else if reader.indexError { Text("Some chapter information is unavailable.") }
-            else if reader.ext != "cbz", reader.scanned < reader.count {
+            else if reader.ext != "cbz", !reader.indexedContents, reader.scanned < reader.count {
               ProgressView("Looking for headings…", value: Double(reader.scanned), total: Double(reader.count))
             } else if !reader.hasContents { Text("No chapters found.") }
           }

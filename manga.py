@@ -22,17 +22,31 @@ SHELVES = [
     ('Everyday Japan', 'POPULARITY_DESC', 'Slice of Life'),
     ('Beyond Earth', 'POPULARITY_DESC', 'Sci-Fi'),
     ('On the Field', 'POPULARITY_DESC', 'Sports'),
+    ('Loved by Everyone', 'POPULARITY_DESC', None),
+    ('Fresh from Japan', 'NEW', None),
+    ('Finished and Unforgettable', 'FINISHED', None),
+    ('Read in an Evening', 'SHORT', None),
+    ('Mechas & Machines', 'POPULARITY_DESC', 'Mecha'),
+    ('Secrets & Suspense', 'POPULARITY_DESC', 'Thriller'),
+    ('Quiet Tears', 'SCORE_DESC', 'Drama'),
 ]
-GENRES = {'Mystery':7,'Action':1,'Supernatural':37,'Comedy':4,'Adventure':2,'Horror':14,'Fantasy':10, 'Romance':22, 'Psychological':40, 'Slice of Life':36, 'Sci-Fi':24, 'Sports':30}
+# Shelves that need more than an order and a genre. The backup service leaves them out.
+FILTERS = {
+    'NEW': lambda: dict(sort=['POPULARITY_DESC'], after=(date.today().year - 1) * 10000),
+    'FINISHED': lambda: dict(sort=['SCORE_DESC'], status='FINISHED', votes=20000),
+    'SHORT': lambda: dict(sort=['SCORE_DESC'], status='FINISHED', volumes=4, votes=3000),
+}
+GENRES = {'Mystery':7,'Action':1,'Supernatural':37,'Comedy':4,'Adventure':2,'Horror':14,'Fantasy':10, 'Romance':22, 'Psychological':40, 'Slice of Life':36, 'Sci-Fi':24, 'Sports':30, 'Mecha':18, 'Thriller':41, 'Drama':8}
 QUERY = """
-query ($search:String, $sort:[MediaSort], $genre:String) {
+query ($search:String, $sort:[MediaSort], $genre:String, $status:MediaStatus, $volumes:Int, $after:FuzzyDateInt, $votes:Int) {
   Page(perPage:50) {
     media(type:MANGA, format:MANGA, countryOfOrigin:"JP", isAdult:false,
-          search:$search, sort:$sort, genre:$genre) {
+          search:$search, sort:$sort, genre:$genre, status:$status, volumes_lesser:$volumes,
+          startDate_greater:$after, popularity_greater:$votes) {
       id title {english romaji native} synonyms description genres
       coverImage {extraLarge large} startDate {year month day} status volumes chapters
       averageScore stats {scoreDistribution {amount}}
-      staff(perPage:8) {edges {role node {name {full}}}}
+      staff(perPage:12,sort:RELEVANCE) {edges {role node {name {full}}}}
     }
   }
 }
@@ -93,12 +107,14 @@ def lookup(q=None, sort='SEARCH_MATCH', genre=None):
         if key in _cache and _cache[key][0]>now:
             return _cache[key][1]
     for provider in ('anilist','jikan'):
-        if _retry.get(provider,0)>time.monotonic():
+        if _retry.get(provider,0)>time.monotonic() or (sort in FILTERS and provider=='jikan'):
             continue
         try:
             if provider=='anilist':
-                r=requests.post('https://graphql.anilist.co',timeout=8,
-                                json=dict(query=QUERY,variables=dict(search=q,sort=[sort],genre=genre)))
+                wanted=FILTERS[sort]() if sort in FILTERS else dict(sort=[sort])
+                if q:wanted['search']=q
+                if genre:wanted['genre']=genre
+                r=requests.post('https://graphql.anilist.co',timeout=8,json=dict(query=QUERY,variables=wanted))
                 r.raise_for_status()
                 raw=r.json()['data']['Page']['media']
             else:
@@ -131,7 +147,7 @@ def shelves():
         try:rows=lookup(sort=sort,genre=genre)
         except RuntimeError:rows=[]
         groups.append((title,rows))
-        time.sleep(.5)
+        time.sleep(1.5)
     return groups
 
 

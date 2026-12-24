@@ -24,7 +24,7 @@ sealed class ClientError(message: String? = null) : Exception(message) {
     object invalidSessionCookie : ClientError()
     object sessionChanged : ClientError()
     data class unauthorized(override val message: String? = null) : ClientError(message)
-    data class http(val status: Int, override val message: String? = null) : ClientError(message)
+    data class http(val status: Int, override val message: String? = null, val exists: Boolean = false) : ClientError(message)
     object previewTimedOut : ClientError()
     object bodyTooLarge : ClientError()
 }
@@ -208,14 +208,14 @@ class AIOBooksClient(
             }
             return
         }
-        val message = data?.let { runCatching {
-            kitJson.parseToJsonElement(it.decodeToString()).jsonObject["error"]?.jsonPrimitive?.takeIf { p -> p.isString }?.content
-        }.getOrNull() }
+        val error = data?.let { runCatching { kitJson.parseToJsonElement(it.decodeToString()).jsonObject }.getOrNull() }
+        val message = (error?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (response.code == 401) {
             if (!login) expireSession()
             throw ClientError.unauthorized(message)
         }
-        throw ClientError.http(response.code, message)
+        val exists = (error?.get("exists") as? JsonPrimitive)?.booleanOrNull == true
+        throw ClientError.http(response.code, message, exists)
     }
 
     suspend fun downloadResource(path: String, to: File, progress: ((Double) -> Unit)? = null): Response =

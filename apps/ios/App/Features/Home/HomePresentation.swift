@@ -206,9 +206,11 @@ struct HomePressStyle: ButtonStyle {
 struct HomeCover: View {
     let item: LibraryItem
     let source: String?
+    var fixedRatio: CGFloat?
 
     var body: some View {
-        CoverView(path: item.cover, title: item.title, author: item.author, kind: item.kind, source: source)
+        CoverView(path: item.cover, title: item.title, author: item.author, kind: item.kind, source: source,
+                  fixedRatio: fixedRatio)
             .accessibilityHidden(true)
     }
 }
@@ -232,7 +234,7 @@ struct HomeTitleRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            HomeCover(item: item, source: source).frame(width: 48)
+            HomeCover(item: item, source: source, fixedRatio: 2 / 3).frame(width: 48)
             VStack(alignment: .leading, spacing: 4) {
                 if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 Text(item.title).font(.bookCaption)

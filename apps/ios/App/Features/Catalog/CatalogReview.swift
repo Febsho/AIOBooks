@@ -24,6 +24,8 @@ struct ReviewView: View {
   @State private var binding: ReleaseSelection?
   @State private var fallback = false
   @State private var submitted = false
+  /// The title is in the library already: this release is kept next to it.
+  @State private var another = false
   @State private var retry = 0
   @State private var position = ScrollPosition()
   @AccessibilityFocusState private var backFocused: Bool
@@ -247,13 +249,17 @@ struct ReviewView: View {
         Toggle("If this fails, try up to two other matching Usenet releases", isOn: $fallback)
           .font(.subheadline).disabled(submitted)
       }
+      if another {
+        Text("This title is in your library. The release is added next to it.")
+          .font(.subheadline).foregroundStyle(.secondary)
+      }
       switch response {
       case .loading:
         Button("Checking release …") {}.buttonStyle(.glassProminent).disabled(true)
       case .failed:
         Button("Retry check") { retry += 1 }.buttonStyle(.glassProminent)
       case .value(let result):
-        Button(verdict.risky ? "Download anyway ↓" : "Confirm download ↓") { confirm(result) }
+        Button(another ? "Add as another version ↓" : verdict.risky ? "Download anyway ↓" : "Confirm download ↓") { confirm(result) }
           .buttonStyle(.glassProminent)
           .disabled(submitted || binding == nil || result.reviewId.isEmpty || model.catalog.transferBusy(release))
       }
@@ -265,11 +271,12 @@ struct ReviewView: View {
   }
 
   private func check() async {
+    if request?.another == true || (!chapter && model.ownedBook(book)?.kind == book.kind) { another = true }
     fallback = false
     response = .loading
     position.scrollTo(edge: .top)
     let selection = ReleaseSelection(id: release.id, catalogID: book.id,
-                                     language: request?.language ?? (chapter ? release.lang ?? "" : theme.language))
+                                     language: request?.language ?? (chapter ? release.lang ?? "" : theme.language), another: another)
     binding = selection
     do {
       let result = try await model.client.reviewDownload(selection)
@@ -279,8 +286,12 @@ struct ReviewView: View {
         return
       }
       withAnimation(reduce ? nil : .easeInOut(duration: 0.2)) { response = .value(result) }
+    } catch ClientError.exists where !another {
+      another = true
+      await check()
     } catch {
-      if !model.expired(error), !Task.isCancelled {
+      if !Task.isCancelled {
+        model.expired(error)
         response = .failed(errorMessage(error))
         position.scrollTo(edge: .top)
       }

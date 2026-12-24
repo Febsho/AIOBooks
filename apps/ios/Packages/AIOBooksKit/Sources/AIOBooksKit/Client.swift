@@ -9,6 +9,8 @@ public enum ClientError: Error, Equatable, Sendable {
     case sessionChanged
     case unauthorized(String?)
     case http(status: Int, message: String?)
+    /// The library has this title already. It can only be added as another version.
+    case exists(String?)
     case previewTimedOut
     case bodyTooLarge
 }
@@ -298,13 +300,18 @@ public actor AIOBooksClient {
         if !login, revision != sentRevision { throw ClientError.sessionChanged }
         let status = response.statusCode
         if (200..<300).contains(status) || status == 304 { return }
-        let message = data.flatMap { try? JSONDecoder().decode(ErrorBody.self, from: $0).error }
+        let body = data.flatMap { try? JSONDecoder().decode(ErrorBody.self, from: $0) }
+        let message = body?.error
         if status == 401 {
             if !login { expireSession() }
             throw ClientError.unauthorized(message)
         }
+        if status == 409, body?.exists == true { throw ClientError.exists(message) }
         throw ClientError.http(status: status, message: message)
     }
 
-    private struct ErrorBody: Decodable { let error: String? }
+    private struct ErrorBody: Decodable {
+        let error: String?
+        let exists: Bool?
+    }
 }

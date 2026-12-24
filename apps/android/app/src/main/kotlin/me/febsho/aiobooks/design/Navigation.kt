@@ -84,7 +84,8 @@ fun LargeTitleBar(title: String, state: BarState, modifier: Modifier = Modifier,
             if (title.isNotEmpty() && fraction < 1) {
                 Box(Modifier.clipToBounds()) {
                     Text(title, Modifier.padding(horizontal = 20.dp).offset(y = -offset.dp)
-                        .alpha(1 - fraction).semantics { heading() }, style = Theme.bookHeading.copy(
+                        .alpha(1 - fraction).semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = Theme.bookHeading.copy(
                             fontFamily = androidx.compose.ui.text.font.FontFamily.Default))
                 }
             }
@@ -176,9 +177,10 @@ private fun TabLens(tabs: List<GlassTab>, selected: Int, select: (Int) -> Unit) 
                 val color = if (index == (drag?.let { it.roundToInt() } ?: selected)) accent else Color.White
                 Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(selected == index, role = Role.Tab) { select(index) },
                     Arrangement.Center, Alignment.CenterHorizontally) {
-                    Icon(tab.icon, null, Modifier.size(24.dp), tint = color)
-                    Text(tab.title, color = color, fontSize = 10.sp, lineHeight = 13.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(tab.icon, null, Modifier.size(22.dp), tint = color)
+                    Text(tab.title, color = color, fontSize = 10.sp, lineHeight = 12.sp,
+                        fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -194,9 +196,10 @@ fun BookScaffold(title: String, selected: Int, onSelect: (Int) -> Unit,
     content: @Composable (PaddingValues) -> Unit) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val titleHeight = with(LocalDensity.current) { Theme.bookHeading.lineHeight.toDp() }
     GlassHost(modifier.fillMaxSize(), content = {
         Box(Modifier.fillMaxSize().nestedScroll(state)) {
-            content(PaddingValues(top = top + (if (title.isEmpty()) 52.dp else 108.dp),
+            content(PaddingValues(top = top + (if (title.isEmpty()) 52.dp else 60.dp + titleHeight),
                 bottom = bottom + (if (accessory == null) 80.dp else 144.dp)))
         }
     }) {

@@ -13,8 +13,6 @@ struct TimelineRailMarkers: View {
   let markers: [TimelineMarker]
   /// Distance of the first position from the edge of the rail.
   var inset: CGFloat = 12
-  /// The audio rail already shows chapters as gaps.
-  var ticks = true
   @Environment(\.accent) private var accent
 
   var body: some View {
@@ -26,7 +24,7 @@ struct TimelineRailMarkers: View {
             if bookmark {
               Image(systemName: "bookmark.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(accent)
             } else {
-              Capsule().fill(.primary.opacity(ticks ? 0.75 : 0.001)).frame(width: 2, height: 9)
+              Capsule().fill(.primary.opacity(0.75)).frame(width: 2, height: 9)
             }
           }.frame(width: 24, height: 24).contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -81,6 +79,10 @@ struct TimelineBookmarkRows: View {
         }.frame(maxWidth: .infinity, alignment: .leading).padding(6).contentShape(Rectangle())
       }.buttonStyle(.plain)
         .accessibilityAddTraits(selected(mark) ? .isSelected : [])
+        .swipeActions {
+          Button("Delete", systemImage: "trash", role: .destructive) { delete(mark) }
+          Button("Edit note", systemImage: "pencil") { edit(mark) }
+        }
         .contextMenu {
           Button("Edit note", systemImage: "pencil") { edit(mark) }
           Button("Delete bookmark", systemImage: "trash", role: .destructive) { delete(mark) }

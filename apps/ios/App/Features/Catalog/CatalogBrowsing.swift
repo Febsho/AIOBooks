@@ -9,7 +9,8 @@ struct CatalogTile: View {
   var illuminate = false
   var shortTitle = false
   var showsOwnership = false
-  var open: (() -> Void)? = nil
+  /// The common 2:3 frame, for lists that mix audiobooks with other titles.
+  var portrait = false
 
   @Environment(AppModel.self) private var model
   @Environment(\.dynamicTypeSize) private var type
@@ -17,11 +18,10 @@ struct CatalogTile: View {
 
   var body: some View {
     Button {
-      if let open { open() }
-      else { model.router.detail(book, source: source) }
+      model.router.detail(book, source: source)
     } label: {
       VStack(alignment: .leading, spacing: 5) {
-        CatalogCover(book: book, source: source, illuminate: illuminate)
+        CatalogCover(book: book, source: source, illuminate: illuminate, fixedRatio: portrait ? 2 / 3 : nil)
           .overlay(alignment: .topLeading) {
             if let rank {
               Text(rank.formatted()).font(.caption.bold().monospacedDigit())
@@ -30,10 +30,10 @@ struct CatalogTile: View {
                 .padding(6).accessibilityLabel("Rank \(rank)")
             }
           }
-        Text(shortTitle && theme.prefs.shortTitles ? book.shortTitle : book.title).font(.bookCaption).lineLimit(type.isAccessibilitySize ? nil : 4)
-          .fixedSize(horizontal: false, vertical: true)
+        Text(shortTitle && theme.prefs.shortTitles ? book.shortTitle : book.title).font(.bookCaption)
+          .lineLimit(2, reservesSpace: !type.isAccessibilitySize)
         Text(book.author.isEmpty ? "Unknown" : book.author)
-          .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         if showsOwnership, model.ownedBook(book) != nil { InYourLibraryBadge() }
         if let rating = model.catalog.rating(book), rating.average != nil {
           CatalogRatingLabel(rating: rating).foregroundStyle(.secondary)
@@ -98,9 +98,9 @@ struct CatalogRatingLabel: View {
 }
 
 struct CatalogCategoryChips: View {
-  @Environment(\.accent) private var accent
   @Binding var kind: BookKind
   var includesAll = false
+  var plural = false
   var hover: ((BookKind) -> Void)? = nil
 
   static let allKinds = BookKind(rawValue: "")
@@ -123,16 +123,9 @@ struct CatalogCategoryChips: View {
 
   private func chip(_ category: BookKind) -> some View {
     let title = category == Self.allKinds ? "All"
-      : includesAll ? CatalogKinds.plural(category) : CatalogKinds.singular(category)
-    return Button {
-      kind = category
-    } label: {
-      Text(title).font(.subheadline.weight(.semibold)).frame(minHeight: 26)
-    }
-    .buttonStyle(.glass)
-    .tint(category == kind ? accent : Color.primary)
-    .accessibilityAddTraits(category == kind ? .isSelected : [])
-    .onHover { if $0 { hover?(category) } }
+      : includesAll || plural ? CatalogKinds.plural(category) : CatalogKinds.singular(category)
+    return ChipButton(title: title, selected: category == kind) { kind = category }
+      .onHover { if $0 { hover?(category) } }
   }
 }
 
@@ -142,10 +135,12 @@ private final class CatalogOffset {
   var value: CGFloat = 0
 }
 
-struct CatalogRail<Items: RandomAccessCollection, Content: View>: View where Items.Element: Identifiable {
+struct CatalogRail<Items: RandomAccessCollection, Content: View>: View where Items.Element: Identifiable, Items.Element.ID: Sendable {
   let items: Items
   let title: String
   var total: Int? = nil
+  /// The entry to show first.
+  var start: Items.Element.ID? = nil
   var viewAll: (() -> Void)? = nil
   var nearEnd: (() -> Void)? = nil
   @ViewBuilder let content: (Items.Element) -> Content
@@ -157,6 +152,7 @@ struct CatalogRail<Items: RandomAccessCollection, Content: View>: View where Ite
   }
 
   @Environment(\.reducedMotion) private var reduce
+  @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var position = ScrollPosition()
   @State private var offset = CatalogOffset()
   @State private var width: CGFloat = 0
@@ -166,30 +162,26 @@ struct CatalogRail<Items: RandomAccessCollection, Content: View>: View where Ite
 
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
-      ViewThatFits(in: .horizontal) {
-        HStack(alignment: .firstTextBaseline) {
-          heading.fixedSize()
-          Spacer(minLength: 4)
-          controls
-        }
-        VStack(alignment: .leading, spacing: 6) {
-          heading
-          controls
-        }
+      HStack {
+        ShelfHeading(title, note: total.map(catalogCount) ?? "", action: viewAll)
+        // Touch scrolls the row; the buttons help with a pointer on wide screens.
+        if sizeClass == .regular, overflowing { Spacer(minLength: 0); arrows }
       }
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: 14) {
           ForEach(items) { item in
-            content(item).scrollTransition(.interactive, axis: .horizontal) { [reduce] view, phase in
-              view.scaleEffect(reduce || phase.isIdentity ? 1 : 0.96)
-                .opacity(reduce || phase.isIdentity ? 1 : 0.84)
+            // The first tiles set the height of the row. A taller one must not squeeze its cover to fit.
+            content(item).fixedSize(horizontal: false, vertical: true).id(item.id).scrollTransition(.interactive, axis: .horizontal) { [reduce] view, phase in
+              // Only the light changes: a scaled tile looks like a smaller cover.
+              view.opacity(reduce || phase.isIdentity ? 1 : 0.84)
             }
           }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 6).scrollTargetLayout()
       }
-      .scrollIndicators(.hidden)
+      .scrollIndicators(.hidden).scrollClipDisabled()
       .scrollPosition($position)
+      .onAppear { if let start { position.scrollTo(id: start, anchor: .leading) } }
       .onScrollGeometryChange(for: Metrics.self) { geometry in
         Metrics(offset: geometry.visibleRect.minX, width: geometry.containerSize.width,
                 content: geometry.contentSize.width)
@@ -208,23 +200,11 @@ struct CatalogRail<Items: RandomAccessCollection, Content: View>: View where Ite
     .accessibilityElement(children: .contain)
   }
 
-  private var heading: some View {
-    Text(title).font(.shelfHeading).accessibilityAddTraits(.isHeader)
-  }
-
-  private var controls: some View {
+  private var arrows: some View {
     GlassEffectContainer(spacing: 8) {
       HStack(spacing: 8) {
-        if let viewAll, let total {
-          Button("View all · \(total)", action: viewAll)
-            .accessibilityLabel("\(title) – view all").accessibilityValue("\(total) titles")
-        }
-        if viewAll != nil || overflowing {
-          arrow("Back", icon: "chevron.backward", direction: -1)
-            .disabled(atStart)
-          arrow("Next", icon: "chevron.forward", direction: 1)
-            .disabled(atEnd)
-        }
+        arrow("Back", icon: "chevron.backward", direction: -1).disabled(atStart)
+        arrow("Next", icon: "chevron.forward", direction: 1).disabled(atEnd)
       }.buttonStyle(.glass)
     }
   }
@@ -357,164 +337,6 @@ struct CatalogPrompt: Identifiable {
       if !model.expired(error) { self.error = errorMessage(error) }
     }
   }
-}
-
-struct CatalogCollection: Identifiable {
-  let id = UUID()
-  let title: String
-  let books: [Book]
-  var prompt: CatalogPrompt? = nil
-  var promptOffset = 0
-}
-
-struct CatalogCollectionView: View {
-  let collection: CatalogCollection
-  let kind: BookKind
-  let votes: CatalogVotes
-
-  private enum Sort: String, CaseIterable {
-    case catalog = "Catalog order", title = "Title A–Z", newest = "Newest first"
-  }
-
-  @Environment(AppModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.reducedMotion) private var reduce
-  @Namespace private var zoom
-  @State private var filter = ""
-  @State private var sort = Sort.catalog
-  @State private var path: [Route.Selection] = []
-  @State private var position = ScrollPosition(idType: String.self)
-  @State private var offset = CatalogOffset()
-
-  private var entries: [CatalogBookEntry] {
-    let term = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let books: [Book]
-    if let prompt = collection.prompt {
-      books = catalogUnique(votes.ranked(prompt, in: collection.books)
-        + Array(collection.books.dropFirst(collection.promptOffset)) + collection.books)
-    } else {
-      books = collection.books
-    }
-    let entries = books.enumerated().map {
-      CatalogBookEntry(book: $1, index: $0, preserveOccurrence: collection.prompt == nil)
-    }.filter { entry in
-      term.isEmpty || ([entry.book.title, entry.book.author] + entry.book.aliases)
-        .joined(separator: " ").lowercased().contains(term)
-    }
-    switch sort {
-    case .catalog: return entries
-    case .title:
-      return entries.sorted {
-        $0.book.title.compare($1.book.title, locale: Locale(identifier: "en")) == .orderedAscending
-      }
-    case .newest:
-      return entries.sorted { year($0.book) > year($1.book) }
-    }
-  }
-
-  var body: some View {
-    NavigationStack(path: $path) {
-      let filtered = entries
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          filters
-          Text("\(filtered.count) " + (filtered.count == 1 ? "title" : "titles")).font(.subheadline).foregroundStyle(.secondary)
-          if collection.prompt != nil { promptStatus }
-          if filtered.isEmpty {
-            ContentUnavailableView {
-              Label("No matching titles", systemImage: "magnifyingglass")
-            } actions: {
-              if !filter.isEmpty { Button("Clear search") { filter = "" }.buttonStyle(.glass) }
-            }
-          } else {
-            CatalogGrid(entries: filtered) { row in
-              collectionTile(row)
-            }.scrollTargetLayout()
-          }
-        }
-        .padding().frame(maxWidth: 1050).frame(maxWidth: .infinity)
-      }
-      .scrollPosition($position)
-      .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.minY } action: { _, current in
-        offset.value = current
-      }
-      .onChange(of: votes.picks) {
-        if collection.prompt != nil { position.scrollTo(y: offset.value) }
-      }
-      .onChange(of: filter) { position.scrollTo(edge: .top) }
-      .onChange(of: sort) { position.scrollTo(edge: .top) }
-      .livingCanvas(paused: !path.isEmpty)
-      .navigationTitle(collection.title)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-      }
-      .navigationDestination(for: Route.Selection.self) { selection in
-        DetailView(book: selection.book).bookZoom(selection.source, in: zoom, reduce: reduce)
-      }
-    }
-    .environment(\.coverNamespace, zoom)
-    .presentationSizing(.page)
-  }
-
-  private var filters: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack { filterField; sortPicker }
-      VStack(alignment: .leading) { filterField; sortPicker }
-    }
-  }
-
-  private var filterField: some View {
-    TextField("Filter by title or author …", text: $filter)
-      .textFieldStyle(.roundedBorder)
-      .accessibilityLabel("Filter collection")
-  }
-
-  private var sortPicker: some View {
-    Picker("Sort by", selection: $sort) {
-      ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-    }.pickerStyle(.menu).fixedSize()
-  }
-
-  @ViewBuilder private var promptStatus: some View {
-    if let error = votes.error {
-      Text(error).font(.subheadline).foregroundStyle(.secondary)
-      if !votes.ready {
-        Button("Retry") { Task { await votes.load(kind, model: model) } }.buttonStyle(.glass)
-      }
-    } else if !votes.ready {
-      CatalogShelfPlaceholder()
-    } else {
-      Text("One pick per question. Tap your pick again to remove it. Only totals are shared.")
-        .font(.subheadline).foregroundStyle(.secondary)
-    }
-  }
-
-  private func collectionTile(_ row: CatalogBookEntry) -> some View {
-    let source = "discovery/collection/\(collection.id)/\(row.id)"
-    return VStack(alignment: .leading, spacing: 8) {
-      CatalogTile(
-        book: row.book, source: source,
-        rank: collection.title.hasPrefix("Top 10") ? row.index + 1 : nil, illuminate: row.index == 0,
-        shortTitle: true, showsOwnership: true
-      ) {
-        path.append(.init(book: row.book, source: source))
-      }
-      if let prompt = collection.prompt {
-        let vote = votes.vote(for: row.book, prompt: prompt)
-        let mine = vote?.mine == true
-        Button((mine ? "✓ Your pick" : "Recommend") + (vote.map { " · \($0.count)" } ?? "")) {
-          Task { await votes.save(row.book, prompt: prompt, kind: kind, model: model) }
-        }
-        .font(.footnote.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
-        .disabled(!votes.ready || votes.saving)
-        .accessibilityHint(row.book.title)
-        .accessibilityAddTraits(mine ? .isSelected : [])
-      }
-    }
-  }
-
-  private func year(_ book: Book) -> Int { Int(catalogText(book.year) ?? "") ?? 0 }
 }
 
 struct DiscoveryLanguageMenu: View {

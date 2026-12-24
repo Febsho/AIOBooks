@@ -44,15 +44,18 @@ sealed interface TranslationReply {
 private data class PreparingResponse(val preparing: Double)
 
 @Serializable
-data class AuthorCatalog(val name: String, val books: List<Book>)
+data class AuthorCatalog(val name: String, val books: List<Book>, val about: AuthorAbout? = null)
+
+@Serializable
+data class AuthorAbout(val image: String? = null, val description: String? = null, val url: String? = null)
 
 val Book.releaseDate get() = catalogFields["released"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
 val Book.authorSeries get() = catalogFields["series"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
 val Book.seriesNumber get() = catalogFields["number"]?.let { (it as? JsonPrimitive)?.doubleOrNull }
 val Book.authorVotes get() = catalogFields["votes"]?.let { (it as? JsonPrimitive)?.intOrNull } ?: 0
 
-suspend fun AIOBooksClient.author(name: String, language: String? = null): AuthorCatalog =
-    post("/author", fields("name" to name, "lang" to language?.takeIf { it.isNotBlank() }))
+suspend fun AIOBooksClient.author(name: String, language: String? = null, kind: BookKind? = null): AuthorCatalog =
+    post("/author", fields("name" to name, "lang" to language?.takeIf { it.isNotBlank() }, "kind" to kind))
 
 suspend fun AIOBooksClient.readerSearch(item: String, file: Int, query: String, layout: String?): ReaderSearch =
     decode(resource(endpoint("reader", item, file.toString(), "search",

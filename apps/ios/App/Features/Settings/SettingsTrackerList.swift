@@ -90,14 +90,14 @@ struct TrackerListView: View {
         var ids = Set<Int>()
         entries = result.entries.filter { ids.insert($0.id).inserted }
       }
-    } catch { if !model.expired(error), !Task.isCancelled { self.error = errorMessage(error) } }
+    } catch { if !Task.isCancelled { model.expired(error); self.error = errorMessage(error) } }
   }
 
   private func localCopy(_ entry: TrackerEntry) -> LibraryItem? {
-    if let linked = model.library.first(where: { entry.local.contains($0.id) }) { return linked }
+    if let linked = model.titles.first(where: { entry.local.contains($0.id) }) { return linked }
     let names = Set((entry.names + [entry.title]).map(settingsTrackerPlain))
     let words = Set(entry.authors.flatMap { settingsTrackerPlain($0).split(separator: " ") })
-    return model.library.first { item in
+    return model.titles.first { item in
       let main = item.title.split(separator: #/:| [-–—] /#).first.map(String.init) ?? item.title
       let titles = [item.title, main].map(settingsTrackerPlain)
       return entry.kinds.contains(item.kind) && titles.contains { !$0.isEmpty && names.contains($0) } &&
@@ -189,7 +189,7 @@ private struct SettingsTrackerCard: View {
   private var cover: some View {
     Button(action: open) {
       CoverView(path: entry.cover, title: entry.title, author: entry.authors.joined(separator: ", "),
-                kind: item?.kind ?? entry.kinds.first ?? .ebook, source: source)
+                kind: item?.kind ?? entry.kinds.first ?? .ebook, source: source, fixedRatio: 2 / 3)
         .frame(width: coverWidth)
     }
     .buttonStyle(.plain)

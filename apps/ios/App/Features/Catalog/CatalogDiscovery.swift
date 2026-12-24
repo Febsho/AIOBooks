@@ -9,7 +9,6 @@ struct DiscoveryView: View {
   @State private var votes = CatalogVotes()
   @State private var state: CatalogLoad<[CatalogGroup]> = .loading
   @State private var reload = 0
-  @State private var collection: CatalogCollection?
   @State private var recent: [BookKind: [String]] = [:]
   @State private var random = false
   @Environment(Theme.self) private var theme
@@ -47,8 +46,8 @@ struct DiscoveryView: View {
             DiscoveryLanguageMenu(selection: $theme.prefs.discoveryLanguage)
           }.padding(.horizontal, 16)
           if !groups.isEmpty {
-            CatalogHero(groups: groups, height: viewport.size.height * 0.5,
-                        wide: viewport.size.width >= 700, paused: collection != nil || random)
+            CatalogHero(groups: groups, height: viewport.size.height,
+                        wide: viewport.size.width >= 700, paused: random)
               .clipShape(.rect(cornerRadius: 28))
               .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.12)) }
               .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
@@ -60,7 +59,7 @@ struct DiscoveryView: View {
             let hidden = Set(model.saved.state?.hidden.map(\.id) ?? [])
             SavedBookShelf(title: "New from your authors",
                            books: model.saved.followedNews.filter { allowed($0, hidden: hidden) },
-                           source: "discovery/authors", showsOwnership: true)
+                           source: "discovery/authors", list: .authorNews, showsOwnership: true)
             switch loadedKind == kind ? state : .loading {
             case .loading:
               CatalogShelfPlaceholder()
@@ -83,7 +82,7 @@ struct DiscoveryView: View {
                   }.buttonStyle(.glass)
                 }
               } else {
-                CatalogDiscoveryContent(kind: kind, groups: groups, votes: votes, collection: $collection)
+                CatalogDiscoveryContent(kind: kind, groups: groups, votes: votes)
                   .transition(.opacity)
               }
             }
@@ -95,12 +94,10 @@ struct DiscoveryView: View {
         .padding(.vertical, 12)
       }
     }
-    .livingCanvas(paused: collection != nil || random)
+    .livingCanvas(paused: random)
     .toolbar {
       ToolbarItem(placement: .topBarLeading) {
-        Button { random = true } label: {
-          Label("Random", systemImage: "die.face.5").labelStyle(.titleAndIcon).foregroundStyle(.black)
-        }.buttonStyle(.glassProminent).disabled(pool.isEmpty)
+        Button("Random", systemImage: "die.face.5") { random = true }.disabled(pool.isEmpty)
       }
     }
     .sheet(isPresented: $random) {
@@ -115,9 +112,6 @@ struct DiscoveryView: View {
       guard model.router.randomRequested else { return }
       model.router.randomRequested = false
       random = true
-    }
-    .sheet(item: $collection) { selection in
-      CatalogCollectionView(collection: selection, kind: kind, votes: votes)
     }
     .task(id: [kind.rawValue, String(reload), String(catalogUTCDay)]) { await load(kind) }
     .refreshable { await load(kind) }
@@ -153,7 +147,8 @@ struct DiscoveryView: View {
         state = .value(groups.filter { !$0.items.isEmpty })
       }
     } catch {
-      if !model.expired(error), !Task.isCancelled, selected == kind {
+      if !Task.isCancelled, selected == kind {
+        model.expired(error)
         state = .failed(errorMessage(error))
       }
     }
@@ -196,33 +191,33 @@ private struct CatalogDiscoveryContent: View {
 
   @Environment(AppModel.self) private var model
   let votes: CatalogVotes
-  @Binding var collection: CatalogCollection?
   @ScaledMetric(relativeTo: .body) private var cardWidth = 196.0
 
   var body: some View {
     let books = catalogUnique(groups.flatMap(\.items))
     let publishers = kind == .comic ? groups.filter { Self.publishers.contains($0.title) } : []
     LazyVStack(alignment: .leading, spacing: 27) {
-      HStack {
-        Text(CatalogKinds.plural(kind)).font(.shelfHeading).accessibilityAddTraits(.isHeader)
-        Spacer()
-        Button("View all · \(catalogCount(books.count))") {
-          collection = .init(title: CatalogKinds.plural(kind), books: books)
-        }.buttonStyle(.glass)
+      ShelfHeading("All " + CatalogKinds.plural(kind).lowercased(), note: catalogCount(books.count)) {
+        open(CatalogKinds.plural(kind), books)
       }
       deck("Browse by Publisher", cards: publishers.map {
         Card(title: $0.title, books: $0.items, tally: "\($0.items.count) comics ↗")
       })
       deck("Curated Lists", cards: curated(books, publishers: publishers))
-      deck("Community Prompts", cards: promptCards(books))
-      deck("Browse by Genre", cards: genreCards())
+      deck("Community prompts", cards: promptCards(books))
+      deck("Browse by genre", cards: genreCards())
       ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
         CatalogShelf(group: group, source: "discovery/\(kind.rawValue)/shelf/\(index)", eager: index == 0) {
-          collection = .init(title: group.title, books: group.items)
+          open(group.title, group.items)
         }.rise(index)
       }
     }
     .task(id: kind) { await votes.load(kind, model: model) }
+  }
+
+  private func open(_ title: String, _ books: [Book], prompt: CatalogPrompt? = nil, offset: Int = 0) {
+    model.router.push(.titles(TitleList(title: title, source: .books(books), prompt: prompt, promptOffset: offset,
+                                        votes: prompt == nil ? nil : votes, kind: kind)))
   }
 
   @ViewBuilder private func deck(_ title: String, cards: [Card]) -> some View {
@@ -230,7 +225,7 @@ private struct CatalogDiscoveryContent: View {
       var seen = Set<String>()
       CatalogRail(items: cards.filter { seen.insert($0.id).inserted }, title: title) { card in
         Button {
-          collection = .init(title: card.title, books: card.books, prompt: card.prompt, promptOffset: card.offset)
+          open(card.title, card.books, prompt: card.prompt, offset: card.offset)
         } label: {
           VStack(alignment: .leading, spacing: 7) {
             if let icon = card.icon {
@@ -384,11 +379,9 @@ private struct CatalogHero: View {
         GlassEffectContainer {
           HStack(spacing: 10) {
             Button {
-              let source = "discovery/hero/" + book.id
-              if let owned = model.ownedBook(book) { model.open(owned, source: source) }
-              else { model.router.detail(book, source: source) }
+              model.router.detail(book, source: "discovery/hero/" + book.id)
             } label: {
-              Text(model.ownedBook(book) == nil ? "Details" : "Open in My Library").frame(minWidth: 136)
+              Text("Details").frame(minWidth: 136)
                 .foregroundStyle(.black)
             }.buttonStyle(.glassProminent)
             WishlistButton(book: book)
@@ -462,17 +455,24 @@ private struct CatalogHeroSlide: View {
   @State private var driftElapsed: TimeInterval = 0
   private var source: String { "discovery/hero/" + book.id }
 
+  private var horizontal: Bool { wide && !type.isAccessibilitySize }
+  /// Every title gets the same height, so the buttons stay in place.
+  private var slideHeight: CGFloat {
+    horizontal ? min(560, max(280, height * 0.8)) : min(640, max(460, height * 0.82))
+  }
+
   var body: some View {
-    let horizontal = wide && !type.isAccessibilitySize
-    let layout = horizontal ? AnyLayout(HStackLayout(spacing: 34)) : AnyLayout(VStackLayout(spacing: 12))
+    let layout = horizontal ? AnyLayout(HStackLayout(spacing: 34)) : AnyLayout(VStackLayout(spacing: 14))
+    // The button and the page dots lie over the lower edge of the banner.
+    let controls: CGFloat = paged ? 98 : 76
     layout {
       if !horizontal { cover }
-      copy
-      if horizontal { cover }
+      copy.padding(.bottom, horizontal ? controls : 0)
+      if horizontal { cover.padding(.bottom, 26) }
     }
-    .padding(.horizontal, horizontal ? 44 : 20).padding(.top, horizontal ? 24 : 22).padding(.bottom, paged ? 98 : 76)
-    // Every title gets the same height, so the buttons stay in place.
-    .frame(minHeight: type.isAccessibilitySize ? nil : horizontal ? max(380, height) : max(500, height * 1.25))
+    .padding(.horizontal, horizontal ? 44 : 20).padding(.top, horizontal ? 26 : 22)
+    .padding(.bottom, horizontal ? 0 : controls)
+    .frame(height: type.isAccessibilitySize ? nil : slideHeight)
     .frame(maxWidth: .infinity)
     .background {
       GeometryReader { geometry in
@@ -516,11 +516,11 @@ private struct CatalogHeroSlide: View {
     }
   }
 
-  private var cover: some View {
-    CatalogCover(book: book, source: source)
-      .frame(width: wide && !type.isAccessibilitySize ? (book.kind == .audio ? 242 : 176)
-        : max(110, min(book.kind == .audio ? 220 : 160, height * (book.kind == .audio ? 0.4 : 0.29))))
-      .shadow(color: .black.opacity(0.6), radius: 16, y: 10)
+  // The cover takes all the height that the text leaves.
+  @ViewBuilder private var cover: some View {
+    let art = CatalogCover(book: book, source: source).shadow(color: .black.opacity(0.6), radius: 16, y: 10)
+    if type.isAccessibilitySize { art.frame(maxWidth: 260) }
+    else { art.frame(maxHeight: .infinity).layoutPriority(horizontal ? 1 : 0) }
   }
 
   private var copy: some View {
@@ -533,16 +533,15 @@ private struct CatalogHeroSlide: View {
       if model.ownedBook(book) != nil { InYourLibraryBadge() }
       let info = enriched ?? book
       let facts = [info.author, catalogText(info.year) ?? "", info.subjects.first ?? ""].filter { !$0.isEmpty }
-      if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.subheadline).lineLimit(2) }
-      if !info.description.isEmpty {
-        Text(info.description).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(wide ? 3 : 2)
+      if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.subheadline).lineLimit(1) }
+      if horizontal, slideHeight > 400, !info.description.isEmpty {
+        Text(info.description).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(3)
           .fixedSize(horizontal: false, vertical: true)
       }
 
-    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+    }.fixedSize(horizontal: false, vertical: !horizontal)
+      .frame(maxWidth: .infinity, maxHeight: horizontal ? .infinity : nil, alignment: .bottomLeading)
   }
-
-
 }
 
 private struct CatalogRandomPicker: View {

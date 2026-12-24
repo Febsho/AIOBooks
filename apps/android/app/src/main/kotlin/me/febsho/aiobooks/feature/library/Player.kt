@@ -14,6 +14,10 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +48,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.febsho.aiobooks.kit.BookChapters
 import me.febsho.aiobooks.feature.club.*
+import me.febsho.aiobooks.feature.reader.BookmarkSheet
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
 
@@ -61,7 +69,10 @@ fun MiniPlayer(model: AppModel, inline: Boolean) {
     }
     val source = "mini-player/${item.id}"
     Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true }) {
-        if (audio) model.router.media = MediaPresentation(item, source) else model.open(item, source)
+        if (audio) {
+            model.lastOpenedCover = item.cover
+            model.router.media = MediaPresentation(item, source)
+        } else model.open(item, source)
     }.padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(30.dp), source)
@@ -70,10 +81,14 @@ fun MiniPlayer(model: AppModel, inline: Boolean) {
             if (!inline) Secondary(if (audio) playback.title(playback.index) else "Page ${playback.readPage + 1}", lines = 1)
         }
         if (audio) {
-            Icon(if (playback.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                if (playback.playing) "Pause" else "Play", Modifier.size(32.dp).clickable { playback.toggle() })
-            if (!inline) Icon(Icons.Default.FastForward, "Skip forward",
-                Modifier.size(28.dp).clickable { playback.seekBy(playback.skip.toDouble()) })
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable { playback.toggle() }, contentAlignment = Alignment.Center) {
+                Icon(if (playback.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    if (playback.playing) "Pause" else "Play", Modifier.size(29.dp))
+            }
+            if (!inline) Box(Modifier.size(44.dp).clip(CircleShape).clickable { playback.seekBy(playback.skip.toDouble()) },
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.FastForward, "Skip forward", Modifier.size(24.dp))
+            }
         }
     }
 }
@@ -86,19 +101,31 @@ private fun PlayerRail(value: Float, label: String, onChange: (Float) -> Unit, o
     val height by animateFloatAsState(if (dragging) 10f else 4f, Motion.smooth(.18f), label = "rail")
     val change by rememberUpdatedState(onChange)
     val done by rememberUpdatedState(onDone)
-    Canvas(modifier.height(32.dp).semantics { contentDescription = label }.pointerInput(Unit) {
+    Canvas(modifier.height(44.dp).semantics {
+        contentDescription = label
+        progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(0f, 1f), 0f..1f)
+        setProgress { requested -> change(requested.coerceIn(0f, 1f)); done(); true }
+    }.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            dragging = true
-            change((down.position.x / size.width).coerceIn(0f, 1f))
-            while (true) {
-                val point = awaitPointerEvent().changes.firstOrNull() ?: break
-                if (!point.pressed) break
-                point.consume()
-                change((point.position.x / size.width).coerceIn(0f, 1f))
+            try {
+                while (true) {
+                    val point = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (point.isConsumed) break
+                    val delta = point.position - down.position
+                    if (point.pressed && !dragging) {
+                        if (delta.getDistance() < viewConfiguration.touchSlop) continue
+                        if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) break
+                    }
+                    dragging = point.pressed
+                    point.consume()
+                    change((point.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                    if (!point.pressed) break
+                }
+            } finally {
+                dragging = false
+                done()
             }
-            dragging = false
-            done()
         }
     }) {
         val thick = height.dp.toPx()
@@ -132,15 +159,25 @@ private fun Symbol(icon: ImageVector, label: String, size: Int = 28, enabled: Bo
 fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = true) {
     val p = model.playback
     var chapters by remember { mutableStateOf(false) }
+    var bookmarks by remember { mutableStateOf(false) }
+    var addingBookmark by remember { mutableStateOf(false) }
+    var volume by remember { mutableStateOf(false) }
+    var drag by remember { mutableStateOf<Float?>(null) }
     var details by remember { mutableStateOf(false) }
     var club by remember { mutableStateOf(false) }
     val sleep = p.revision.let { p.state.sleepTimer }
     val timeline = p.revision.let { p.state.timeline }
     val length = (timeline?.duration ?: p.duration)
-    val elapsed = minOf(length, timeline?.elapsed(p.location) ?: p.location.seconds)
+    val elapsed = minOf(length, drag?.let { it * length } ?: timeline?.elapsed(p.location) ?: p.location.seconds)
     val art = if (LocalReducedMotion.current) 1f else animated(if (p.playing) 1f else .92f, Motion.smooth(.28f))
     val menu = listOf(model.finishAction(item), BookAction("Book club", Icons.Default.Group) { club = true },
         BookAction("Book details", Icons.Default.Info) { details = true },
+        BookAction("Bookmarks", Icons.Default.Bookmark) { bookmarks = true },
+        BookAction("Add bookmark", Icons.Default.BookmarkAdd) { addingBookmark = true; bookmarks = true },
+        BookAction("Volume", Icons.Default.VolumeUp) { volume = true },
+        BookAction("Sync statistics", Icons.Default.Sync, enabled = !model.offline) {
+            model.scope.launch { model.account.sync() }
+        },
         BookAction("Skip silence", checked = p.skipSilence) { p.changeSkipSilence(!p.skipSilence) }) + model.downloadActions(item) +
         (if (p.sections > 1) listOf(
             BookAction("Chapters", Icons.Default.FormatListBulleted) { chapters = true },
@@ -168,7 +205,7 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                         GlassButton({ p.recover() }, prominent = true) {
                             Text(if (offer.automatic == true) "Back to your last action" else "Back to where you set the timer")
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(5, 10, 15).forEach { minutes -> GlassButton({ p.recover(minutes) }) { Text("−$minutes min") } }
                         }
                         Text("Keep current position", Modifier.clickable { p.dismissRecovery() }.padding(10.dp))
@@ -184,21 +221,14 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                     GlassMenuButton(Icons.Default.MoreHoriz, "Player options", menu)
                 }
                 Column {
-                    val entries = (0 until p.sections).map { i ->
-                        val chapter = p.section(i)
-                        TimelineEntry(p.title(i), if (timeline != null && length > 0) chapter?.let { (it.start / length).toFloat() } else null,
-                            current = i == p.index, detail = chapter?.let { clock(it.start) }) { p.jump(i) }
-                    }
-                    MediaTimeline(model, item, p.title(p.index), (elapsed / maxOf(.001, length)).toFloat(), entries,
-                        { bookmark ->
-                            val location = PlaybackLocation(bookmark.file, bookmark.page.toDouble())
-                            if (timeline != null) (timeline.elapsed(location) / length).toFloat()
-                            else if (bookmark.file == p.location.file && length > 0) (bookmark.page / length).toFloat() else null
-                        },
-                        { Bookmark(item = item.id, file = p.location.file, page = p.location.seconds.toInt(),
-                            count = p.duration.toInt().coerceAtLeast(0), label = "${p.title(p.index)} · ${clock(p.location.seconds)}") },
-                        { p.seek(PlaybackLocation(it.file, it.page.toDouble())) },
-                        { p.seek(timeline?.location(it * length) ?: PlaybackLocation(p.location.file, it * length)) })
+                    PlayerRail((elapsed / maxOf(.001, length)).toFloat(), if (timeline == null) "Track position" else "Book position",
+                        { drag = it }, {
+                            if (length > 0) drag?.let {
+                                p.seek(timeline?.location(it * length) ?: PlaybackLocation(p.location.file, it * length))
+                            }
+                            drag = null
+                        }, Modifier.fillMaxWidth(), if (length > 0) timeline?.chapters?.drop(1)
+                            ?.map { (it.start / length).toFloat() }.orEmpty() else emptyList())
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Secondary(clock(elapsed))
                         Secondary("−" + clock(length - elapsed))
@@ -206,7 +236,7 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                     if (p.sections > 1) Row(verticalAlignment = Alignment.CenterVertically) {
                         Symbol(Icons.Default.SkipPrevious, "Previous chapter", 20, p.index > 0) { p.jump(p.index - 1) }
                         Row(Modifier.weight(1f).clickable { chapters = true }.padding(12.dp), horizontalArrangement = Arrangement.Center) {
-                            Text(p.title(p.index), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(p.title(p.index), Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Icon(Icons.Default.ExpandMore, "Show chapters", Modifier.size(18.dp))
                         }
                         Symbol(Icons.Default.SkipNext, "Next chapter", 20, p.index + 1 < p.sections) { p.jump(p.index + 1) }
@@ -217,12 +247,8 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                     Symbol(if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (p.playing) "Pause" else "Play", 64) { p.toggle() }
                     Symbol(ForwardArrow, "Forward ${p.skip} seconds", 40) { p.seekBy(p.skip.toDouble()) }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.VolumeMute, null, Modifier.size(16.dp), tint = Theme.secondary)
-                    PlayerRail(p.volume, "Volume", { p.volume(it) }, {}, Modifier.weight(1f))
-                    Icon(Icons.Default.VolumeUp, null, Modifier.size(16.dp), tint = Theme.secondary)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     GlassMenuButton(Icons.Default.Speed, "Playback speed", PlayerState.speeds.map { rate ->
                         BookAction("$rate×", checked = rate == p.speed) { p.speed(rate) }
                     })
@@ -235,7 +261,8 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                             style = Theme.caption, color = LocalAccent.current)
 
                     }
-                    if (p.sections > 1) GlassIconButton(Icons.Default.FormatListBulleted, "Chapters", { chapters = true })
+                    if (p.sections > 0) GlassIconButton(Icons.Default.FormatListBulleted, "Chapters", { chapters = true })
+                    GlassIconButton(Icons.Default.Bookmark, "Bookmarks", { bookmarks = true })
                 }
                 p.nextTitle?.let { next ->
                     FormRow("Next in series", subtitle = next.title, icon = Icons.Default.SkipNext, onClick = p::openNext)
@@ -250,6 +277,18 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
         p.state.progress(p.location, p.duration).done to "${p.title(p.index)} · ${clock(p.location.seconds)}") { club = false }
     if (details) BookDetails(model, item) { details = false }
     if (chapters) ChapterList(model, item) { chapters = false }
+    if (bookmarks) {
+        val draft = Bookmark(item = item.id, file = p.location.file, page = p.location.seconds.toInt(),
+            count = p.duration.toInt().coerceAtLeast(0), label = "${p.title(p.index)} · ${clock(p.location.seconds)}")
+        BookmarkSheet(model, item, draft, { p.seek(PlaybackLocation(it.file, it.page.toDouble())) },
+            startEditing = addingBookmark) { bookmarks = false; addingBookmark = false }
+    }
+    if (volume) BookSheet({ volume = false }, medium = true) {
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Heading("Volume")
+            PlayerRail(p.volume, "Volume", { p.volume(it) }, {}, Modifier.fillMaxWidth())
+        }
+    }
 }
 
 @Composable
@@ -290,22 +329,31 @@ private fun EditionPicker(model: AppModel, item: LibraryItem, onDismiss: () -> U
     var searching by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val online = ChapterLookup.enabled(model)
-    LaunchedEffect(query) {
+    LaunchedEffect(query, online) {
         results = emptyList()
         message = ""
         searching = false
         val term = query.trim()
         if (!online || term.isEmpty()) return@LaunchedEffect
         searching = true
-        delay(350)
-        var failed = false
-        val found = BookChapters.Store.entries.flatMap { store ->
-            try { ChapterLookup.search(term, store) }
-            catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true; emptyList() }
-        }
-        searching = false
-        results = found.distinctBy { it.id }.sortedBy { kotlin.math.abs(it.duration - duration) }
-        message = if (failed) "Couldn’t search all stores. Try again." else if (results.isEmpty()) "No editions found." else ""
+        try {
+            delay(350)
+            val found = withTimeoutOrNull(30_000) {
+                coroutineScope {
+                    BookChapters.Store.entries.map { store -> async {
+                        try { ChapterLookup.search(term, store) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    } }.awaitAll()
+                }
+            }
+            results = found.orEmpty().filterNotNull().flatten().distinctBy { it.id }.sortedBy { kotlin.math.abs(it.duration - duration) }
+            message = when {
+                found == null || found.any { it == null } -> "Couldn’t search all stores. Try again."
+                results.isEmpty() -> "No editions found."
+                else -> ""
+            }
+        } finally { searching = false }
     }
     BookSheet(onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,7 +376,10 @@ private fun EditionPicker(model: AppModel, item: LibraryItem, onDismiss: () -> U
                     "Chapters may be shifted.".takeIf { kotlin.math.abs(delta) > BookChapters.tolerance(duration) },
                 ).joinToString("\n"), chevron = false, onClick = {
                     model.scope.launch {
-                        try { model.playback.chooseEdition(edition); onDismiss() }
+                        try {
+                            if (withTimeoutOrNull(30_000) { model.playback.chooseEdition(edition); true } == true) onDismiss()
+                            else message = "Chapter lookup took too long."
+                        }
                         catch (e: CancellationException) { throw e }
                         catch (e: Exception) { message = "Couldn’t load chapters for this edition. Try another edition." }
                     }

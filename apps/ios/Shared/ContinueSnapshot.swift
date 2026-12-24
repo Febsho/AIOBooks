@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 struct ContinueSnapshot: Codable, Equatable, Sendable {
@@ -59,59 +60,88 @@ struct ContinueSnapshot: Codable, Equatable, Sendable {
       }
     }
     groups.append(groupID)
+    // SideStore appends the team to the group. The team is known even if no profile can be read.
+    if let team = keychainDefault?.split(separator: ".").first { groups.append(groupID + "." + team) }
     var seen = Set<String>()
     return groups.filter { $0.hasPrefix("group.") && !$0.contains("*") && !$0.contains("$") && seen.insert($0).inserted }
   }
 
-  private static let directory = candidates.lazy.compactMap {
-    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
-  }.first?.appending(path: "Continue", directoryHint: .isDirectory)
+  private static let directories = candidates.compactMap {
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)?
+      .appending(path: "Continue", directoryHint: .isDirectory)
+  }
 
-  static var canShare: Bool { directory != nil || sharedKeychainGroup != nil }
+  static var canShare: Bool { !directories.isEmpty || !sharedKeychainGroups.isEmpty }
 
-  private static let sharedKeychainGroup: String? = {
-    let config = Bundle.main.object(forInfoDictionaryKey: "AIOBooksKeychainGroup") as? String
-    let built = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String
-    var candidates = [config, built.map { $0 + "me.febsho.aiobooks.shared" }].compactMap { $0 }
-    let bundle = Bundle.main.bundleIdentifier ?? ""
-    let base = bundle.replacingOccurrences(of: #"\.continue(?=\.|$)"#, with: "", options: .regularExpression)
-    let probe: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "me.febsho.aiobooks.continue.group",
-      kSecAttrAccount as String: "group", kSecReturnAttributes as String: true,
-    ]
+  /// How the app and its widgets exchange data on this installation, for Settings.
+  static var sharingMethod: String {
+    !directories.isEmpty ? "App group" : !sharedKeychainGroups.isEmpty ? "Keychain" : "Unavailable"
+  }
+
+  private static var probe: [String: Any] { [
+    kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "me.febsho.aiobooks.continue.group",
+    kSecAttrAccount as String: "group", kSecReturnAttributes as String: true,
+  ] }
+
+  /// The access group iOS uses when none is named. Its prefix is the team that signed the app.
+  private static var keychainDefault: String? {
     var result: CFTypeRef?
     var status = SecItemCopyMatching(probe as CFDictionary, &result)
     if status == errSecItemNotFound {
-      status = SecItemAdd(probe as CFDictionary, &result)
+      let added: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+      status = SecItemAdd(probe.merging(added) { _, value in value } as CFDictionary, &result)
     }
-    if status == errSecSuccess, let group = (result as? [String: Any])?[kSecAttrAccessGroup as String] as? String,
-       let dot = group.firstIndex(of: ".") {
-      let prefix = String(group[...dot])
-      candidates += [prefix + base + ".shared", prefix + "me.febsho.aiobooks.shared"]
-      if group.contains(".shared") { candidates.insert(group, at: 0) }
+    guard status == errSecSuccess else { return nil }
+    return (result as? [String: Any])?[kSecAttrAccessGroup as String] as? String
+  }
+
+  // Only groups that work are remembered: before the first unlock every lookup fails.
+  private static let foundGroups = OSAllocatedUnfairLock<[String]>(initialState: [])
+
+  /// Every group this process may use. The widget can be signed with other rights, so one alone is not enough.
+  private static var sharedKeychainGroups: [String] {
+    let known = foundGroups.withLock { $0 }
+    if !known.isEmpty { return known }
+    var candidates: [String] = []
+    if let main = keychainDefault, let dot = main.firstIndex(of: ".") {
+      let prefix = String(main[...dot])
+      let base = (Bundle.main.bundleIdentifier ?? "")
+        .replacingOccurrences(of: #"\.continue(?=\.|$)"#, with: "", options: .regularExpression)
+      // Signing tools replace everything before the first dot, which cut "me" off in older releases.
+      // Some sign with the wildcard of the profile, which is then a group of its own.
+      candidates = [prefix + "me.febsho.aiobooks.shared", prefix + base + ".shared",
+                    prefix + "febsho.aiobooks.shared", prefix + "*"]
     }
-    return candidates.first { group in
-      guard !group.contains("$"), group.contains(".") else { return false }
+    let config = Bundle.main.object(forInfoDictionaryKey: "AIOBooksKeychainGroup") as? String
+    var seen = Set<String>()
+    let groups = ([config].compactMap { $0 } + candidates).filter { group in
+      guard seen.insert(group).inserted, !group.contains("$"), group.contains(".") else { return false }
       var request = probe
       request[kSecAttrAccessGroup as String] = group
       let code = SecItemCopyMatching(request as CFDictionary, nil)
       return code == errSecSuccess || code == errSecItemNotFound
     }
-  }()
+    foundGroups.withLock { $0 = groups }
+    return groups
+  }
 
-  private static func query(_ key: String) -> [String: Any]? {
-    guard let group = sharedKeychainGroup else { return nil }
-    return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "me.febsho.aiobooks.continue",
-            kSecAttrAccount as String: key, kSecAttrAccessGroup as String: group]
+  private static func queries(_ key: String) -> [[String: Any]] {
+    sharedKeychainGroups.map { group in
+      [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "me.febsho.aiobooks.continue",
+       kSecAttrAccount as String: key, kSecAttrAccessGroup as String: group]
+    }
   }
 
   private static func data(_ key: String) -> Data? {
-    if let directory, let data = try? Data(contentsOf: directory.appending(path: key)) { return data }
-    guard var request = query(key) else { return nil }
-    request[kSecReturnData as String] = true
-    var result: CFTypeRef?
-    guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess else { return nil }
-    return result as? Data
+    for directory in directories {
+      if let data = try? Data(contentsOf: directory.appending(path: key)) { return data }
+    }
+    for var request in queries(key) {
+      request[kSecReturnData as String] = true
+      var result: CFTypeRef?
+      if SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess, let data = result as? Data { return data }
+    }
+    return nil
   }
 
   static func read() -> [Self] {
@@ -119,29 +149,33 @@ struct ContinueSnapshot: Codable, Equatable, Sendable {
     return (try? PropertyListDecoder().decode([Self].self, from: bytes)) ?? []
   }
 
+  /// Writes to every place that works, because the widget may be signed with fewer rights than the app.
   static func write(_ data: Data, key: String) -> Bool {
-    if let directory {
+    var saved = false
+    for directory in directories {
       do {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: directory.appending(path: key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        return true
+        saved = true
       } catch { }
     }
-    guard let request = query(key) else { return false }
     let attributes: [String: Any] = [kSecValueData as String: data,
       kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-    let status = SecItemUpdate(request as CFDictionary, attributes as CFDictionary)
-    if status == errSecItemNotFound {
-      return SecItemAdd(request.merging(attributes) { _, value in value } as CFDictionary, nil) == errSecSuccess
+    for request in queries(key) {
+      var status = SecItemUpdate(request as CFDictionary, attributes as CFDictionary)
+      if status == errSecItemNotFound {
+        status = SecItemAdd(request.merging(attributes) { _, value in value } as CFDictionary, nil)
+      }
+      if status == errSecSuccess { saved = true }
     }
-    return status == errSecSuccess
+    return saved
   }
 
   static func store(_ books: [Self], replacing old: [Self]) -> Bool {
     guard let bytes = try? PropertyListEncoder().encode(books), write(bytes, key: "snapshot") else { return false }
     for key in Set(old.map(\.source)).subtracting(books.map(\.source)) where !key.isEmpty {
-      if let directory { try? FileManager.default.removeItem(at: directory.appending(path: key)) }
-      if let request = query(key) { SecItemDelete(request as CFDictionary) }
+      for directory in directories { try? FileManager.default.removeItem(at: directory.appending(path: key)) }
+      for request in queries(key) { SecItemDelete(request as CFDictionary) }
     }
     return true
   }

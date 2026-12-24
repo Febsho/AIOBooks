@@ -64,14 +64,18 @@ class SharedPreferences(private val model: AppModel) {
             .mapNotNull { key -> value<UserCollection>(key)?.let { key to it } }
             .sortedBy { it.second.created }
 
-    fun createCollection(name: String, item: String? = null) {
+    fun createCollection(name: String, item: String? = null, icon: String? = null, rule: SmartRule? = null) {
         if (name.isBlank()) return
-        put("collection.${UUID.randomUUID()}", UserCollection(name.trim().take(100), listOfNotNull(item), System.currentTimeMillis()))
+        put("collection.${UUID.randomUUID()}", UserCollection(name.trim().take(100), listOfNotNull(item), System.currentTimeMillis(), icon, rule))
+    }
+
+    fun updateCollection(key: String, collection: UserCollection) {
+        change(key, collectionUpdate(ledger[key] as? JsonObject, collection))
     }
 
     fun toggleCollection(key: String, item: String) {
         val collection = value<UserCollection>(key) ?: return
-        put(key, collection.copy(items = if (item in collection.items) collection.items - item else collection.items + item))
+        updateCollection(key, collection.copy(items = if (item in collection.items) collection.items - item else collection.items + item))
     }
 
     fun moveCollectionItem(key: String, item: String, offset: Int) {
@@ -81,7 +85,7 @@ class SharedPreferences(private val model: AppModel) {
         if (index >= 0 && index + offset in items.indices) {
             items.removeAt(index)
             items.add(index + offset, item)
-            put(key, collection.copy(items = items))
+            updateCollection(key, collection.copy(items = items))
         }
     }
 }

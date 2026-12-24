@@ -254,39 +254,44 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean, pla
                 0f to Color.Black.copy(alpha = .2f), .6f to Color.Black.copy(alpha = .55f), 1f to Color.Black.copy(alpha = .82f))))
         }
         val cover: @Composable () -> Unit = {
-            val width = if (wide) {
-                if (book.kind == BookKind.audio) 242.dp else 176.dp
-            } else {
-                if (book.kind == BookKind.audio) 168.dp else 116.dp
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val height = minOf(if (wide) 300.dp else 218.dp, maxWidth)
+                val width = if (book.kind == BookKind.audio) height else height * .68f
+                Box(Modifier.width(width)) {
+                    model.Cover(book.cover, book.title, book.author, book.kind,
+                        Modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(10.dp)), source, pixelLimit = 800)
+                    val owned = model.owned(book)
+                    if (owned != null) {
+                        val count = model.works.versions(owned).size
+                        VersionBadge(if (count > 1) "$count versions" else "In library",
+                            Modifier.align(Alignment.BottomCenter).padding(5.dp))
+                    }
+                }
             }
-            model.Cover(book.cover, book.title, book.author, book.kind,
-                Modifier.width(width).shadow(16.dp, RoundedCornerShape(10.dp)), source)
         }
         val copy: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("#$rank Popular today", Modifier.background(Color.Black.copy(alpha = .48f), CircleShape)
                     .padding(horizontal = 10.dp, vertical = 5.dp), color = Color.White, style = Theme.bookCaption)
-                Text(model.catalogTitle(book), style = Theme.bookHeading, color = Color.White, maxLines = 2,
+                Text(model.catalogTitle(book), style = Theme.bookHeading, color = Color.White, minLines = 2, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
                 val facts = listOfNotNull(info.author.ifBlank { null }, catalogText(info.year), info.subjects.firstOrNull())
-                if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = Color.White, maxLines = 2,
+                Text(facts.joinToString(" · "), color = Color.White, minLines = 1, maxLines = 1,
                     style = MaterialTheme.typography.bodyMedium, overflow = TextOverflow.Ellipsis)
-                if (info.description.isNotBlank()) Text(info.description, color = Color.White.copy(alpha = .85f),
-                    style = MaterialTheme.typography.bodyMedium, maxLines = if (wide) 3 else 2, overflow = TextOverflow.Ellipsis)
+                val lines = if (wide) 3 else 2
+                Text(info.description, color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyMedium,
+                    minLines = lines, maxLines = lines, overflow = TextOverflow.Ellipsis)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val owned = model.owned(book)
-                    GlassButton({ if (owned != null) model.open(owned, source) else model.router.detail(book, source) },
-                        prominent = true) { Text(if (owned != null) "In your library" else "Details") }
+                    GlassButton({ model.router.detail(book, source) }, prominent = true) { Text("Details") }
                     WishlistButton(model, book, iconOnly = true)
                 }
             }
         }
-        // Every title gets the same height and its text ends at the bottom, so the buttons stay in place.
-        val padding = Modifier.fillMaxWidth().heightIn(min = if (wide) 380.dp else 480.dp)
+        val padding = Modifier.fillMaxWidth().heightIn(min = if (wide) 390.dp else 480.dp)
             .padding(start = if (wide) 44.dp else 20.dp, end = if (wide) 44.dp else 20.dp, top = 24.dp, bottom = 46.dp)
         if (wide) Row(padding, horizontalArrangement = Arrangement.spacedBy(34.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f)) { copy() }
-            Box(Modifier.weight(.8f).align(Alignment.CenterVertically), contentAlignment = Alignment.Center) { cover() }
+            Box(Modifier.weight(1.2f).align(Alignment.CenterVertically), contentAlignment = Alignment.Center) { cover() }
         } else Column(padding, horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween) {
             cover()
@@ -399,11 +404,18 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
     var saving by remember(kind) { mutableStateOf(false) }
     var failure by remember(kind) { mutableStateOf<String?>(null) }
     var attempt by remember(kind) { mutableIntStateOf(0) }
-    LaunchedEffect(kind, attempt) {
+    LaunchedEffect(kind, attempt, model.offline) {
         failure = null
-        try { picks = model.client.recommendations(kind).picks; ready = true }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (!model.expired(e)) failure = errorMessage(e) }
+        if (model.offline) {
+            failure = "Recommendations are available online."
+            return@LaunchedEffect
+        }
+        try {
+            val result = kotlinx.coroutines.withTimeoutOrNull(30_000) { model.client.recommendations(kind) }
+            if (result == null) failure = "Recommendations took too long to load."
+            else { picks = result.picks; ready = true }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { model.expired(e); failure = errorMessage(e) }
     }
     val houses = if (kind == BookKind.comic) groups.filter { it.title in publishers } else emptyList()
     fun list(title: String, description: String, list: List<Book>) = Deck(title, list, "${titles(list.size)}  ↗", description)
@@ -431,15 +443,33 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
         val found = groups.filter { match.containsMatchIn(it.title) }.flatMap { it.items }.distinctBy { it.id }
         if (found.isEmpty()) null else Deck(genre.name, found, titles(found.size), icon = genre.icon, color = Color(genre.color))
     }
+    fun browse(deck: Deck) {
+        if (deck.prompt != null) {
+            open = deck
+            return
+        }
+        val rows = deck.books.mapIndexed { index, book ->
+            val row = model.catalogRow(book)
+            if (deck.title.startsWith("Top 10")) row.copy(title = "${index + 1}. ${row.title}") else row
+        }
+        model.router.push(Route.Page(deck.title) { padding ->
+            ShelfGrid(model, rows, padding, "discovery/${deck.title}", header = {
+                if (deck.description.isNotBlank()) Secondary(deck.description)
+            })
+        })
+    }
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Heading(kind.label(), Modifier.weight(1f))
-            GlassButton({ open = Deck(kind.label(), books, "") }) { Text("View all · ${books.size}") }
+            ShelfHeading(kind.label(), {
+                model.router.push(Route.Page(kind.label()) { padding ->
+                    ShelfGrid(model, books.map { model.catalogRow(it) }, padding, "discovery/${kind.rawValue}")
+                })
+            })
         }
-        Rail(model, "Browse by Publisher", houses.map { Deck(it.title, it.items, "${it.items.size} comics ↗") }) { open = it }
-        Rail(model, "Curated Lists", curated) { open = it }
-        if (books.isNotEmpty()) Rail(model, "Community Prompts", community) { open = it }
-        Rail(model, "Browse by Genre", categories) { open = it }
+        Rail(model, "Browse by Publisher", houses.map { Deck(it.title, it.items, "${it.items.size} comics ↗") }, ::browse)
+        Rail(model, "Curated Lists", curated, ::browse)
+        if (books.isNotEmpty()) Rail(model, "Community Prompts", community, ::browse)
+        Rail(model, "Browse by Genre", categories, ::browse)
     }
     open?.let { deck ->
         var filter by remember(deck.title) { mutableStateOf("") }
@@ -494,9 +524,9 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
                     val source = "discovery/collection/${book.id}"
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val rank = if (deck.title.startsWith("Top 10")) deck.books.indexOf(book) + 1 else 0
-                        model.Tile(if (rank > 0) "$rank. ${model.catalogTitle(book)}" else model.catalogTitle(book), book.author, book.cover,
-                            book.kind, source, Modifier.fillMaxWidth(),
-                            badge = if (model.owned(book) != null) "In your library" else null) { open = null; model.router.detail(book, source) }
+                        val row = model.catalogRow(book)
+                        model.ShelfTile(row.copy(title = if (rank > 0) "$rank. ${row.title}" else row.title), source,
+                            beforeOpen = { open = null })
                         if (prompt != null) {
                             val vote = picks.firstOrNull { it.prompt == prompt.rawValue && it.id == book.id }
                             val mine = vote?.mine == true
@@ -524,7 +554,10 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
 private fun Rail(model: AppModel, title: String, decks: List<Deck>, open: (Deck) -> Unit) {
     if (decks.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading(title, Modifier.padding(horizontal = 16.dp))
+        ShelfHeading(title, {
+            val books = decks.flatMap { it.books }.distinctBy { it.id }
+            model.router.push(Route.Page(title) { ShelfGrid(model, books.map { model.catalogRow(it) }, it, "discovery/$title") })
+        }, Modifier.padding(horizontal = 16.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(decks, key = { it.title }) { deck ->
                 Column(Modifier.width(196.dp).clip(RoundedCornerShape(16.dp))

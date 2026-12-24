@@ -146,7 +146,7 @@ class ActivityHistory(days: Days = emptyMap()) {
 
     fun report(range: Range = Range.month, library: List<LibraryItem> = emptyList(),
                positions: Map<String, Position> = emptyMap(), at: Instant = Instant.now(),
-               calendar: ZoneId = ZoneId.systemDefault()): Report {
+               calendar: ZoneId = ZoneId.systemDefault(), representativeIDs: Map<String, String> = emptyMap()): Report {
         val today = at.atZone(calendar).toLocalDate()
         val oldest = days.values.minOfOrNull { rows -> rows.values.minOfOrNull { it.at } ?: Long.MAX_VALUE }
         val age = oldest?.let { (at.toEpochMilli().toDouble() - it) / 86400000 } ?: 0.0
@@ -167,8 +167,9 @@ class ActivityHistory(days: Days = emptyMap()) {
                     val hour = key.toIntOrNull() ?: continue
                     if (hour in hours.indices) hours[hour] += seconds
                 }
-                val title = perTitle[id] ?: TitleTotal(id, entry.title, entry.kind)
-                perTitle[id] = title.copy(seconds = title.seconds + entry.seconds, pages = title.pages + entry.pages)
+                val representative = representativeIDs[id] ?: id
+                val title = perTitle[representative] ?: TitleTotal(representative, byID[representative]?.title ?: entry.title, entry.kind)
+                perTitle[representative] = title.copy(seconds = title.seconds + entry.seconds, pages = title.pages + entry.pages)
             }
         }
         val authors = mutableMapOf<String, Double>()

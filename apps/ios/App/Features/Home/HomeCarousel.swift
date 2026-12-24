@@ -8,7 +8,7 @@ struct CoverRing: View {
     @Binding var position: Double
     let open: (LibraryItem, String) -> Void
     @Environment(Theme.self) private var theme
-  @Environment(\.reducedMotion) private var reduce
+    @Environment(\.reducedMotion) private var reduce
     @State private var start: Double?
 
     static func front(_ position: Double, count: Int) -> Int {

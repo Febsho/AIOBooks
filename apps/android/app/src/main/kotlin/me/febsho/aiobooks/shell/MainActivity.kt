@@ -8,6 +8,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
@@ -111,13 +112,17 @@ private fun Root(session: Session) {
     val artwork = model?.let { active ->
         val recent = active.library.filter { !it.cover.isBlank() && active.positions[it.id]?.reset != true }
             .maxByOrNull { active.positions[it.id]?.at ?: 0L }?.takeIf { active.positions[it.id] != null }
-        (active.playback.accessory ?: recent)?.cover
+        val ring = active.overviewCover.takeIf {
+            active.router.tab == AppTab.overview && active.router.top.route == null && active.router.media == null
+        }
+        active.router.media?.item?.cover ?: ring ?: active.lastOpenedCover ?: (active.playback.accessory ?: recent)?.cover
     }
     val automatic by produceState<Color?>(null, model?.accountID, artwork, prefs.accent) {
         if (model == null || artwork.isNullOrBlank() || (prefs.accent.isNotBlank() && prefs.accent != "Automatic")) {
             value = null
         } else try {
-            val cover = model.covers.image(artwork, 160)
+            val cover = model.covers.cached(artwork, 160)
+                ?: kotlinx.coroutines.withTimeoutOrNull(8_000) { model.covers.image(artwork, 160) }
             val color = cover?.let { artworkColors(it).firstOrNull() }
             value = color?.let {
                 val hsv = FloatArray(3)
@@ -153,11 +158,19 @@ private fun Root(session: Session) {
 private fun Shell(model: AppModel) {
     val router = model.router
     val media = router.media
-    BackHandler(enabled = media != null || router.top.depth > 0 || router.tab != AppTab.overview) {
-        if (media != null || router.top.depth > 0) router.pop() else router.tab = AppTab.overview
-    }
+    BackHandler(enabled = media != null || router.canGoBack, onBack = router::pop)
     val entry = router.top
-    val state = key(entry.key) { rememberBarState() }
+    val pageState = rememberSaveableStateHolder()
+    val retained = router.retainedKeys
+    var previousKeys by remember { mutableStateOf(retained) }
+    // A page that comes back keeps its scroll position, so its bars have to remember theirs too.
+    val density = LocalDensity.current.density
+    val bars = remember(density) { mutableMapOf<Any, BarState>() }
+    SideEffect {
+        (previousKeys - retained).forEach { pageState.removeState(it); bars.remove(it) }
+        previousKeys = retained
+    }
+    val state = bars.getOrPut(entry.key) { BarState(density) }
     val playing = model.playback.accessory != null
     val calm = LocalReducedMotion.current
     var signingIn by remember { mutableStateOf(false) }
@@ -186,19 +199,16 @@ private fun Shell(model: AppModel) {
         }
         PauseEffects(media != null) {
             BookScaffold(
-                title = entry.route?.title?.takeIf { entry.route !is Route.detail }
+                title = entry.route?.title?.takeIf { entry.route !is Route.detail && entry.route !is Route.libraryDetail }
                     ?: if (entry.route != null || entry.tab == AppTab.overview) "" else entry.tab.title,
                 selected = router.tab.ordinal,
                 onSelect = { router.select(AppTab.entries[it]) },
                 state = state,
                 accessory = if (playing) ({ inline -> MiniPlayer(model, inline) }) else null,
                 leading = {
-                    if (entry.depth > 0) GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", { router.pop() })
+                    if (entry.route != null) GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", { router.pop() })
                     else if (entry.tab == AppTab.discovery)
-                        GlassButton({ model.randomRequested = true }, prominent = true) {
-                            androidx.compose.material3.Icon(Icons.Default.Casino, null, Modifier.size(18.dp))
-                            androidx.compose.material3.Text("Random")
-                        }
+                        GlassIconButton(Icons.Default.Casino, "Random title", { model.randomRequested = true })
                 },
                 actions = {
                     if (entry.route == null && entry.tab == AppTab.overview)
@@ -223,7 +233,7 @@ private fun Shell(model: AppModel) {
                     else (if (push) fadeIn(tween(240)) + slideInHorizontally(Motion.smooth()) { it / 4 }
                         else fadeIn(tween(240))) togetherWith fadeOut(tween(200))
                 }, label = "page") { shown ->
-                    CoverDestination(this) { Screen(model, shown, insets) }
+                    CoverDestination(this) { pageState.SaveableStateProvider(shown.key) { Screen(model, shown, insets) } }
                 }
             }
         }
@@ -325,6 +335,7 @@ private fun Screen(model: AppModel, entry: Entry, insets: PaddingValues) {
         Route.backup -> BackupView(model, insets)
         Route.profiles -> ProfilesView(model, insets)
         is Route.editor -> MetadataEditorView(model, route.itemID, insets)
+        is Route.libraryDetail -> LibraryDetailsPage(model, route.fallback, insets)
         is Route.detail -> DetailView(model, route.book, route.source, insets)
         is Route.Page -> route.content(insets)
     }

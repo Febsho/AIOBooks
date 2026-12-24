@@ -13,7 +13,7 @@ struct AudioPlayerView: View {
   @State private var club: ClubSheet?
   @State private var chapters = false
   @State private var details = false
-  @State private var expanded = false
+  @State private var bookmarks = false
   @State private var note: String?
   @State private var noteID = UUID()
   @Environment(Theme.self) private var theme
@@ -22,7 +22,7 @@ struct AudioPlayerView: View {
   private var p: PlaybackController { model.playback }
   var body: some View {
     GeometryReader { geo in
-      let width = min(460, geo.size.width - 56, max(132, geo.size.height - 476))
+      let width = min(460, geo.size.width - 56, max(132, geo.size.height - 448))
       ScrollView {
         VStack(spacing: 14) {
           if p.recovery != nil {
@@ -44,6 +44,7 @@ struct AudioPlayerView: View {
             .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
             .padding(.bottom, 8)
           metadata
+          ChapterPosition(p: p, chapters: $chapters)
           HStack {
             Spacer()
             Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward.\(Int(p.skip))") { p.seek(-p.skip) }
@@ -80,20 +81,8 @@ struct AudioPlayerView: View {
         .padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 12)
         .frame(maxWidth: 540, minHeight: geo.size.height).frame(maxWidth: .infinity)
       }.scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 2) {
-          VStack(spacing: 3) {
-            if let note { BookmarkNote(note: note) }
-            TimelineHandle(expanded: $expanded)
-            if expanded { AudioTimelinePanel(player: p, jump: jump) }
-            ChapterPosition(p: p, chapters: $chapters, jump: jump)
-          }.padding(.horizontal, 12).padding(.bottom, 4)
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-              let delta = value.translation.height
-              guard abs(delta) > abs(value.translation.width), !expanded || value.startLocation.y < 48 else { return }
-              withAnimation(reduce ? nil : .spring(duration: 0.37)) { expanded = delta < 0 }
-            })
-            .glassEffect(.regular.tint(Color.black.opacity(0.35)), in: .rect(cornerRadius: 22))
-            .frame(maxWidth: 540).padding(.horizontal, 12)
+        .overlay(alignment: .bottom) {
+          if let note { BookmarkNote(note: note).padding(.bottom, 12).padding(.horizontal, 24) }
         }
     }
     .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
@@ -124,6 +113,7 @@ struct AudioPlayerView: View {
       ClubView(book: ClubTitle(item), position: sheet.position)
     }
     .sheet(isPresented: $chapters) { ChapterList(p: p) }
+    .sheet(isPresented: $bookmarks) { PlayerBookmarks(p: p, jump: jump) }
     .sheet(isPresented: $details) {
       NavigationStack {
         List {
@@ -170,6 +160,7 @@ struct AudioPlayerView: View {
         Button("Book details", systemImage: "info.circle") { details = true }
         FinishTitleButton(item: item)
         DownloadActions(item: item)
+        Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
         if p.sections > 1 {
           Button("Chapters", systemImage: "list.bullet") { chapters = true }
           Button("Previous chapter", systemImage: "backward.end.fill") { p.jump(p.index - 1) }
@@ -222,6 +213,8 @@ struct AudioPlayerView: View {
           Button("Extend 5 min", action: p.extendSleep).font(.caption2).buttonStyle(.glass)
         }
       }.frame(maxWidth: .infinity)
+      Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
+        .labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 44)
       if p.sections > 1 {
         Button("Chapters", systemImage: "list.bullet") { chapters = true }
           .labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 44)
@@ -272,6 +265,66 @@ private struct ChapterList: View {
       }.navigationTitle("Chapters").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Close chapters", systemImage: "xmark") { dismiss() } }
     }.presentationDragIndicator(.visible)
+  }
+}
+
+/// The bookmarks of the audiobook, and a new one for the current position.
+private struct PlayerBookmarks: View {
+  let p: PlaybackController
+  let jump: (Bookmark) -> Void
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+  @State private var draft: Bookmark?
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if let item = p.current {
+          let marks = model.account.bookmarks.bookmarks(of: item.id)
+          if !marks.isEmpty {
+            TimelineBookmarkRows(marks: marks,
+              selected: { $0.file == p.location.file && abs(Double($0.page) - p.location.seconds) < 2 },
+              jump: { dismiss(); jump($0) }, edit: { draft = $0 }, delete: { mark in
+                model.account.change(model) { $0.remove(mark.id) }
+              })
+          }
+        }
+      }
+      .listStyle(.plain)
+      .overlay {
+        if let item = p.current, model.account.bookmarks.bookmarks(of: item.id).isEmpty {
+          ContentUnavailableView("No bookmarks yet", systemImage: "bookmark",
+                                 description: Text("Tap + to remember this moment, with a note if you like."))
+        }
+      }
+      .navigationTitle("Bookmarks").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close bookmarks", systemImage: "xmark") { dismiss() } }
+        ToolbarItem(placement: .primaryAction) {
+          Button("Add bookmark", systemImage: "plus", action: add)
+            .disabled(!p.duration.isFinite || p.duration <= 0 || p.duration > Double(Int32.max))
+        }
+      }
+      .sheet(item: $draft) { mark in
+        let adding = !model.account.bookmarks.bookmarks(of: mark.item).contains { $0.id == mark.id }
+        BookmarkEditor(bookmark: mark, adding: adding) { note in
+          model.account.change(model) {
+            if adding {
+              var value = mark
+              value.text = note
+              $0.add(value)
+            } else { $0.edit(mark.id, text: note) }
+          }
+        }
+      }
+    }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+  }
+
+  private func add() {
+    guard let item = p.current else { return }
+    let time = max(0, min(p.duration, p.location.seconds))
+    draft = Bookmark(item: item.id, file: p.location.file, page: Int(time.rounded(.down)),
+                     count: Int(p.duration.rounded(.up)), label: p.title(p.index) + " · " + libraryTime(time), text: "")
   }
 }
 
@@ -361,8 +414,6 @@ private struct EditionPicker: View {
 private struct ChapterPosition: View {
   let p: PlaybackController
   @Binding var chapters: Bool
-  let jump: (Bookmark) -> Void
-  @Environment(AppModel.self) private var model
   @State private var preview: Double?
   var body: some View {
     let timeline = p.state.timeline
@@ -377,9 +428,6 @@ private struct ChapterPosition: View {
           self.preview = nil
         }
       }.disabled(length <= 0)
-        .overlay {
-          if length > 0 { TimelineRailMarkers(markers: markers(length: length), inset: 0, ticks: false) }
-        }
         .onChange(of: length) { preview = nil }
       HStack {
         Text(libraryTime(t))
@@ -402,24 +450,6 @@ private struct ChapterPosition: View {
       }
     }
   }
-  private func markers(length: Double) -> [TimelineMarker] {
-    let timeline = p.state.timeline
-    let chapters = timeline?.chapters ?? []
-    let stride = max(1, chapters.count / 40)
-    let ticks = chapters.enumerated().filter { $0.offset > 0 && $0.offset.isMultiple(of: stride) }.map { i, chapter in
-      TimelineMarker(id: "chapter-\(i)", fraction: chapter.start / length,
-        label: p.title(i), note: nil, action: { p.jump(i) })
-    }
-    guard let item = p.current else { return ticks }
-    return ticks + model.account.bookmarks.bookmarks(of: item.id).compactMap { mark in
-      guard timeline != nil || mark.file == p.location.file else { return nil }
-      let position = PlaybackLocation(file: mark.file, seconds: Double(mark.page))
-      let fraction = (timeline?.elapsed(at: position) ?? position.seconds) / length
-      return TimelineMarker(id: mark.id, fraction: fraction, label: mark.label,
-                            note: mark.text, action: { jump(mark) })
-    }
-  }
-
 }
 
 private struct PlayerRail: View {

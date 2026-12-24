@@ -14,7 +14,7 @@ app.config['MAX_CONTENT_LENGTH']=65536
 import signins
 from functools import lru_cache
 sessions=signins.Sessions()
-import threading,unicodedata,contextvars
+import itertools,threading,unicodedata,contextvars
 gate=threading.RLock()
 history=Path('/settings/jobs.json')
 jobs=json.loads(history.read_text()) if history.exists() else {}
@@ -311,6 +311,13 @@ def catalog_api():
     except Exception as e:
         print('catalog',type(e).__name__,flush=True)
         return jsonify(error='Metadata catalog temporarily unavailable'),502
+    if not q:
+        try:
+            import related
+            mine=related.personal(library._library_items(kind),sync.positions(request.user['username']))
+            # Behind the charts, where the first picture of the page comes from.
+            groups=groups[:2]+mine+groups[2:]
+        except Exception as error:print('personal shelves',type(error).__name__,flush=True)
     if kind=='comic':
         groups=[(t,[b for b in rows if not catalog.excluded_comic(b['title'],b.get('author'))]) for t,rows in groups]
     presented={}
@@ -324,7 +331,7 @@ def catalog_api():
         # Start fetching the first row before the browser requests individual images.
         for b in next((rows[:8] for _,rows in groups if rows),[]):
             if covers.cover_id(b):covers.preview(b)
-    return jsonify(groups=[dict(title=t,items=r) for t,r in groups])
+    return jsonify(groups=[dict(title=t,items=r) for t,r in groups if r or q])
 
 
 @app.after_request
@@ -351,12 +358,43 @@ def ratings_api():
 
 @app.post('/author')
 def author_api():
+    import related
     name=(string_field(request.json,'name') or '').strip()[:200]
     language=string_field(request.json,'lang') or ''
+    kind=string_field(request.json,'kind') or 'audio'
     if not name:abort(400,description='Enter an author.')
-    found=[dict(catalog.present(b),catalogLang='global') for b in author_books(name.casefold(),name,language[:2],int(time.time()//21600))]
+    if kind not in ('audio','ebook','comic','manga'):abort(400)
+    about=None
+    if kind=='manga':
+        found=related.mangaka(name)
+        books,about=found['books'],found['about']
+    elif kind=='comic':
+        try:books=related.comic_author(name)
+        except Exception:books=[]
+    else:
+        books=author_books(name.casefold(),name,language[:2],int(time.time()//21600))
+        if kind=='ebook':books=[related.as_ebook(dict(b)) for b in books]
+    found=[dict(catalog.present(b),catalogLang='global') for b in books]
     remember_catalog(request.user,[('Author',found)])
-    return jsonify(name=name,books=found)
+    return jsonify(name=name,books=found,about=about)
+
+@app.post('/related')
+def related_api():
+    """What to read next: the order of the series and similar titles."""
+    import related
+    d=request.json
+    title,author,kind,series,language=((string_field(d,k) or '').strip()[:300] for k in ('title','author','kind','series','lang'))
+    if not title or kind not in ('audio','ebook','comic','manga'):abort(400)
+    subjects=d.get('subjects') or []
+    if not isinstance(subjects,list):abort(400)
+    found=related.lookup(string_field(d,'id') or '',title,author,kind,series,[s for s in subjects[:20] if isinstance(s,str)],language[:2])
+    def show(b):return dict(catalog.present(b),catalogLang='global')
+    for group in found['order']:
+        for work in group['works']:
+            if work['book']:work['book']=show(work['book'])
+    found['similar']=[show(b) for b in found['similar']]
+    remember_catalog(request.user,[('Related',found['similar']+[w['book'] for g in found['order'] for w in g['works'] if w['book']])])
+    return jsonify(found)
 
 @lru_cache(maxsize=300)
 def author_books(key,name,language,bucket):
@@ -1000,6 +1038,29 @@ def review_fields(book,source):
     return rows
 
 
+VERSIONS=Path('/settings/versions.json')
+def free_version(title,take=False):
+    """The folder for a further version. Numbers are never used twice: progress and collections belong to a folder."""
+    title=re.sub(r' \(Version \d+\)$','',title)
+    with gate:
+        busy={j['title'] for j in jobs.values() if j.get('active')}
+        def free(name):return not Path('/local',name).exists() and name not in busy
+        used=server._load(VERSIONS)
+        if title not in used and free(title):return title
+        number=next(n for n in itertools.count(used.get(title,1)+1) if free(f'{title} (Version {n})'))
+        if take:
+            used[title]=number
+            server._store(VERSIONS,used)
+        return f'{title} (Version {number})'
+
+def owns(kind,b):
+    """Whether this profile has the title already, in whatever folder it lies."""
+    def names(text):return ' '.join(matching.tokens(text or ''))
+    wanted=names(b['title']),names(b.get('author'))
+    kind='manga' if b.get('kind')=='manga' else kind
+    return any((names(i['title']),names(i['author']))==wanted for i in library._library_items(kind))
+
+
 @app.post('/download/review')
 @app.post('/download')
 def download():
@@ -1033,7 +1094,10 @@ def download():
     if x['kind']=='ebook':title+=' [E-Book]'
     if x['kind']=='comic':title+=' [Manga]' if b and b['kind']=='manga' else ' [Comic]'
     if title and len(title.encode())>223:title=title.encode()[:223].decode(errors='ignore')
-    binding=(x['id'],catalog_id,lang,title)
+    another=request.json.get('another') is True
+    # The number of a further version is chosen at the end: another download may take it in between.
+    binding=(x['id'],catalog_id,lang,title,another)
+    if another and title:title=free_version(title)
     if request.path=='/download/review':
         fields=review_fields(u.get('catalog',{}).get(x.get('chapterBook')) or b or {},x)
         with gate:
@@ -1052,8 +1116,10 @@ def download():
     if stream and (not x['source'].startswith('Usenet') or x['kind']=='manga'):return jsonify(error='This source cannot be streamed.'),400
     if stream and request.path=='/download' and not streaming.servers():
         return jsonify(error='Streaming needs your Usenet password once: open Connections, edit the download server, enter the password and save.'),400
+    if not another and b and owns(x['kind'],b):
+        return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
     dest=Path('/local',title) if title else None
-    if dest and dest.is_dir() and not dest.is_symlink() and not profiles.visible(dest):
+    if dest and not another and dest.is_dir() and not dest.is_symlink() and not profiles.visible(dest):
         # Another profile has these files already: nothing to download again.
         with gate:
             profiles.claim(dest)
@@ -1062,8 +1128,11 @@ def download():
                            kind=x['kind'],progress=100,status='Saved',detail='Added to your library')
             persist()
         return jsonify(ok=True,jobId=key)
-    if not title or dest.exists() or (not stream and shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3):return jsonify(error='Already in the library or insufficient space'),409
+    if not title:return jsonify(error='This release has no title.'),409
+    if dest.exists():return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
+    if not stream and shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
     with gate:
+        if another:title=free_version(title,True)
         if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started. Try again when it is done.'),409
         key=secrets.token_hex(16)
         j=dict(id=key,user=profiles.key(),active=True,title=title,kind=x['kind'],stream=stream,progress=None,detail='Waiting for download',status='Queued')

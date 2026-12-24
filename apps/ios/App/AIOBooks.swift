@@ -53,6 +53,7 @@ struct RootView: View {
     let calm = reduce || theme.prefs.motion == "reduced"
     let canvas = theme.background(.dark)
     let accent = theme.accent(session.model?.category ?? .audio)
+    let artwork = session.model?.pageArtwork
     ZStack {
       canvas.ignoresSafeArea()
       if let model = session.model {
@@ -71,8 +72,8 @@ struct RootView: View {
     .tint(accent)
     .environment(\.accent, accent)
     .animation(calm ? nil : .spring(duration: 0.45), value: theme.artworkAccent?.color)
-    .task(id: [session.model?.accountID, session.model?.accentArtwork]) {
-      guard let model = session.model, let path = model.accentArtwork, !path.isEmpty else {
+    .task(id: [session.model?.accountID, artwork]) {
+      guard let model = session.model, let path = artwork, !path.isEmpty else {
         theme.artworkAccent = nil
         return
       }
@@ -157,7 +158,7 @@ struct Shell: View {
         stack(.statistics) { StatisticsView() }
       }
       Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
-        stack(.search) { SearchView(initialTitle: router.searchTitle) }
+        stack(.search) { SearchView() }
       }
     }
     .tabViewStyle(.sidebarAdaptable)
@@ -255,7 +256,12 @@ struct Shell: View {
             case .activity: ActivityView()
             case .settings: SettingsView()
             case .settingsTopic(let topic): SettingsTopicView(topic: topic)
-            case .author(let name): AuthorView(name: name)
+            case .author(let page): AuthorView(page: page)
+            case .owned(let id): OwnedDetail(id: id)
+            case .titles(let list): TitleListView(list: list)
+            case .search(let title):
+              SearchView(initialTitle: title).navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
+            case .collections: CollectionsView()
             case .finished: FinishedTitlesView()
             case .collection(let id): CollectionView(id: id)
             case .downloads: DownloadsManager()

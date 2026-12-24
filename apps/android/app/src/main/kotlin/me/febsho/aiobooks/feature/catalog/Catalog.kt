@@ -30,6 +30,10 @@ import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.feature.settings.Field
 import me.febsho.aiobooks.feature.club.ClubSheet
 import me.febsho.aiobooks.feature.explore.ExploreLinks
+import me.febsho.aiobooks.feature.explore.relatedShelves
+import me.febsho.aiobooks.feature.explore.authorRoute
+import me.febsho.aiobooks.feature.library.VersionsButton
+import androidx.compose.runtime.saveable.rememberSaveable
 import me.febsho.aiobooks.feature.library.SwitchFormatButton
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
@@ -56,19 +60,24 @@ class CatalogController {
     fun job(release: Release) = transfers[release.id]?.takeIf { it.isNotEmpty() }?.let { id -> jobs.find { it.id == id } }
     fun transferBusy(release: Release) = release.id in transfers && (job(release)?.active ?: true)
 
-    fun submit(release: Release, selection: ReleaseSelection, reviewId: String, fallback: Boolean, model: AppModel) {
-        if (transferBusy(release) || job(release)?.committed == true) return
+    fun submit(release: Release, selection: ReleaseSelection, reviewId: String, fallback: Boolean, model: AppModel,
+               finished: (Exception?) -> Unit) {
+        if (transferBusy(release) || (job(release)?.committed == true && !selection.another)) {
+            finished(IllegalStateException("This release has already been submitted."))
+            return
+        }
         transfers = transfers + (release.id to "")
         model.scope.launch {
             try {
                 val response = model.client.startDownload(selection, reviewId, fallback)
                 check(response.ok && response.jobId.isNotEmpty()) { "Invalid server response" }
                 transfers = transfers + (release.id to response.jobId)
+                finished(null)
                 refreshJobs(model)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 transfers = transfers - release.id
-                model.report(e)
+                finished(e)
             }
         }
     }
@@ -122,18 +131,8 @@ class CatalogController {
 
 @Composable
 internal fun AppModel.BookShelf(title: String, books: List<Book>, origin: String, horizontal: Int = 16) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading(title, Modifier.padding(horizontal = horizontal.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = horizontal.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(books.distinctBy { it.id }, key = { it.id }) { book ->
-                val source = "$origin/$title/${book.id}"
-                Tile(catalogTitle(book), book.author, book.cover, book.kind, source, Modifier.width(if (origin == "wishlist") 116.dp else 132.dp),
-                    badge = if (origin != "wishlist" && owned(book) != null) "In your library" else null) {
-                    router.detail(book, source)
-                }
-            }
-        }
-    }
+    BookRail(title, books.distinctBy { it.id }.map { catalogRow(it) }, origin, horizontal)
+
 }
 
 @Composable
@@ -155,12 +154,21 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
     }
     val recent = model.catalog.recentDiscoveryPicks
     LaunchedEffect(Unit) { model.saved.refreshNews() }
-    LaunchedEffect(kind, attempt) {
+    LaunchedEffect(kind, attempt, model.offline) {
         model.category = kind
         error = null
-        try { model.catalog.load(model, kind) }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (!model.expired(e)) error = errorMessage(e) }
+        if (model.offline) {
+            error = "Discovery is available online."
+            return@LaunchedEffect
+        }
+        try {
+            if (withTimeoutOrNull(30_000) { model.catalog.load(model, kind) } == null)
+                error = "Discovery took too long to load."
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            model.expired(e)
+            error = errorMessage(e)
+        }
     }
     Page(insets, horizontal = 0) {
         item {
@@ -210,13 +218,14 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
 
 @Composable
 fun SearchView(model: AppModel, insets: PaddingValues) {
-    var query by remember(model.router.searchVisit) { mutableStateOf(model.router.searchTitle.trim()) }
-    var kindIndex by remember(model.router.searchVisit) { mutableIntStateOf(0) }
-    var submitted by remember(model.router.searchVisit) { mutableStateOf(model.router.searchTitle.trim()) }
+    var query by rememberSaveable { mutableStateOf(model.router.searchTitle.trim()) }
+    var kindIndex by rememberSaveable { mutableIntStateOf(0) }
+    var submitted by rememberSaveable { mutableStateOf(model.router.searchTitle.trim()) }
     var submission by remember { mutableIntStateOf(0) }
     var active by remember { mutableStateOf<String?>(null) }
     val results = remember { mutableStateMapOf<BookKind, Result<List<Book>>>() }
-    val limits = remember { mutableStateMapOf<BookKind, Int>() }
+    val limits = rememberSaveable { mutableStateOf(arrayListOf(12, 12, 12, 12)) }
+    var limitsFor by rememberSaveable { mutableStateOf("") }
     val storage = model.app.storage
     val recentKey = "aio.recentSearches"
     var recent by remember {
@@ -237,10 +246,24 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
         saveRecent((listOf(trimmed) + recent.filterNot { it.equals(trimmed, ignoreCase = true) }).take(8))
         submission++
     }
-    LaunchedEffect(trimmed, submission) {
+    val suggestionKind = catalogKinds.getOrElse(kindIndex - 1) { BookKind.audio }
+    var suggestionsLoading by remember(suggestionKind) { mutableStateOf(false) }
+    LaunchedEffect(trimmed.isEmpty(), suggestionKind, model.offline) {
+        if (trimmed.isNotEmpty() || model.offline || model.catalog.cached(suggestionKind) != null) return@LaunchedEffect
+        suggestionsLoading = true
+        try { withTimeoutOrNull(30_000) { model.catalog.load(model, suggestionKind) } }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { model.expired(e) }
+        finally { suggestionsLoading = false }
+    }
+    LaunchedEffect(trimmed, submission, model.offline) {
         val immediate = submitted == trimmed
-        if (active != trimmed) { active = null; results.clear(); limits.clear() }
-        if (trimmed.length < if (immediate) 2 else 3) return@LaunchedEffect
+        if (active != trimmed) { active = null; results.clear() }
+        if (limitsFor != trimmed) {
+            limits.value = ArrayList(List(catalogKinds.size) { 12 })
+            limitsFor = trimmed
+        }
+        if (model.offline || trimmed.length < if (immediate) 2 else 3) return@LaunchedEffect
         if (!immediate) delay(750)
         active = trimmed
         catalogKinds.forEach { kind ->
@@ -248,8 +271,9 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
             results.remove(kind)
             launch {
                 results[kind] = try {
-                    Result.success(model.client.catalog(kind, trimmed).groups.firstOrNull()?.items.orEmpty()
-                        .distinctBy { it.id })
+                    val result = withTimeoutOrNull(30_000) { model.client.catalog(kind, trimmed) }
+                        ?: error("Search took too long to load.")
+                    Result.success(result.groups.flatMap { it.items }.distinctBy { it.id })
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { model.expired(e); Result.failure(e) }
             }
@@ -284,10 +308,10 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
             }
             val kind = catalogKinds.getOrElse(kindIndex - 1) { BookKind.audio }
             val groups = model.catalog.cached(kind)
-            val suggestions = randomPool(kind, groups.orEmpty()).filter(model.saved::visible).take(8)
+            val suggestions = randomPool(kind, groups.orEmpty()).filter(model.saved::visible)
             if (suggestions.isNotEmpty()) item("suggested") {
                 model.BookShelf("Popular titles", suggestions, "search", horizontal = 0)
-            } else if (groups == null && !model.offline) item("suggested-loading") { ShelfLoading() }
+            } else if (suggestionsLoading) item("suggested-loading") { ShelfLoading() }
             else item("suggested-empty") {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     EmptyView("No suggestions are available.", Icons.Default.Search)
@@ -295,8 +319,8 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
                 }
             }
         }
-        if (active == trimmed) (if (kindIndex == 0) catalogKinds else listOf(catalogKinds[kindIndex - 1])).forEach { kind ->
-            item("search-head-${kind.rawValue}") { Heading(kind.label()) }
+        if (model.offline && trimmed.isNotEmpty()) item("offline-search") { Secondary("Catalog search is available online.") }
+        if (!model.offline && active == trimmed) (if (kindIndex == 0) catalogKinds else listOf(catalogKinds[kindIndex - 1])).forEach { kind ->
             val result = results[kind]
             val books = result?.getOrNull()
             when {
@@ -306,7 +330,13 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
                 }
                 books.isEmpty() -> item("search-empty-${kind.rawValue}") { Secondary("No matches in this category.") }
                 else -> {
-                    val limit = limits[kind] ?: 12
+                    item("search-head-${kind.rawValue}") {
+                        ShelfHeading(kind.label(), { model.router.push(Route.Page(kind.label()) { padding ->
+                            ShelfGrid(model, books.map { model.catalogRow(it) }, padding, "search/${kind.rawValue}")
+                        }) })
+                    }
+                    val index = catalogKinds.indexOf(kind)
+                    val limit = limits.value.getOrElse(index) { 12 }
                     items(books.take(limit), key = { "${kind.rawValue}/${it.id}" }) { book ->
                         val source = "search/${kind.rawValue}/${book.id}"
                         Row(Modifier.fillMaxWidth().clickable { model.router.detail(book, source) }.rise(),
@@ -320,7 +350,7 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
                         }
                     }
                     if (books.size > limit) item("search-more-${kind.rawValue}") {
-                        GlassButton({ limits[kind] = limit + 24 }) { Text("Show more") }
+                        GlassButton({ limits.value = ArrayList(limits.value).apply { set(index, limit + 24) } }) { Text("Show more") }
                     }
                 }
             }
@@ -351,36 +381,43 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
             model.toast = "No browser is available."
         }
     }
-    LaunchedEffect(start.id, source) {
+    LaunchedEffect(start.id, source, model.offline) {
         model.category = start.kind
+        model.lastOpenedCover = start.cover
+        if (model.offline) {
+            lookedUp = true
+            return@LaunchedEffect
+        }
         if (!catalogReady) {
             // Wishlist entries can come from an earlier server session. Search the catalog to
             // make the same book ID available to the source endpoints in this session.
             try {
                 for (title in listOf(start.displayTitle, start.title).distinct()) {
-                    if (model.client.catalog(start.kind, title).groups.any { group -> group.items.any { it.id == start.id } })
+                    if (withTimeoutOrNull(30_000) { model.client.catalog(start.kind, title) }
+                        ?.groups.orEmpty().any { group -> group.items.any { it.id == start.id } })
                         break
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { model.expired(e) }
             catalogReady = true
         }
-        if (!start.id.startsWith("apple-") && (start.kind == BookKind.ebook || start.kind == BookKind.comic)) {
-            try { model.client.detail(start.id).book?.let { book = it } }
+        if (start.id.isNotBlank() && !start.id.startsWith("apple-")) {
+            try { withTimeoutOrNull(30_000) { model.client.detail(start.id) }?.book?.let { book = it } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { model.expired(e) }
         }
         lookedUp = true
     }
-    LaunchedEffect(start.id, catalogReady, model.theme.language, chapter, reload) {
-        if (!catalogReady) return@LaunchedEffect
+    LaunchedEffect(start.id, catalogReady, model.theme.language, chapter, reload, model.offline) {
+        if (!catalogReady || model.offline) return@LaunchedEffect
         state.find(start, model.theme.language, chapter, model)
         if (state.rows.none { it.format == format }) format = ""
         if (state.rows.none { it.quality == quality }) quality = ""
     }
-    LaunchedEffect(start.id, catalogReady, model.theme.language) {
-        if (catalogReady && start.kind == BookKind.manga) state.browse(start, model.theme.language, model)
+    LaunchedEffect(start.id, catalogReady, model.theme.language, model.offline) {
+        if (catalogReady && !model.offline && start.kind == BookKind.manga) state.browse(start, model.theme.language, model)
     }
     val owned = model.owned(book)
+    val related = relatedShelves(model, book)
     Page(insets) {
         item("hero") {
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
@@ -393,11 +430,13 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                     illuminate = true, pixelLimit = 1200)
                 Secondary(book.kind.label() + (catalogText(book.year)?.let { " · $it" } ?: ""))
                 Text(model.catalogTitle(book), style = Theme.bookHeading)
+                if (owned != null) GlassButton({ model.open(owned, source) }, prominent = true) {
+                    Text(if (book.kind == BookKind.audio) "Listen" else "Read")
+                }
                 if (book.author.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(book.author, Modifier.weight(1f).clickable {
-                            model.router.push(me.febsho.aiobooks.feature.explore.exploreRoute(model,
-                                book.author.substringBefore(",").trim(), me.febsho.aiobooks.feature.explore.ExploreMode.Author))
+                            model.router.push(authorRoute(model, book.author.substringBefore(",").trim(), book.kind))
                         }, color = LocalAccent.current)
                         if (model.saved.state != null) GlassButton({
                             model.saved.follow(book.author) {
@@ -440,10 +479,8 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                     else Secondary(provider)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (owned != null) GlassButton({ model.open(owned, source) }, prominent = true) {
-                        Text(if (book.kind == BookKind.audio) "Listen" else "Read")
-                    }
                     GlassButton({ club = true }) { Text("Book club") }
+                    owned?.let { VersionsButton(model, it) }
                 }
                 owned?.let { item ->
                     val action = model.finishAction(item)
@@ -452,8 +489,9 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                 }
             }
         }
-        item("explore") { ExploreLinks(model, book) }
-        sourcePanel(model, start, state, format, { format = it }, quality, { quality = it }, uncertain,
+        if (!related.isEmpty) item("explore") { ExploreLinks(model, related) }
+        if (model.offline) item("offline-sources") { Secondary("Download sources are available online.") }
+        else sourcePanel(model, book, state, format, { format = it }, quality, { quality = it }, uncertain,
             { uncertain = it }, chapter, { chapter = if (chapter == it) "" else it },
             rescan = { reload++ },
             more = { scope.launch { state.more(start, model.theme.language, chapter, model) } },

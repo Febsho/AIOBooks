@@ -72,6 +72,8 @@ struct CatalogReviewRequest: Identifiable {
   let isChapter: Bool
   let language: String
   let origin: String
+  /// The server said that the title is in the library already.
+  var another = false
   let id = UUID()
 }
 
@@ -97,6 +99,8 @@ struct CatalogChapterPage: Identifiable {
   private var sourceRevision = UUID()
 
   private(set) var menuBusy = true
+  /// Sources with thousands of chapters answer page by page; the page stops waiting visibly before that.
+  private(set) var menuSlow = false
   private(set) var menuWarnings: [String] = []
   private(set) var specials: [CatalogReleaseRow] = []
   private var specialKeys: Set<String> = []
@@ -249,7 +253,10 @@ struct CatalogChapterPage: Identifiable {
     specialKeys.removeAll()
     menuWarnings.removeAll()
     menuBusy = true
-    defer { if menuRevision == revision { menuBusy = false } }
+    menuSlow = false
+    guard !model.offline else { menuBusy = false; return }
+    let limit = Task { try await Task.sleep(for: .seconds(60)); menuSlow = true }
+    defer { limit.cancel(); if menuRevision == revision { menuBusy = false } }
 
     async let catalogue: Void = fetchChapterNumbers(book: book, revision: revision, model: model)
     do {

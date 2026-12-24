@@ -45,7 +45,6 @@
  .intro>div:first-child{display:flex;align-items:center;justify-content:space-between}
  .intro>div:first-child .eyebrow{display:none}
  .intro #heading{font-size:27px}
- .intro #browse{margin:0;font-size:12px;padding:7px 10px}
  .intro .libraries{margin-top:7px;font-size:12px}
 }
 /* Square audiobook artwork and cover-coloured title window */
@@ -55,20 +54,17 @@
 #catalogSummary.audio .poster{width:clamp(72px,12vw,98px);flex:none}
 #detailPanel{background:linear-gradient(170deg,var(--c1,#1d1d23),var(--c2,#17171b) 42%,var(--c3,#131317) 80%);transition:background .3s}
 #detailDialog #detailPanel>.top:first-child{justify-content:flex-end;background:transparent;border:0;transition:background .2s}
-#detailDialog #detailPanel.scrolled>.top:first-child{background:color-mix(in srgb,var(--c3,#131317) 82%,transparent);backdrop-filter:blur(26px)}
 #detailPanel>.top:first-child [data-close]{width:36px;height:36px;padding:0;border:0;border-radius:50%;background:#00000047;font-size:20px;line-height:1}
 #detailPanel .muted,#detailPanel .small{color:#ffffffb8}
 </style><style>
-#drawer{background:radial-gradient(ellipse at 100% 0,#173331,transparent 380px),#101415}
-#drawer h3{margin:24px 0 10px;font-size:15px;color:#a6e8d9}
 #drawer [hidden]{display:none!important}
 #drawer .connectionRow,.job,.source{background:linear-gradient(115deg,#ffffff08,#ffffff03);border:1px solid #ffffff17;border-radius:16px;padding:14px;margin:8px 0;flex-wrap:wrap}
 #drawer .connectionRow .info{flex:1 1 190px}
 .connectionRow .small{margin-top:5px}
 .connectionRow>:last-child:empty{display:none}
 #connection{border-top:1px solid #ffffff22;margin-top:24px;scroll-margin:20px}
-#drawer :is(input,select):focus-visible,.tile:focus-visible{outline:2px solid #9aebd8;outline-offset:3px}
-#drawer #feedback,#drawer .connectionRow [role=status]{color:#a6e8d9}
+#drawer :is(input,select):focus-visible,.tile:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#drawer #feedback,#drawer .connectionRow [role=status]{color:var(--accent)}
 .source .transfer{position:relative;overflow:hidden;min-width:132px;font-variant-numeric:tabular-nums}
 .transfer.running:disabled{opacity:1;color:#e3fff7;background:linear-gradient(90deg,#246958 var(--done,0%),#1b3433 0);border-color:#549888}
 .running:after,.progress span:after{content:'';position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,#fff3,transparent 75%);animation:sweep 1.6s infinite}
@@ -85,14 +81,13 @@ dialog[open]{animation:unfold .34s cubic-bezier(.16,1,.3,1)}
 @supports(animation-timeline:view()){.shelf{animation:rise linear both;animation-timeline:view();animation-range:entry 0% entry 30%}}
 }
 @media(prefers-reduced-motion:reduce){*,:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-.seriesLink{display:inline-block;color:#ffc2ac;font-weight:600;margin:8px 0}
-.tab[data-kind=manga].active{background:#ffbb9e;color:#321b16}
+.seriesLink{display:inline-block;color:var(--accent);font-weight:600;margin:8px 0}
 .tile.manga .poster{aspect-ratio:2/3}
 .manga .offlineCover{background:linear-gradient(145deg,#502637,#171322 65%,#613529);writing-mode:vertical-rl;letter-spacing:.15em;color:#ffddbe;font-size:20px;padding:12px}
 #searchTabs{display:flex;flex-wrap:wrap}
 @media(max-width:520px){.tabs{gap:2px;max-width:100%;overflow:auto}.tabs .tab{font-size:13px;padding:9px 10px}}
-#mangaPanel{margin:18px 0;padding:16px;border:1px solid #ffffff20;background:linear-gradient(130deg,#ffb7950e,transparent);border-radius:18px}
-#mangaPanel summary{color:#ffcca9;font-weight:650;cursor:pointer}
+#mangaPanel{margin:18px 0;padding:16px;border:0;background:#ffffff0f;border-radius:18px}
+#mangaPanel summary{color:var(--accent);font-weight:650;cursor:pointer}
 #mangaPanel label{display:block;margin:12px 0}
 #mangaPanel input,#mangaPanel select{width:100%}
 .shelf{content-visibility:auto;contain-intrinsic-size:auto 350px}
@@ -103,46 +98,15 @@ header{background:#0e0e11e8}
 .tab.active{background:var(--accent);color:#171319}
 .intro{padding:32px 0 20px;align-items:center}
 .intro h1{font-size:clamp(34px,4vw,54px)}
-.intro .eyebrow,.spot .eyebrow,#collection .eyebrow{color:var(--accent);letter-spacing:.16em}
-.spot{position:relative;isolation:isolate;display:grid;min-height:clamp(440px,54vw,520px);overflow:hidden;touch-action:pan-y;color:white;background:var(--bg);margin-inline:-5vw}
-.heroSlide{grid-area:1/1;position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:center;gap:24px;padding:24px 8% 52px;opacity:0;pointer-events:none;transition:opacity .28s ease-out}
-.heroSlide.active{opacity:1;pointer-events:auto}
-.heroBackdrop,.heroSlide::after{position:absolute;inset:0;z-index:-1}
-.heroBackdrop{background:center/cover;filter:blur(32px);transform:scale(1.25);animation:heroDrift 18s ease-in-out infinite alternate;animation-play-state:paused}
-.spot.playing .heroSlide.active .heroBackdrop{animation-play-state:running}
-.heroSlide::after{content:'';background:linear-gradient(to bottom,#0a0a0d44,#0a0a0d99 64%,var(--bg)),linear-gradient(90deg,#0a0a0dc4,transparent)}
-@keyframes heroDrift{to{transform:translate(3%,-3%) scale(1.43)}}
-.heroCopy{display:grid;justify-items:start;gap:8px;min-width:0}
-.heroBadge{border-radius:20px;padding:4px 11px;background:#101014aa}
-.heroSlide h2{font-size:clamp(30px,4vw,60px);line-height:1.04;--lines:2}
-.heroMeta{color:#e2dee5;--lines:1}
-.heroSummary{color:#e2dee5;--lines:3}
-.heroSlide :is(h2,.heroMeta,.heroSummary){display:-webkit-box;-webkit-line-clamp:var(--lines);-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.heroCopy .actions{margin-top:5px}
-.heroCopy .btn{font-size:inherit;border-radius:24px;padding:9px 16px}
-.heroCover{width:min(100%,198px);justify-self:center;filter:drop-shadow(0 16px 20px #0009)}
-.heroCover.audio{width:min(100%,275px)}
-.heroDots{position:absolute;inset:auto 0 7px;display:flex;justify-content:center;gap:1px}
-.heroDots button{border:0;background:none;padding:10px 6px}
-.heroDots button::after{content:'';display:block;width:7px;height:7px;border-radius:8px;background:#ffffff65}
-.heroDots button[aria-current=true]::after{width:20px;background:var(--accent)}
+.intro .eyebrow{color:var(--accent);letter-spacing:.16em}
 #randomPicker{width:min(550px,calc(100% - 24px))}
 .randomResult{text-align:center;min-height:58px}
 #randomPicker .actions{justify-content:center;margin-top:12px}
-@media(max-width:720px){
- .spot{min-height:62svh;margin-inline:-16px}
- .heroSlide{grid-template-columns:1fr;grid-template-rows:auto auto;align-content:center;gap:12px;padding:16px 20px 42px}
- .heroCover{grid-row:1;width:min(22svh,118px)}
- .heroCover.audio{width:min(22svh,150px)}
- .heroSlide h2{font-size:clamp(26px,7vw,38px)}
- .heroSummary{--lines:2;font-size:13px}
-}
 .shelfhead h2{font-size:clamp(18px,2vw,26px);letter-spacing:-.035em;text-wrap:balance}
 .shelfhead{margin-bottom:5px}
 .shelf{padding:15px 0 12px}
 .arrows{align-items:center;flex:none;gap:7px}
 .arrows .btn{border-radius:25px;background:#ffffff06}
-.arrows .all{background:transparent;border:none;color:var(--accent);font-size:13px;white-space:nowrap}
 .arrows button:hover{background:#ffffff14}
 .rail{padding:18px 5px 16px;gap:clamp(12px,1.4vw,24px);align-items:flex-start}
 .rail .tile{flex-basis:clamp(132px,13.2vw,196px)}
@@ -156,13 +120,6 @@ header{background:#0e0e11e8}
 .tile .rank{z-index:2}
 .tile strong{margin-top:13px;letter-spacing:-.015em}
 .tile .rating{color:var(--accent);margin-top:3px}
-#collection{width:min(1200px,96vw);padding:0;background:#131317;border-radius:24px}
-.collectionTop{position:sticky;top:0;z-index:3;background:#131317f5;backdrop-filter:blur(20px);padding:22px 4%;border-bottom:1px solid var(--line)}
-.collectionTop .filters{display:flex;gap:12px;flex-wrap:wrap;margin:15px 0 0}
-#within{flex:1 1 200px;min-width:0}
-#sortBooks{width:auto}
-#allGrid{padding:24px 4%;gap:26px 18px;grid-template-columns:repeat(auto-fill,minmax(min(150px,43%),1fr));align-items:start}
-#allGrid .tile{content-visibility:auto;contain-intrinsic-size:auto 298px}
 #detailDialog{width:min(890px,96vw);padding:0 26px 26px;background:radial-gradient(ellipse at 0 0,color-mix(in srgb,var(--accent) 12%,#17171b),#131317 55%);border-radius:24px;animation:none}
 #detailDialog .detailcover{width:clamp(120px,24vw,242px);box-shadow:0 14px 30px #0006}
 .detailhero>div:last-child{min-width:0;overflow-wrap:anywhere}
@@ -174,41 +131,26 @@ header{background:#0e0e11e8}
  dialog[open]::backdrop{animation:fadeBackdrop .38s ease-out}
  @supports(animation-timeline:view()){
  .shelf{animation:none}
- .deck>button,.rail .tile,#allGrid .tile{animation:liftCover linear both;animation-timeline:view(block);animation-range:entry 0% entry 36%}
+ .deck>button,.rail .tile{animation:liftCover linear both;animation-timeline:view(block);animation-range:entry 0% entry 36%}
  }
 }
 @media(max-width:700px){
- .arrows .btn:not(.all){display:none}
- .arrows .all{padding:6px 0}
  .shelfhead{gap:6px}
  #detailDialog{padding:0 16px 18px}
  #detailDialog>.top:first-child{margin:0 -16px;padding:8px 16px}
- #detailDialog .detailcover{width:29%}
- .detailhero h2{font-size:22px}
- .detailhero .description{font-size:14px}
 }
-#browse{margin-top:12px;color:var(--accent);border-radius:24px;padding:7px 15px;font-size:13px}
-
 .subjects{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
 .subjects span{padding:4px 10px;font-size:12px;background:#ffffff0b;border-radius:12px;color:#dedbe1;max-width:100%}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:10px;border-block:1px solid var(--line);padding:12px 0;margin:12px 0}
 .facts dt{color:var(--muted);font-size:11px}
 .facts dd{margin:0;font-size:14px}
 @media(max-width:550px){
- #detailDialog .detailhero{display:grid;grid-template-columns:30% minmax(0,1fr);gap:8px 14px}
- #detailDialog .detailcover{grid-column:1;grid-row:1/4;width:100%}
- #detailDialog .detailhero>div:last-child{display:contents}
- .detailhero :is(.eyebrow,h2,.muted){grid-column:2;overflow-wrap:anywhere}
- .detailhero :is(.subjects,.facts,.seriesLink,.small,.description){grid-column:1/-1}
- .detailhero .subjects,.detailhero .facts{margin:4px 0}
- .detailhero .description{max-height:125px}
  #detailDialog>.top:first-child .eyebrow{letter-spacing:.03em}
 }
 #detailDialog{height:min(88svh,920px);max-height:88svh;padding:0;border:0;background:transparent;overflow:visible;outline:none}
 #detailPanel{height:100%;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ffffff30 transparent;border:0;border-radius:22px;padding:0 24px 24px;background:radial-gradient(ellipse at 0 0,var(--c1,color-mix(in srgb,var(--accent) 12%,#17171b)),transparent 62%),linear-gradient(180deg,var(--c3,#131317),#131317 60%)}
 #detailPanel>.top:first-child{position:sticky;top:0;background:#151519f5;z-index:4;padding:12px 24px;margin:0 -24px}
 #detailPanel>.top,#chapterSection{scroll-margin-top:74px}
-#detailPanel .ratingDetail{height:3.2em;overflow:auto}
 #detailPanel .filters{align-items:end}
 #detailPanel .field{min-width:0}
 #detailPanel .field select{width:100%;min-width:0}
@@ -305,7 +247,7 @@ header{background:#0e0e11e8}
 #chapterRanges{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-bottom:12px}
 #chapterRanges:empty{display:none}
 #chapterRanges button,#chapterSort{white-space:nowrap;border:0;border-radius:30px;padding:7px 13px;background:#ffffff10;color:inherit;font:600 13px system-ui;cursor:pointer}
-#chapterRanges button[aria-pressed=true]{background:#fafafa;color:#101013}
+#chapterRanges button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 24%,#ffffff12);color:var(--accent)}
 #chapterChoices{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;max-height:44svh;overflow:auto;overscroll-behavior:contain}
 .chapterOption{display:grid;place-items:center;min-height:48px;padding:6px;border:0;border-radius:13px;background:#ffffff0f;color:inherit;font:600 16px system-ui;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .15s,transform .15s}
 .chapterOption:hover{background:#ffffff20}
@@ -313,18 +255,15 @@ header{background:#0e0e11e8}
 .chapterOption:active{transform:scale(.95)}
 .chapterOption[aria-pressed=true]{background:#fafafa;color:#101013}
 .chapterOption.special{grid-column:1/-1;font-size:14px;place-items:start;text-align:left}
-#detailPanel .extraInfo{height:clamp(140px,22svh,198px);width:100%;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;margin-top:8px;grid-column:1/-1}
 #detailPanel .extraInfo .description{overflow:visible;max-height:none;white-space:pre-line;margin-top:0}
 #detailPanel .extraInfo .facts{margin-top:14px}
 #detailPanel .extraInfo .subjects{margin-bottom:8px}
 #detailPanel .ratingDetail{overflow-anchor:none}
 #detailPanel .detailhero h2{overflow-wrap:anywhere}
-
 #detailPanel .cdCase .poster img{object-fit:contain;background:#19191e}
 #detailPanel .cdCase{padding-right:29%}
 #detailPanel .cdCase .disc{width:68%;left:2%;transform:translateX(42%) rotate(54deg)}
 @media(max-width:550px){
- #detailPanel .extraInfo{height:clamp(128px,19svh,170px)}
  .detailhero .extraInfo .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
  #detailPanel .field select{height:41px}
 }
@@ -351,11 +290,11 @@ header{background:#0e0e11e8}
 #profileLogout{width:100%;margin-top:8px}
 label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input{width:auto;margin:0;flex:none}
 @media(max-width:520px){#logout{display:none}}
-</style><link rel="stylesheet" href="/static/media.css"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/glass.css"></head><body>
+</style><link rel="stylesheet" href="/static/media.css"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/glass.css"><link rel="stylesheet" href="/static/ui.css"></head><body>
 <svg id="glassDefinitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><defs>
-<filter id="aioRefraction" x="-4%" y="-8%" width="108%" height="116%" color-interpolation-filters="sRGB">
-<feTurbulence type="fractalNoise" baseFrequency=".025 .075" numOctaves="1" seed="3" result="refraction"/>
-<feDisplacementMap in="SourceGraphic" in2="refraction" scale="2.2" xChannelSelector="R" yChannelSelector="G"/>
+<filter id="aioLens" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+<feImage href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='x'%3E%3Cstop offset='0' stop-color='%23f00'/%3E%3Cstop offset='.09' stop-color='%23800000'/%3E%3Cstop offset='.91' stop-color='%23800000'/%3E%3Cstop offset='1' stop-color='%23000'/%3E%3C/linearGradient%3E%3ClinearGradient id='y' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%230f0'/%3E%3Cstop offset='.32' stop-color='%23008000'/%3E%3Cstop offset='.68' stop-color='%23008000'/%3E%3Cstop offset='1' stop-color='%23000'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='200' height='100' fill='url(%23x)'/%3E%3Crect width='200' height='100' fill='url(%23y)' style='mix-blend-mode:screen'/%3E%3C/svg%3E" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="lens"/>
+<feDisplacementMap in="SourceGraphic" in2="lens" scale="34" xChannelSelector="R" yChannelSelector="G"/>
 </filter></defs></svg>
 <header id="appChrome"><div class="shell nav"><a class="brand" href="#" id="home"><b>AIO</b>Books</a><button type="button" id="sidebarToggle" aria-label="Collapse sidebar" aria-expanded="true" aria-controls="sections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM9 4v16M16 9l-3 3 3 3"/></svg></button>
 
@@ -367,7 +306,7 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 <button data-view="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>Search</span></button></nav></header>
 <aside id="offlineBanner" class="glass" hidden><span role="status"></span><button type="button" class="btn">Sign in again</button></aside>
 <section class="shell" id="dashboard"></section>
-<main id="discovery" hidden class="shell"><h1 class="pageTitle">Discovery</h1><div class="discoveryFilters"><nav hidden class="tabs" aria-label="Categories"><button class="tab active" data-kind="audio">Audiobook</button><button class="tab" data-kind="ebook">Book</button><button class="tab" data-kind="comic">Comic</button><button class="tab" data-kind="manga">Manga</button></nav><button type="button" class="btn randomButton" id="randomButton" aria-label="Random title" hidden></button><span class="languageMenu"><select id="discoveryLanguage" aria-label="Discovery language"><option value="">All languages</option><option value="de">German</option><option value="en">English</option><option value="fr">French</option></select></span></div><div id="discoveryHero"></div><div class="intro"><div><h2 id="heading">Audiobooks</h2><button class="btn" id="browse" hidden></button></div></div>
+<main id="discovery" hidden class="shell"><h1 class="pageTitle">Discovery</h1><div class="discoveryFilters"><nav hidden class="tabs" aria-label="Categories"><button class="tab active" data-kind="audio">Audiobook</button><button class="tab" data-kind="ebook">Book</button><button class="tab" data-kind="comic">Comic</button><button class="tab" data-kind="manga">Manga</button></nav><button type="button" class="btn randomButton" id="randomButton" aria-label="Random title" hidden></button><span class="languageMenu"><select id="discoveryLanguage" aria-label="Discovery language"><option value="">All languages</option><option value="de">German</option><option value="en">English</option><option value="fr">French</option></select></span></div><div id="discoveryHero"></div><div class="intro"><h2 id="heading">Audiobooks</h2></div>
 
 <div id="authorNews"></div><div id="shelves"></div><footer>Monthly and yearly rankings reflect catalog trends recorded since setup.</footer></main>
 <dialog id="randomPicker" aria-labelledby="randomTitle">
@@ -376,23 +315,23 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 <div class="randomResult" aria-live="polite"></div><div class="actions"><button class="btn" id="shuffleAgain">Shuffle again</button><button class="btn primary" id="randomDetails">View details</button></div>
 </dialog>
 <dialog id="collection" aria-labelledby="collectionTitle">
-<div class="collectionTop"><div class="top"><div><div class="eyebrow" id="totalBooks"></div><h2 id="collectionTitle"></h2></div><button class="btn" aria-label="Close" data-close="collection" autofocus>×</button></div>
-<div class="filters"><input id="within" type="search" placeholder="Filter by title or author …" aria-label="Filter collection">
-<select id="sortBooks" aria-label="Sort by"><option value="default">Catalog order</option><option value="title">Title A–Z</option><option value="year">Newest first</option></select></div><div id="pickInfo" role="status"></div></div>
+<div class="collectionTop"><div class="listHead"><button class="mIcon glass" aria-label="Back" data-close="collection" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><div class="listTitle"><h2 id="collectionTitle"></h2><span class="small" id="totalBooks" role="status"></span></div><span id="collectionActions"></span>
+<button type="button" class="mIcon glass" id="sortBooks" aria-label="Sort and filter" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m0 0L3 8m4-4 4 4M17 4v16m0 0 4-4m-4 4-4-4"/></svg></button></div>
+<input id="within" type="search" placeholder="Find a title or author" aria-label="Filter this list"><div id="listKinds" class="chipRow" role="group" aria-label="Format"></div><p id="pickInfo" class="small" role="status"></p></div>
 <div id="allGrid" class="grid"></div></dialog>
 <section hidden id="searchDialog" class="shell" aria-labelledby="searchPageTitle"><h1 id="searchPageTitle" class="pageTitle">Search</h1><form class="searchbar" id="searchForm"><input id="query" type="search" aria-label="Title or author" placeholder="Title or author" autocomplete="off" enterkeyhint="search" minlength="2" required><button class="visuallyHidden" tabindex="-1">Search</button></form><div class="searchFilters"><div class="filters" id="searchTabs" aria-label="Search categories"></div><span class="languageMenu"><select id="searchLang" aria-label="Search language"><option value="">All languages</option><option value="de">German</option><option value="en">English</option><option value="fr">French</option></select></span></div><div id="searchResults"></div></section>
 <dialog id="yearGoalDialog" aria-labelledby="yearGoalTitle"><form id="yearGoalForm">
 <div class="top"><h2 id="yearGoalTitle">Yearly goal</h2><button type="button" class="btn" aria-label="Close" data-close="yearGoalDialog">×</button></div>
 <div class="goalPresets actions" aria-label="Goal presets"></div><div class="goalStep"><button type="button" class="btn" id="goalLess" aria-label="Decrease goal">−</button><output id="yearGoalBooks" aria-live="polite"></output><button type="button" class="btn" id="goalMore" aria-label="Increase goal">+</button></div><button type="button" class="btn" id="clearYearGoal">Clear goal</button><button class="btn primary" id="saveYearGoal">Save goal</button>
 </form></dialog>
-<dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
+<dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><button class="btn" type="button" id="detailBack" aria-label="Previous title" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
 <section id="chapterSection" hidden>
 <div class="top"><h2>Chapters</h2><button type="button" class="chip" id="chapterSort">Newest first</button></div>
 <div id="chapterRanges"></div>
 <div id="chapterChoices"></div>
 <p id="chapterCount" class="small" role="status"></p>
-</section><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
-<div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">Any quality</option></select></label></div><label class="small"><input type="checkbox" id="uncertain"> Show uncertain matches</label><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div><button id="chapterMore" class="btn" hidden>Load more chapters</button></div>
+</section><section id="sourceSection"><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
+<div class="sourceBox"><div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">Any quality</option></select></label></div><label class="switchRow"><span>Show uncertain matches</span><input type="checkbox" role="switch" id="uncertain"></label></div><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div><button id="chapterMore" class="btn" hidden>Load more chapters</button></section></div>
 <section hidden id="compare" aria-labelledby="compareTitle" aria-describedby="matchNote">
  <header class="reviewTop">
   <div><div class="eyebrow">Before downloading</div><h2 id="compareTitle">Is this the right edition?</h2></div>
@@ -429,7 +368,7 @@ function glyph(name){
  const paths={bookmark:'M6 4h12v17l-6-4-6 4z',dice:'M4 4h16v16H4zM8 8h.1m3.9 4h.1m3.9 4h.1',
  globe:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3Z',
  link:'M13 5h6v6m0-6-9 9m7-1v6H5V7h6',book:'M12 6v15M3 4c4 0 6 0 9 2 3-2 5-2 9-2v14c-4 0-6 0-9 3-3-3-5-3-9-3z',play:'M8 4l12 8-12 8z',left:'m15 5-7 7 7 7',right:'m9 5 7 7-7 7',
- more:'M5 12h.1m7 0h.1m7 0h.1',user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 5 0 0 1 16 0v2',lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3',server:'M3 4h18v7H3zM3 13h18v7H3zM7 7h.1M7 16h.1'};
+ more:'M5 12h.1m7 0h.1m7 0h.1',trash:'M4 7h16M9 7V4h6v3m-9 0 1 14h10l1-14M10 11v6m4-6v6',minus:'M6 12h12',search:'M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm3 9-4.5-4.5',versions:'m12 3 9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5',folder:'M3 6h6l2 2h10v11H3z',check:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13 .5 3 3 5-6',undo:'M4 5v5h5M4 10a8 8 0 1 1 1 7',down:'M12 4v11m-4-4 4 4 4-4M5 20h14',pencil:'m4 20 1-4L16 5l3 3L8 19zM14 7l3 3',headphones:'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3v6H4zM17 14h3v6h-3z',plus:'M12 5v14M5 12h14',refresh:'M20 5v5h-5M20 10a8 8 0 1 0-1 7',user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 5 0 0 1 16 0v2',lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3',server:'M3 4h18v7H3zM3 13h18v7H3zM7 7h.1M7 16h.1'};
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
  const path=document.createElementNS(svg.namespaceURI,'path');
  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.classList.add('glyph');
@@ -465,7 +404,7 @@ async function api(path,data={}){
    if('setup' in result)window.setupMode?.(result.setup);
    if($('user').textContent)offlineTitles.lock()||showSignIn()
  }
- if(!response.ok||result.error){const error=Error(result.error||'Request failed');error.status=response.status;throw error}
+ if(!response.ok||result.error){const error=Error(result.error||'Request failed');error.status=response.status;error.exists=result.exists===true;throw error}
  return result
 }
 let kind='audio',current=null,sourceRows=[],revision=0,searchRevision=0,sourceRevision=0,searchKind='';
@@ -619,7 +558,7 @@ function tile(b,rank,eager=false,catalog=false){
  el.onpointerleave=()=>clearTimeout(intent);
  el.onpointerdown=()=>prepareDetail(b);
 if(rank)cover.append(text('span',String(rank),'rank'));let rating=text('span','','rating small');el.append(cover,text('strong',catalog?savedBooks.short(b):b.title),text('span',b.author||'Unknown','small'),rating);
- if(catalog&&window.libraryMatch?.(b))cover.append(text('span','In your library','libraryBadge'));
+ if(catalog&&window.libraryMatch?.(b))cover.append(text('span','In library','libraryBadge'));
  if(b.rating)paintRating(rating,b.rating);else{ratingTargets.set(el,{b,node:rating});ratingObserver.observe(el)}
  el.onclick=()=>openDetail(b,cover.getBoundingClientRect(),cover);return el}
 function skeleton(box,label){
@@ -649,35 +588,6 @@ function cachedShelves(category){
  shelvesCache.set(category,{day:today,promise,expires:Date.now()+1800000});return promise
 }
 const motionOK=()=>!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&!document.documentElement.classList.contains('calm');
-let collectionBooks=[],collectionRanked=false,collectionCatalog=false;
-function drawCollection(){
- const term=$('within').value.trim().toLocaleLowerCase(),sort=$('sortBooks').value;
- let rows=collectionBooks.filter(b=>[b.title,b.author,...(b.aliases||[])].join(' ').toLocaleLowerCase().includes(term));
- if(sort==='title')rows.sort((a,b)=>a.title.localeCompare(b.title,'en'));
- if(sort==='year')rows.sort((a,b)=>(Number(b.year)||0)-(Number(a.year)||0));
- $('totalBooks').textContent=quantity(rows.length,'title');
- const grid=$('allGrid');
- grid.querySelectorAll('.tile').forEach(t=>{ratingObserver.unobserve(t);coverObserver.unobserve(t.querySelector('.poster'))});
- grid.replaceChildren();
- if(!rows.length)message(grid,'No matching titles.');
- const state=activePrompt?.state;
- $('pickInfo').textContent=state?(state.error||(!state.ready?'Loading recommendations …':'One pick per question. Tap your pick again to remove it. Only totals are shared.')):'';
- for(let b of rows)grid.append(activePrompt?pickCell(b,activePrompt):tile(b,collectionRanked?collectionBooks.indexOf(b)+1:null,false,collectionCatalog));
- $('collection').scrollTop=0
-}
-function showCollection(title,items,prompt=null,catalog=true){
- collectionCatalog=catalog;
- activePrompt=prompt;
- collectionBooks=items;collectionRanked=title.startsWith('Top 10');
- $('collectionTitle').textContent=title;$('within').value='';$('sortBooks').value='default';
- drawCollection();$('collection').showModal()
-}
-$('within').oninput=drawCollection;
-$('sortBooks').onchange=drawCollection;
-$('collection').onclose=()=>{
- $('allGrid').querySelectorAll('.tile').forEach(t=>{ratingObserver.unobserve(t);coverObserver.unobserve(t.querySelector('.poster'))});
- $('allGrid').replaceChildren();collectionBooks=[];activePrompt=null
-};
 const genres=[
  ['Fantasy',/fantasy|dragons|magic/i,'#7353ee','M12 2l2 8 8 2-8 2-2 8-2-8-8-2 8-2z'],
  ['Mystery',/mystery|mysteries|crime|clues|noir|beneath the surface/i,'#007bd2','M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0'],
@@ -697,7 +607,7 @@ const prompts=[
 let activePrompt=null;
 function discovery(groups,books,category){
  const root=text('div','','discover'),byId=new Map(books.map(b=>[b.id,b]));
- function row(title){
+ function row(title,items){
    const head=text('div','','shelfhead'),deck=text('div','','deck'),nav=text('div','','arrows');
    for(const dir of [-1,1]){
      const arrow=text('button',dir<0?'‹':'›','btn');
@@ -705,7 +615,7 @@ function discovery(groups,books,category){
      arrow.onclick=()=>deck.scrollBy({left:dir*deck.clientWidth*.8,behavior:motionOK()?'smooth':'auto'});
      nav.append(arrow)
    }
-   head.append(text('h2',title),nav);root.append(head,deck);
+   head.append(items?.length?shelfHeading(title,()=>showCollection(title,items)):text('h2',title),nav);root.append(head,deck);
    new ResizeObserver(()=>nav.hidden=deck.scrollWidth<=deck.clientWidth).observe(deck);
    return deck
  }
@@ -719,14 +629,14 @@ function discovery(groups,books,category){
  const imprints=['Marvel','DC','Image Comics','Dark Horse','IDW','BOOM! Studios','Fantagraphics','Dynamite','Archie'];
  const publishers=category==='comic'?groups.filter(g=>imprints.includes(g.title)):[];
  if(publishers.length){
-   const deck=row('Browse by Publisher');
+   const deck=row('Browse by Publisher',uniqueBooks(publishers.flatMap(g=>g.items)));
    for(const g of publishers){
      const card=text('button');
      card.append(stack(g.items),text('strong',g.title),linkCaption(quantity(g.items.length,'comic')));
      card.onclick=()=>showCollection(g.title,g.items);deck.append(card)
    }
  }
- const lists=row('Curated Lists');
+ const lists=row('Curated Lists',books);
  const year=new Date().getFullYear();
  const picks=[
  ['Fresh off the Press','New arrivals from the last two years.',books.filter(b=>+b.year>=year-1&&+b.year<=year)],
@@ -758,7 +668,7 @@ function discovery(groups,books,category){
      const card=text('button','','question'),count=votes.reduce((sum,p)=>sum+p.count,0);
      card.append(text('strong',title),text('small',desc),stack(items),
        linkCaption(count?quantity(count,'vote')+' · View picks':'Add your pick'));
-     card.onclick=()=>showCollection(title,items,{state,key,category,refresh});
+     card.onclick=()=>showCollection(title,items,{prompt:{state,key,category,refresh}});
      questions.append(card)
    })
  }
@@ -768,7 +678,7 @@ function discovery(groups,books,category){
  });
  const available=genres.map(([name,pattern,color,path])=>[name,color,path,[...new Set(groups.filter(g=>pattern.test(g.title)).flatMap(g=>g.items))]]).filter(g=>g[3].length);
  if(available.length){
-   const deck=row('Browse by Genre');
+   const deck=row('Browse by Genre',uniqueBooks(available.flatMap(g=>g[3])));
    for(const [name,color,path,items] of available){
      const card=text('button','','genre');card.style.setProperty('--paint',color);
      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg'),shape=document.createElementNS(icon.namespaceURI,'path');
@@ -811,16 +721,15 @@ function discoveryCover(book,className){
 function spotlight(groups,books){
  const featured=popular(groups),picks=uniqueBooks(featured.length?featured:books).slice(0,8);
  const spot=text('section','','spot touchPager'),stage=text('div','','pagerStage'),dots=text('div','','heroDots');
- const actions=text('div','','actions pagerActions'),details=text('button','Details','btn primary'),save=text('span','','heroSave'),background=text('div','','pagerBackground');
+ const actions=text('div','','actions pagerActions'),details=text('button','Details','btn primary'),save=text('span','','heroSave');
  let current=0,down=null,visible=false,next=0,swiped=false,velocity=0;
  spot.setAttribute('aria-label','Popular today');stage.setAttribute('aria-label','Featured titles');stage.tabIndex=0;
  actions.append(details,save);
  const slides=picks.map((book,index)=>{
-   const slide=text('article','','pagerCard'),cover=discoveryCover(book,'heroCover pagerCover'),poster=cover.firstChild,back=text('span','','pagerWash');
+   const slide=text('article','','pagerCard'),cover=discoveryCover(book,'heroCover pagerCover'),poster=cover.firstChild;
    const copy=text('div','','pagerCopy'),title=text('h2',savedBooks.short(book)),meta=text('p','','heroMeta'),summary=text('p','','heroSummary');
    const image=img=>{
-     if(img){const url=img.currentSrc||img.src;back.style.backgroundImage='url('+JSON.stringify(url)+')';tintFrom(back,url);
-       slide.style.setProperty('--hero-image','url('+JSON.stringify(url)+')')}
+     if(img){const url=img.currentSrc||img.src;slide.style.setProperty('--hero-image','url('+JSON.stringify(url)+')')}
    };
    poster.addEventListener('covershown',e=>image(e.detail));image(poster.querySelector('img'));
    const fill=info=>{
@@ -828,11 +737,11 @@ function spotlight(groups,books){
      summary.textContent=info.description||book.description||''
    };
    fill(book);if(!book.description)slide.enrich=()=>prepareDetail(book).then(fill);
-   if(featured.length)copy.append(text('span','#'+(index+1)+' Popular today','heroBadge'));
-   copy.append(title);
-   if(window.libraryMatch?.(book))copy.append(text('span','In your library','heroBadge ownedBadge'));
-   copy.append(meta,summary);
-   slide.append(copy,cover);background.append(back);stage.append(slide);slide.poster=poster;
+   const badges=text('div','','heroBadges');
+   if(featured.length)badges.append(text('span','#'+(index+1)+' Popular today','heroBadge'));
+   if(window.libraryMatch?.(book))badges.append(text('span','In library','heroBadge ownedBadge'));
+   copy.append(badges,title,meta,summary);
+   slide.append(copy,cover);stage.append(slide);slide.poster=poster;
    const dot=text('button');dot.setAttribute('aria-label','Show '+book.title);
    dot.onclick=()=>show(index);dots.append(dot);return slide
  });
@@ -852,11 +761,10 @@ function spotlight(groups,books){
  }
  function show(index){
    current=(index+picks.length)%picks.length;
-   const book=picks[current],owned=window.libraryMatch?.(book),poster=slides[current].poster;
+   const book=picks[current],poster=slides[current].poster;
    for(const [i,dot] of [...dots.children].entries())dot.setAttribute('aria-current',String(i===current));
-   for(const [i,back] of [...background.children].entries())back.classList.toggle('active',i===current);
    slides.forEach((slide,i)=>{slide.setAttribute('aria-hidden',String(i!==current));if(i===current)slide.enrich?.()});
-   details.textContent=owned?'Open in My Library':'Details';details.onclick=()=>owned?window.playLibraryItem(owned,poster):openDetail(book,poster.getBoundingClientRect());
+   details.onclick=()=>openDetail(book,poster.getBoundingClientRect());
    save.replaceChildren();if(savedBooks.available)save.append(savedBooks.bookmark(book));
    next=performance.now()+7000;move()
  }
@@ -864,7 +772,7 @@ function spotlight(groups,books){
    const button=text('button','','heroArrow '+cls);button.type='button';button.setAttribute('aria-label',label);
    button.append(glyph(icon));button.onclick=()=>show(current+step);return button
  });
- dots.hidden=picks.length<2;spot.append(background,stage,actions,...arrows,dots);requestAnimationFrame(()=>show(0));
+ dots.hidden=picks.length<2;spot.append(stage,actions,...arrows,dots);requestAnimationFrame(()=>show(0));
  stage.onpointerdown=e=>{
    if(e.button)return;
    swiped=false;velocity=0;down={x:e.clientX,y:e.clientY,id:e.pointerId,last:e.clientX,at:e.timeStamp,drag:false}
@@ -957,7 +865,7 @@ function openRandom(pool,category){
    stage.classList.add('landed');
    history.unshift(winner.id);history.splice(10);
    result.replaceChildren(text('h3',savedBooks.short(winner)),text('p',winner.author,'muted'));
-   if(window.libraryMatch?.(winner))result.append(text('span','In your library','heroBadge ownedBadge'));
+   if(window.libraryMatch?.(winner))result.append(text('span','In library','heroBadge ownedBadge'));
    if(savedBooks.available){
      const hide=savedBooks.button('Not interested',async e=>{
        again.disabled=details.disabled=true;
@@ -982,9 +890,7 @@ function openRandom(pool,category){
 }
 function shelf(g,groupIndex){
  const sec=text('section','','shelf'),head=text('div','','shelfhead'),rail=text('div','','rail'),ar=text('div','','arrows');
- const all=text('button','View all · '+g.items.length,'btn all');
- all.onclick=()=>showCollection(g.title,g.items);all.setAttribute('aria-label',g.title+' – view all');
- ar.append(all);head.append(text('h2',g.title),ar);
+ head.append(shelfHeading(g.title,()=>showCollection(g.title,g.items)),ar);
  for(let [label,dir] of [['‹',-1],['›',1]]){
    let b=text('button',label,'btn');b.setAttribute('aria-label',dir<0?'Back':'Next');
    b.onclick=()=>rail.scrollBy({left:dir*rail.clientWidth*.8,behavior:motionOK()?'smooth':'auto'});ar.append(b)
@@ -1012,12 +918,11 @@ const discoveryLanguage=$('discoveryLanguage');
  async function loadShelves(){
  $('authorNews').replaceChildren();
  showLanguages();
- const n=++revision,box=$('shelves'),browse=$('browse'),category=kind;
+ const n=++revision,box=$('shelves'),category=kind;
  refreshAuthorNews(n);
  const hero=$('discoveryHero');
  if(hero.firstChild){hero.firstChild.retire?.();heroObserver.unobserve(hero.firstChild)}
  hero.replaceChildren();$('randomButton').hidden=true;
- browse.hidden=true;
  skeleton(box,'Loading catalog');$('heading').textContent=names[kind];
  document.querySelectorAll('.tab').forEach(t=>{t.classList.toggle('active',t.dataset.kind===kind);t.setAttribute('aria-pressed',String(t.dataset.kind===kind))});
  try{
@@ -1028,13 +933,12 @@ const discoveryLanguage=$('discoveryLanguage');
      if(window.prefs?.hideOwned)window.setAppPref('hideOwned',false)
    });return}
    const books=uniqueBooks(groups.flatMap(g=>g.items));
-   browse.hidden=false;browse.textContent='View all';
-   browse.setAttribute('aria-label','View all '+quantity(books.length,'title'));
-   browse.onclick=()=>showCollection(names[category],books);
+   const heading=shelfHeading(names[category],()=>showCollection(names[category],books));
+   heading.id='heading';$('heading').replaceWith(heading);
    const nodes=[discovery(groups,books,category),...groups.map(shelf)];
    hero.append(spotlight(groups,books,category));
    const pool=books.filter(b=>b.kind===category),random=$('randomButton');
-   random.hidden=!pool.length;random.replaceChildren(glyph('dice'),text('span','Random'));random.onclick=()=>openRandom(pool,category);
+   random.hidden=!pool.length;random.title='Random title';random.replaceChildren(glyph('dice'));random.onclick=()=>openRandom(pool,category);
    box.replaceChildren(...nodes);window.spawn?.(box.children)
  }catch(e){if(n===revision)emptyState(box,e.message,'Retry',loadShelves)}
 }
@@ -1145,16 +1049,17 @@ function renderSearch(){
  if(!lastQuery){if(!$('searchDialog').hidden)idleSearch(box);return}
  for(const k of (searchKind?[searchKind]:searchKinds)){
   const state=searchState[k],sec=text('section','','shelf'),head=text('div','','shelfhead');
-  head.append(text('h2',searchLabels[k]));sec.append(head);
+  const found=(state?.items||[]).filter(searchLanguageMatch);
+  head.append(found.length?shelfHeading(searchLabels[k],()=>showCollection(searchLabels[k]+' · '+lastQuery,found)):text('h2',searchLabels[k]));sec.append(head);
   const content=text('div');sec.append(content);
   if(!state||state.loading)skeleton(content,'Loading '+searchLabels[k].toLowerCase());
   else if(state.error)emptyState(content,state.error,'Retry',()=>runCatalogSearch(true,true));
   else{
-   const items=state.items.filter(searchLanguageMatch),limit=state.limit||12;
+   const items=found,limit=state.limit||12;
    if(!items.length)emptyState(content,'No matches in this category.','Edit search',()=>$('query').focus());
    else{
      const grid=text('div','','grid');
-     items.slice(0,limit).forEach(b=>grid.append(tile(b)));content.append(grid);
+     items.slice(0,limit).forEach(b=>grid.append(tile(b,null,false,true)));content.append(grid);
      if(items.length>limit){const more=text('button','Show more','btn');more.onclick=()=>{state.limit=limit+24;renderSearch()};content.append(more)}
    }
   }
@@ -1199,10 +1104,18 @@ function coverZoom(el,origin){
  el.animate([{opacity:.55,transform:'translate('+x+'px,'+y+'px) scale('+scale+')'},
    {opacity:1,transform:'none'}],{duration:245,easing:'cubic-bezier(.16,.76,.25,1)'})
 }
-dialog.addEventListener('close',()=>{if(!dialog.open){++opening;++sourceRevision}});
-async function openDetail(b,origin){
+// Titles opened from the details of another one; the arrow at the top leads back through them.
+let detailTrail=[];
+$('detailBack').onclick=()=>{const book=detailTrail.pop();if(book)openDetail(book,null,null,true)};
+dialog.addEventListener('close',()=>{if(!dialog.open){++opening;++sourceRevision;detailTrail=[]}});
+async function openDetail(b,origin,cover,back=false){
  const rev=++opening,panel=$('detailPanel');
+ if(!dialog.open)detailTrail=[];
+ else if(!back&&current&&current.id!==b.id)detailTrail.push(current);
+ $('detailBack').hidden=!detailTrail.length;
  current=b;sourceRows=[];
+ // Opened from a list or an author page above it, the details belong on top.
+ if(dialog.open&&document.querySelectorAll('dialog[open]').length>1)dialog.close();
  if(!dialog.open)dialog.showModal();
  panel.scrollTop=0;drawDetail(b,b.cover,true);coverZoom(panel,origin);
  $('chapterSection').hidden=b.kind!=='manga';
@@ -1215,24 +1128,33 @@ async function openDetail(b,origin){
  if(rev!==opening||!dialog.open)return;
  current=enriched;drawDetail(current,b.cover)
 }
+let drawOwned=()=>{};
+document.addEventListener('libraryChanged',()=>{if(dialog.open)drawOwned()});
 function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate);cover.append(poster);let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',savedBooks.short(b)),Object.assign(text('p','','muted'),{id:'detailAuthor'}));
- info.querySelector('#detailAuthor').append(libraryFeatures.authorButton(b));
+ const actions=text('div','','actions ownActions');
+ info.querySelector('#detailAuthor').append(libraryFeatures.authorButton(b));info.querySelector('#detailAuthor').after(actions);
  const more=text('div','','extraInfo');
  info.append(more);fillExtra(more,b,loading);
- savedBooks.detail(info,b);
- const owned=window.libraryMatch?.(b);
- if(owned){
-   const actions=text('div','','actions');
-   const open=text('button',owned.kind==='audio'?'Listen':'Read','btn primary');
-   open.onclick=()=>window.playLibraryItem(owned,poster);actions.append(open);
-   const options=actionIcon('Title options','more');options.onclick=()=>window.libraryTitleOptions?.(owned,poster);
-   actions.append(options);info.append(actions)
- }
+ const ownedActions=text('span','','ownedActions'),versions=text('div','','ownedVersions');
+ let copies='';
+ // Drawn again when the library changes: a copy can be deleted or added while the details are open.
+ drawOwned=()=>{
+   const owned=window.libraryMatch?.(b),now=owned?[owned.id,...titleVersions.of(owned).map(version=>version.id)].join():'';
+   if(now===copies)return;
+   copies=now;ownedActions.replaceChildren();versions.replaceChildren();
+   if(!owned)return;
+   const open=text('button',owned.kind==='audio'?'Listen':'Read','btn primary'),options=actionIcon('Title options','more'),group=text('div','','insetGroup');
+   open.onclick=()=>{const copy=window.libraryMatch(b);if(copy)window.playLibraryItem(copy,poster)};
+   options.onclick=()=>{const copy=window.libraryMatch(b);if(copy)window.libraryTitleOptions(copy,poster,options)};
+   ownedActions.append(open,options);
+   versions.append(text('h3','In your library','groupTitle'),group);titleVersions.draw(group,owned)
+ };
+ actions.append(ownedActions);drawOwned();
  const finish=text('button',savedBooks.isFinished(b)?'Mark as not finished':'Mark as finished','btn detailFinish');
  finish.onclick=()=>savedBooks.finish(b,!savedBooks.isFinished(b)).then(()=>finish.textContent=savedBooks.isFinished(b)?'Mark as not finished':'Mark as finished').catch(e=>notify(e.message));
- info.append(finish);
+ savedBooks.detail(info,b);actions.append(finish);
  let rating=text('div','','ratingDetail small');info.append(rating);queueRating(b,rating);
- hero.append(cover,info);box.append(hero);
+ hero.append(cover,info);box.append(hero,versions);
  if(!loading)exploreRows(b,box);
  const panel=$('detailPanel'),shade=img=>{if(img&&current===b)window.tintFrom?.(panel,img.currentSrc||img.src)};
  window.tintFrom?.(panel,'');
@@ -1240,30 +1162,67 @@ function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.repla
  shade(poster.querySelector('img'))}
 const nameKey=s=>(s||'').normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
 const creators=b=>[...(b.authorNames||[]),...(b.author||'').split(',')].map(nameKey).filter(n=>n&&n!=='unknown'&&n!=='unknown author');
-// More by the same author in every format, and similar titles of this format.
+// Keeps the answers of one signed-in profile; the next sign-in starts with an empty cache.
+function profileCache(limit){
+ let entries=new Map(),session=authRevision;
+ return (key,load)=>{
+   if(session!==authRevision){session=authRevision;entries=new Map()}
+   const own=entries;let entry=own.get(key);
+   if(!entry){
+     if(own.size>=limit)own.delete(own.keys().next().value);
+     own.set(key,entry=load());
+     entry.catch(()=>{if(own.get(key)===entry)own.delete(key)})
+   }
+   return entry
+ }
+}
+const relatedCache=profileCache(60);
+function relatedTitles(b){
+ const language=b.lang||$('discoveryLanguage').value;
+ return relatedCache(b.id,()=>api('/related',{id:b.id,title:b.title,author:b.author||'',kind:b.kind,...(b.series?{series:b.series}:{}),
+   ...(b.subjects?.length?{subjects:b.subjects.slice(0,8)}:{}),...(language?{lang:language}:{})}))
+}
+// A work of the reading order: like a tile, with its number and its part in the story.
+function orderTile(work,b){
+ const book=work.book||{id:'',title:work.title,author:'',kind:b.kind},here=book.id===b.id||nameKey(book.title)===nameKey(b.title);
+ const el=work.book?tile(book,null,false,true):text('div','','tile '+b.kind);
+ if(!work.book){const cover=text('div','','poster');displayCover(cover,book);el.append(cover,text('strong',work.title))}
+ const note=[work.number!=null?'#'+work.number:'',work.label&&work.label!=='#'+work.number?work.label:''].filter(Boolean).join(' · ');
+ el.querySelector('.poster').append(...(note?[text('span',note,'orderLabel')]:[]));
+ if(here){el.classList.add('here');el.setAttribute('aria-current','true');el.querySelector('.poster').append(text('span','Open now','hereBadge'))}
+ return el
+}
+// The reading order, more by the same author in every format, and similar titles.
 async function exploreRows(b,box){
- const holder=text('div','','exploreRows');box.append(holder);
- const shelves=await Promise.all(searchKinds.map(k=>cachedShelves(k).catch(()=>({groups:[]}))));
- if(current!==b||!holder.isConnected)return;
+ const holder=text('div','','exploreRows'),[orders,authors,similar,busy]=[1,2,3,4].map(()=>text('div'));box.append(holder);
+ holder.append(orders,authors,similar,busy);skeleton(busy,'Loading related titles');
+ const shown=()=>current===b&&holder.isConnected;
+ function row(root,title,items,make=o=>tile(o,null,false,true),books=items,open=()=>showCollection(title,books)){
+   if(!items.length)return;
+   const section=text('section','','exploreRow'),head=text('div','','shelfhead'),rail=text('div','','rail');
+   head.append(books.length?shelfHeading(title,open,'h3'):text('h3',title));section.append(head);
+   rail.append(...items.slice(0,40).map(make));section.append(rail);root.append(section);busy.remove();
+   const here=rail.querySelector('.here');if(here)rail.scrollLeft=here.offsetLeft-rail.offsetLeft-20
+ }
+ // The shelves only add to the related titles, so neither waits for the other.
+ const loading=Promise.all(searchKinds.map(k=>inTime(cachedShelves(k),30000).catch(()=>({groups:[]}))));
+ const related=await inTime(relatedTitles(b),60000).catch(()=>null);
+ if(!shown())return;
+ for(const order of related?.order||[])
+   if(order.works.length>1)row(orders,order.name||'Reading order',order.works,work=>orderTile(work,b),order.works.map(work=>work.book).filter(Boolean));
+ const likes=(related?.similar||[]).filter(o=>o.id!==b.id&&!savedBooks.isHidden(o));
+ row(similar,'More like this',likes);
+ const shelves=await loading;
+ if(!shown())return;
+ busy.remove();
  const all=uniqueBooks(shelves.flatMap(d=>d.groups.flatMap(g=>g.items))).filter(o=>o.id!==b.id&&savedBooks.visible(o));
  const names=new Set(creators(b)),topics=new Set((b.subjects||[]).map(nameKey));
  const by=all.filter(o=>creators(o).some(n=>names.has(n)));
  const alike=all.filter(o=>o.kind===b.kind&&!by.includes(o)).map(o=>[o,(o.subjects||[]).filter(t=>topics.has(nameKey(t))).length])
    .filter(([,n])=>n).sort((x,y)=>y[1]-x[1]).map(([o])=>o);
- function row(title,items,action){
-   if(!items.length&&!action)return;
-   const section=text('section','','exploreRow'),head=text('div','','shelfhead'),rail=text('div','','rail');
-   head.append(text('h3',title));if(action)head.append(action);section.append(head);
-   if(items.length){rail.append(...items.slice(0,20).map(o=>tile(o,null,false,true)));section.append(rail)}
-   holder.append(section)
- }
  const author=(b.author||'').split(',')[0].trim();
- if(names.size&&author){
-   const search=text('button','Search all','btn');
-   search.onclick=()=>{$('detailDialog').close();document.querySelector('#sections [data-view=Search]').click();$('query').value=author;runCatalogSearch(true)};
-   row('More by '+author,by,search)
- }
- row('More like this',alike)
+ if(names.size&&author)row(authors,'More by '+author,by,undefined,by,()=>libraryFeatures.author(author,b.lang,b.kind));
+ if(!related?.similar?.length)row(similar,'More like this',alike)
 }
 function fillExtra(info,b,loading){
  info.replaceChildren();
@@ -1319,7 +1278,7 @@ async function combinedChapters(id,lang,offset,n){
  const more=[],warnings=[];
  await chapterRequests(entries,async source=>{
    try{
-     const d=await api('/chapters',{id,lang,offset,sourceId:source.id,chapters:selectedChapters});
+     const d=await inTime(api('/chapters',{id,lang,offset,sourceId:source.id,chapters:selectedChapters}),60000);
      if(n!==sourceRevision)return;
      warnings.push(...(d.warnings||[]));
      if(d.more)more.push(source);
@@ -1337,7 +1296,7 @@ async function loadSources(chapter,offset=0){
  updateSources();
  try{
    const d=chapter?await combinedChapters(b.id,lang,offset,n)
-     :await api('/search',{q:b.title,kind:sourceKind,lang,catalogId:b.id,chapters:b.kind==='manga'?selectedChapters:''});
+     :await inTime(api('/search',{q:b.title,kind:sourceKind,lang,catalogId:b.id,chapters:b.kind==='manga'?selectedChapters:''}),90000);
    if(n!==sourceRevision)return;
    sourceWarnings.push(...(d.warnings||[]));
    if(chapter){
@@ -1420,7 +1379,7 @@ function renderComparison(result){
  }else files.append(text('p','This source does not list files before download. Only the release details can be checked now.'));
  target.append(files,text('div','Save as','eyebrow'),text('p',result.saveAs,'saveName'));
 }
-async function reviewDownload(btn,r){
+async function reviewDownload(btn,r,another=false){
  const review=$('compare'),book=current,match=r.match||{},chapter=r.pages!=null;
  const start=$('startTransfer'),revision=++reviewRevision;
  $('allowOther').hidden=true;$('fallbackChoice').checked=false;
@@ -1438,7 +1397,8 @@ async function reviewDownload(btn,r){
  let payload,canFallback;
  try{
    const lang=chapter?r.lang:$('sourceLang').value;
-   payload={id:r.id,lang,catalogId:book.id};
+   // A title that is there already keeps its copy; this release becomes a further version.
+   payload={id:r.id,lang,catalogId:book.id,...(another||!chapter&&window.libraryMatch?.(book)?{another:true}:{})};
    const side=$('catalogSummary'),source=$('sourceSummary');
    side.className=book.kind;
    const poster=text('div','','poster'),details=text('div');
@@ -1490,15 +1450,16 @@ async function reviewDownload(btn,r){
      $('matchNote').textContent=different.map(x=>x.field).join(', ')+' · Review before sending to the download client.'
    }
    payload.reviewId=result.reviewId;
-   start.textContent=different.length||level==='risk'?'Download anyway ↓':'Confirm download ↓';
+   start.textContent=payload.another?'Add as another version':different.length||level==='risk'?'Download anyway ↓':'Confirm download ↓';
    start.disabled=false
  }catch(e){
    if(!review.hidden&&revision===reviewRevision){
+     if(e.exists&&!payload.another)return reviewDownload(btn,r,true);
      $('matchTitle').textContent='Unable to check this release';
      $('matchNote').textContent=e.message;
      $('fieldReview').replaceChildren();
      review.querySelector('.reviewBody').scrollTop=0;
-     start.textContent='Retry check';start.disabled=false;start.onclick=()=>reviewDownload(btn,r)
+     start.textContent='Retry check';start.disabled=false;start.onclick=()=>reviewDownload(btn,r,another)
    }
    return
  }
@@ -1515,7 +1476,14 @@ async function reviewDownload(btn,r){
      if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()
-   }catch(e){transfers.delete(r.id);paintDownload(btn);notify(e.message)}
+   }catch(e){
+     transfers.delete(r.id);paintDownload(btn);notify(e.message);
+     // The copy was not known here yet: review the release again, now as a further version.
+     if(e.exists&&!payload.another){
+       window.refreshLibraryFromJobs?.();
+       if(dialog.open&&current?.id===book.id&&$('compare').hidden)reviewDownload(btn,r,true)
+     }
+   }
  };
  start.onclick=()=>begin(false);
  streamBtn.hidden=!canFallback;streamBtn.onclick=()=>begin(true);
@@ -1525,18 +1493,21 @@ async function streamNow(play,r){
  const download=play.parentElement.querySelector('.transfer');
  if(!['confirmed','plausible','title'].includes(r.match?.status))return reviewDownload(download,r);
  if(play.disabled||transfers.get(r.id)?.active)return;
+ const book=current;
  play.disabled=true;play.textContent='Preparing …';
  window.primeAudio?.();
  try{
-   const payload={id:r.id,lang:$('sourceLang').value,catalogId:current.id};
+   const payload={id:r.id,lang:$('sourceLang').value,catalogId:book.id,...(window.libraryMatch?.(book)?{another:true}:{})};
    const checked=await api('/download/review',payload);
    if(checked.fields.some(x=>x.verdict==='mismatch'))return reviewDownload(download,r);
    const result=await api('/download',{...payload,reviewId:checked.reviewId,stream:true,allowFallback:true});
    playWhenReady.add(result.jobId);transfers.set(r.id,{active:true,id:result.jobId});
    notify('Preparing stream · it starts by itself');
    await refreshJobs()
- }catch(e){notify(e.message)}
- finally{play.disabled=false;play.textContent='Stream ▶'}
+ }catch(e){
+   notify(e.message);
+   if(e.exists&&dialog.open&&current?.id===book.id&&$('compare').hidden)reviewDownload(download,r,true)
+ }finally{play.disabled=false;play.textContent='Stream ▶'}
 }
 function bindDownload(btn,r){
  btn.type='button';
@@ -1596,7 +1567,7 @@ function drawChapters(){
  const top=$('chapterChoices').scrollTop;
  $('chapterChoices').replaceChildren(...tiles);$('chapterChoices').scrollTop=top;
  $('chapterSort').textContent=chapterOrder>0?'Oldest first':'Newest first';
- $('chapterCount').textContent=[numbers.length?quantity(numbers.length,'chapter'):menuBusy?'':'No chapter list available yet.',menuBusy?'Loading …':menuNote].filter(Boolean).join(' · ')
+ $('chapterCount').textContent=[numbers.length?quantity(numbers.length,'chapter'):menuBusy?'':'No chapter list available yet.',menuBusy&&!numbers.length?'Loading …':menuNote].filter(Boolean).join(' · ')
 }
 function pickChapter(number){
  selectedChapters=selectedChapters===number?'':number;
@@ -1609,26 +1580,27 @@ async function chapterRequests(entries,run,valid){
  async function next(){while(queue.length&&valid())await run(queue.shift())}
  await Promise.all(Array.from({length:Math.min(3,queue.length)},next))
 }
+const inTime=(promise,ms)=>Promise.race([promise,new Promise((_,fail)=>setTimeout(()=>fail(Error('No answer')),ms))]);
 async function browseChapters(){
  const revision=++menuRevision,id=current.id,lang=$('sourceLang').value;
  const valid=()=>revision===menuRevision&&dialog.open&&current?.id===id;
  const errors=new Set();menuBusy=true;drawChapters();
- const catalogue=api('/chapterlist',{id}).then(data=>{
+ const catalogue=inTime(api('/chapterlist',{id}),30000).then(data=>{
    if(!valid())return;
-   for(const n of data.numbers)knownChapters.add(String(Number(n)));
+   for(const n of data.numbers||[])knownChapters.add(String(Number(n)));
    drawChapters()
  }).catch(()=>errors.add('chapter list'));
  try{
-   const {entries=[]}=await api('/sources',{action:'list'});
+   const {entries=[]}=await inTime(api('/sources',{action:'list'}),30000);
    await chapterRequests(entries,async source=>{
      try{
        for(let offset=0;offset<10000&&valid();offset+=100){
-         const data=await api('/chapters',{id,lang,offset,sourceId:source.id,menu:true});
+         const data=await inTime(api('/chapters',{id,lang,offset,sourceId:source.id,menu:true}),60000);
          if(!valid())return;
-         rememberChapters(data.rows);
+         rememberChapters(data.rows||[]);
          drawChapters();
          for(const warning of data.warnings||[])errors.add(warning);
-         if(!data.more)break
+         if(!data.more||!data.rows?.length)break
        }
      }catch{errors.add(source.name)}
    },valid)
@@ -1637,19 +1609,33 @@ async function browseChapters(){
  if(valid()){menuBusy=false;menuNote=errors.size?'Unavailable: '+[...errors].join(', '):'';drawChapters()}
 }
 $('chapterMore').onclick=()=>loadSources(true,chapterOffset);
-function renderSources(){let box=$('sources'),all=$('uncertain').checked||!sourcePending&&!sourceRows.some(trustedSource),rows=sourceRows.filter(r=>(all||trustedSource(r))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));box.replaceChildren();if(!rows.length){message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.');return}
- for(let r of rows){let row=text('div','','source'),info=text('div');const shownName=text('strong',r.display?.name||[r.title,r.label].filter(Boolean).join(' · '));shownName.title=r.title;info.append(shownName,text('div',r.display?.description||[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small formatted'));let m=r.match;info.append(text('div',m.status==='chapter'?['Aidoku',r.group!==r.lang?r.group:'',r.pages?r.pages+' pages':''].filter(Boolean).join(' · '):m.status==='confirmed'?'Author and year match':m.status==='plausible'?'Author matches · Year unverified':m.status==='edition'?'Check edition · '+m.issues.join(' · '):m.status==='title'?'Title matches · '+m.issues.join(' · '):m.status==='library'?'In your library':('Uncertain · '+m.issues.join(' · ')),'small'));if(m.sourceYears?.length)info.append(text('div','Source year '+m.sourceYears.join(', '),'small'));row.append(info);
- if(r.orbit){row.append(text('span','In BookOrbit','small'))}else{let btn=text('button','Download','btn primary transfer');
- let note=text('div','','small transferDetail');note.setAttribute('role','status');info.append(note);
- btn.dataset.source=r.id;
+const matchNote=r=>{
+ const m=r.match,issues=(m.issues||[]).join(' · ');
+ return {chapter:['Aidoku',r.group!==r.lang?r.group:'',r.pages?r.pages+' pages':''].filter(Boolean).join(' · '),confirmed:'Author and year match',
+   plausible:'Author matches · Year unverified',edition:'Check edition · '+issues,title:'Title matches · '+issues,library:'In library'}[m.status]||'Uncertain · '+issues
+};
+function releaseCard(r){
+ const row=text('div','','source'),info=text('div','','releaseInfo'),name=text('strong',r.display?.name||[r.title,r.label].filter(Boolean).join(' · '));
+ name.title=r.title;
+ info.append(name,text('div',r.display?.description||[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small formatted'));
+ const evidence=text('div',matchNote(r),'small evidence');evidence.dataset.status=r.match.status;info.append(evidence);
+ if(r.match.sourceYears?.length)info.append(text('div','Source year '+r.match.sourceYears.join(', '),'small'));
+ row.append(info);
+ if(r.orbit){row.append(text('span','In BookOrbit','small'));return row}
+ const btn=text('button','Download','btn primary transfer'),note=text('div','','small transferDetail'),actions=text('div','','sourceActions');
+ note.setAttribute('role','status');info.append(note);btn.dataset.source=r.id;
  if(current.kind!=='manga'&&r.source?.startsWith('Usenet')){
-   const actions=text('div','','sourceActions'),play=text('button','Stream','btn streamNow');play.append(glyph('play'));
-   play.type='button';play.onclick=()=>streamNow(play,r);
-   actions.append(play,btn);row.append(actions)
- }else row.append(btn);
- paintDownload(btn);
- bindDownload(btn,r);
- }box.append(row)}}
+   const play=text('button','Stream','btn streamNow');play.append(glyph('play'));
+   play.type='button';play.onclick=()=>streamNow(play,r);actions.append(play)
+ }
+ actions.append(btn);row.append(actions);paintDownload(btn);bindDownload(btn,r);return row
+}
+function renderSources(){
+ const box=$('sources'),all=$('uncertain').checked||!sourcePending&&!sourceRows.some(trustedSource);
+ const rows=sourceRows.filter(r=>(all||trustedSource(r))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));
+ if(rows.length)box.replaceChildren(...rows.map(releaseCard));
+ else message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.')
+}
 $('uncertain').onchange=renderSources;$('rescan').onclick=findSources;$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources();if(current.kind==='manga')browseChapters()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
 const playWhenReady=new Set(),repairs=new Set();
 function followStreams(jobs){
@@ -1913,10 +1899,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
  </div>
  <div id="libBody"><div class="libToolbar"><div id="libStatus" role="status"></div>
  <div id="libViews" class="segments" role="group" aria-label="Library view"></div>
- <span class="arrange glass"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m0 0L3 8m4-4 4 4M17 4v16m0 0 4-4m-4 4-4-4"/></svg><select id="libArrange" aria-label="Sort and group"><optgroup label="Sort by"><option value="sort:recent">Recently opened</option><option value="sort:added">Recently added</option><option value="sort:title">Title</option><option value="sort:author">Author</option><option value="sort:progress">Progress</option></optgroup><optgroup label="Group by"><option value="group:">No grouping</option><option value="group:author">Author</option><option value="group:series">Series</option><option value="group:genres">Genres</option></optgroup></select></span>
- <select hidden aria-label="Sort library" id="libSort"><option value="recent">Recently opened</option><option value="added">Recently added</option><option value="title">Title A–Z</option><option value="author">Author</option><option value="progress">Progress</option></select>
- <select hidden aria-label="Library view" id="libView"><option value="grid">Grid</option><option value="list">List</option><option value="shelves">Shelves</option></select>
- <select hidden aria-label="Group library" id="libGroup"><option value="">No grouping</option><option value="author">Author</option><option value="series">Series</option><option value="genres">Genres</option></select></div>
+ <button type="button" class="arrange glass" id="libArrange" aria-label="Sort and group" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m0 0L3 8m4-4 4 4M17 4v16m0 0 4-4m-4 4-4-4"/></svg></button></div>
  <select id="facet" aria-label="Library group" hidden></select><div id="libResume"></div><div id="libCollections"></div><div id="libWishlist"></div><div id="libGrid"></div></div>
 </section>
 <dialog id="editBook" class="mediaSheet" aria-label="Edit metadata">
@@ -1927,13 +1910,12 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 </dialog>
 <dialog id="listenSheet" class="mediaSheet" aria-label="Audiobook player">
  <div class="mRow"><button class="mIcon" aria-label="Minimize player" data-dismiss data-symbol="down"></button><span class="mKicker">Now playing</span><button class="mIcon" id="playerStop" aria-label="Stop and close" data-symbol="close"></button></div>
- <button type="button" class="sheetGrabber" id="playerGrabber" aria-label="Minimize player"></button>
  <div id="sleepRecovery" class="glass" hidden><strong>I fell asleep</strong><div class="actions"><button type="button" class="btn" id="sleepRewind">Back to where I set the timer</button><button type="button" class="btn" id="sleepKeep">Keep position</button></div><div class="actions sleepRewinds"><button type="button" class="btn" data-rewind="5">−5 min</button><button type="button" class="btn" data-rewind="10">−10 min</button><button type="button" class="btn" data-rewind="15">−15 min</button></div></div>
  <div id="albumStage"><div id="albumArt"></div></div>
  <div id="playerInfo"><div><h2 id="playerTitle"></h2><p id="playerAuthor"></p></div><button type="button" class="mIcon" id="playerMore" data-symbol="more" aria-label="Player options"></button></div>
  <select id="trackSelect" aria-label="Audio track" hidden></select>
  <button type="button" id="chapterButton" aria-label="Show chapters"><span id="chapterName"></span><span aria-hidden="true">⌄</span></button>
- <div class="audioTimeline"><button class="sheetGrabber" id="audioTimelineHandle" aria-label="Expand playback timeline" type="button"></button><div class="pageTrack"><input id="trackPosition" type="range" min="0" max="1" step=".1" value="0" aria-label="Position"><span id="audioMarks" class="timelineMarks"></span></div></div>
+ <input id="trackPosition" type="range" min="0" max="1" step=".1" value="0" aria-label="Position">
  <div class="mRow mTime"><span id="trackTime">0:00</span><span id="bookLeft"></span><span id="trackLeft"></span></div>
  <div class="transport">
   <button class="mIcon" id="previousTrack" data-symbol="prev" aria-label="Previous track"></button>
@@ -1942,10 +1924,11 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
   <button class="mIcon jump" id="forward15" aria-label="Forward 15 seconds" data-symbol="forward"></button>
   <button class="mIcon" id="nextTrack" aria-label="Next track" data-symbol="next"></button>
  </div>
- <div id="chapterSheet" hidden><button type="button" class="sheetGrabber" id="audioPanelHandle" aria-label="Close playback panel"></button><div class="mRow"><h3 id="audioPanelTitle">Timeline</h3><button type="button" class="mIcon" id="chapterSheetClose" aria-label="Close chapters">×</button></div><div id="chapterSheetList"></div></div>
+ <div id="chapterSheet" hidden><div class="mRow"><h3 id="audioPanelTitle">Chapters</h3><button type="button" class="mIcon" id="chapterSheetClose" aria-label="Close">×</button></div><div id="chapterSheetList"></div></div>
  <span class="volume"><span data-symbol="voice"></span><input type="range" class="volumeSlider" min="0" max="1" step=".01" value="1" aria-label="Volume"></span>
- <label class="skipSilence toggle"><input type="checkbox" id="skipSilence"> Skip silence</label>
+ <input type="checkbox" id="skipSilence" hidden>
  <div class="mRow mOptions"><select id="listenRate" aria-label="Playback speed"></select>
+ <button type="button" class="btn" id="playerBookmarks" aria-label="Bookmarks"><svg viewBox="0 0 24 24" class="glyph" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z"/></svg></button>
  <button type="button" id="playerSwitch" class="btn" hidden>Switch to the book</button>
  <div id="playerStatus" role="status"></div>
  <select id="sleepTimer" aria-label="Sleep timer"><option value="0">Sleep timer</option><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option><option value="-1">End of chapter</option></select></div>
@@ -1985,6 +1968,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
   <button class="mIcon" id="readBookmark" aria-label="Add bookmark" aria-pressed="false" data-symbol="bookmark"></button>
   <button class="mIcon zoomBtn" id="zoomOut" aria-label="Zoom out">−</button>
   <button class="mIcon zoomBtn" id="zoomIn" aria-label="Zoom in">+</button>
+  <button class="mIcon" id="readShare" aria-label="Save or share panel" title="Save or share panel" data-symbol="share"></button>
   <button class="mIcon" id="readMore" aria-label="More" aria-expanded="false" data-symbol="more"></button>
   <button class="mIcon" id="readOptions" aria-label="Reader settings" aria-expanded="false" data-symbol="settings"></button>
  </div>
@@ -2028,11 +2012,12 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
  </div>
 </aside>
 </dialog>
+<script src="/static/menu.js"></script>
 <script src="/static/ring.js"></script>
 <script src="/static/pageturn.js"></script>
 <script src="/static/saved.js"></script>
 <script src="/static/bookmarks.js"></script>
-<script src="/static/preferences.js"></script><script src="/static/library-features.js"></script><script src="/static/downloads.js"></script><script src="/static/reading-features.js"></script>
+<script src="/static/preferences.js"></script><script src="/static/library-features.js"></script><script src="/static/lists.js"></script><script src="/static/downloads.js"></script><script src="/static/reading-features.js"></script>
 <script src="/static/audio-editions.js"></script><script src="/static/media.js"></script><script src="/static/readertools.js"></script><script src="/static/settings.js"></script>
 <script>
 async function boot(){

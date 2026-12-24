@@ -25,6 +25,8 @@ class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int, pri
         private set
     var indexing by mutableStateOf(false)
         private set
+    var scanning by mutableStateOf(false)
+        private set
     var failed by mutableStateOf(false)
         private set
     var scanned by mutableIntStateOf(0)
@@ -34,7 +36,9 @@ class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int, pri
     private var serverContents = false
 
     val showFiles = item.files.size > 1 || item.files.firstOrNull()?.let { ReaderContents.fileChapter(it.name) } != null
-    fun hasContents(count: Int) = showFiles || starts.isNotEmpty() || indexing || failed || (ext != "cbz" && scanned < count)
+    private fun canScan(count: Int) = !serverContents && ext != "cbz" && scanned < count &&
+        (!model.offline || model.local(item.id) != null)
+    fun hasContents(count: Int) = showFiles || starts.isNotEmpty() || indexing || scanning || failed || canScan(count)
     fun fileTitle(i: Int) = item.files[i].name.substringBeforeLast('.').ifEmpty { "File ${i + 1}" }
 
     suspend fun archive(count: Int) {
@@ -43,46 +47,61 @@ class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int, pri
         indexing = true
         failed = false
         try {
-            try {
-                val local = model.local(item.id)?.contents(file)
-                if (local == null && model.offline) return
-                val response = local ?: model.client.readerContents(item.id, file, layout)
-                if (local == null) try { model.local(item.id)?.cacheContents(file, response) }
-                catch (e: CancellationException) { throw e } catch (_: java.io.IOException) { }
-                val chapters = response.chapters
-                    .filter { it.page in 0 until count }.distinctBy { it.page }
-                starts = chapters.associate { it.page to it.title }
-                levels = chapters.associate { it.page to it.level.coerceIn(0, 3) }
-                serverContents = true
-                archived = true
-                scanned = count
-                return
-            } catch (e: ClientError.http) {
-                if (e.status != 404) throw e
+            val finished = withTimeoutOrNull(30_000) {
+                try {
+                    val local = model.local(item.id)?.contents(file)
+                    if (local == null && model.offline) return@withTimeoutOrNull true
+                    val response = local ?: model.client.readerContents(item.id, file, layout)
+                    if (local == null) try { model.local(item.id)?.cacheContents(file, response) }
+                    catch (e: CancellationException) { throw e } catch (_: java.io.IOException) { }
+                    val chapters = response.chapters.filter { it.page in 0 until count }.distinctBy { it.page }
+                    starts = chapters.associate { it.page to it.title }
+                    levels = chapters.associate { it.page to it.level.coerceIn(0, 3) }
+                    serverContents = true
+                    archived = true
+                    scanned = count
+                    return@withTimeoutOrNull true
+                } catch (e: ClientError.http) {
+                    if (e.status != 404) throw e
+                }
+                if (ext in listOf("cbz", "epub")) {
+                    contents = ReaderContents.archive(ext == "cbz", count) { model.client.resource(path, "bytes=$it").data }
+                    starts = contents.starts
+                    archived = true
+                }
+                true
             }
-            if (ext !in listOf("cbz", "epub")) return
-            contents = ReaderContents.archive(ext == "cbz", count) { model.client.resource(path, "bytes=$it").data }
-            starts = contents.starts
-            archived = true
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true
-        } finally { indexing = false }
+            if (finished == null) failed = true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+        finally { indexing = false }
     }
 
     suspend fun scan(count: Int) {
-        if (ext == "cbz" || serverContents) return
+        while (indexing) delay(50)
+        if (!canScan(count) || scanning) return
         val local = model.local(item.id)
         failed = false
+        scanning = true
         try {
-            while (scanned < count) {
-                currentCoroutineContext().ensureActive()
-                val n = scanned
-                val data = local?.page(file, n) ?: model.client.readerPage(item.id, file, n, ReaderOptions(inline = false, layout = layout))
-                val title = contents.heading(data.text)
-                if (title != null && starts[n - 1] != title) starts = starts + (n to title)
-                scanned++
-                yield()
+            val finished = withTimeoutOrNull(30_000) {
+                while (scanned < count) {
+                    currentCoroutineContext().ensureActive()
+                    val n = scanned
+                    val data = local?.page(file, n) ?: if (!model.offline) {
+                        model.client.readerPage(item.id, file, n, ReaderOptions(inline = false, layout = layout))
+                    } else error("This page is unavailable offline.")
+                    val title = contents.heading(data.text)
+                    if (title != null && starts[n - 1] != title) starts = starts + (n to title)
+                    scanned++
+                    yield()
+                }
+                true
             }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true }
+            if (finished == null) failed = true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+        finally { scanning = false }
     }
 }
 
@@ -116,7 +135,7 @@ fun ContentsSheet(index: ReaderIndex, page: Int, count: Int, jump: (file: Int, p
                                     Secondary("Some chapter information is unavailable.")
                                     GlassButton({ retry++ }) { androidx.compose.material3.Text("Retry") }
                                 }
-                                index.scanned < count && index.item.files[i].ext.lowercase().trim('.') != "cbz" -> {
+                                index.scanning -> {
                                     Secondary("Looking for headings…")
                                     LinearProgressIndicator({ index.scanned.toFloat() / maxOf(1, count) }, Modifier.fillMaxWidth())
                                 }

@@ -12,6 +12,7 @@ struct DetailView: View {
   @State private var palette: [CatalogCoverColor] = []
   @State private var review: CatalogReviewRequest?
   @State private var returnFocus: String?
+  @State private var actions = LibraryActionState()
 
   var body: some View {
     let details = enriched ?? book
@@ -19,8 +20,12 @@ struct DetailView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
           hero(details)
-          ExploreLinks(title: details.title, author: details.author, kind: details.kind,
-                       series: catalogText(details.metadata["Series"]), subjects: details.subjects)
+          if let owned = model.ownedBook(details), owned.kind == details.kind {
+            VersionsSection(item: owned, actions: actions)
+          }
+          ExploreLinks(id: book.id, title: details.title, author: details.author, kind: details.kind,
+                       series: catalogText(details.metadata["Series"]), subjects: details.subjects,
+                       ready: lookedUp || !CatalogController.enriches(book))
           CatalogSourcePanel(book: book, review: $review, returnFocus: returnFocus) {
             withAnimation(reduce ? nil : .smooth(duration: 0.35)) {
               proxy.scrollTo("catalog-source-heading", anchor: .top)
@@ -36,6 +41,7 @@ struct DetailView: View {
     .navigationTitle(details.title)
     .navigationBarTitleDisplayMode(.inline)
     .sheet(item: $club) { ClubView(book: $0) }
+    .libraryActions(actions)
     .catalogReview($review, book: details, returnFocus: $returnFocus)
     .onAppear { model.category = book.kind }
     .task(id: book.id) {
@@ -66,12 +72,14 @@ struct DetailView: View {
           heading(details)
         }
       }
+      // The same title in another format has its own button below.
+      if let item = model.ownedBook(details), item.kind == details.kind { LibraryPrimaryActions(item: item) }
       metadata(details).rise(2)
       Button("Book club", systemImage: "person.2") {
         club = ClubTitle(details.title, details.author, details.kind)
       }.buttonStyle(.glass)
       if let item = FormatHandoff.uniqueItem(title: details.title, author: details.author,
-                                             kind: details.kind, in: model.library) {
+                                             kind: details.kind, in: model.titles) {
         SwitchFormatButton(item: item)
       }
     }
@@ -103,11 +111,10 @@ struct DetailView: View {
         .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
       Text(theme.prefs.shortTitles ? details.shortTitle : details.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
       VStack(alignment: .leading, spacing: 8) {
-        AuthorLink(name: details.author, loading: loading, seed: details)
+        AuthorLink(name: details.author, loading: loading, kind: details.kind, seed: details)
         HStack(spacing: 8) {
           FollowAuthorButton(name: details.author)
           WishlistButton(book: book)
-          if let item = model.ownedBook(book) { FinishTitleButton(item: item).buttonStyle(.glass) }
         }
       }
       let rating = model.catalog.rating(details)
@@ -164,15 +171,22 @@ struct DetailView: View {
 }
 
 /// The web keeps long descriptions in a short box; here they collapse and expand in place.
-private struct CatalogDescription: View {
+struct CatalogDescription: View {
   let text: String
   @State private var expanded = false
   @Environment(\.reducedMotion) private var reduce
 
+  /// Catalogs send blank lines that would use up the short version.
+  private var paragraphs: [String] {
+    text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+  }
+
   var body: some View {
+    let paragraphs = paragraphs
+    let text = paragraphs.joined(separator: "\n")
     VStack(alignment: .leading, spacing: 6) {
       Text(text).font(.body).lineLimit(expanded ? nil : 6)
-      if text.count > 280 {
+      if text.count > 240 || paragraphs.count > 3 {
         Button(expanded ? "Show less" : "Show more") {
           withAnimation(reduce ? nil : .smooth) { expanded.toggle() }
         }.font(.subheadline.weight(.semibold))
@@ -217,17 +231,37 @@ private struct CatalogReviewPresentation: ViewModifier {
   @Binding var review: CatalogReviewRequest?
   @Binding var returnFocus: String?
   let book: Book
+  @Environment(AppModel.self) private var model
   @State private var origin: String?
+  @State private var last: CatalogReviewRequest?
+  @State private var covered = false
+  @State private var again = false
 
   func body(content: Content) -> some View {
     content
       .pauseEffects(review != nil)
       .onChange(of: review?.origin) { _, current in
-        if let current { origin = current; returnFocus = nil }
+        if let current { origin = current; returnFocus = nil; last = review; covered = true }
       }
-      .fullScreenCover(item: $review, onDismiss: { returnFocus = origin }) { request in
+      // The title came into the library after the check: show the check again before a second try.
+      .onChange(of: model.catalog.conflict) { _, release in
+        guard let release, release == last?.release.id else { return }
+        model.catalog.conflict = nil
+        if covered { again = true } else { reviewAgain() }
+      }
+      .fullScreenCover(item: $review, onDismiss: {
+        covered = false
+        if again { reviewAgain() } else { returnFocus = origin }
+      }) { request in
         ReviewView(book: book, release: request.release, request: request)
       }
+  }
+
+  private func reviewAgain() {
+    again = false
+    guard let last else { return }
+    review = CatalogReviewRequest(release: last.release, isChapter: last.isChapter, language: last.language,
+                                  origin: last.origin, another: true)
   }
 }
 
@@ -258,6 +292,7 @@ struct CatalogSourcePanel: View {
 
   private var formats: [String] { options(\.format) }
   private var qualities: [String] { options(\.quality) }
+  private var owned: Bool { model.ownedBook(book)?.kind == book.kind }
   private var trusted: Int { state.rows.count(where: \.trusted) }
 
   var body: some View {
@@ -276,7 +311,7 @@ struct CatalogSourcePanel: View {
         VStack(alignment: .leading, spacing: 8) { sourceHeading; rescan }
       }.id("catalog-source-heading")
       filters
-      let summary = ["\(trusted) potential matches · \(state.rows.count) total",
+      let summary = ["\(trusted) potential " + (trusted == 1 ? "match" : "matches") + " · \(state.rows.count) total",
                      state.busy ? "Searching …" : ""] + state.warnings
       Text(summary.filter { !$0.isEmpty }.joined(separator: " · "))
         .font(.footnote).foregroundStyle(.secondary)
@@ -395,8 +430,9 @@ struct CatalogSourcePanel: View {
             .font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
           if job.active { CatalogJobProgress(job: job) }
         }
-        Button(catalogTransferLabel(release, catalog: model.catalog)) { openReview(row, origin: row.id) }
-          .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        let label = catalogTransferLabel(release, catalog: model.catalog)
+        Button(label == "Download" && !row.isChapter && owned ? "Add as another version" : label) { openReview(row, origin: row.id) }
+          .buttonStyle(.glassProminent).foregroundStyle(.black)
           .disabled(model.catalog.transferBusy(release) || job?.committed == true)
           .accessibilityHint(row.displayTitle)
           .accessibilityFocused($accessibleRelease, equals: row.id)
@@ -489,8 +525,9 @@ private struct CatalogChaptersView: View {
         }
       }
       if !numbers.isEmpty { Text("\(numbers.count) chapters").font(.footnote).foregroundStyle(.secondary) }
-      if state.menuBusy { ProgressView("Loading …").font(.footnote) }
-      if numbers.isEmpty && !state.menuBusy {
+      if numbers.isEmpty && state.menuBusy && !state.menuSlow {
+        ProgressView("Loading …").font(.footnote)
+      } else if numbers.isEmpty {
         Text("No chapter list available yet.").font(.footnote).foregroundStyle(.secondary)
       }
       if !state.menuWarnings.isEmpty {

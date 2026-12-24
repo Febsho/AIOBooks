@@ -29,6 +29,7 @@ sealed class Route(val title: String, val source: String? = null) {
     data object backup : Route("Backup and history")
     data object profiles : Route("Profiles")
     class editor(val itemID: String) : Route("Edit metadata")
+    class libraryDetail(val itemID: String, val fallback: LibraryItem) : Route("")
     class detail(val book: Book, source: String? = null) : Route(book.title, source)
     class Page(title: String, source: String? = null, val content: @Composable (PaddingValues) -> Unit) :
         Route(title, source)
@@ -42,38 +43,84 @@ class Entry(val tab: AppTab, val route: Route? = null, val reader: MediaPresenta
 
 class Router(initial: AppTab) {
     var tab by mutableStateOf(initial)
-    private val stacks = mutableStateMapOf<AppTab, List<Entry>>().apply {
-        AppTab.entries.forEach { put(it, listOf(Entry(it))) }
+        private set
+    private var pages by mutableStateOf(AppTab.entries.associateWith { Entry(it) })
+    private data class Visit(
+        val tab: AppTab, val pages: Map<AppTab, Entry>,
+        val libraryKind: BookKind?, val libraryVisit: Int, val searchTitle: String, val searchVisit: Int,
+    )
+    private val history = mutableStateListOf<Visit>().apply {
+        if (initial != AppTab.overview) add(Visit(AppTab.overview, pages, null, 0, "", 0))
     }
-    val top get() = stacks.getValue(tab).last()
-    val paths get() = stacks.mapValues { (_, entries) -> entries.mapNotNull { it.route } }
-    internal fun contains(entry: Entry) = stacks[entry.tab]?.contains(entry) == true
+    val top get() = pages.getValue(tab)
+    val canGoBack get() = history.isNotEmpty()
+    internal val retainedKeys get() = (pages.values + history.flatMap { it.pages.values }).map { it.key }.toSet()
     var libraryKind by mutableStateOf<BookKind?>(null)
+        private set
     var libraryVisit by mutableIntStateOf(0)
+        private set
     var searchTitle by mutableStateOf("")
+        private set
     var searchVisit by mutableIntStateOf(0)
+        private set
     var media by mutableStateOf<MediaPresentation?>(null)
 
-    fun push(route: Route) { stacks[tab] = stacks.getValue(tab) + Entry(tab, route, depth = top.depth + 1) }
-    fun pop() {
-        if (media != null) media = null
-        else if (top.depth > 0) stacks[tab] = stacks.getValue(tab).dropLast(1)
+    private fun rememberPage() {
+        // Switching between tabs for hours must not keep every page ever seen.
+        if (history.size >= 60) history.removeAt(0)
+        history.add(Visit(tab, pages, libraryKind, libraryVisit, searchTitle, searchVisit))
     }
+
+    fun push(route: Route) {
+        rememberPage()
+        pages = pages + (tab to Entry(tab, route, depth = top.depth + 1))
+    }
+
+    fun pop() {
+        if (media != null) {
+            media = null
+            return
+        }
+        val previous = history.removeLastOrNull() ?: return
+        pages = previous.pages
+        tab = previous.tab
+        libraryKind = previous.libraryKind
+        libraryVisit = previous.libraryVisit
+        searchTitle = previous.searchTitle
+        searchVisit = previous.searchVisit
+    }
+
     fun detail(book: Book, source: String? = null) = push(Route.detail(book, source))
+
     fun select(next: AppTab) {
-        if (tab == next) stacks[next] = stacks.getValue(next).take(1)
+        if (tab == next) {
+            showRoot(next)
+        } else {
+            rememberPage()
+            tab = next
+        }
+    }
+
+    fun showRoot(next: AppTab) {
+        if (tab == next && top.route == null) return
+        rememberPage()
+        if (pages.getValue(next).route != null) pages = pages + (next to Entry(next))
         tab = next
     }
+
     fun showLibrary(kind: BookKind? = null) {
+        rememberPage()
         libraryKind = kind
         libraryVisit++
-        stacks[AppTab.library] = listOf(Entry(AppTab.library))
+        pages = pages + (AppTab.library to Entry(AppTab.library))
         tab = AppTab.library
     }
+
     fun search(title: String) {
+        rememberPage()
         searchTitle = title
         searchVisit++
-        stacks[AppTab.search] = listOf(Entry(AppTab.search))
+        pages = pages + (AppTab.search to Entry(AppTab.search))
         tab = AppTab.search
     }
 }
@@ -119,6 +166,39 @@ class AppModel internal constructor(
     var positions by mutableStateOf(progress.snapshot.positions)
         private set
     var library by mutableStateOf(downloads.items)
+    val works by derivedStateOf {
+        LibraryWorks(library, positions, preferences.value<Map<String, String>>("versions").orEmpty(), ::finishKey)
+    }
+    val workLibrary by derivedStateOf { works.collapse(library) }
+    var overviewCover by mutableStateOf<String?>(null)
+    var lastOpenedCover by mutableStateOf<String?>(null)
+
+    fun workStatus(item: LibraryItem): WorkStatus = workStatus(positions[item.id], saved.isSetAside(item))
+
+    fun collectionBooks(collection: UserCollection, now: Long = System.currentTimeMillis()): List<LibraryItem> {
+        val byID = library.associateBy { it.id }
+        val matches = library.filter { item ->
+            collection.rule?.matches(item, positions[item.id], workStatus(item), works.versions(item).size, now) == true
+        }
+        val members = (collection.items.mapNotNull(byID::get) + matches).distinctBy(works::key)
+        if (!offline) return members.map(works::preferred)
+        return works.collapse(members.flatMap(works::versions).filter { local(it.id) != null })
+    }
+
+    /** Another version takes the place of a deleted one in the collections the title was added to by hand. */
+    fun replaceInCollections(deleted: LibraryItem) {
+        val next = works.versions(deleted).firstOrNull { it.id != deleted.id } ?: return
+        preferences.collections.forEach { (key, collection) ->
+            if (deleted.id in collection.items) preferences.updateCollection(key,
+                collection.copy(items = collection.items.map { if (it == deleted.id) next.id else it }.distinct()))
+        }
+    }
+
+    fun selectVersion(item: LibraryItem) {
+        val selected = preferences.value<Map<String, String>>("versions").orEmpty()
+        preferences.put("versions", selected + (works.key(item) to item.id))
+    }
+
     var loadingLibrary by mutableStateOf(false)
     var libraryError by mutableStateOf<String?>(null)
     var offline by mutableStateOf(false)
@@ -169,6 +249,10 @@ class AppModel internal constructor(
     /** This device and the other devices of the profile together. */
     val activity: ActivityHistory get() = history.adding(account.others)
 
+    fun activityReport(range: ActivityHistory.Range) = activity.report(
+        range, workLibrary, positions, representativeIDs = library.associate { it.id to works.preferred(it).id },
+    )
+
     fun signOut() = finish(logout = true)
     fun leave() = finish()
     private fun finish(logout: Boolean = false) {
@@ -198,7 +282,9 @@ class AppModel internal constructor(
         loadingLibrary = true
         libraryError = null
         try {
-            val items = client.library().items.distinctBy { it.id }
+            val response = withTimeoutOrNull(60_000) { client.library() }
+                ?: throw java.net.SocketTimeoutException("The library took too long to load.")
+            val items = response.items.distinctBy { it.id }
             currentCoroutineContext().ensureActive()
             if (!active || request != revision) return
             library = items
@@ -279,9 +365,9 @@ class AppModel internal constructor(
         openContinue()
     }
 
-    fun playableAudio() = library.filter {
+    fun playableAudio() = works.collapse(library.filter {
         it.kind == BookKind.audio && it.files.isNotEmpty() && (!offline || local(it.id) != null)
-    }
+    })
 
     fun continuingAudio() = playableAudio().filter { item ->
         positions[item.id]?.let { it.reset != true && it.done < .98 } == true
@@ -295,8 +381,7 @@ class AppModel internal constructor(
                 openContinue()
             }
             ACTION_RANDOM, ACTION_AUTHOR_NEWS -> {
-                router.select(AppTab.discovery)
-                while (router.top.route != null) router.pop()
+                router.showRoot(AppTab.discovery)
                 randomRequested = action == ACTION_RANDOM
             }
         }
@@ -347,6 +432,7 @@ class AppModel internal constructor(
             return
         }
         category = item.kind
+        lastOpenedCover = item.cover
         if (item.kind == BookKind.audio) {
             playback.start(item)
             bookmark?.takeIf { it.file in item.files.indices }?.let { playback.seek(PlaybackLocation(it.file, it.page.toDouble())) }

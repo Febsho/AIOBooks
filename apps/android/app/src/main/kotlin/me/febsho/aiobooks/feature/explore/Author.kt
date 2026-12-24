@@ -1,116 +1,119 @@
 package me.febsho.aiobooks.feature.explore
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
 
+private val authorKinds = listOf(BookKind.audio, BookKind.ebook, BookKind.comic, BookKind.manga)
+
+fun authorRoute(model: AppModel, name: String, kind: BookKind) =
+    Route.Page(name) { AuthorPage(model, name, kind, it) }
+
 @Composable
-internal fun AuthorPage(model: AppModel, name: String, insets: PaddingValues) {
-    var catalog by remember(name) { mutableStateOf<AuthorCatalog?>(null) }
-    var error by remember(name) { mutableStateOf<String?>(null) }
-    var loading by remember(name) { mutableStateOf(false) }
-    var retry by remember(name) { mutableIntStateOf(0) }
-    var sort by remember(name) { mutableIntStateOf(0) }
-    var dates by remember(name) { mutableStateOf(false) }
+private fun AuthorPage(model: AppModel, name: String, initial: BookKind, insets: PaddingValues) {
+    var selected by rememberSaveable { mutableIntStateOf(authorKinds.indexOf(initial).coerceAtLeast(0)) }
+    val kind = authorKinds[selected]
+    var catalog by remember(name, kind) { mutableStateOf<AuthorCatalog?>(null) }
+    var error by remember(name, kind) { mutableStateOf<String?>(null) }
+    var loading by remember(name, kind) { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    var sort by rememberSaveable { mutableIntStateOf(0) }
+    var dates by rememberSaveable { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(name, model.saved.language, retry, model.offline) {
-        if (model.offline) return@LaunchedEffect
+    LaunchedEffect(name, kind, model.saved.language, retry, model.offline) {
+        catalog = null
         error = null
+        if (model.offline) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         try {
-            catalog = model.client.author(name, model.saved.language)
+            catalog = withTimeoutOrNull(30_000) { model.client.author(name, model.saved.language, kind) }
+            if (catalog == null) error = "Author information took too long to load."
         } catch (e: CancellationException) { throw e }
         catch (e: ClientError.http) {
             if (e.status == 404) {
                 try {
-                    val items = model.client.catalog(BookKind.audio, name).groups.flatMap { it.items }
-                    catalog = AuthorCatalog(name, items.filter { book -> book.author.split(',').any { it.trim().equals(name, true) } })
+                    val items = withTimeoutOrNull(30_000) { model.client.catalog(kind, name).groups.flatMap { it.items } }
+                    catalog = AuthorCatalog(name, items.orEmpty().filter { book ->
+                        book.author.split(',').any { it.trim().equals(name, true) }
+                    })
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { catalog = AuthorCatalog(name, emptyList()) }
-            } else error = errorMessage(e)
+                catch (fallback: Exception) { if (!model.expired(fallback)) error = errorMessage(fallback) }
+            } else if (!model.expired(e)) error = errorMessage(e)
         } catch (e: Exception) { if (!model.expired(e)) error = errorMessage(e) }
         finally { loading = false }
     }
-    val local = model.library.filter { it.author.split(',').any { author -> author.trim().equals(name, true) } }
-        .filter { !model.offline || model.local(it.id) != null }.sortedBy { it.title.lowercase() }
-    val sorted = catalog?.books.orEmpty().distinctBy { it.id }.let { books ->
-        when (sort) {
-            1 -> books.sortedByDescending { it.releaseDate }
-            2 -> books.sortedWith(compareBy<Book> { it.authorSeries.isBlank() }.thenBy { it.authorSeries.lowercase() }
-                .thenBy { it.seriesNumber ?: Double.MAX_VALUE }.thenBy { it.title.lowercase() })
-            else -> books
+    val local = model.works.collapse(model.library.filter { item ->
+        item.kind == kind && item.author.split(',').any { it.trim().equals(name, true) } &&
+            (!model.offline || model.local(item.id) != null)
+    }).sortedBy { searchText(it.title) }
+    val sorted = catalog?.books.orEmpty().map { if (it.kind.rawValue.isBlank()) it.copy(kind = kind) else it }
+        .filter { it.kind == kind }.distinctBy { it.id }.let { books ->
+            when (sort) {
+                1 -> books.sortedByDescending { it.releaseDate }
+                2 -> books.sortedWith(compareBy<Book> { it.authorSeries.isBlank() }.thenBy { it.authorSeries.lowercase() }
+                    .thenBy { it.seriesNumber ?: Double.MAX_VALUE }.thenBy { it.title.lowercase() })
+                else -> books
+            }
         }
-    }
-    LazyVerticalGrid(GridCells.Adaptive(126.dp), Modifier.fillMaxSize(), contentPadding = merge(insets, 16),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Page(insets) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Heading(catalog?.name ?: name, Modifier.weight(1f))
                     GlassButton({ model.saved.follow(name) { (context as? MainActivity)?.requestAuthorNotifications() } },
                         enabled = !model.offline, prominent = !model.saved.follows(name)) {
                         Text(if (model.saved.follows(name)) "Following" else "Follow")
                     }
                 }
-                SegmentedControl(listOf("Popular", "Newest", "Series"), sort, { sort = it }, Modifier.fillMaxWidth())
-                FormRow("Release dates", chevron = false) { IOSSwitch(dates, { dates = it }) }
+                Chips(authorKinds.map { it.filterLabel() }, selected, { selected = it })
+                catalog?.about?.let { about ->
+                    about.image?.takeIf(String::isNotBlank)?.let {
+                        model.Cover(it, name, "", BookKind.audio, Modifier.width(92.dp), pixelLimit = 280)
+                    }
+                    about.description?.takeIf(String::isNotBlank)?.let { Text(it) }
+                    about.url?.takeIf { it.startsWith("https://") }?.let { url ->
+                        GlassButton({
+                            try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                            catch (_: android.content.ActivityNotFoundException) { model.toast = "No browser is available." }
+                        }) { Text("Author website") }
+                    }
+                }
+                if (sorted.isNotEmpty()) {
+                    Chips(listOf("Popular", "Newest", "Series"), sort, { sort = it })
+                    FormRow("Release dates", chevron = false) { IOSSwitch(dates, { dates = it }) }
+                }
             }
         }
-        if (local.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Heading("In My Library") }
-        items(local, key = { "owned/${it.id}" }) { item ->
-            val source = "author/owned/${item.id}"
-            val released = sorted.find { model.owned(it)?.id == item.id }?.releaseDate.orEmpty()
-            AuthorCover(model, item.title, item.author, item.cover, item.kind, source, true, released.takeIf { dates }) {
-                model.open(item, source)
-            }
+        if (local.isNotEmpty()) item("library") {
+            model.BookRail("In My Library", local.map { item ->
+                libraryRow(item).copy(label = sorted.find { model.owned(it)?.id == item.id }?.releaseDate?.takeIf { dates })
+            }, "author/$name", horizontal = 0, libraryBacked = true)
         }
-        if (sorted.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Heading("Books") }
-            items(sorted, key = { "author/${it.id}" }) { book ->
-                val source = "author/${book.id}"
-                AuthorCover(model, book.title, book.author, book.cover, book.kind, source,
-                    model.owned(book) != null, book.releaseDate.takeIf { dates }) { model.router.detail(book, source) }
-            }
-        } else item(span = { GridItemSpan(maxLineSpan) }) {
+        if (sorted.isNotEmpty()) item("catalog") {
+            model.BookRail(kind.filterLabel(), sorted.map { model.catalogRow(it, it.releaseDate.takeIf { dates }) },
+                "author/$name", horizontal = 0)
+        } else item("status") {
             when {
                 loading -> LoadingView()
                 error != null -> ErrorView(error.orEmpty()) { retry++ }
-                model.offline -> Secondary("Catalog titles are available online.")
-                else -> EmptyView("No catalog titles found", Icons.Default.Person)
+                model.offline && local.isEmpty() -> Secondary("Catalog titles are available online.")
+                local.isEmpty() -> EmptyView("No titles found", Icons.Default.Person)
             }
         }
-    }
-}
-
-@Composable
-private fun AuthorCover(model: AppModel, title: String, author: String, cover: String, kind: BookKind,
-                        source: String, owned: Boolean, date: String?, open: () -> Unit) {
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = open), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(.70f), contentAlignment = Alignment.BottomCenter) {
-            model.Cover(cover, title, author, kind, Modifier.fillMaxWidth(), source, pixelLimit = 450)
-            if (!date.isNullOrBlank()) Text(date,
-                Modifier.align(Alignment.TopEnd).padding(5.dp).background(Color.Black.copy(alpha = .8f), RoundedCornerShape(6.dp)).padding(4.dp),
-                style = Theme.caption)
-        }
-        Text(title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = Theme.bookCaption)
-        Secondary(author, lines = 1)
-        if (owned) Text("In My Library", maxLines = 1, color = LocalAccent.current, style = Theme.caption)
     }
 }

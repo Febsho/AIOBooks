@@ -11,6 +11,7 @@ const icons={
  refresh:'M20 5v5h-5M20 10a8 8 0 1 0-1 7',
  settings:'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
  list:'M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1',bookmark:'M6 4h12v17l-6-4-6 4z',more:'M5 12h.1M12 12h.1M19 12h.1',
+ share:'M12 15V3m-4 4 4-4 4 4M7 10H5v11h14V10h-2',
  voice:'M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
  rewind:'M8 3H3v5M3 3l3.2 3.2A8.8 8.8 0 1 1 3.5 15',
  forward:'M16 3h5v5m0-5-3.2 3.2A8.8 8.8 0 1 0 20.5 15'
@@ -66,15 +67,21 @@ function paint(el,item){
  el.style.setProperty('--tone',hue)
 }
 // Pick the dominant colours of the poster; dark enough for white text on top.
-const palettes=new Map();let accentItem='',accentRun=0;
+const palettes=new Map();let accentItem='',accentRun=0,frontItem=null;
+// On Overview the accent belongs to the cover in front of the ring, elsewhere to the title opened last.
+function followFront(item){
+ frontItem=item;
+ if(view==='Overview')applyAutomaticAccent()
+}
 function activateAccent(item){
  if(!item?.cover)return;
  accentItem=item.cover;localStorage.setItem(accountKey('accentCover'),item.cover);
  applyAutomaticAccent(item)
 }
 function applyAutomaticAccent(item){
- if(window.prefs?.accent||!accentItem)return;
- const run=++accentRun,img=new Image();
+ const front=view==='Overview'&&frontItem?.cover?frontItem:null,cover=front?.cover||accentItem;
+ if(window.prefs?.accent||!cover)return;
+ const run=++accentRun,img=new Image(),source=front||item;
  img.onload=()=>{
    if(run!==accentRun||window.prefs?.accent)return;
    try{
@@ -82,7 +89,7 @@ function applyAutomaticAccent(item){
      document.body.style.setProperty('--automatic-accent','hsl('+h+' '+Math.max(45,s)+'% '+Math.max(69,l)+'%)')
    }catch{}
  };
- img.src=item?offlineTitles.scoped(item,accentItem):accentItem
+ img.src=source?offlineTitles.scoped(source,cover):cover
 }
 window.restoreAutomaticAccent=()=>applyAutomaticAccent();
 window.clearCoverPalettes=()=>palettes.clear();
@@ -203,11 +210,25 @@ function slider(el,value,max){
 const FILE_END=.98;
 let collection=[],filter='',loadId=0;
 let libraryIndex=new Map();
+// One item for each title; further versions of it stay behind the one in use.
+const titles=()=>titleVersions.single(collection);
+window.libraryItems=()=>collection;
+window.titleProgress=saved;
+window.libraryArt=art;
 function setCollection(items){
  offlineTitles.setCatalog(items);collection=offlineTitles.merged(items);
- libraryIndex=new Map(collection.map(item=>[savedBooks.libraryKey(item),item]));
+ titleVersions.index(collection);
+ libraryIndex=new Map();
+ for(const item of collection){const key=savedBooks.libraryKey(item);if(!libraryIndex.has(key))libraryIndex.set(key,[]);libraryIndex.get(key).push(item)}
+ document.dispatchEvent(new Event('libraryChanged'))
 }
-window.libraryMatch=book=>book.author?libraryIndex.get(savedBooks.libraryKey(book)):undefined;
+// The owned copy in the same format; comics and manga are kept apart by some sources only.
+const drawn=kind=>kind==='manga'?'comic':kind;
+window.libraryMatch=book=>{
+ if(!book.author)return;
+ const found=libraryIndex.get(savedBooks.libraryKey(book))?.find(item=>!book.kind||drawn(item.kind)===drawn(book.kind));
+ return found&&titleVersions.current(found)
+};
 window.playLibraryItem=openItem;
 window.refreshLibraryFromJobs=async()=>{
  if(!by('user').textContent||offlineTitles.locked()||!navigator.onLine)return;
@@ -217,10 +238,7 @@ window.refreshLibraryFromJobs=async()=>{
 document.addEventListener('downloadsChanged',()=>{
  if(!navigator.onLine||offlineTitles.locked()){setCollection([]);redraw()}
 });
-window.libraryTitleOptions=(item,cover)=>{
- const {body,dialog}=libraryFeatures.sheet('Title options');
- populateMenu(body,item,cover,()=>dialog.close())
-};
+window.libraryTitleOptions=(item,cover,anchor)=>itemMenu(item,cover,anchor);
 function drawWishlist(){
  const root=by('libWishlist');
  root.replaceChildren();
@@ -230,21 +248,42 @@ document.addEventListener('savedBooksChanged',()=>{
  if(!library.hidden)drawLibrary();
  if(view==='Statistics'||view==='Overview')dashboard()
 });
+// A title of the library as a tile, with its progress and its menu.
+function libraryCard(item,stack=[]){
+  const b=text('button'),cover=art(item),mark=saved(item);paint(b,item);
+  const detail=savedBooks.setAside(item,mark)?'✓ Finished':mark.at?(item.kind==='audio'?clock(mark.value):
+    Number.isFinite(mark.value)?'Page '+(mark.value+1):Math.round((mark.done||0)*100)+'%'):'';
+  const copy=text('div','','libCopy');copy.append(text('strong',item.title),text('small',item.author||'Unknown author'),
+    text('span',[kinds[item.kind],detail,offlineTitles.has(item.id)?'Downloaded':''].filter(Boolean).join(' · '),'mKicker'));
+  if(mark.done>0){const meter=text('progress','','libProgress');meter.max=1;meter.value=Math.min(1,mark.done);meter.setAttribute('aria-label','Title progress');cover.append(meter)}
+  const versions=titleVersions.of(item).length;
+  if(versions>1)cover.append(text('span',versions+' versions','versionBadge'));
+  const wrapper=text('div','','libItem'),more=text('button','⋯','editItem glass');
+  if(stack.length>1){
+    wrapper.classList.add('seriesStack');cover.append(text('span',String(stack.length),'stackCount glass'));
+    b.onclick=()=>{const {body}=libraryFeatures.sheet(libraryFeatures.series(item));const row=text('div','','libGroupGrid');
+      stack.forEach(entry=>row.append(libraryCard(entry)));body.append(row)}
+  }else b.onclick=()=>openFromCover(item,cover);
+  more.setAttribute('aria-label','Options for '+item.title);wrapper.dataset.item=item.id;
+  more.onclick=e=>{e.stopPropagation();itemMenu(item,cover,more)};
+  more.onpointerdown=e=>e.stopPropagation();b.append(cover,copy);wrapper.append(b,more);return wrapper
+}
+window.libraryCard=item=>libraryCard(item);
 function drawLibrary(){
  drawWishlist();
- const collections=by('libCollections');collections.replaceChildren();libraryFeatures.collectionRow(collections,collection,shelf);
+ const collections=by('libCollections');collections.replaceChildren();libraryFeatures.collectionRow(collections);
  if(window.drawTracker?.(filter)){by('libResume').replaceChildren();by('facet').hidden=true;return}
  const q=by('libSearch').value.toLowerCase().trim(),options=profilePrefs.library();
  const grid=by('libGrid'),resume=by('libResume'),facet=by('facet'),old=facet.value;
- by('libSort').value=options.sort;by('libGroup').value=options.group;by('libView').value=options.view;
  for(const b of by('libViews').children)b.setAttribute('aria-pressed',String(b.dataset.view===options.view));
- by('libArrange').value='sort:'+options.sort;
  const group=options.group||(options.view==='shelves'?'series':'');
  const groups=b=>String(group==='author'?b.author:b.facets?.[group]||'').split(',').map(x=>x.trim()).filter(Boolean);
  let items=collection.filter(b=>(!filter||filter==='downloaded'&&offlineTitles.has(b.id)||b.kind===filter)&&[b.title,b.author,b.folder].join(' ').toLowerCase().includes(q));
  const names=[...new Set(items.flatMap(groups))].sort((a,b)=>a.localeCompare(b));
- facet.hidden=!names.length;facet.replaceChildren(new Option('All groups',''),...names.map(x=>new Option(x,x)));
- if(names.includes(old)){facet.value=old;items=items.filter(i=>groups(i).includes(old))}
+ facet.hidden=!options.group||!names.length;facet.replaceChildren(new Option('All groups',''),...names.map(x=>new Option(x,x)));
+ if(!facet.hidden&&names.includes(old)){facet.value=old;items=items.filter(i=>groups(i).includes(old))}
+ const single=filter==='downloaded'?rows=>rows:titleVersions.single,eligible=new Set(items.map(item=>item.id));
+ items=single(items);
  grid.replaceChildren();resume.replaceChildren();grid.dataset.view=options.view;
  by('libStatus').textContent=quantity(items.length,'title');
  if(!items.length){emptyState(grid,collection.length?'No matching titles.':'Imported titles will appear here.',
@@ -264,45 +303,30 @@ function drawLibrary(){
      text('strong',current.title),text('small',progressText(current)));
    button.append(cover,copy,arrow);button.onclick=()=>openItem(current,cover);resume.append(button)
  }
- function card(item,stack=[]){
-   const b=text('button'),cover=art(item),mark=saved(item);paint(b,item);
-   const detail=savedBooks.setAside(item,mark)?'✓ Finished':mark.at?(item.kind==='audio'?clock(mark.value):
-     Number.isFinite(mark.value)?'Page '+(mark.value+1):Math.round((mark.done||0)*100)+'%'):'';
-   const copy=text('div','','libCopy');copy.append(text('strong',item.title),text('small',item.author||'Unknown author'),
-     text('span',[kinds[item.kind],detail,offlineTitles.has(item.id)?'Downloaded':''].filter(Boolean).join(' · '),'mKicker'));
-   if(mark.done>0){const meter=text('progress','','libProgress');meter.max=1;meter.value=Math.min(1,mark.done);meter.setAttribute('aria-label','Title progress');cover.append(meter)}
-   const wrapper=text('div','','libItem'),more=text('button','⋯','editItem glass');
-   if(stack.length>1){
-     wrapper.classList.add('seriesStack');cover.append(text('span',String(stack.length),'stackCount glass'));
-     b.onclick=()=>{const {body}=libraryFeatures.sheet(libraryFeatures.series(item));const row=text('div','','libGroupGrid');
-       stack.forEach(entry=>row.append(card(entry)));body.append(row)}
-   }else b.onclick=()=>openFromCover(item,cover);
-   more.setAttribute('aria-label','Options for '+item.title);wrapper.dataset.item=item.id;
-   more.onclick=e=>{e.stopPropagation();const r=more.getBoundingClientRect();itemMenu(item,cover,r.right-220,r.bottom+6)};
-   more.onpointerdown=e=>e.stopPropagation();b.append(cover,copy);wrapper.append(b,more);return wrapper
- }
  if(options.view==='shelves'){
    const shelves=new Map();
    for(const item of items){
-     const key=groups(item)[0]||(group==='series'?item.author||'Other titles':'Other titles');
+     const key=groups(item)[0]||'Other titles';
      if(!shelves.has(key))shelves.set(key,[]);
      shelves.get(key).push(item)
    }
    for(const [name,rows] of shelves){
      const section=text('section','','libShelf'),rail=text('div','','libGroupGrid');
-     section.append(text('h2',name),rail);
+     const works=new Set(rows.map(titleVersions.key));
+     section.append(shelfHeading(name,()=>showCollection(name,()=>single(collection.filter(item=>eligible.has(item.id)&&works.has(titleVersions.key(item)))),{local:true})),rail);
      if(group!=='series'){
        const stacks=new Map();
        for(const item of rows){const key=libraryFeatures.series(item)||item.id;if(!stacks.has(key))stacks.set(key,[]);stacks.get(key).push(item)}
-       for(const stack of stacks.values())rail.append(card(stack[0],stack))
-     }else rows.forEach(item=>rail.append(card(item)));
+       for(const stack of stacks.values())rail.append(libraryCard(stack[0],stack))
+     }else rows.forEach(item=>rail.append(libraryCard(item)));
      grid.append(section)
    }
- }else items.forEach(item=>grid.append(card(item)))
+ }else items.forEach(item=>grid.append(libraryCard(item)))
 }
-function libraryPreference(){profilePrefs.set('library',{sort:by('libSort').value,view:by('libView').value,group:by('libGroup').value})}
+const libraryPreference=patch=>profilePrefs.set('library',{...profilePrefs.library(),...patch});
 document.addEventListener('profilePreferences',e=>{
- if(e.detail==='library'&&!library.hidden)drawLibrary();
+ if(['library','versions'].includes(e.detail)&&!library.hidden)drawLibrary();
+ if(e.detail==='versions'){dashboard();document.dispatchEvent(new Event('libraryChanged'))}
  if(e.detail==='home'||e.detail==='goal'||e.detail.startsWith('collection.')){if(!library.hidden)drawLibrary();dashboard()}
  if(reading&&e.detail==='reader.'+reading.kind&&reader.open)applyReaderSettings(reading,true);
  if(active&&e.detail==='title.'+active.id)applyRate(active)
@@ -335,9 +359,13 @@ window.openLibrary=async function(folder){
 for(const [view,label,path] of [['grid','Grid','M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],['list','List','M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1'],['shelves','Shelves','M4 4v14m4-14v14m4-14v14m4-13 4 13M2 21h20']]){
  const button=text('button'),mark=glyph('link');mark.firstChild.setAttribute('d',path);button.type='button';button.dataset.view=view;
  button.setAttribute('aria-label',label);button.title=label;button.append(mark);
- button.onclick=()=>{by('libView').value=view;libraryPreference()};by('libViews').append(button)
+ button.onclick=()=>libraryPreference({view});by('libViews').append(button)
 }
-by('libArrange').onchange=e=>{const [key,value]=e.target.value.split(':');by(key==='sort'?'libSort':'libGroup').value=value;libraryPreference()};
+by('libArrange').onclick=()=>{
+ const options=profilePrefs.library(),choices=(key,labels)=>Object.entries(labels).map(([value,label])=>({label,checked:options[key]===value,action:()=>libraryPreference({[key]:value})}));
+ glassMenu.open(by('libArrange'),[{title:'Sort by',items:choices('sort',{recent:'Recently opened',added:'Recently added',title:'Title',author:'Author',progress:'Progress'})},
+   {title:'Group by',items:choices('group',{'':'No grouping',author:'Author',series:'Series',genres:'Genres'})}],{label:'Sort and group'})
+};
 by('facet').onchange=drawLibrary;
 by('libReload').onclick=()=>window.openLibrary();
 by('libSearch').oninput=drawLibrary;
@@ -345,7 +373,6 @@ function openItem(item,cover){
  if(!item?.files?.length){notify('There are no playable files for this title.');return}
  const origin=cover?.getBoundingClientRect?.();
  if((!navigator.onLine||offlineTitles.locked())&&!offlineTitles.has(item.id)){notify('Download this title before opening it offline.');return}
- if(by('detailDialog').open)by('detailDialog').close();
  tick();record(item);
  const mark=saved(item),part=item.files[mark.file]?mark.file:0;
  if(item.kind==='audio'){
@@ -589,50 +616,38 @@ function span(seconds){
  const mins=Math.round(seconds/60);
  return mins>=60?Math.floor(mins/60)+'h '+mins%60+'m':mins+'m'
 }
-let activeTab='chapters',audioMarksKey='';
-const audioPanel=by('chapterSheet'),audioList=by('chapterSheetList'),marksBar=by('audioMarks');
+let activeTab='chapters',audioPanelOpener=null;
+const audioPanel=by('chapterSheet'),audioList=by('chapterSheetList');
 const audioButton=(label,action,cls='btn')=>Object.assign(text('button',label,cls),{type:'button',onclick:action});
-function audioAbsolute(row){return (timeline?.offsets[row.file]||0)+row.page}
-function showAudioPanel(tab='chapters'){
+function showAudioPanel(tab='chapters',opener){
  if(!active)return;
- activeTab=tab;audioPanel.hidden=false;drawAudioPanel()
+ activeTab=tab;
+ if(audioPanel.hidden){audioPanelOpener=opener;audioPanel.hidden=false;coverPlayer(true)}
+ drawAudioPanel();
+ if(!audioPanel.contains(document.activeElement))by('chapterSheetClose').focus({preventScroll:true})
 }
-function hideAudioPanel(){audioPanel.hidden=true;by('audioTimelineHandle').setAttribute('aria-expanded','false')}
+function hideAudioPanel(){
+ if(audioPanel.hidden)return;
+ audioPanel.hidden=true;coverPlayer(false);
+ if(player.open)audioPanelOpener?.focus({preventScroll:true});
+ audioPanelOpener=null
+}
+// The controls below the panel cannot be reached; the row above it stays in use.
+function coverPlayer(on){for(const el of player.children)if(el!==audioPanel&&el!==player.firstElementChild)el.inert=on}
+player.oncancel=e=>{e.preventDefault();audioPanel.hidden?dismiss(player):hideAudioPanel()};
+player.addEventListener('close',hideAudioPanel);
 function drawAudioPanel(editing,mark){
  if(!active||audioPanel.hidden)return;
  const item=active,tab=activeTab;
- const select=by('trackSelect'),now=Number(select.value),tabs=text('div','','segments');
- by('audioTimelineHandle').setAttribute('aria-expanded','true');
- by('audioPanelTitle').textContent=tab==='more'?'Player options':'Timeline';
+ const select=by('trackSelect'),now=Number(select.value);
+ by('audioPanelTitle').textContent=tab==='bookmarks'?'Bookmarks':'Chapters';
  audioList.replaceChildren();
- if(tab==='more'){
-   const author=audioButton(item.author||'Unknown author',()=>item.author&&libraryFeatures.author(item.author,item.language),'featureChoice');
-   const details=audioButton('Book details',()=>{
-     const {body}=libraryFeatures.sheet(item.title);
-     body.append(text('p',item.author));
-     Object.entries(item.facets||{}).forEach(([key,value])=>body.append(text('p',key[0].toUpperCase()+key.slice(1)+' · '+value)));
-     body.append(text('h3','Files'),...item.files.map(file=>text('p',file.name,'small')))
-   },'featureChoice');
-   audioList.append(author,details,audioButton('Bookmarks',()=>showAudioPanel('bookmarks'),'featureChoice'),
-     audioButton('Book club',()=>window.showAudioClub?.(item,clock(audio.currentTime),(timeline?.offsets[track]||0)+audio.currentTime,timeline?.length||audio.duration),'featureChoice'),
-     audioButton(silenceControl.checked?'Turn off skip silence':'Skip silence',()=>{silenceControl.click();drawAudioPanel()},'featureChoice'),
-     audioButton('Stop and close',stop,'featureChoice danger'),
-     audioButton(savedBooks.isFinished(item)?'Mark as not finished':'Mark as finished',()=>savedBooks.finish(item,!savedBooks.isFinished(item)).then(()=>drawAudioPanel()).catch(e=>notify(e.message)),'featureChoice'));
-   if(offlineTitles.supported())audioList.append(audioButton(offlineTitles.has(item.id)?'Remove offline download':'Download for offline use',()=>{
-     if(offlineTitles.has(item.id))offlineTitles.remove(item.id).then(()=>drawAudioPanel()).catch(e=>notify(e.message));
-     else{offlineTitles.download(item);offlineTitles.manager()}
-   },'featureChoice'));
-   return
- }
- for(const [key,label] of [['chapters','Chapters'],['bookmarks','Bookmarks']]){
-   const b=audioButton(label,()=>showAudioPanel(key),'');b.setAttribute('aria-pressed',String(key===tab));tabs.append(b)
- }
  const add=audioButton('Add bookmark',()=>{
    const page=Math.floor(audio.currentTime),count=Math.max(1,Math.round(audio.duration||1));
    drawAudioPanel('new',{item:item.id,file:track,page:Math.min(count-1,page),count,place:Math.min(count-1,page)/count,label:by('chapterName').textContent+' · '+clock(page)})
  });
  add.disabled=!Number.isFinite(audio.duration);
- audioList.append(tabs,add);
+ if(tab==='bookmarks')audioList.append(add);
  if(editing){
    const form=readerExtras.noteForm(mark.text||'',value=>{
      if(editing==='new')bookmarks.add({...mark,text:value});
@@ -661,32 +676,41 @@ function drawAudioPanel(editing,mark){
      card.append(actions);audioList.append(card)
    }
  }
+ // The focused row was replaced: stay in the panel.
+ if(document.activeElement===document.body)by('chapterSheetClose').focus({preventScroll:true})
 }
 function jumpBookmark(row){
  if(row.file===track)audio.currentTime=Math.min(audio.duration||Infinity,row.page);
- else startTrack(active,row.file,row.page,!audio.paused);
- if(row.text){const total=timeline?.length||audio.duration||1;readerExtras.bubble(marksBar,row.text,100*audioAbsolute(row)/total)}
+ else startTrack(active,row.file,row.page,!audio.paused)
 }
-function drawAudioMarks(total){
- if(!active||!(total>0))return;
- const rows=bookmarks.of(active.id).filter(row=>timeline||row.file===track),cuts=timeline?.cuts||[];
- const key=[active.id,track,total,cuts.length,...rows.map(row=>row.id+row.at)].join(':');
- if(key===audioMarksKey)return;audioMarksKey=key;marksBar.replaceChildren();
- for(const [i,cut] of cuts.entries())if(cut.at)readerExtras.flag(marksBar,100*cut.at/total,cut.title||'Chapter '+(i+1),()=>jumpTo(cut.at));
- for(const row of rows)readerExtras.flag(marksBar,100*audioAbsolute(row)/total,row.label||clock(row.page),()=>jumpBookmark(row),'',true)
+function playerMenu(){
+ if(!active)return;
+ const item=active,offline=offlineTitles.supported()&&offlineTitles.has(item.id),finished=savedBooks.isFinished(item);
+ glassMenu.open(by('playerMore'),[
+   {items:[{label:'Chapters',action:()=>showAudioPanel('chapters',by('playerMore'))},{label:'Bookmarks and notes',action:()=>showAudioPanel('bookmarks',by('playerMore'))},
+     {label:'Skip silence',checked:silenceControl.checked,disabled:silenceControl.disabled,action:()=>silenceControl.click()},
+     {label:'Book club',action:()=>window.showAudioClub?.(item,clock(audio.currentTime),(timeline?.offsets[track]||0)+audio.currentTime,timeline?.length||audio.duration)}]},
+   {items:[...(item.author?[{label:'View author',hint:item.author,action:()=>libraryFeatures.author(item.author.split(',')[0].trim(),item.language,item.kind)}]:[]),
+     {label:'Book details',action:()=>{
+       const {body}=libraryFeatures.sheet(item.title);
+       body.append(text('p',item.author));
+       Object.entries(item.facets||{}).forEach(([key,value])=>body.append(text('p',key[0].toUpperCase()+key.slice(1)+' · '+value)));
+       body.append(text('h3','Files'),...item.files.map(file=>text('p',file.name,'small')))
+     }},
+     {label:'Versions',action:()=>titleVersions.sheet(item)},
+     {label:finished?'Mark as not finished':'Mark as finished',action:()=>savedBooks.finish(item,!finished).catch(e=>notify(e.message))},
+     ...(offlineTitles.supported()?[offline?{label:'Remove offline download',action:()=>offlineTitles.remove(item.id).catch(e=>notify(e.message))}:
+       {label:'Download for offline use',action:()=>{offlineTitles.download(item);offlineTitles.manager()}}]:[])]},
+   {items:[{label:'Stop and close',danger:true,action:stop}]}
+ ],{label:'Player options'})
 }
 document.addEventListener('bookmarksChanged',()=>{
- if(active){drawAudioMarks(timeline?.length||audio.duration);if(!audioPanel.contains(document.activeElement)||!audioPanel.querySelector('textarea'))drawAudioPanel()}
+ if(active){if(!audioPanel.contains(document.activeElement)||!audioPanel.querySelector('textarea'))drawAudioPanel()}
 });
-by('chapterButton').onclick=()=>showAudioPanel();
+by('chapterButton').onclick=()=>showAudioPanel('chapters',by('chapterButton'));
+by('playerBookmarks').onclick=()=>showAudioPanel('bookmarks',by('playerBookmarks'));
 by('chapterSheetClose').onclick=hideAudioPanel;
-by('audioPanelHandle').onclick=hideAudioPanel;
-by('audioTimelineHandle').onclick=()=>audioPanel.hidden?showAudioPanel():hideAudioPanel();
-by('playerMore').onclick=()=>showAudioPanel('more');
-by('playerGrabber').onclick=()=>dismiss(player);
-readerExtras.grab(by('playerGrabber'),()=>dismiss(player));
-readerExtras.grab(by('audioTimelineHandle'),hideAudioPanel,()=>showAudioPanel());
-readerExtras.grab(by('audioPanelHandle'),hideAudioPanel);
+by('playerMore').onclick=playerMenu;
 function useAudioEdition(value){
  if(!fileTimeline)return;
  const {offsets,length}=fileTimeline;
@@ -696,13 +720,13 @@ function useAudioEdition(value){
    return {...cut,file,offset:cut.at-offsets[file]}
  }):fileTimeline.cuts;
  if(valid&&cuts[0].at>0)cuts.unshift({file:0,offset:0,at:0,title:'Opening'});
- timeline={offsets,length,cuts};chapterSource=valid?value.source:'File chapters';audioMarksKey='';
+ timeline={offsets,length,cuts};chapterSource=valid?value.source:'File chapters';
  by('trackSelect').replaceChildren(...cuts.map((c,i)=>new Option(chapterTitle(c.title,i),i)));
  by('chapterButton').hidden=false;
  audio.ontimeupdate();drawAudioPanel()
 }
 async function inspectAudio(item){
- timeline=fileTimeline=null;chapterSource='Individual tracks';hideAudioPanel();audioMarksKey='';
+ timeline=fileTimeline=null;chapterSource='Individual tracks';hideAudioPanel();
  const tracks=by('trackSelect');
  tracks.replaceChildren(...item.files.map((f,i)=>new Option('Part '+(i+1),i)));by('chapterButton').hidden=false;
  try{
@@ -738,7 +762,7 @@ function seek(delta){if(active)jumpTo((timeline?.offsets[track]||0)+audio.curren
 function showPosition(t,total){
  const index=timeline?Math.max(0,timeline.cuts.findLastIndex(c=>c.at<=t)):track,part=section(index);
  const inside=Math.max(0,Math.min(part.length,t-part.start)),count=by('trackSelect').length;
- paintTimeline(t,total,part);drawAudioMarks(total);
+ paintTimeline(t,total,part);
  by('chapterName').textContent=by('trackSelect').options[index]?.textContent||'';
  by('miniChapter').textContent=by('chapterName').textContent+' · −'+clock(total-t);
  by('trackTime').textContent=clock(t);
@@ -1237,6 +1261,8 @@ window.readerView={
  nodes:()=>[...paper.children].filter(n=>n.matches('img,article')),
  searchLocal:searchReaderLocally,
  thumbnail:async(n)=>{const page=await prepare(n);return page.node.cloneNode(true)},
+ // Lets go of a swipe or tap that became a long press.
+ release(){drag=null;pan=null;pinch=null;lastTap=null;clearTimeout(tapTimer);cancelTurn()},
  images:()=>[...paper.children].filter(n=>n.tagName==='IMG'),
  canTurn:delta=>!!canTurn(delta),turn:turnPage,
  library:()=>collection,done:item=>Math.max(0,Math.min(1,saved(item).done||0)),
@@ -1673,7 +1699,7 @@ function setView(name){
  library.hidden=name!=='My Library';
  for(const b of by('sections').children)b.setAttribute('aria-current',b.dataset.view===(view==='History'?'Statistics':view)?'page':'false');
  by('activityBtn').hidden=name!=='My Library';
- document.body.dataset.view=name;window.scrollTo(0,0)
+ document.body.dataset.view=name;window.scrollTo(0,0);applyAutomaticAccent()
 }
 function navigate(name){
  shown='';
@@ -1845,11 +1871,11 @@ function meter(label,value,max,note,cover){
 // player or reader shows it, then hands over. The sheet opens first so that audio
 // still starts within the click.
 function openFromCover(item,cover){return openItem(item,cover)}
-function shelf(root,title,items,caption){
+function shelf(root,title,items,caption,all=()=>items){
  if(!items.length)return;
- root.append(text('h2',title));
+ root.append(shelfHeading(title,()=>showCollection(title,all,{local:true})));
  const rail=text('div','','dShelf');
- for(const item of items){
+ for(const item of items.slice(0,12)){
    const b=text('button','','dBook');paint(b,item);b.dataset.item=item.id;
    const slot=text('span','','dCover');slot.append(art(item));
    b.append(slot,text('strong',item.title),text('small',caption(item)));
@@ -1867,7 +1893,7 @@ function progressText(item){
  return percent+'Page '+(mark.value+1)
 }
 function startedItems(){
- return collection.filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at)
+ return titles().filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at)
 }
 function itemsInProgress(){
  return startedItems().filter(i=>!savedBooks.setAside(i,saved(i)))
@@ -1882,7 +1908,7 @@ function continueCarousel(items){
  });
  function chosen(index){
    const item=items[index],mark=saved(item);
-   resumeId=item.id;
+   resumeId=item.id;followFront(item);
    nodes.forEach((node,i)=>node.setAttribute('aria-label',(i===index?'Open ':'Select ')+items[i].title));
    for(const [i,dot] of [...dots.children].entries())dot.setAttribute('aria-current',String(i===index));
    const resume=text('button',item.kind==='audio'?'Continue listening':'Continue reading','continueButton');
@@ -1912,7 +1938,10 @@ function overviewView(root){
  const goal=profilePrefs.get('goal',{minutes:30}).minutes,config=profilePrefs.home();
  const sections={
    continue(box){
-     if(open.length){box.append(continueCarousel(open.slice(0,5)));return}
+     if(open.length){
+       if(open.length>1)box.append(shelfHeading('Continue',()=>showCollection('Continue',itemsInProgress,{local:true})));
+       box.append(continueCarousel(open.slice(0,5)));return
+     }
      const hero=text('button','','dHero empty');
      hero.append(text('strong',collection.length?'Explore your library →':'Find your first title in Discovery →'));
      hero.onclick=()=>navigate(collection.length?'My Library':'Discovery');box.append(hero)
@@ -1931,32 +1960,34 @@ function overviewView(root){
      box.append(grid)
    },
    goal:box=>box.append(savedBooks.goal()),
-   recent:box=>shelf(box,'Recently added',[...collection].sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,12),i=>i.author||kinds[i.kind]),
+   recent(box){
+     const all=()=>titles().sort((a,b)=>(b.added||0)-(a.added||0));
+     shelf(box,'Recently added',all(),i=>i.author||kinds[i.kind],all)
+   },
    next(box){
-     const next=[...new Set(startedItems().map(item=>libraryFeatures.next(item,collection)).filter(i=>i&&!savedBooks.isFinished(i)))];
-     shelf(box,'Up next in series',next.slice(0,12),item=>libraryFeatures.series(item))
+     const next=[...new Set(startedItems().map(item=>libraryFeatures.next(item,titles())).filter(i=>i&&!savedBooks.isFinished(i)))];
+     shelf(box,'Up next in series',next,item=>libraryFeatures.series(item))
    },
    downloads(box){
      const title=text('div','','featureTitle'),open=text('button','Manage','btn');open.onclick=offlineTitles.manager;
      title.append(text('h2','Downloads'),open);box.append(title);
-     if(offlineTitles.titles().length)shelf(box,'Available offline',offlineTitles.titles().slice(0,12),item=>kinds[item.kind]);
+     if(offlineTitles.titles().length)shelf(box,'Available offline',offlineTitles.titles(),item=>kinds[item.kind],()=>offlineTitles.titles());
      else box.append(text('p','No offline downloads yet.','small'))
    },
-   collections:box=>libraryFeatures.collectionRow(box,collection,shelf),
+   collections:box=>libraryFeatures.collectionRow(box),
    wishlist:box=>savedBooks.wishlist(box),
    finished(box){
-     const rows=savedBooks.finished();if(!rows.length)return;
-     const titles=collection.filter(i=>rows.some(row=>row.title===i.title&&row.author===(i.author||'')));
-     if(titles.length)shelf(box,'Finished this year',titles.slice(0,12),i=>kinds[i.kind]);
-     else box.append(text('h2','Finished this year'));
-     const all=text('button','View finished titles','btn');all.onclick=savedBooks.finishedList;box.append(all)
+     if(!savedBooks.finished().length)return;
+     const all=()=>{const keys=new Set(savedBooks.finished().map(row=>row.key));return titles().filter(i=>keys.has(savedBooks.completionKey(i.title,i.author||'')))};
+     if(all().length)shelf(box,'Finished this year',all(),i=>kinds[i.kind],all);
+     else box.append(shelfHeading('Finished this year',savedBooks.finishedList))
    },
    library(box){
      if(!collection.length)return;
-     box.append(text('h2','Your library'));
+     box.append(shelfHeading('Your library',()=>navigate('My Library')));
      const tiles=text('div','','dGrid tiles');
      for(const [kind,filterName] of Object.entries({'':'All',audio:'Audiobooks',ebook:'Books',comic:'Comics',manga:'Manga'})){
-       const b=text('button','','dTile glass');b.append(text('strong',String(kind?collection.filter(i=>i.kind===kind).length:collection.length)),text('small',filterName));
+       const b=text('button','','dTile glass');b.append(text('strong',String(titles().filter(i=>!kind||i.kind===kind).length)),text('small',filterName));
        b.onclick=async()=>{await window.openLibrary();[...by('libFilters').children].find(x=>x.textContent===filterName)?.click()};tiles.append(b)
      }
      box.append(tiles)
@@ -2022,7 +2053,7 @@ function statisticsView(root){
  }
  details.append(table);chart.append(details);root.append(chart);
  const pair=text('div','','dGrid two');
- const formats=card('By format'),byKind=Object.entries(kinds).map(([kind,label])=>({label,titles:collection.filter(i=>i.kind===kind).length,seconds:rows.filter(r=>r.kind===kind).reduce((s,r)=>s+r.seconds,0)}));
+ const formats=card('By format'),byKind=Object.entries(kinds).map(([kind,label])=>({label,titles:titles().filter(i=>i.kind===kind).length,seconds:rows.filter(r=>r.kind===kind).reduce((s,r)=>s+r.seconds,0)}));
  const most=Math.max(...byKind.map(k=>k.seconds));
  for(const k of byKind)formats.append(meter(k.label,k.seconds,most,duration(k.seconds)+' · '+k.titles+' in library'));
  const weekdays=card('By weekday'),names=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
@@ -2136,7 +2167,7 @@ async function getTitle(entry){
    }catch(e){by('libStatus').textContent=e.message}
  }
  // Books exist as audiobook, e-book or comic, so the search shows each.
- by('searchDialog').showModal();by('query').value=entry.title;runCatalogSearch()
+ navigate('Search');by('query').value=entry.title;runCatalogSearch()
 }
 function trackedCard(entry){
  const item=localCopy(entry),card=text('article','','trackCard'),cover=text('span','','libArt');
@@ -2184,8 +2215,6 @@ window.drawTracker=service=>{
 };
 
 // Menu on a title: right click, or a long press on touch screens.
-const menu=text('div','','itemMenu');menu.hidden=true;menu.setAttribute('role','menu');document.body.append(menu);
-const closeMenu=()=>menu.hidden=true;
 function forget(item){
  if(active?.id===item.id)by('playerStop').click();
  try{localStorage.removeItem(progressKey(item))}catch{}
@@ -2193,40 +2222,34 @@ function forget(item){
 }
 function redraw(){if(!by('mediaLibrary').hidden)drawLibrary();window.refreshDashboard?.()}
 async function removeTitle(item){
- if(!await ask('Delete “'+item.title+'”?','It is removed from your library. Files no other profile has are deleted from the server, and from Audiobookshelf if connected. This cannot be undone.','Delete'))return;
+ const several=titleVersions.of(item).length>1;
+ if(!await ask(several?'Delete this version of “'+item.title+'”?':'Delete “'+item.title+'”?',(several?titleVersions.label(item)+'. ':'')+'It is removed from your library. Files no other profile has are deleted from the server, and from Audiobookshelf if connected. This cannot be undone.','Delete'))return false;
  try{
    await api('/library/'+item.id+'/delete');
-   await offlineTitles.remove(item.id);forget(item);setCollection(collection.filter(i=>i.id!==item.id));redraw()
- }catch(e){notify(e.message)}
+   await offlineTitles.remove(item.id);forget(item);setCollection(collection.filter(i=>i.id!==item.id));redraw();return true
+ }catch(e){notify(e.message);return false}
 }
-function populateMenu(root,item,cover,done=()=>{}){
- root.replaceChildren(text('strong',item.title));
- const add=(label,action,cls='')=>{
-   const b=text('button',label,cls);b.type='button';
-   if(root===menu)b.setAttribute('role','menuitem');
-   else b.classList.add('featureChoice');
-   b.onclick=()=>{done();action()};root.append(b)
- };
- add(item.kind==='audio'?'Play':'Open',()=>openFromCover(item,cover));
- if(item.author)add('View author',()=>libraryFeatures.author(item.author,item.language));
- add('Edit metadata',()=>edit(item));
- add('Add to collection',()=>libraryFeatures.collectionPicker(item));
- add('Bookmarks',()=>openTitleBookmarks(item));
- const finished=savedBooks.isFinished(item);
- add(finished?'Mark as not finished':'Mark as finished',()=>savedBooks.finish(item,!finished).then(redraw).catch(e=>notify(e.message)));
- if(saved(item).at)add('Reset progress',()=>{forget(item);redraw()});
- if(offlineTitles.supported()){
-   if(offlineTitles.has(item.id))add('Remove offline download',()=>offlineTitles.remove(item.id).then(redraw).catch(e=>notify(e.message)));
-   else add('Download for offline use',()=>{offlineTitles.download(item);offlineTitles.manager()})
- }
- add('Delete from library',()=>removeTitle(item),'danger')
-}
-function itemMenu(item,cover,x,y){
- const host=cover?.closest('dialog[open]');
- (host||document.body).append(menu);
- populateMenu(menu,item,cover,closeMenu);menu.hidden=false;
- menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
- menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px'
+window.deleteLibraryItem=removeTitle;
+// `at` is the button of the menu, or the point of a right click or long press.
+function itemMenu(item,cover,at){
+ const finished=savedBooks.isFinished(item),versions=titleVersions.of(item).length,offline=offlineTitles.supported()&&offlineTitles.has(item.id);
+ const finish=()=>savedBooks.finish(item,!finished).then(redraw).catch(e=>notify(e.message));
+ const unkeep=()=>offlineTitles.remove(item.id).then(redraw).catch(e=>notify(e.message));
+ glassMenu.open(at,[
+   {title:item.title,items:[
+     {label:item.kind==='audio'?'Listen':'Read',icon:item.kind==='audio'?'headphones':'book',action:()=>openFromCover(item,cover)},
+     {label:'Versions',icon:'versions',hint:versions>1?versions+' in your library':titleVersions.label(item),action:()=>titleVersions.sheet(item)},
+     {label:'Find another version',icon:'search',action:()=>{document.querySelectorAll('dialog[open]').forEach(d=>d.close());navigate('Search');by('query').value=item.title;runCatalogSearch()}},
+     ...(item.author?[{label:'View author',icon:'user',hint:item.author,action:()=>libraryFeatures.author(item.author.split(',')[0].trim(),item.language,item.kind)}]:[])]},
+   {items:[
+     {label:'Add to collection',icon:'folder',action:()=>libraryFeatures.collectionPicker(item)},
+     {label:'Bookmarks',icon:'bookmark',action:()=>openTitleBookmarks(item)},
+     {label:finished?'Mark as not finished':'Mark as finished',icon:'check',action:finish},
+     ...(saved(item).at?[{label:'Reset progress',icon:'undo',action:()=>{forget(item);redraw()}}]:[]),
+     ...(offlineTitles.supported()?[offline?{label:'Remove offline download',icon:'trash',action:unkeep}:{label:'Download for offline use',icon:'down',action:()=>{offlineTitles.download(item);offlineTitles.manager()}}]:[]),
+     {label:'Edit metadata',icon:'pencil',action:()=>edit(item)}]},
+   {items:[{label:versions>1?'Delete this version':'Delete from library',icon:'trash',danger:true,action:()=>removeTitle(item)}]}
+ ],{label:'Options for '+item.title})
 }
 function openTitleBookmarks(item){
  const {dialog,body}=libraryFeatures.sheet('Bookmarks');
@@ -2246,12 +2269,11 @@ function openTitleBookmarks(item){
 function menuFor(target,x,y){
  const holder=target.closest?.('[data-item]'),item=holder&&collection.find(i=>i.id===holder.dataset.item);
  if(!item)return false;
- itemMenu(item,holder.querySelector('.libArt'),x,y);return true
+ itemMenu(item,holder.querySelector('.libArt'),{x,y,host:holder.closest('dialog[open]')});return true
 }
 document.addEventListener('contextmenu',e=>{if(menuFor(e.target,e.clientX,e.clientY))e.preventDefault()});
 let press=0,held=false,origin;
 document.addEventListener('pointerdown',e=>{
- if(!menu.contains(e.target))closeMenu();
  held=false;clearTimeout(press);
  if(e.pointerType!=='touch')return;
  origin=e;press=setTimeout(()=>held=menuFor(e.target,e.clientX,e.clientY),550)
@@ -2259,9 +2281,7 @@ document.addEventListener('pointerdown',e=>{
 document.addEventListener('pointermove',e=>{if(press&&origin&&Math.hypot(e.clientX-origin.clientX,e.clientY-origin.clientY)>10)clearTimeout(press)});
 for(const name of ['pointerup','pointercancel'])document.addEventListener(name,()=>clearTimeout(press));
 // The tap that ends a long press must not also open the title.
-document.addEventListener('click',e=>{if(held&&!menu.contains(e.target)){e.preventDefault();e.stopPropagation()}held=false},true);
-for(const name of ['wheel','touchmove'])addEventListener(name,closeMenu,{passive:true});
-addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
-window.addEventListener('mediaLogout',()=>{closeMenu();updateTrackerTabs()});
+document.addEventListener('click',e=>{if(held){e.preventDefault();e.stopPropagation()}held=false},true);
+window.addEventListener('mediaLogout',()=>{glassMenu.close();frontItem=null;updateTrackerTabs()});
 if(by('user').textContent)window.mediaHome();
 })();

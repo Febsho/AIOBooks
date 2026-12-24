@@ -343,7 +343,7 @@ struct LibraryLeaf: Identifiable, Sendable {
   }
   var contents = ReaderContents()
   var chapterLevels: [Int: Int] = [:]
-  private var indexedContents = false
+  private(set) var indexedContents = false
   var scanned = 0
   var indexing = false
   var indexError = false
@@ -356,7 +356,7 @@ struct LibraryLeaf: Identifiable, Sendable {
 
   var hasContents: Bool {
     showFiles || !contents.starts.isEmpty || indexing || indexError
-      || (ext != "cbz" && scanned < count)
+      || (ext != "cbz" && !indexedContents && scanned < count)
   }
 
   func chapter(at n: Int) -> Int? {
@@ -378,6 +378,12 @@ struct LibraryLeaf: Identifiable, Sendable {
     guard !model.offline else { return }
     let path = book.files[file].url
     indexing = true
+    let token = generation
+    // The list may still arrive later, but nobody should watch a spinner for minutes.
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(30))
+      if let self, self.generation == token { self.indexing = false }
+    }
     archiveTask = Task {
       defer { if !Task.isCancelled { indexing = false } }
       do {

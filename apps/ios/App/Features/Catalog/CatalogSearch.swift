@@ -22,7 +22,11 @@ struct SearchView: View {
   @State private var activeQuery: String?
   @FocusState private var queryFocused: Bool
 
+  /// Pages of the same stack need their own names for the cover transitions.
+  private let source: String
+
   init(initialTitle: String = "") {
+    source = "search/" + initialTitle
     let title = initialTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     _query = State(initialValue: title)
     _submittedQuery = State(initialValue: title)
@@ -59,13 +63,6 @@ struct SearchView: View {
     }
     .scrollPosition($position)
     .livingCanvas()
-    .onChange(of: model.router.searchVisit) {
-      query = model.router.searchTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-      kind = CatalogCategoryChips.allKinds
-      limits.removeAll()
-      position.scrollTo(edge: .top)
-      submit()
-    }
     .scrollDismissesKeyboard(.interactively)
     .onAppear { setAccent() }
     .task(id: [kind.rawValue, String(retrySuggestions), String(trimmed.isEmpty)]) {
@@ -115,7 +112,12 @@ struct SearchView: View {
 
   private func section(_ category: BookKind) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text(CatalogKinds.plural(category)).font(.shelfHeading).accessibilityAddTraits(.isHeader)
+      if case .value(let matches) = results[category], matches.contains(where: matchesLanguage) {
+        let books = catalogUnique(matches.filter(matchesLanguage))
+        ShelfHeading(CatalogKinds.plural(category), note: catalogCount(books.count)) {
+          model.router.push(.titles(TitleList(title: CatalogKinds.plural(category), source: .books(books), kind: category)))
+        }
+      } else { ShelfHeading(CatalogKinds.plural(category)) }
       switch results[category] ?? .loading {
       case .loading:
         CatalogShelfPlaceholder()
@@ -131,7 +133,7 @@ struct SearchView: View {
           let unique = catalogUnique(books)
           let rows = unique.prefix(limit).enumerated().map { CatalogBookEntry(book: $1, index: $0) }
           CatalogGrid(entries: rows, usesCoverSize: false) { row in
-            CatalogTile(book: row.book, source: "search/\(category.rawValue)/\(row.id)", illuminate: row.index == 0)
+            CatalogTile(book: row.book, source: "\(source)/\(category.rawValue)/\(row.id)", illuminate: row.index == 0, showsOwnership: true)
           }
           if unique.count > limit {
             Button("Show more") { limits[category] = limit + 24 }.buttonStyle(.glass)
@@ -171,7 +173,7 @@ struct SearchView: View {
           Label("Search for a title or author to get started", systemImage: "magnifyingglass")
             .foregroundStyle(.secondary)
         } else {
-          SavedBookShelf(title: "Popular titles", books: Array(visible.prefix(12)), source: "search/popular")
+          SavedBookShelf(title: "Popular titles", books: Array(visible.prefix(12)), source: "search/popular", list: .books(visible))
         }
       }
     }
@@ -191,7 +193,8 @@ struct SearchView: View {
       let popular = groups.filter { ["Popular", "Top 10", "Across the Charts"].contains($0.title) }
       suggestions = .value(catalogUnique((popular.isEmpty ? groups : popular).flatMap(\.items)))
     } catch {
-      guard !Task.isCancelled, !model.expired(error) else { return }
+      guard !Task.isCancelled else { return }
+      model.expired(error)
       suggestions = .failed(errorMessage(error))
     }
   }
@@ -217,7 +220,7 @@ struct SearchView: View {
         }
       }
       for await (category, result) in group {
-        if case .failure(let error) = result, model.expired(error) { continue }
+        if case .failure(let error) = result { model.expired(error) }
         guard !Task.isCancelled, text == trimmed else { continue }
         switch result {
         case .success(let books): results[category] = .value(books)

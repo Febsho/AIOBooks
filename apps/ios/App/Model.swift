@@ -15,7 +15,12 @@ enum Route: Hashable {
   case history, activity, settings, sync, trackers, backup, profiles
   case settingsTopic(SettingsTopic)
   case detail(Selection)
-  case editor(String), author(String), finished, collection(UUID), downloads
+  case editor(String), author(AuthorPage), finished, collection(UUID), collections, downloads
+  /// A title of the library, by its id.
+  case owned(String)
+  case titles(TitleList)
+  /// The catalog search for a title.
+  case search(String)
   struct Selection: Hashable {
     let id = UUID()
     let book: Book
@@ -23,6 +28,15 @@ enum Route: Hashable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
   }
+}
+
+/// An author together with the kind of the title the page was opened from.
+struct AuthorPage: Hashable {
+  let name: String
+  var kind: BookKind? = nil
+  var seed: Book? = nil
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.name == rhs.name && lhs.kind == rhs.kind }
+  func hash(into hasher: inout Hasher) { hasher.combine(name); hasher.combine(kind) }
 }
 
 struct MediaPresentation: Identifiable {
@@ -37,8 +51,6 @@ struct MediaPresentation: Identifiable {
   var paths: [AppTab: [Route]] = [:]
   var libraryKind: BookKind?
   var libraryVisit = UUID()
-  var searchTitle = ""
-  var searchVisit = UUID()
   var randomRequested = false
   var editOverviewRequested = false
 
@@ -49,16 +61,11 @@ struct MediaPresentation: Identifiable {
     tab = .library
   }
 
-  func search(_ title: String) {
-    searchTitle = title
-    searchVisit = UUID()
-    paths[.search] = []
-    tab = .search
-  }
-
   var media: MediaPresentation?
   init(tab: AppTab) { self.tab = tab }
   func push(_ route: Route) { paths[tab, default: []].append(route) }
+  /// Opens on top of the page in front, so that going back returns to it.
+  func search(_ title: String) { push(.search(title)) }
   func detail(_ book: Book, source: String? = nil) {
     push(.detail(.init(book: book, source: source)))
   }
@@ -69,6 +76,7 @@ func errorMessage(_ error: Error) -> String {
   case ClientError.invalidServerURL: "Enter an HTTPS server address or use HTTP on localhost."
   case ClientError.unauthorized(let message): message ?? "Please sign in again."
   case ClientError.http(let code, let message): message ?? "Server returned HTTP \(code)."
+  case ClientError.exists(let message): message ?? "This title is already in your library."
   default: error.localizedDescription
   }
 }
@@ -102,6 +110,13 @@ func errorMessage(_ error: Error) -> String {
   let settings: ProfileSettings
   var needsSignIn = false
   var accentArtwork: String?
+  /// The cover in front of the ring on Overview, which colors that page.
+  var overviewArtwork: String?
+  /// The cover that sets the automatic accent on the page in front.
+  var pageArtwork: String? {
+    let overview = router.tab == .overview && router.media == nil && router.paths[.overview]?.isEmpty != false
+    return overview ? overviewArtwork ?? accentArtwork : accentArtwork
+  }
   /// This device and the other devices of the profile together.
   var activity: ActivityHistory { history.adding(account.others) }
   let playback = PlaybackController()
@@ -121,9 +136,18 @@ func errorMessage(_ error: Error) -> String {
     }
   }
   var library: [LibraryItem] = [] {
-    didSet { ownershipIndex = SavedLibrary.index(library) }
+    didSet { indexLibrary() }
   }
   private(set) var ownershipIndex: [String: [LibraryItem]] = [:]
+  /// Every title once, with all its versions.
+  private(set) var works: [LibraryWork] = []
+  @ObservationIgnored private(set) var workIndex: [String: Int] = [:]
+  private func indexLibrary() {
+    ownershipIndex = SavedLibrary.index(library)
+    works = LibraryWork.group(library)
+    workIndex = Dictionary(works.enumerated().flatMap { index, work in work.versions.map { ($0.id, index) } },
+                           uniquingKeysWith: { first, _ in first })
+  }
   var loadingLibrary = false
   var libraryError: String?
   var category: BookKind = .audio
@@ -163,10 +187,10 @@ func errorMessage(_ error: Error) -> String {
     let cache = try OfflineLibrary(account: directory)
     downloads = cache
     library = cache.items
-    ownershipIndex = SavedLibrary.index(cache.items)
     covers = CoverCache(directory: directory.appending(path: "offline/covers"), items: cache.items)
     progress = try ProgressSync(
       client: client, account: username, store: FileProgressStore(url: file))
+    indexLibrary()
     playback.attach(self)
   }
 
@@ -247,7 +271,7 @@ func errorMessage(_ error: Error) -> String {
     positions = await progress.snapshot.positions
     LibraryPaper.migrateTextSize(account: accountID, library: library, positions: positions)
     if accentArtwork == nil {
-      accentArtwork = library.filter { positions[$0.id]?.reset != true && positions[$0.id] != nil }
+      accentArtwork = titles.filter { positions[$0.id]?.reset != true && positions[$0.id] != nil }
         .max { (positions[$0.id]?.at ?? 0) < (positions[$1.id]?.at ?? 0) }?.cover
     }
     if libraryReady { widget.update(self) }
@@ -264,7 +288,7 @@ func errorMessage(_ error: Error) -> String {
     let current = playback.current.flatMap { item in
       playback.status != "Finished" ? item : nil
     }
-    let item = current ?? library.filter {
+    let item = current ?? titles.filter {
       guard $0.kind == .audio, let mark = positions[$0.id] else { return false }
       return mark.reset != true && !saved.isSetAside($0, at: mark) && (!offline || local($0.id) != nil)
     }.max { (positions[$0.id]?.at ?? 0) < (positions[$1.id]?.at ?? 0) }

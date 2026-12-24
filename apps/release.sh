@@ -20,9 +20,11 @@ cp "$apps/android/app/build/outputs/apk/release/app-release.apk" "$work/AIOBooks
 mkdir "$work/Payload"
 cp -R "$work/dd/Build/Products/Release-iphoneos/AIOBooks.app" "$work/Payload/"
 app=$work/Payload/AIOBooks.app
-# Ad-hoc signature that carries the entitlements SideStore reads when it signs again.
+# Ad-hoc signature that carries the entitlements SideStore reads when it signs again. SideStore puts its team in
+# place of everything before the first dot, so the keychain groups need a placeholder there.
 for pair in "$app/PlugIns/ContinueWidget.appex:Widget" "$app:App"; do
-  sed 's/$(AppIdentifierPrefix)//' "$apps/ios/Shared/${pair#*:}.entitlements" >"$work/entitlements.plist"
+  sed 's/$(AppIdentifierPrefix)/TEAM./' "$apps/ios/Shared/${pair#*:}.entitlements" >"$work/entitlements.plist"
+  plutil -extract keychain-access-groups.0 raw "$work/entitlements.plist" >/dev/null  # an empty file must stop the release
   codesign -f -s - --generate-entitlement-der --entitlements "$work/entitlements.plist" "${pair%%:*}"
 done
 (cd "$work" && zip -qry AIOBooks-iOS.ipa Payload)

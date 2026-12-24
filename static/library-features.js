@@ -53,7 +53,7 @@ const libraryFeatures=(()=>{
    const info=seriesInfo(item),name=(item.author||'').split(',')[0].trim();
    if(!info||!name||!navigator.onLine||offlineTitles.locked())return;
    try{
-     const {books=[]}=await api('/author',{name,lang:item.language||''});
+     const {books=[]}=await api('/author',{name,lang:item.language||'',kind:item.kind});
      return books.filter(book=>nameKey(book.series)===info.name&&Number(book.number)>info.number&&book.kind===item.kind&&!window.libraryMatch?.(book))
        .sort((a,b)=>Number(a.number)-Number(b.number))[0]
    }catch{}
@@ -64,116 +64,151 @@ const libraryFeatures=(()=>{
    form.append(field,text('button',value?'Rename':'Create','btn primary'));
    form.onsubmit=e=>{e.preventDefault();if(field.value.trim())save(field.value.trim())};return form
  }
+ // Keys that this version does not know stay as they are.
+ function saveCollection({key,...value},patch){profilePrefs.set(key,{...value,...patch})}
  function collectionPicker(item){
    const {body}=sheet('Add to collection');
    function draw(){
      body.replaceChildren(...profilePrefs.collections().map(c=>{
        const b=button(c.name,()=>{
          const items=c.items.includes(item.id)?c.items.filter(id=>id!==item.id):[...c.items,item.id];
-         try{profilePrefs.set(c.key,{name:c.name,items,created:c.created});draw()}catch(error){notify(error.message)}
-       },'featureChoice');
+         try{saveCollection(c,{items});draw()}catch(error){notify(error.message)}
+       },'featureChoice pickChoice');
        b.setAttribute('aria-pressed',String(c.items.includes(item.id)));return b
-     }),nameForm('',name=>{create(name,[item.id]);draw()}))
+     }),nameForm('',name=>{smartCollections.create({name,items:[item.id]});draw()}))
    }
    draw()
  }
- function create(name,items=[]){
-   const id=crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-   profilePrefs.set('collection.'+id,{name,items,created:Date.now()})
+ const collections=()=>profilePrefs.collections().sort((a,b)=>(b.created||0)-(a.created||0));
+ function newButton(){const b=actionIcon('New collection','plus');b.classList.add('newCollection');b.onclick=smartCollections.chooser;return b}
+ function collectionRow(root){
+   const header=text('div','','featureTitle'),rows=collections();
+   header.append(shelfHeading('Collections',allCollections),newButton());root.append(header);
+   if(!rows.length){
+     const empty=button('',smartCollections.chooser,'collectionHint insetGroup'),words=text('span','','rowWords');
+     words.append(text('strong','Create a collection'),text('small','Pick titles yourself, or let one fill itself: Marvel, Shonen, Fresh in …'));
+     empty.append(glyph('plus'),words,glyph('right'));root.append(empty);return
+   }
+   const rail=text('div','','collectionRail');
+   rail.append(...rows.map(c=>smartCollections.card(c,()=>openCollection(c.key))));root.append(rail)
  }
- function collectionRow(root,items,drawShelf){
-   const header=text('div','','featureTitle'),rail=text('div','','featureChips');
-   header.append(text('h2','Collections'),button('New',()=>{
-     const {body,dialog}=sheet('New collection');body.append(nameForm('',name=>{create(name);dialog.close()}))
-   }));
-   const collections=profilePrefs.collections().sort((a,b)=>b.created-a.created);
-   collections.forEach(c=>rail.append(button(c.name,()=>openCollection(c.key,items,drawShelf))));
-   if(!collections.length)rail.append(text('p','Group titles by series, topic or reading list.','small'));
-   root.append(header,rail)
+ function allCollections(){
+   const {body,header,dialog}=sheet('Collections'),grid=text('div','','collectionGrid');
+   header.insertBefore(newButton(),header.lastChild);body.append(grid);
+   const draw=()=>{
+     const rows=collections();
+     grid.replaceChildren(...rows.map(c=>smartCollections.card(c,()=>openCollection(c.key))));
+     if(!rows.length)grid.append(text('p','No collections yet.','notice'))
+   };
+   const changed=e=>{if(e.detail.startsWith('collection.'))draw()};
+   document.addEventListener('profilePreferences',changed);
+   dialog.addEventListener('close',()=>document.removeEventListener('profilePreferences',changed),{once:true});draw()
  }
- function openCollection(key,items,drawShelf){
-   const {body,dialog}=sheet('Collection');
-   function draw(){
-     const c=profilePrefs.collections().find(x=>x.key===key);if(!c)return dialog.close();
-     const titles=c.items.map(id=>items.find(x=>x.id===id)).filter(Boolean);
+ const collectionOf=key=>profilePrefs.collections().find(c=>c.key===key);
+ function openCollection(key){
+   const first=collectionOf(key);if(!first)return;
+   const leave=()=>$('collection').close();
+   const rename=()=>{
+     const {dialog,body}=sheet('Rename collection');
+     body.append(nameForm(collectionOf(key).name,name=>{saveCollection(collectionOf(key),{name});$('collectionTitle').textContent=name;dialog.close()}))
+   };
+   const menu=anchor=>glassMenu.open(anchor,[{items:[
+     {label:'Rename',action:rename},
+     {label:'Remove titles',action:()=>removeTitles(key)},
+     ...(collectionOf(key).rule?[{label:'Edit rule',action:()=>smartCollections.editRule('Edit rule',collectionOf(key),value=>{
+       saveCollection(collectionOf(key),value);$('collectionTitle').textContent=value.name;drawCollection()})}]:[])]},
+     {items:[{label:'Delete collection',danger:true,action:async()=>{
+       if(await ask('Delete “'+collectionOf(key).name+'”?','Your titles stay in My Library.','Delete')){leave();profilePrefs.set(key,null)}
+     }}]}],{label:'Collection options'});
+   showCollection(first.name,()=>collectionOf(key)?smartCollections.titles(collectionOf(key)):[],{local:true,
+     note:first.rule?'Fills itself with matching titles of your library.':'',empty:first.rule?'No title of your library matches yet.':'No titles in this collection. Add some from the menu of a title.',
+     actions(){const more=actionIcon('Collection options','more');more.onclick=()=>menu(more);return [more]}})
+ }
+ function removeTitles(key){
+   const {body}=sheet('Remove titles');
+   (function draw(){
+     const c=collectionOf(key),rows=smartCollections.titles({items:c.items});
      body.replaceChildren();
-     if(titles.length)drawShelf(body,c.name,titles,item=>item.author);
-     else body.append(text('h3',c.name),text('p','No titles in this collection. Add titles from My Library.','small'));
-     for(const item of titles){
-       const row=text('div','','featureRow');
-       row.append(text('span',item.title),button('Remove',()=>{
-         profilePrefs.set(key,{name:c.name,items:c.items.filter(id=>id!==item.id),created:c.created});draw()
-       }));body.append(row)
+     if(c.rule)body.append(text('p','Only titles that you added yourself can be removed. The others follow the rule.','small'));
+     if(!rows.length)body.append(text('p','No titles were added by hand.','notice'));
+     for(const item of rows){
+       const row=text('div','','featureRow'),own=new Set(titleVersions.of(item).map(version=>version.id));
+       row.append(text('span',item.title),button('Remove',()=>{saveCollection(collectionOf(key),{items:collectionOf(key).items.filter(id=>!own.has(id))});drawCollection();draw()}));
+       body.append(row)
      }
-     body.append(nameForm(c.name,name=>{profilePrefs.set(key,{name,items:c.items,created:c.created});draw()}),
-       button('Delete collection',async()=>{
-         if(await ask('Delete “'+c.name+'”?','Your titles stay in My Library.','Delete'))profilePrefs.set(key,null),dialog.close()
-       },'btn danger'))
-   }
-   draw()
+   })()
  }
  function authorButton(book){
    const name=book.authorNames?.[0]||book.author;
    if(!name)return text('span','Unknown author');
-   return button(name,()=>author(name,book.lang),'authorLink')
+   return button(name,()=>author(name,book.lang||book.language,book.kind),'authorLink')
  }
- async function author(name,lang){
+ const authorPages=profileCache(40);
+ function authorBooks(name,lang,kind){
+   return authorPages([nameKey(name),lang,kind].join('|'),()=>api('/author',{name,kind,...(lang?{lang}:{})}).catch(async error=>{
+     if(error.status!==404)throw error;
+     const {groups=[]}=await api('/catalog',{q:name,kind});
+     return {books:uniqueBooks(groups.flatMap(group=>group.items)).filter(book=>creators(book).includes(nameKey(name)))}
+   }))
+ }
+ async function author(name,lang='',kind='audio'){
    const {dialog,header,body}=sheet(name);dialog.classList.add('authorPage');
-   const controls=text('div','','featureChips'),list=text('div'),owned=text('div'),status=text('p','Loading books …','notice');
-   status.setAttribute('role','status');
+   const about=text('div','','authorAbout'),kinds=text('div','','chipRow'),controls=text('div','','authorControls'),order=text('button','','btn sortButton'),
+     list=text('div'),owned=text('div'),status=text('div');
+   about.hidden=true;kinds.setAttribute('role','group');kinds.setAttribute('aria-label','Format');order.type='button';order.setAttribute('aria-haspopup','menu');
    const follow=button('',async e=>{
      await savedBooks.apply(e.currentTarget,savedBooks.followed(name)?'unfollow':'follow',{author:name});paintFollow()
    });
    function paintFollow(){const on=savedBooks.followed(name);follow.textContent=on?'Following':'Follow';follow.setAttribute('aria-pressed',String(on))}
-   paintFollow();
-   header.insertBefore(follow,header.lastChild);
-   const dates=text('input'),dateLabel=text('label','','dateToggle');
-   dates.type='checkbox';dates.onchange=draw;dateLabel.append(dates,text('span','Release dates'));
-   let books=[],sort='Popular';
-   for(const label of ['Popular','Newest','Series']){
-     const b=button(label,()=>{sort=label;draw()});controls.append(b)
-   }
-   controls.append(dateLabel);
-   const library=(window.readerView?.library()||[]).filter(b=>creators(b).includes(nameKey(name))).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}));
-   function render(root,rows,title,local=false){
-     root.replaceChildren();
-     if(!rows.length)return;
-     const grid=text('div','','grid authorGrid');
-     for(const book of rows){
-       const found=local?book:window.libraryMatch?.(book),card=tile({...book,short:book.short||book.title},null,false,!local);
-       if(local){const poster=card.querySelector('.poster');card.onclick=()=>window.playLibraryItem(found,poster)}
-       if(dates.checked&&book.released){const badge=text('span',book.released,'releaseBadge');badge.setAttribute('aria-label','Released '+book.released);card.querySelector('.poster')?.append(badge)}
-       if(!local&&sort==='Series'&&book.series)card.append(text('span',book.series+(book.number!=null?' #'+book.number:''),'small'))
-       grid.append(card)
-     }
-     root.append(text('h3',title),grid)
-   }
+   paintFollow();header.insertBefore(follow,header.lastChild);
+   let books=[],sort='Popular',dates=false,run=0;
+   order.onclick=()=>glassMenu.open(order,[{title:'Sort by',items:['Popular','Newest','Series'].map(label=>({label,checked:sort===label,action:()=>{sort=label;draw()}}))},
+     {title:'Show',items:[{label:'Release dates',checked:dates,action:()=>{dates=!dates;draw()}}]}],{label:'Sort books'});
+   const library=()=>titleVersions.single((window.libraryItems?.()||[]).filter(b=>creators(b).includes(nameKey(name))))
+     .sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}));
    function draw(){
-     for(const b of controls.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.textContent===sort));
-     render(owned,library,'In your library',true);
+     for(const b of kinds.children)b.setAttribute('aria-pressed',String(b.dataset.kind===kind));
+     kinds.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'center',block:'nearest'});
+     order.textContent='Sort: '+sort;
+     const mine=library();owned.replaceChildren();
+     if(mine.length){
+       const rail=text('div','','rail');rail.append(...mine.map(item=>window.libraryCard(item)));
+       owned.append(shelfHeading('In your library',()=>showCollection(name+' in your library',library,{local:true}),'h3'),rail)
+     }
      const ordered=[...books];
      if(sort==='Newest')ordered.sort((a,b)=>(b.released||'').localeCompare(a.released||'')||(b.votes||0)-(a.votes||0));
      if(sort==='Series')ordered.sort((a,b)=>(a.series||'\uffff').localeCompare(b.series||'\uffff')||
        (a.number??Infinity)-(b.number??Infinity)||(b.votes||0)-(a.votes||0));
-     render(list,ordered,'Books by '+name)
-   }
-   body.append(owned,controls,status,list);draw();
-   async function load(){
-     status.hidden=false;status.textContent='Loading books …';
-     try{
-       try{books=(await api('/author',{name,...(lang?{lang}:{})})).books||[]}
-       catch(error){
-         if(error.status!==404)throw error;
-         const {groups=[]}=await api('/catalog',{q:name,kind:'audio'}).catch(()=>({}));
-         books=uniqueBooks(groups.flatMap(group=>group.items)).filter(book=>creators(book).includes(nameKey(name)))
-       }
-       if(!dialog.open)return;
-       status.hidden=books.length>0;status.textContent='No catalog books found for this author.';draw()
-     }catch(error){
-       if(!dialog.open)return;
-       status.textContent=error.status===404?(library.length?'':'No books found for this author.'):error.message;
-       if(error.status!==404)status.append(' ',button('Retry',load))
+     list.replaceChildren();controls.hidden=!ordered.length;
+     if(!ordered.length)return;
+     const grid=text('div','','grid authorGrid');
+     for(const book of ordered){
+       const card=tile(book,null,false,true);
+       if(dates&&book.released){const badge=text('span',book.released,'releaseBadge');badge.setAttribute('aria-label','Released '+book.released);card.querySelector('.poster')?.append(badge)}
+       if(sort==='Series'&&book.series)card.append(text('span',book.series+(book.number!=null?' #'+book.number:''),'small'));
+       grid.append(card)
      }
+     list.append(grid)
+   }
+   for(const [key,label] of [['audio','Audiobooks'],['ebook','E-books'],['comic','Comics'],['manga','Manga']]){
+     const chip=button(label,()=>{if(kind!==key){kind=key;load()}},'');chip.dataset.kind=key;kinds.append(chip)
+   }
+   controls.append(shelfHeading('Books by '+name,()=>showCollection(name,books),'h3'),order);
+   body.append(about,kinds,owned,controls,status,list);
+   async function load(){
+     const mine=++run;books=[];draw();skeleton(status,'Loading titles');
+     try{
+       const found=await authorBooks(name,lang,kind);
+       if(!dialog.open||mine!==run)return;
+       books=found.books||[];status.replaceChildren();
+       if(!books.length)message(status,'No '+searchLabels[kind].toLowerCase()+' found for this author.');
+       if(found.about&&about.hidden){
+         if(found.about.image){const img=new Image();img.alt='';img.onerror=()=>img.remove();img.src=found.about.image;about.append(img)}
+         if(found.about.description)about.append(text('p',found.about.description,'small'));
+         about.hidden=!about.children.length
+       }
+       draw()
+     }catch(error){if(dialog.open&&mine===run)emptyState(status,error.message,'Retry',load)}
    }
    load()
  }
@@ -193,7 +228,7 @@ const libraryFeatures=(()=>{
  }
  function exportButtons(canvas,name,status){
    const actions=text('div','','actions');
-   for(const [action,label] of [['download','Save image'],['copy','Copy image'],['share','Share image']]){
+   for(const [action,label] of [['download','Save'],['share','Share'],['copy','Copy']]){
      const control=button(label,async()=>{
        try{await imageAction(canvas,name,action);status.textContent={download:'Image saved.',copy:'Image copied.',share:'Image shared.'}[action]}
        catch(error){if(error.name!=='AbortError')status.textContent=error.message}
@@ -221,7 +256,7 @@ const libraryFeatures=(()=>{
    const total=savedBooks.finished(year).length,top=[...authors].sort((a,b)=>b[1]-a[1])[0]?.[0]||'—';
    const cards=[['Year in review',''],['Hours reading and listening',(seconds/3600).toFixed(1)],['Finished titles',String(total)],
      ['Top author',top],['Longest streak',best+(best===1?' day':' days')],['Monthly rhythm','']];
-   const select=text('select'),canvas=text('canvas','','reviewCanvas'),status=text('p','','small');
+   const select=text('select','','btn'),canvas=text('canvas','','reviewCanvas'),status=text('p','','small');
    select.setAttribute('aria-label','Review card');status.setAttribute('role','status');
    cards.forEach(([label],i)=>select.add(new Option(label,i)));canvas.width=900;canvas.height=1050;
    function draw(){

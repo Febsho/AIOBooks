@@ -85,6 +85,8 @@ enum CatalogLoad<Value> {
   private(set) var jobActions: Set<String> = []
   // An empty value represents a submission awaiting its server-assigned job ID.
   private(set) var transfers: [String: String] = [:]
+  /// The release that was not started because its title is in the library already.
+  var conflict: String?
 
   func run(_ model: AppModel) async {
     defer {
@@ -262,6 +264,15 @@ enum CatalogLoad<Value> {
         let defaults = UserDefaults.standard
         defaults.set(Array(Set(defaults.stringArray(forKey: key) ?? []).union([response.jobId])), forKey: key)
         await refreshJobs(model)
+      } catch ClientError.exists(let message) {
+        transfers.removeValue(forKey: release.id)
+        conflict = release.id
+        // The page of the title takes it from here, unless it was closed.
+        try? await Task.sleep(for: .seconds(1))
+        if conflict == release.id {
+          conflict = nil
+          model.report(ClientError.exists(message))
+        }
       } catch {
         transfers.removeValue(forKey: release.id)
         model.report(error)

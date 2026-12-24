@@ -19,15 +19,15 @@ private val whitespace = Regex("""[\p{Z}\s\u0085\u001c-\u001f]+""")
 private fun identityPart(value: String) = UCharacter.foldCase(Normalizer.normalize(value, Normalizer.Form.NFKC), true)
     .replace(whitespace, " ").trim()
 
-private fun identity(title: String, author: String) = "${identityPart(title)}|${identityPart(author)}"
-private fun finishKey(title: String, author: String) = identity(title.replace('|', ' '), author.replace('|', ' '))
+internal fun finishKey(title: String, author: String) =
+    "${identityPart(title.replace('|', ' '))}|${identityPart(author.replace('|', ' '))}"
 
 fun AppModel.catalogTitle(book: Book) = if (theme.prefs.shortTitles) book.displayTitle else book.title
 
 fun AppModel.owned(book: Book): LibraryItem? {
-    val names = setOf(identity(book.title, book.author), identity(book.displayTitle, book.author))
-    return library.filter { identity(it.title, it.author) in names }
-        .let { matches -> matches.firstOrNull { it.kind == book.kind } ?: matches.firstOrNull() }
+    val names = setOf(finishKey(book.title, book.author), finishKey(book.displayTitle, book.author))
+    return library.firstOrNull { it.kind == book.kind && finishKey(it.title, it.author) in names }
+        ?.let { works.preferred(it) }
 }
 
 class SavedController(private val model: AppModel) {

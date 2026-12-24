@@ -2,22 +2,22 @@ import AIOBooksKit
 import SwiftUI
 
 struct AuthorView: View {
-  let name: String
-  var seed: Book? = nil
+  let page: AuthorPage
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
+  @State private var kind: BookKind
   @State private var response: AuthorCatalog?
   @State private var state = CatalogLoad<[Book]>.loading
   @State private var sort = "Popular"
   @State private var dates = false
   @State private var retry = 0
 
-  private var owned: [LibraryItem] {
-    let key = SavedLibrary.normalized(name)
-    return model.library.filter { item in
-      item.author.split(separator: ",").contains { SavedLibrary.normalized(String($0)) == key }
-    }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+  init(page: AuthorPage) {
+    self.page = page
+    _kind = State(initialValue: page.kind.flatMap { CatalogKinds.all.contains($0) ? $0 : nil } ?? .audio)
   }
+
+  private var name: String { page.name }
 
   private var entries: [AuthorCatalog.Entry] {
     let books = response?.books ?? []
@@ -35,24 +35,29 @@ struct AuthorView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        HStack {
-          Text(response?.name ?? name).font(.bookHeading).accessibilityAddTraits(.isHeader)
-          Spacer()
-          FollowAuthorButton(name: name)
+        header
+        LibraryTitleRail(title: "In your library", items: model.titles(by: name), source: "author/" + name,
+                         list: .author(name))
+        CatalogCategoryChips(kind: $kind, plural: true)
+        HStack(spacing: 10) {
+          Picker("Sort", selection: $sort) {
+            ForEach(["Popular", "Newest", "Series"], id: \.self) { Text($0) }
+          }.pickerStyle(.segmented)
+          Button("Release dates", systemImage: dates ? "calendar.circle.fill" : "calendar") { dates.toggle() }
+            .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+            .accessibilityAddTraits(dates ? .isSelected : [])
         }
-        if !owned.isEmpty {
-          LibraryTitleRail(title: "In your library", items: owned, source: "author/" + name)
-        }
-        Picker("Sort", selection: $sort) {
-          ForEach(["Popular", "Newest", "Series"], id: \.self) { Text($0) }
-        }.pickerStyle(.segmented)
-        Toggle("Release dates", isOn: $dates)
         switch state {
-        case .loading: ProgressView("Loading books")
+        case .loading: CatalogShelfPlaceholder()
         case .failed(let reason): ErrorView(message: reason) { retry += 1 }
         case .value(let fallback):
           if entries.isEmpty && fallback.isEmpty {
-            ContentUnavailableView("No titles found", systemImage: "books.vertical")
+            ContentUnavailableView {
+              Label(model.offline ? "Connect to see the catalog" : "No \(CatalogKinds.plural(kind).lowercased()) found",
+                    systemImage: model.offline ? "wifi.slash" : "books.vertical")
+            } description: {
+              if !model.offline { Text("Try another format above.") }
+            }
           } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 16, alignment: .top)], spacing: 20) {
               ForEach(entries) { entry in
@@ -62,17 +67,37 @@ struct AuthorView: View {
             }
           }
         }
-      }.padding().frame(maxWidth: 1050).frame(maxWidth: .infinity)
+      }.padding(16).frame(maxWidth: 1050).frame(maxWidth: .infinity)
     }.livingCanvas().navigationTitle("Author").navigationBarTitleDisplayMode(.inline)
-      .task(id: retry) { await load() }
+      .task(id: [String(retry), kind.rawValue, String(model.offline)]) { await load() }
+  }
+
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .center, spacing: 14) {
+        if let image = response?.about?.image, !image.isEmpty {
+          CoverView(path: image, title: name, author: "", kind: .audio, pixelLimit: 320, fixedRatio: 1)
+            .frame(width: 84, height: 84).clipShape(.circle)
+        }
+        Text(name).font(.bookHeading).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 0)
+      }
+      if let about = response?.about {
+        if !about.description.isEmpty { CatalogDescription(text: about.description) }
+      }
+      HStack(spacing: 10) {
+        FollowAuthorButton(name: name)
+        if let url = catalogURL(response?.about?.url) { Link("More about them ↗", destination: url).font(.subheadline) }
+      }
+    }
   }
 
   private func tile(_ book: Book, released: String?, series: String?, number: Double?) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      CatalogTile(book: book, source: "author/catalog/" + book.id, shortTitle: true, showsOwnership: true)
+      CatalogTile(book: book, source: "author/catalog/\(name)/" + book.id, shortTitle: true, showsOwnership: true)
         .overlay(alignment: .topLeading) {
           if dates, let released, !released.isEmpty {
-            Text(released).font(.caption2.weight(.semibold)).padding(5)
+            Text(released).font(.caption2.weight(.semibold)).foregroundStyle(.white).padding(5)
               .background(.black.opacity(0.82), in: .rect(cornerRadius: 5)).padding(5)
               .accessibilityLabel("Released " + released)
           }
@@ -87,14 +112,16 @@ struct AuthorView: View {
     state = .loading
     guard !model.offline else { state = .value([]); return }
     do {
-      response = try await model.client.author(name: name, language: theme.prefs.discoveryLanguage)
+      let result = try await model.client.author(name: name, language: theme.prefs.discoveryLanguage, kind: kind)
+      guard !Task.isCancelled else { return }
+      response = result
       state = .value([])
     } catch ClientError.http(404, _) {
-      let books = (try? await model.catalog.search(name, kind: .audio, client: model.client)) ?? []
-      let matches = catalogUnique(([seed].compactMap { $0 }) + books.filter {
+      let books = (try? await model.catalog.search(name, kind: kind, client: model.client)) ?? []
+      let matches = catalogUnique(([page.seed].compactMap { $0 }.filter { $0.kind == kind }) + books.filter {
         $0.author.localizedCaseInsensitiveContains(name) || $0.authorNames.contains(name)
       })
-      if !Task.isCancelled { state = .value(matches) }
+      if !Task.isCancelled { response = nil; state = .value(matches) }
     } catch {
       if !Task.isCancelled { state = .failed(errorMessage(error)) }
     }

@@ -60,6 +60,17 @@ def clean(changes, now):
     return result
 
 
+def merged(old, new):
+    """The chosen versions of all titles are one setting: keep what two devices chose for different titles."""
+    if not old or not isinstance(old['value'], dict) or not isinstance(new['value'], dict):
+        return new
+    late, early = (new, old) if new['at'] > old['at'] else (old, new)
+    value = {**early['value'], **late['value']}
+    if len(json.dumps(value)) > MAX_VALUE or late is old and value == old['value']:
+        return new
+    return dict(value=value, at=max(new['at'], old['at'] + 1))
+
+
 def install(app):
     @app.post('/preferences')
     def preferences_api():
@@ -73,6 +84,8 @@ def install(app):
                 everything = read()
                 account = everything.setdefault(user, dict(rev=0, rows={}))
                 rows = account['rows']
+                if 'versions' in changes:
+                    changes['versions'] = merged(rows.get('versions'), changes['versions'])
                 newer = {k: v for k, v in changes.items() if k not in rows or rows[k]['at'] < v['at']}
                 if newer:
                     account['rev'] += 1

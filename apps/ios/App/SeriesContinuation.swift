@@ -4,8 +4,8 @@ import Foundation
 extension AppModel {
   func nextInSeries(after item: LibraryItem) -> LibraryItem? {
     guard let series = Self.seriesInfo(item) else { return nil }
-    return library.compactMap { candidate -> (LibraryItem, Double)? in
-      guard candidate.id != item.id, candidate.kind == item.kind, !saved.isFinished(candidate),
+    return titles.compactMap { candidate -> (LibraryItem, Double)? in
+      guard candidate.id != item.id, WorkKey.key(candidate) != WorkKey.key(item), candidate.kind == item.kind, !saved.isFinished(candidate),
         (!offline || local(candidate.id) != nil),
         let info = Self.seriesInfo(candidate), info.name == series.name, info.number > series.number
       else { return nil }
@@ -16,7 +16,7 @@ extension AppModel {
   func nextCatalogInSeries(after item: LibraryItem) async -> Book? {
     guard !offline, let series = Self.seriesInfo(item),
           let author = item.author.split(separator: ",").first,
-          let response = try? await client.author(name: String(author), language: item.language)
+          let response = try? await client.author(name: String(author), language: item.language, kind: item.kind)
     else { return nil }
     return response.books.filter { entry in
       guard let name = entry.series, let number = entry.number else { return false }

@@ -230,23 +230,37 @@ const readerExtras=(()=>{
    if(!hits)return null;
    g.putImageData(pixels,0,0);return out
  }
- function share(body,detector,guided){
+ // `guided` is the panel on screen in panel by panel; `at` the point that was pressed on the page.
+ function share(body,detector,{guided=-1,guidedPage,at}={}){
    const v=view(),nodes=v.nodes().sort((a,b)=>Number(a.dataset.page)-Number(b.dataset.page));
    if(!nodes.length){body.append(text('p','The page is still loading.','toolNote'));return}
-   const page=text('select'),panel=text('select'),label=text('label','','dateToggle'),empty=text('input'),preview=text('canvas','','sharePreview'),message=text('p','','toolNote'),actions=text('div');
-   page.setAttribute('aria-label','Page');panel.setAttribute('aria-label','Panel');preview.setAttribute('aria-label','Export preview');message.setAttribute('role','status');
-   nodes.forEach((node,i)=>page.add(new Option('Page '+(Number(node.dataset.page)+1),i)));
-   page.hidden=nodes.length===1;empty.type='checkbox';label.append(empty,text('span','Empty speech bubbles'));
+   const pages=text('div','','segments'),panels=text('div','','chipRow'),label=text('label','','switchRow'),empty=text('input'),preview=text('canvas','','sharePreview'),message=text('p','','toolNote'),actions=text('div');
+   pages.setAttribute('role','group');pages.setAttribute('aria-label','Page');panels.setAttribute('role','group');panels.setAttribute('aria-label','Panel');
+   preview.setAttribute('aria-label','Export preview');preview.setAttribute('role','img');message.setAttribute('role','status');
+   empty.type='checkbox';empty.setAttribute('role','switch');label.append(text('span','Empty speech bubbles'),empty);
+   const inside=(box,x,y)=>x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom;
+   let page=Math.max(0,nodes.findIndex(node=>at?inside(node.getBoundingClientRect(),at.x,at.y):Number(node.dataset.page)===guidedPage)),chosen=-1;
+   const choice=(root,label,on,action)=>{const b=text('button',label);b.type='button';b.setAttribute('aria-pressed',String(on));b.onclick=action;root.append(b)};
    let boxes=[];
-   function options(){
-     const node=nodes[Number(page.value)];boxes=detector(node);
-     panel.replaceChildren(...boxes.map((_,i)=>new Option('Panel '+(i+1),i)),new Option('Full page',-1));
-     panel.hidden=!boxes.length;panel.value=boxes.length?String(Math.max(0,Math.min(boxes.length-1,guided||0))):'-1';draw()
+   // The detected panel below a point of the page, else the whole page.
+   function panelAt(node){
+     const box=node.getBoundingClientRect(),x=(at.x-box.left)/box.width,y=(at.y-box.top)/box.height;
+     return boxes.findIndex(p=>x>=p.x&&x<=p.x+p.width&&y>=p.y&&y<=p.y+p.height)
+   }
+   function options(first){
+     const node=nodes[page];boxes=detector(node);
+     chosen=!first?-1:at?panelAt(node):guided<boxes.length?guided:-1;
+     pages.hidden=nodes.length===1;pages.replaceChildren();
+     nodes.forEach((node,i)=>choice(pages,'Page '+(Number(node.dataset.page)+1),i===page,()=>{page=i;options()}));
+     draw()
    }
    function draw(){
-     const node=nodes[Number(page.value)],tone=paper.dataset.tone;
+     const node=nodes[page],tone=paper.dataset.tone;
+     panels.hidden=!boxes.length;panels.replaceChildren();
+     choice(panels,'Full page',chosen<0,()=>{chosen=-1;draw()});
+     boxes.forEach((_,i)=>choice(panels,'Panel '+(i+1),i===chosen,()=>{chosen=i;draw()}));
      try{
-       const src=canvasFor(node,boxes[Number(panel.value)],tone),image=node instanceof HTMLImageElement,edited=empty.checked&&image?emptyBubbles(src):null;
+       const src=canvasFor(node,boxes[chosen],tone),image=node instanceof HTMLImageElement,edited=empty.checked&&image?emptyBubbles(src):null;
        label.hidden=!image;message.textContent=empty.checked&&image&&!edited?'No enclosed speech bubbles were detected.':'';
        const output=edited||src,g=preview.getContext('2d');
        preview.width=output.width;preview.height=output.height;
@@ -257,8 +271,8 @@ const readerExtras=(()=>{
        actions.replaceChildren(libraryFeatures.exportButtons(preview,name,message))
      }catch{message.textContent='Couldn’t load the full page.';actions.replaceChildren()}
    }
-   page.onchange=options;panel.onchange=empty.onchange=draw;
-   body.append(page,panel,preview,label,actions,message);options()
+   empty.onchange=draw;
+   body.append(pages,preview,panels,label,actions,message);options(true)
  }
  return {start,stop,configure,search,share,grab,flag,bubble,noteForm,get translated(){return enabled}}
 })();

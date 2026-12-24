@@ -21,6 +21,7 @@ const ACCENTS={'':'Automatic',"#f7bd83":'Peach','#ffd365':'Gold','#94dfce':'Mint
 function apply(){
  const root=document.documentElement,theme=THEMES[prefs.theme]||THEMES.graphite;
  root.style.setProperty('--bg',theme[1]);
+ document.querySelector('meta[name=theme-color]').content=theme[1];
  root.dataset.theme=prefs.theme;root.dataset.covers=prefs.covers;
  // Inline on body, so that it wins over the colour of the open category.
  if(/^#[0-9a-f]{6}$/i.test(prefs.accent))document.body.style.setProperty('--accent',prefs.accent);
@@ -41,44 +42,63 @@ kind=prefs.discoveryKind;
 apply();
 
 const dialog=text('dialog','','prefs');dialog.id='prefsDialog';dialog.setAttribute('aria-label','Settings');document.body.append(dialog);
-function group(title,...rows){const box=text('section','','prefGroup');box.append(text('h3',title),...rows);return box}
+// A heading above one inset card with its rows, as in the Settings of the apps.
+function group(title,...rows){
+ const box=text('section','','prefGroup'),card=text('div','','insetGroup');
+ card.append(...rows);box.append(text('h3',title,'groupTitle'),card);return box
+}
+const inside=box=>box.querySelector('.insetGroup');
 function row(label,control,hint){
- const line=text('label','','prefRow'),name=text('span',label);
- if(hint)name.append(text('small',hint));
+ const line=text(control.matches('input,select')?'label':'div','','prefRow groupRow'),name=text('span','','rowWords');
+ name.append(text('span',label));if(hint)name.append(text('small',hint));
  line.append(name,control);return line
 }
 function choose(options,value,change){
- const select=text('select');
+ const select=text('select','','valuePicker');
  for(const [key,label] of options)select.add(new Option(label,key));
  select.value=value;select.onchange=()=>change(select.value);return select
+}
+// Two or three short choices are shown side by side.
+function segmented(label,options,value,change){
+ const box=text('div','','segments');box.setAttribute('role','group');box.setAttribute('aria-label',label);
+ for(const [key,name] of options){
+   const b=button(name,()=>{change(key);for(const other of box.children)other.setAttribute('aria-pressed',String(other===b))});
+   b.setAttribute('aria-pressed',String(key===value));box.append(b)
+ }
+ return box
 }
 const sizes=[['small','Small'],['medium','Medium'],['large','Large']];
 const flag=(label,key)=>row(label,Object.assign(text('input'),{type:'checkbox',checked:prefs[key],
  onchange:event=>set(key,event.target.checked)}));
-const pref=(label,key,options,hint)=>row(label,choose(options,prefs[key],v=>set(key,v)),hint);
+const pref=(label,key,options,hint)=>row(label,(options.length<4?segmented.bind(null,label):choose)(options,prefs[key],v=>set(key,v)),hint);
 function button(label,action,cls=''){const b=text('button',label,cls);b.type='button';b.onclick=action;return b}
 
+const TICK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function swatch(name,colour,cls=''){
+ const b=text('button','',cls),dot=text('span','','dot');b.type='button';
+ dot.innerHTML=TICK;if(colour)dot.style.background=colour;b.append(dot,text('span',name));return b
+}
 function appearance(){
- const themes=text('div','','swatches');
+ const themes=text('div','','swatches themes'),accents=text('div','','swatches accents');
+ const mark=(root,on)=>{for(const option of root.children)option.setAttribute('aria-pressed',String(on(option)))};
  for(const [key,[name,color]] of Object.entries(THEMES)){
-   const b=button('',()=>{set('theme',key);for(const option of themes.children)option.setAttribute('aria-pressed',String(option===b))},'theme');
-   b.style.background=color;b.append(text('span',name));
-   b.setAttribute('aria-pressed',String(prefs.theme===key));themes.append(b)
+   const b=swatch(name,color);b.dataset.theme=key;
+   b.onclick=()=>{set('theme',key);mark(themes,option=>option===b)};themes.append(b)
  }
- const accents=text('div','','swatches');
+ mark(themes,option=>option.dataset.theme===prefs.theme);
  for(const [color,name] of Object.entries(ACCENTS)){
-   const b=button('',()=>{set('accent',color);custom.value=color||'#f7bd83';paintAccent()},'accent'+(color?'':' auto'));
-   b.dataset.color=color;b.title=name;b.setAttribute('aria-label',name);
-   if(color)b.style.background=color;b.setAttribute('aria-pressed',String(prefs.accent===color));accents.append(b)
+   const b=swatch(name,color,color?'':'auto');b.dataset.color=color;
+   b.onclick=()=>{set('accent',color);paintAccent()};accents.append(b)
  }
- const custom=text('input','','custom');custom.type='color';custom.title='Own colour';custom.setAttribute('aria-label','Own colour');
+ const custom=text('label','','custom'),picker=text('input'),dot=text('span','','dot');
+ picker.type='color';picker.setAttribute('aria-label','Own colour');dot.innerHTML=TICK;custom.append(dot,text('span','Own'),picker);accents.append(custom);
  function paintAccent(){
-   for(const option of accents.querySelectorAll('button'))option.setAttribute('aria-pressed',String(option.dataset.color===prefs.accent));
-   custom.classList.toggle('chosen',!!prefs.accent&&!(prefs.accent in ACCENTS))
+   const own=!!prefs.accent&&!(prefs.accent in ACCENTS);
+   mark(accents,option=>option===custom?own:option.dataset.color===prefs.accent);
+   custom.removeAttribute('aria-pressed');custom.classList.toggle('chosen',own);dot.style.background=own?prefs.accent:'';picker.value=prefs.accent||'#f7bd83'
  }
- custom.value=prefs.accent||'#f7bd83';custom.oninput=()=>{set('accent',custom.value);paintAccent()};
- accents.append(custom);paintAccent();
- return [group('Background',themes),group('Accent colour',accents),
+ picker.oninput=()=>{set('accent',picker.value);paintAccent()};paintAccent();
+ return [group('Background',themes),group('Accent colour',accents,text('p','Automatic follows the cover in front on Overview, and the title you opened last.','prefLabel')),
    group('Display',pref('Cover size','covers',sizes),flag('Short titles','shortTitles'),
      pref('Animations','motion',[['full','Full'],['reduced','Reduced']]))]
 }
@@ -225,7 +245,7 @@ function trackedList(){
 }
 function trackers(){
  const box=group('Tracking',text('p','Your progress is sent while you read or listen. The token is stored on your server, for your account only.','prefLabel'));
- const content=text('div');box.append(content);
+ const content=text('div');inside(box).append(content);
  const fill=()=>{content.replaceChildren(account('anilist'),account('hardcover'));
    if(tracking.log.length)content.append(text('p','Recently tracked','prefLabel'),trackedList())};
  if(tracking&&trackingUser===by('user').textContent)fill();
@@ -280,7 +300,7 @@ function server(service,redraw){
 }
 function servers(){
  const box=group('Sync',text('p','Reading and listening positions are the same on all your devices. Connect your servers to share them both ways; the newest position wins.','prefLabel'));
- const content=text('div');box.append(content);
+ const content=text('div');inside(box).append(content);
  const poll=()=>setTimeout(async()=>{
    if(!dialog.open||!content.isConnected)return;
    try{syncing=await api('/progress',{action:'status'})}catch{}
@@ -304,7 +324,7 @@ function servers(){
 let serverData=null;
 const stacked=line=>{line.classList.add('stack');return line};
 function serverSettings(){
- const box=group('Server',text('p','Applies to everyone on this server.','prefLabel')),content=text('div');box.append(content);
+ const box=group('Server',text('p','Applies to everyone on this server.','prefLabel')),content=text('div');inside(box).append(content);
  const fill=()=>{
    if(!serverData.host){
      box.querySelector('h3').textContent='Your account';box.querySelector('p').textContent='Your library, connections and progress are your own.';
@@ -429,7 +449,7 @@ count(language(streams,'de')) > 0 ? language(streams,'de') : streams`;
  };
  const save=text('button','Save','primary');form.append(button('Preview',()=>send('preview')),save,message,preview);
  form.onsubmit=e=>{e.preventDefault();send('save')};
- box.append(form);
+ inside(box).append(form);
  const load=()=>api('/rules',{action:'load'}).then(({rules})=>{
    for(const [k,i] of Object.entries(inputs))i.value=Array.isArray(rules[k])?rules[k].join('\n'):rules[k]
  }).catch(e=>message.textContent=e.message);
@@ -448,12 +468,15 @@ const PAGES=[
  ['account','Account and server','Profiles, password and server','M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 5 0 0 1 16 0v2'],
  ['about','About','Version and updates','M12 11v6M12 7h.1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z']
 ];
+// The tiles and groups of the Settings in the iOS app.
+const TILES={appearance:'#a45ee8',home:'#f08c2e',reading:'#a2764a',listening:'#ee5a92',goals:'#e5484d',sync:'#34a853',downloads:'#2f7ef6',data:'#7d7d87',account:'#1f9fb5',about:'#5b5bd6'};
+const GROUPS=[['appearance','home'],['reading','listening','goals'],['sync','downloads','data'],['account','about']];
 let chosenPage='appearance',listed=false;
 function draw(){
  const top=dialog.querySelector('.prefPages')?.scrollTop||0,track=trackers(),sync=servers(),host=serverSettings();
  // Kept across redraws, so unsaved rules survive a change of appearance.
  if(!rules||rulesUser!==by('user').textContent){rules=releases();rulesUser=by('user').textContent;rules.load()}
- const saved=text('div'),year=text('div');saved.id='savedSettings';year.id='savedGoals';year.className='prefGroup';
+ const saved=text('div'),year=text('div');saved.id='savedSettings';year.id='savedGoals';
  savedBooks.settings(saved,year);if(!year.childElementCount)year.hidden=true;
  const language=by('sourceLang'),data=backup();
  const content={
@@ -464,17 +487,21 @@ function draw(){
    data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
      group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
    account:[host.box],
-   about:[group('AIOBooks',text('p','Version 1.3.0','prefLabel'),link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'))]
+   about:[group('AIOBooks',text('p','Version 1.4.0','prefLabel'),Object.assign(link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'),{className:'prefRow groupRow'}))]
  };
  const nav=text('nav','','prefNav'),pages=text('div','','prefPages'),pageHead=text('div','','prefHead'),title=text('h2');
- nav.setAttribute('aria-label','Settings topics');nav.append(text('h2','Settings'));
+ nav.setAttribute('aria-label','Settings topics');
+ const heading=text('div','','prefHead'),profile=button('',()=>{dialog.close();by('profileBtn').click()},'insetGroup profileCard'),who=text('span','','rowWords');
+ who.append(text('strong',by('user').textContent),text('small','Profiles'));profile.append(by('badge').cloneNode(true),who,glyph('right'));profile.querySelector('.badge').removeAttribute('id');
  const back=button('‹',()=>{listed=true;place();nav.querySelector('[aria-current=page]')?.focus()},'prefBack');back.setAttribute('aria-label','All settings');
  const shut=()=>{const b=button('×',()=>dialog.close(),'prefClose');b.setAttribute('aria-label','Close');return b};
- pageHead.append(back,title,shut());pages.append(pageHead);nav.append(shut());
+ pageHead.append(back,title,shut());pages.append(pageHead);heading.append(text('h2','Settings'),shut());nav.append(heading,profile);
+ const cards=GROUPS.map(()=>text('div','','insetGroup'));nav.append(...cards);
  const sections={};
  for(const [key,name,hint,path] of PAGES){
-   const b=button('',()=>{chosenPage=key;listed=false;place();pages.scrollTop=0},'prefTopic'),mark=glyph('link'),label=text('span');
-   mark.firstChild.setAttribute('d',path);label.append(text('strong',name),text('small',hint));b.append(mark,label);b.dataset.page=key;nav.append(b);
+   const b=button('',()=>{chosenPage=key;listed=false;place();pages.scrollTop=0},'prefTopic groupRow'),mark=glyph('link'),label=text('span','','rowWords'),tile=text('span','','iconTile');
+   mark.firstChild.setAttribute('d',path);label.append(text('strong',name),text('small',hint));
+   tile.style.setProperty('--tile',TILES[key]);tile.append(mark);b.append(tile,label,glyph('right'));b.dataset.page=key;cards[GROUPS.findIndex(keys=>keys.includes(key))].append(b);
    const section=text('div','','prefPage');section.append(...content[key]);sections[key]=section;pages.append(section)
  }
  function place(){

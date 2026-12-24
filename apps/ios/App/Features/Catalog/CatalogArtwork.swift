@@ -171,6 +171,7 @@ struct CatalogCover: View {
   var palette: (([CatalogCoverColor]) -> Void)? = nil
   var illuminate = false
   var pixelLimit = 800
+  var fixedRatio: CGFloat? = nil
   @State private var tones: [Color] = []
 
   @Environment(AppModel.self) private var model
@@ -216,7 +217,7 @@ struct CatalogCover: View {
       .fill(LinearGradient(
         colors: [Color(hue: hue, saturation: 0.48, brightness: 0.55), .black.opacity(0.95)],
         startPoint: .topLeading, endPoint: .bottomTrailing))
-      .aspectRatio(book.kind == .audio ? 1 : 0.68, contentMode: .fit)
+      .aspectRatio(fixedRatio ?? (book.kind == .audio ? 1 : 2 / 3), contentMode: .fit)
       .overlay {
         if let displayed {
           Image(uiImage: displayed).resizable().scaledToFill().transition(.opacity)

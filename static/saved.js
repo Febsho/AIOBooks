@@ -81,7 +81,8 @@ const savedBooks=(()=>{
    state.hidden.forEach(book=>hidden.add(book.id))
  });
  const language=()=>$('discoveryLanguage').value;
- const visible=book=>!hidden.has(book.id)&&(!language()||!book.lang||book.lang===language())&&
+ const isHidden=book=>hidden.has(book.id);
+ const visible=book=>!isHidden(book)&&(!language()||!book.lang||book.lang===language())&&
    (!window.prefs?.hideOwned||!window.libraryMatch?.(book));
  function button(label,action,pressed){
    const el=text('button',label,'btn');
@@ -117,16 +118,14 @@ const savedBooks=(()=>{
    return el
  }
  function detail(info,book){
-   info.querySelector('.savedTitleActions')?.remove();
-   if(!available)return;
-   const author=info.querySelector('.muted'),actions=text('div','','actions savedTitleActions');
-   actions.append(bookmark(book));author.after(actions)
+   info.querySelector('.ownActions [data-bookmark]')?.remove();
+   if(available)info.querySelector('.ownActions').append(bookmark(book))
  }
  function wishlist(root){
    if(!state.wishlist.length)return;
    const section=text('section','','shelf wishlist');
    const head=text('div','','shelfhead'),rail=text('div','','rail');
-   head.append(text('h2','Wishlist'),button('View all',()=>showCollection('Wishlist',state.wishlist)));
+   head.append(shelfHeading('Wishlist',()=>showCollection('Wishlist',()=>state.wishlist,{empty:'Your wishlist is empty.'})));
    for(const book of state.wishlist.slice(0,12))rail.append(tile(book,null,false,true));
    section.append(head,rail);root.append(section)
  }
@@ -172,14 +171,14 @@ const savedBooks=(()=>{
    if(!available)return;
    year.append(goal());
    function list(title,entries,emptyLabel,action,label,value){
-     const section=text('section','','prefGroup');
-     section.append(text('h3',title));
-     if(!entries.length)section.append(text('p',emptyLabel,'small'));
+     const section=text('section','','prefGroup'),card=text('div','','insetGroup');
+     section.append(text('h3',title,'groupTitle'),card);
+     if(!entries.length)card.append(text('p',emptyLabel,'prefLabel'));
      for(const entry of entries){
-       const row=text('div','','savedPrefRow');
+       const row=text('div','','prefRow groupRow');
        row.append(text('span',entry.name||[entry.title,entry.author].filter(Boolean).join(' · ')),
          button(label,e=>apply(e.currentTarget,action,value(entry))));
-       section.append(row)
+       card.append(row)
      }
      root.append(section)
    }
@@ -230,7 +229,7 @@ const savedBooks=(()=>{
  }
  const followed=name=>state.authors.some(entry=>entry.name.toLowerCase()===name.toLowerCase());
  const discoveryVersion=()=>JSON.stringify([available,state.hidden,state.authors]);
- return {start,refresh,news,visible,discoveryVersion,short,libraryKey,button,apply,bookmark,detail,wishlist,goal,settings,finish,finished,setAside,isFinished,finishedList,followed,hasGoal:()=>state.yearGoal>0,get available(){return available}};
+ return {start,refresh,news,visible,isHidden,completionKey,discoveryVersion,short,libraryKey,button,apply,bookmark,detail,wishlist,goal,settings,finish,finished,setAside,isFinished,finishedList,followed,hasGoal:()=>state.yearGoal>0,get available(){return available}};
 })();
 
 window.startSavedBooks=savedBooks.start;

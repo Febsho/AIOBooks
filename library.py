@@ -131,12 +131,28 @@ def _find_files(directory):
 
 
 def _title_from_folder(name):
-    value = re.sub(r'\s+\[(?:E-Book|Comic|Manga)\]$', '', name, flags=re.I)
+    value = re.sub(r'\s+\(Version \d+\)$', '', name)
+    value = re.sub(r'\s+\[(?:E-Book|Comic|Manga)\]$', '', value, flags=re.I)
     if ' - ' in value:
         author, title = value.split(' - ', 1)
         if author.strip() and title.strip():
             return title.strip(), author.strip()
     return value, ''
+
+
+def _version(directory, files, metadata, stream):
+    """What tells several copies of the same title apart: format, narrator and size."""
+    size = 0
+    virtual = {f.get('name'): f.get('size') or 0 for f in (streaming.manifest(directory) or {}).get('files', [])} if stream else {}
+    for name, _ in files:
+        try:
+            size += virtual.get(name) or (directory / name).stat().st_size
+        except OSError:
+            pass
+    formats = ' + '.join(dict.fromkeys(suffix.upper() for _, suffix in files))
+    narrator = library_tools.values(metadata).get('narrators', '').split(', ')[0][:60]
+    amount = f'{size / 1e9:.1f} GB' if size >= 1e9 else f'{max(1, round(size / 1e6))} MB' if size else ''
+    return ' · '.join(filter(None, (formats, narrator, amount, 'Streamed' if stream else '')))
 
 
 def _kind(name, files, metadata):
@@ -205,7 +221,7 @@ def _library_items(kind='', query=''):
             'kind': media_kind,
             'added': added,
             'stream': (directory/streaming.MANIFEST).is_file(),
-            'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series')},
+            'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series','publisher')},
             'cover': url_for('aio_library_cover', item_id=item_id) if cover else '',
             'files': [{'name': name, 'url': url_for('aio_library_media', item_id=item_id, file_index=i),
                        'ext': suffix}
@@ -214,6 +230,9 @@ def _library_items(kind='', query=''):
         if not item['facets'].get('series'):
             prefix=re.split(r'(?i)\s*(?:[·—–:-]\s*)?(?:\b(?:chapter|volume|vol\.|book|band|kapitel|part)\s+|#)\d+',title,1)
             if len(prefix)>1 and prefix[0].strip():item['facets']['series']=prefix[0].strip()
+        if metadata.get('publishedYear'):
+            item['facets']['year'] = str(metadata['publishedYear'])[:4]
+        item['version'] = _version(directory, files, metadata, item['stream'])
         language = metadata.get('language')
         if isinstance(language, str) and language.strip():
             item['language'] = language.strip()[:32]

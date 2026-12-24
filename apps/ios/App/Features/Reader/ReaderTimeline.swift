@@ -9,7 +9,6 @@ struct ReaderTimelinePanel: View {
   @Environment(AppModel.self) private var model
   @Environment(\.accent) private var accent
   @State private var draft: Bookmark?
-  @State private var adding = false
 
   var body: some View {
     VStack(spacing: 8) {
@@ -18,7 +17,6 @@ struct ReaderTimelinePanel: View {
           ForEach(TimelineSection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.pickerStyle(.segmented)
         Button("Add bookmark", systemImage: "plus") {
-          adding = true
           let label = "Page \(reader.page + 1)"
           draft = Bookmark(item: reader.book.id, file: reader.file, page: reader.page, count: reader.count, label: label, text: "")
         }.labelStyle(.iconOnly).buttonStyle(.glass)
@@ -27,9 +25,23 @@ struct ReaderTimelinePanel: View {
       case .chapters:
         ScrollView {
           LazyVStack(alignment: .leading) {
-            if reader.contents.starts.isEmpty {
-              if reader.indexing { ProgressView("Loading chapters") }
-              else { Text("No chapters listed").foregroundStyle(.secondary) }
+            if reader.contents.starts.isEmpty, !reader.showFiles {
+              if reader.indexing { ProgressView("Loading chapters").padding(.vertical, 12) }
+              else {
+                Text(reader.indexError ? "Chapters are unavailable right now" : "No chapters listed")
+                  .foregroundStyle(.secondary).padding(.vertical, 12)
+              }
+            }
+            // A comic or manga often keeps every chapter in its own file.
+            if reader.showFiles {
+              ForEach(reader.book.files.indices, id: \.self) { file in
+                let selected = file == reader.file
+                Button { if !selected { reader.select(file) } } label: {
+                  Label(reader.fileTitle(file), systemImage: selected ? "checkmark.circle.fill" : "book.closed")
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(6).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(selected ? accent : .primary)
+                  .accessibilityAddTraits(selected ? .isSelected : [])
+              }
             }
             ForEach(reader.contents.starts.keys.sorted(), id: \.self) { page in
               let selected = reader.chapter(at: reader.page) == page
@@ -47,7 +59,7 @@ struct ReaderTimelinePanel: View {
           LazyVStack {
             TimelineBookmarkRows(marks: model.account.bookmarks.bookmarks(of: reader.book.id),
               selected: { $0.file == reader.file && $0.page(of: reader.count) == reader.page }, jump: jump,
-              edit: { adding = false; draft = $0 },
+              edit: { draft = $0 },
               delete: { mark in model.account.change(model) { $0.remove(mark.id) } })
           }
         }.frame(maxHeight: 170)
@@ -64,6 +76,7 @@ struct ReaderTimelinePanel: View {
           .frame(height: 114)
       }
     }.sheet(item: $draft) { mark in
+      let adding = !model.account.bookmarks.bookmarks(of: mark.item).contains { $0.id == mark.id }
       BookmarkEditor(bookmark: mark, adding: adding) { note in
         model.account.change(model) {
           if adding {

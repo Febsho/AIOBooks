@@ -164,7 +164,66 @@ actor CoverCache {
       let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
       min(bitmap.width, bitmap.height) > 8
     else { return nil }
-    return UIImage(cgImage: bitmap)
+    return UIImage(cgImage: Self.trimmed(bitmap))
+  }
+
+  /// Cuts white, black or clear bars beside a cover, which would make it look smaller than the others.
+  /// A picture that merely has a plain background keeps its edges.
+  private static func trimmed(_ image: CGImage) -> CGImage {
+    let scale = min(1, 240 / Double(max(image.width, image.height)))
+    let width = Int(Double(image.width) * scale), height = Int(Double(image.height) * scale)
+    guard width > 24, height > 24 else { return image }
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+      guard let context = CGContext(
+        data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { return image }
+
+    func pixel(_ line: Int, _ place: Int, _ rows: Bool) -> [Int] {
+      let start = (rows ? line * width + place : place * width + line) * 4
+      return (0..<4).map { Int(pixels[start + $0]) }
+    }
+    /// Lines of one plain color from an edge, if a clear step to the picture follows them.
+    func bar(_ rows: Bool, _ fromEnd: Bool) -> Int {
+      let lines = rows ? height : width, length = rows ? width : height
+      let edge = pixel(fromEnd ? lines - 1 : 0, length / 2, rows)
+      let plain = edge[3] < 12 || edge[0...2].allSatisfy { $0 > 238 } || edge[0...2].allSatisfy { $0 < 16 }
+      guard plain else { return 0 }
+      func different(_ line: Int, by step: Int) -> Double {
+        let count = (0..<length).count { place in
+          zip(pixel(line, place, rows), edge).contains { abs($0 - $1) > step }
+        }
+        return Double(count) / Double(length)
+      }
+      for depth in 0..<(lines * 2 / 5) {
+        let line = fromEnd ? lines - 1 - depth : depth
+        guard different(line, by: 14) > 0.02 else { continue }
+        // Scaling blurs the step over a line or two.
+        let inside = min(lines - 1, max(0, fromEnd ? line - 2 : line + 2))
+        return different(inside, by: 24) > 0.6 ? depth : 0
+      }
+      return 0
+    }
+    let sides = (bar(false, false), bar(false, true)), ends = (bar(true, false), bar(true, true))
+    var frame = CGRect(x: 0, y: 0, width: width, height: height)
+    if min(sides.0, sides.1) * 60 > width {
+      frame.origin.x = CGFloat(sides.0 + 1)
+      frame.size.width -= CGFloat(sides.0 + sides.1 + 2)
+    }
+    if min(ends.0, ends.1) * 60 > height {
+      frame.origin.y = CGFloat(ends.0 + 1)
+      frame.size.height -= CGFloat(ends.0 + ends.1 + 2)
+    }
+    guard frame.size != CGSize(width: width, height: height), (0.5...1.6).contains(frame.width / frame.height)
+    else { return image }
+    let x = CGFloat(image.width) / CGFloat(width), y = CGFloat(image.height) / CGFloat(height)
+    return image.cropping(to: CGRect(x: frame.minX * x, y: frame.minY * y, width: frame.width * x,
+                                     height: frame.height * y).integral) ?? image
   }
   func storageBytes() -> Int64 { Self.storageBytes(in: directory) }
 
@@ -262,7 +321,7 @@ struct CoverView: View {
         ], startPoint: .topLeading, endPoint: .bottomTrailing)
     )
     .aspectRatio(
-      fixedRatio ?? size.map { $0.width / $0.height } ?? (kind == .audio ? 1 : 0.68), contentMode: .fit
+      fixedRatio ?? size.map { $0.width / $0.height } ?? (kind == .audio ? 1 : 2 / 3), contentMode: .fit
     )
     .overlay {
       if let loaded, loaded.0 == path {

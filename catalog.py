@@ -342,7 +342,7 @@ _pending={}
 _themes=[
     ('Time Loops & Second Chances','Zeitreise','time travel'),
     ('Just One More Night','Psychothriller','psychological thrillers'),
-    ('Nordic Noir','Nordic Noir','scandinavian mysteries'),
+    ('Nordic Noir','Nordic Noir','noir fiction'),
     ('The Ocean Below','Tiefsee','oceans'),
     ('Secrets of Old Houses','Familiengeheimnis','family secrets'),
     ('In the Footsteps of Gods','Mythologie','mythology'),

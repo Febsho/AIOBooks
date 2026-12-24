@@ -29,6 +29,8 @@ import androidx.compose.material3.Text
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -81,12 +83,6 @@ private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) =
         }
     }
 
-private fun added(item: LibraryItem): LocalDate {
-    val stamp = item.added.toDouble()
-    val millis = if (stamp > 1e11) stamp else stamp * 1000
-    return java.time.Instant.ofEpochMilli(millis.toLong()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-}
-
 @Composable
 fun OverviewView(model: AppModel, insets: PaddingValues) {
     val greeting = when (LocalTime.now().hour) {
@@ -96,10 +92,27 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
         else -> "Good evening"
     }
     val layout = overviewLayout(model)
-    val recent = model.library.filter { (!model.offline || model.local(it.id) != null) && !model.saved.isSetAside(it) &&
-        model.positions[it.id]?.let { p -> p.reset != true } == true }
-        .sortedByDescending { model.positions[it.id]?.at ?: 0 }.take(8)
-    val report = model.activity.report(ActivityHistory.Range.week, model.library, model.positions)
+    val available = model.library.filter { !model.offline || model.local(it.id) != null }
+    val lastActivity = available.mapNotNull { item ->
+        model.positions[item.id]?.takeUnless { it.reset == true || model.saved.isSetAside(item) }
+            ?.let { model.works.key(item) to it.at }
+    }.groupBy({ it.first }, { it.second }).mapValues { (_, times) -> times.max() }
+    val continuing = model.works.collapse(available).filter { model.works.key(it) in lastActivity }
+        .sortedByDescending { lastActivity[model.works.key(it)] }
+    val recent = continuing.take(8)
+    val ringVisible = "continue" !in layout.hidden && recent.isNotEmpty()
+    val position = rememberSaveable(recent.map { it.id }, saver = listSaver(
+        save = { listOf(it.value) }, restore = { Animatable(it.first() as Float) },
+    )) { Animatable(0f) }
+    val index by remember(position, recent.size) {
+        derivedStateOf { if (recent.isEmpty()) 0 else ringFront(position.value, recent.size) }
+    }
+    SideEffect {
+        if (model.router.tab == AppTab.overview && model.router.top.route == null) {
+            model.overviewCover = recent.getOrNull(index)?.cover?.takeIf { ringVisible }
+        }
+    }
+    val report = model.activityReport(ActivityHistory.Range.week)
     val today = report.days.lastOrNull()?.totals?.seconds ?: 0.0
     Page(insets, horizontal = 0) {
         item {
@@ -111,8 +124,9 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
         for (section in layout.order.filterNot { it in layout.hidden }) when (section) {
         "continue" -> {
         if (recent.isNotEmpty()) item("hero") {
-            val position = remember(recent.map { it.id }) { Animatable(0f) }
-            val index by remember(position) { derivedStateOf { ringFront(position.value, recent.size) } }
+            ShelfHeading("Continue", {
+                model.router.push(Route.Page("Continue") { ShelfGrid(model, continuing.map(::libraryRow), it, "overview/continue", true) })
+            }, Modifier.padding(horizontal = 16.dp))
             val item = recent[index]
             val source = "overview/hero/${item.id}"
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -132,16 +146,10 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                     val done = (model.positions[item.id]?.done ?: 0.0).coerceIn(0.0, 1.0)
                     Secondary("${item.author.ifEmpty { "Unknown author" }}  •  ${rounded(done * 100)}% complete")
                 }
-                val accent = LocalAccent.current
-                GlassSurface(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(CircleShape)
-                    .background(accent.copy(alpha = .24f)).clickable { model.open(item, source) }, CircleShape) {
-                    Row(Modifier.fillMaxWidth().height(54.dp), Arrangement.Center, Alignment.CenterVertically) {
-                        Icon(if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook, null,
-                            tint = Color.White)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (item.kind == BookKind.audio) "Continue listening" else "Continue reading",
-                            color = Color.White, fontWeight = FontWeight.SemiBold)
-                    }
+                GlassButton({ model.open(item, source) }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                    prominent = true) {
+                    Icon(if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook, null)
+                    Text(if (item.kind == BookKind.audio) "Continue listening" else "Continue reading")
                 }
             }
         }
@@ -201,57 +209,44 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
             }
         }
         "recent" -> {
-        val items = model.library.sortedWith(compareByDescending<LibraryItem> { it.added }.thenBy { it.id }).take(12)
-        if (items.isNotEmpty()) item("recent") {
-            val month = model.library.count { added(it).let { d -> d.year == LocalDate.now().year && d.month == LocalDate.now().month } }
-            Column(Modifier.rise(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth().clickable { model.router.showLibrary() }.padding(horizontal = 16.dp).heightIn(min = 44.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("Recently added", Modifier.weight(1f), style = Theme.shelfHeading)
-                    Text(if (month > 0) "$month this month" else "All ${model.library.size}", style = Theme.bookCaption,
-                        color = LocalAccent.current)
-                    Icon(Icons.Default.ChevronRight, null, Modifier.size(18.dp))
-                }
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Bottom) {
-                    items(items, key = { it.id }) { item ->
-                        val source = "overview/recent/${item.id}"
-                        model.Cover(item.cover, item.title, item.author, item.kind,
-                            Modifier.width(if (item.kind == BookKind.audio) 118.dp else 80.dp)
-                                .clickable { model.open(item, source) }, source)
-                    }
-                }
-            }
-        }
+        val items = model.works.collapse(available).sortedWith(compareByDescending<LibraryItem> {
+            model.works.versions(it).maxOfOrNull { version -> epochMillis(version.added) } ?: 0L
+        }.thenBy { it.id })
+        if (items.isNotEmpty()) item("recent") { OverviewShelf(model, "Recently added", items) }
         }
         "wishlist" -> if (!model.saved.state?.wishlist.isNullOrEmpty()) item("wishlist") { WishlistShelf(model) }
         "next" -> {
-            val candidates = model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }
-            val next = (recent + model.library.filter(model.saved::isFinished)).mapNotNull { nextInSeries(it, candidates) }
+            val candidates = model.works.collapse(model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) })
+            val next = (continuing + model.workLibrary.filter(model.saved::isFinished)).mapNotNull { nextInSeries(it, candidates) }
                 .filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }.distinctBy { it.id }
             if (next.isNotEmpty()) item("next") { OverviewShelf(model, "Up next in series", next) }
         }
         "downloads" -> item("downloads") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Heading("Downloads")
+                    ShelfHeading("Downloads", {
+                        model.router.push(Route.Page("Downloads") { padding ->
+                            val rows = model.titles.values.filter { it.complete }.sortedByDescending { it.downloadedAt }.map { it.item }
+                            ShelfGrid(model, model.works.collapse(rows).map(::libraryRow), padding, "overview/downloads", libraryBacked = true, downloadedOnly = true)
+                        })
+                    })
                     Secondary("${model.titles.values.count { it.complete }} available offline")
                 }
                 GlassButton({ model.router.push(Route.Page("Downloads manager") { DownloadsManager(model, it) }) }) { Text("Manage") }
             }
-            val downloaded = model.titles.values.filter { it.complete }.sortedByDescending { it.downloadedAt }.take(8).map { it.item }
+            val downloaded = model.works.collapse(model.titles.values.filter { it.complete }.sortedByDescending { it.downloadedAt }.map { it.item })
             if (downloaded.isNotEmpty()) OverviewShelf(model, null, downloaded)
         }
         "collections" -> item("collections") { CollectionsShelf(model, Modifier.padding(horizontal = 16.dp)) }
         "finished" -> {
-            val finished = model.library.filter(model.saved::isFinished).sortedByDescending { model.positions[it.id]?.at ?: 0 }.take(12)
+            val finished = model.works.collapse(available).filter(model.saved::isFinished).sortedByDescending { model.positions[it.id]?.at ?: 0 }
             if (finished.isNotEmpty()) item("finished") { OverviewShelf(model, "Finished", finished) }
         }
         "library" -> item("library") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Heading("My Library")
-                    Secondary("${model.library.size} titles")
+                    ShelfHeading("My Library", { model.router.showLibrary() })
+                    Secondary("${model.workLibrary.size} titles")
                 }
                 GlassButton({ model.router.showLibrary() }) { Text("Open") }
             }
@@ -309,15 +304,9 @@ internal fun OverviewEditor(model: AppModel, close: () -> Unit) {
 
 @Composable
 private fun OverviewShelf(model: AppModel, heading: String?, books: List<LibraryItem>) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        heading?.let { Heading(it, Modifier.padding(horizontal = 16.dp)) }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(books, key = { it.id }) { book ->
-                val source = "overview/${heading ?: "downloads"}/${book.id}"
-                model.Tile(book.title, book.author, book.cover, book.kind, source, Modifier.width(110.dp)) { model.open(book, source) }
-            }
-        }
-    }
+    val rows = books.map(::libraryRow)
+    if (heading == null) model.BookRailTiles(rows.take(8), "overview/downloads")
+    else model.BookRail(heading, rows, "overview", preview = 12, libraryBacked = true)
 }
 
 /** Stacked reading and listening columns; tapping one shows its numbers underneath. */
@@ -433,7 +422,7 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
     var table by remember { mutableStateOf(false) }
     var yearly by remember { mutableStateOf(false) }
     val ranges = ActivityHistory.Range.entries
-    val report = model.activity.report(ranges[range], model.library, model.positions)
+    val report = model.activityReport(ranges[range])
     val total = report.totals
     Page(insets) {
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
@@ -534,8 +523,9 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
                             val source = "statistics/top/${item.id}"
                             Row(Modifier.clickable { model.open(item, source) },
                                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(38.dp), source)
-                                Meter(title.title, title.seconds, most, note, Modifier.weight(1f))
+                                model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(38.dp), source, ratio = .70f)
+                                val count = model.works.versions(item).size
+                                Meter(title.title, title.seconds, most, if (count > 1) "$note · $count versions" else note, Modifier.weight(1f))
                             }
                         }
                     }

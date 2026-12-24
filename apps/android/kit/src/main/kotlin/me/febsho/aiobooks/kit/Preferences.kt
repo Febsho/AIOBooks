@@ -62,7 +62,10 @@ data class HomeLayout(val order: List<String> = homeSections, val hidden: List<S
 data class LibraryLayout(val view: String = "grid", val sort: String = "recent", val group: String = "")
 
 @Serializable
-data class UserCollection(val name: String, val items: List<String>, val created: Long)
+data class UserCollection(
+    val name: String, val items: List<String> = emptyList(), val created: Long = 0,
+    val icon: String? = null, val rule: SmartRule? = null,
+)
 
 @Serializable
 data class TitleSettings(val font: Int? = null, val speed: Double? = null)

@@ -665,3 +665,24 @@ private func stubBody(_ request: URLRequest) throws -> JSONObject? {
     _ = try await restored.validateSession()
     #expect(try #require(store.load(origin: origin + "\ntest")).expiresAt.timeIntervalSinceNow > 399 * 86_400)
 }
+
+@Test func conflictSaysThatTheTitleExists() async throws {
+    let host = "conflict.example"
+    StubProtocol.register(host) { request in
+        if request.url?.path.hasSuffix("/login") == true {
+            return .init(status: 200, headers: ["Set-Cookie": "sid=fixture; Secure; HttpOnly; Max-Age=3600"], body: #"{"username":"test"}"#)
+        }
+        // Any wording: the flag decides.
+        return request.url?.path.hasSuffix("review") == true
+            ? .init(status: 409, headers: [:], body: #"{"error":"Already there","exists":true}"#)
+            : .init(status: 409, headers: [:], body: #"{"error":"Busy"}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host)
+    try await client.login(username: "test", password: "example")
+    let selection = ReleaseSelection(id: "r")
+    await #expect(throws: ClientError.exists("Already there")) { try await client.reviewDownload(selection) }
+    await #expect(throws: ClientError.http(status: 409, message: "Busy")) {
+        try await client.startDownload(selection, reviewID: "x", allowFallback: false)
+    }
+}

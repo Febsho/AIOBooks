@@ -194,16 +194,20 @@ class SourceState {
         searching = true
         loadingMore = false
         try {
-            coroutineScope {
-                launch { indexers(book, language, chapter, model) }
-                if (book.kind == BookKind.manga || book.kind == BookKind.comic) launch {
-                    try {
-                        val entries = model.client.aidokuSources().entries
-                        feeds(entries.map { Feed(it, 0) }, book, language, chapter, model)
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { if (!model.expired(e)) warn("Manga sources · " + errorMessage(e)) }
+            val complete = kotlinx.coroutines.withTimeoutOrNull(60_000) {
+                coroutineScope {
+                    launch { indexers(book, language, chapter, model) }
+                    if (book.kind == BookKind.manga || book.kind == BookKind.comic) launch {
+                        try {
+                            val entries = model.client.aidokuSources().entries
+                            feeds(entries.map { Feed(it, 0) }, book, language, chapter, model)
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { if (!model.expired(e)) warn("Manga sources · " + errorMessage(e)) }
+                    }
                 }
+                true
             }
+            if (complete != true) warn("Some sources took too long to respond.")
         } finally { searching = false }
     }
 
@@ -229,8 +233,10 @@ class SourceState {
         val next = moreFeeds
         moreFeeds = emptyList()
         loadingMore = true
-        try { feeds(next, book, language, chapter, model) }
-        finally { loadingMore = false }
+        try {
+            if (kotlinx.coroutines.withTimeoutOrNull(60_000) { feeds(next, book, language, chapter, model) } == null)
+                warn("Some sources took too long to respond.")
+        } finally { loadingMore = false }
     }
 
     private suspend fun feeds(all: List<Feed>, book: Book, language: String, chapter: String, model: AppModel) {
@@ -264,19 +270,23 @@ class SourceState {
         menuWarnings = emptyList()
         menuBusy = true
         try {
-            coroutineScope {
-                launch {
-                    try { known = model.client.chapterList(book.id).numbers.mapNotNull(::normalize).toSet() }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { if (!model.expired(e)) menuWarn("chapter list") }
-                }
-                try {
-                    for (group in model.client.aidokuSources().entries.chunked(3)) coroutineScope {
-                        group.forEach { source -> launch { menu(source, book, language, model) } }
+            val complete = kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                coroutineScope {
+                    launch {
+                        try { known = model.client.chapterList(book.id).numbers.mapNotNull(::normalize).toSet() }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { if (!model.expired(e)) menuWarn("chapter list") }
                     }
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { if (!model.expired(e)) menuWarn(errorMessage(e)) }
+                    try {
+                        for (group in model.client.aidokuSources().entries.chunked(3)) coroutineScope {
+                            group.forEach { source -> launch { menu(source, book, language, model) } }
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { if (!model.expired(e)) menuWarn(errorMessage(e)) }
+                }
+                true
             }
+            if (complete != true) menuWarn("Some chapter sources took too long to respond.")
         } finally { menuBusy = false }
     }
 
@@ -298,8 +308,11 @@ class SourceState {
     }
 }
 
-fun transferLabel(release: Release, catalog: CatalogController): String {
-    val job = catalog.job(release) ?: return if (catalog.transferBusy(release)) "Connecting …" else "Download"
+fun transferLabel(release: Release, catalog: CatalogController, another: Boolean = false): String {
+    val job = catalog.job(release)
+    if (catalog.transferBusy(release) && job == null) return "Connecting …"
+    if (another && job?.active != true) return "Add as another version"
+    if (job == null) return "Download"
     if (!job.active) return if (job.committed == true) "Saved ✓" else "Try again"
     job.progress?.let { return "${Math.round(it)} % ↓" }
     return if (job.detail.startsWith("NZB")) "Fetching NZB …" else "Connecting …"
@@ -339,7 +352,9 @@ fun LazyListScope.sourcePanel(
     selected: String, pick: (String) -> Unit,
     rescan: () -> Unit, more: () -> Unit, review: (ReleaseRow) -> Unit,
 ) {
-    if (book.kind == BookKind.manga) item("chapters") { ChapterMenuGrid(model, state, selected, pick, review) }
+    if (book.kind == BookKind.manga && (state.menuBusy || state.chapterNumbers(false).isNotEmpty() || state.specials.isNotEmpty())) {
+        item("chapters") { ChapterMenuGrid(model, state, selected, pick, review, model.owned(book) != null) }
+    }
     item("sources-heading") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Heading("Sources", Modifier.weight(1f))
@@ -380,14 +395,14 @@ fun LazyListScope.sourcePanel(
         else Secondary(if (state.rows.isEmpty()) "No matching releases. Try another search."
             else "Check filters or show uncertain matches.")
     }
-    items(rows, key = { it.id }) { row -> ReleaseCard(model, row, review) }
+    items(rows, key = { it.id }) { row -> ReleaseCard(model, row, review, model.owned(book) != null) }
     if (state.hasMore || state.loadingMore) item("sources-more") {
         GlassButton(more, enabled = !state.busy) { Text("Load more chapters") }
     }
 }
 
 @Composable
-private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -> Unit) {
+private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -> Unit, another: Boolean) {
     Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(row.displayTitle, fontWeight = FontWeight.SemiBold)
         Text(row.summary, style = Theme.caption, color = Theme.secondary)
@@ -404,8 +419,8 @@ private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -
                 if (job.active) JobProgress(job)
             }
             GlassButton({ review(row) }, prominent = true,
-                enabled = !model.catalog.transferBusy(release) && job?.committed != true) {
-                Text(transferLabel(release, model.catalog))
+                enabled = !model.catalog.transferBusy(release) && (another || job?.committed != true)) {
+                Text(transferLabel(release, model.catalog, another))
             }
         }
     }
@@ -414,7 +429,7 @@ private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChapterMenuGrid(model: AppModel, state: SourceState, selected: String, pick: (String) -> Unit,
-    review: (ReleaseRow) -> Unit) {
+    review: (ReleaseRow) -> Unit, another: Boolean) {
     var newest by remember { mutableStateOf(false) }
     var index by remember(model.theme.language) { mutableIntStateOf(0) }
     val numbers = state.chapterNumbers(newest)
@@ -446,15 +461,16 @@ private fun ChapterMenuGrid(model: AppModel, state: SourceState, selected: Strin
         }
         state.specials.forEach { row ->
             val release = row.release ?: return@forEach
-            GlassButton({ review(row) }, Modifier.fillMaxWidth(),
-                enabled = !model.catalog.transferBusy(release) && model.catalog.job(release)?.committed != true) {
-                Text(row.title, Modifier.weight(1f))
-                Text(transferLabel(release, model.catalog))
+            Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(row.title)
+                GlassButton({ review(row) },
+                    enabled = !model.catalog.transferBusy(release) && (another || model.catalog.job(release)?.committed != true)) {
+                    Text(transferLabel(release, model.catalog, another))
+                }
             }
         }
         if (numbers.isNotEmpty()) Secondary("${numbers.size} chapters")
         if (state.menuBusy) Secondary("Loading …")
-        else if (numbers.isEmpty()) Secondary("No chapter list available yet.")
         if (state.menuWarnings.isNotEmpty()) Secondary("Unavailable: " + state.menuWarnings.joinToString(", "))
     }
 }
@@ -472,18 +488,27 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
     var fallback by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     var files by remember { mutableStateOf(false) }
+    var showing by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { showing = false } }
     val allowsFallback = book.kind != BookKind.manga && release.source.startsWith("Usenet")
-    val selection = remember { ReleaseSelection(release.id, book.id, language) }
+    val owned = model.owned(book) != null
+    var alreadyExists by remember(release.id) { mutableStateOf(false) }
+    val another = owned || alreadyExists
+    val selection = ReleaseSelection(release.id, book.id, language, another = another)
 
-    LaunchedEffect(retry) {
+    LaunchedEffect(retry, selection) {
         result = null
         failure = null
         fallback = false
         try {
-            val check = model.client.reviewDownload(selection)
-            if (check.reviewId.isEmpty()) failure = "Invalid server response" else result = check
+            val check = kotlinx.coroutines.withTimeoutOrNull(60_000) { model.client.reviewDownload(selection) }
+            if (check == null) failure = "The release check took too long."
+            else if (check.reviewId.isEmpty()) failure = "Invalid server response" else result = check
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (!model.expired(e)) failure = errorMessage(e) }
+        catch (e: ClientError.http) {
+            if (e.status == 409 && e.exists && !selection.another) alreadyExists = true
+            else { model.expired(e); failure = errorMessage(e) }
+        } catch (e: Exception) { model.expired(e); failure = errorMessage(e) }
     }
 
     val mismatches = result?.fields.orEmpty().filter { it.verdict == "mismatch" }.map { it.field }
@@ -506,10 +531,10 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
 
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(Color(0xff0e0e10)).systemBarsPadding()) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                GlassIconButton(Icons.Default.ArrowBack, "Back", dismiss, Modifier.align(Alignment.CenterStart))
-                Text("Before downloading", Modifier.align(Alignment.Center), fontWeight = FontWeight.SemiBold)
-                GlassIconButton(Icons.Default.Close, "Close", dismiss, Modifier.align(Alignment.CenterEnd))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassIconButton(Icons.Default.ArrowBack, "Back", dismiss)
+                Text("Before downloading", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -605,10 +630,26 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
                         check == null -> GlassButton({}, prominent = true, enabled = false) { Text("Checking release …") }
                         else -> GlassButton({
                             submitted = true
-                            model.catalog.submit(release, selection, check.reviewId, allowsFallback && fallback, model)
-                            dismiss()
+                            model.catalog.submit(release, selection, check.reviewId, allowsFallback && fallback, model) { error ->
+                                submitted = false
+                                when {
+                                    !showing -> error?.let(model::report)
+                                    error == null -> dismiss()
+                                    error is ClientError.http && error.status == 409 && error.exists && !selection.another ->
+                                        alreadyExists = true
+                                    else -> {
+                                        model.expired(error)
+                                        failure = errorMessage(error)
+                                    }
+                                }
+                            }
                         }, prominent = true, enabled = !submitted && !model.catalog.transferBusy(release)) {
-                            Text(if (verdict.risky) "Download anyway ↓" else "Confirm download ↓")
+                            Text(when {
+                                submitted -> "Submitting…"
+                                selection.another -> "Add as another version"
+                                verdict.risky -> "Download anyway ↓"
+                                else -> "Confirm download ↓"
+                            })
                         }
                     }
                 }
