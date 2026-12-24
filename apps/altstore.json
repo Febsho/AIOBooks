@@ -10,6 +10,14 @@
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
       "versions": [
         {
+          "version": "1.6.0",
+          "date": "2026-12-24",
+          "localizedDescription": "- Manga chapters are picked from a searchable dropdown, both for missing chapters and in the details; more chapters are found\n- Long-press a manga or your own folder for more options, and open its details from there\n- Make your own folders for comics and books\n- Rate books, audiobooks and comics; ratings show up in Statistics\n- Statistics can be filtered by audiobooks, books, comics and manga; entries can be removed and covers stay after deletion; fixed the jumping tile on All time\n- Arrange or hide library sections such as the wishlist\n- Next up for books and comics in the Overview\n- Downloads get matching metadata and covers automatically\n- Admins see server storage and load and can make other users admins\n- Better search results and simpler source descriptions; the release formatter and regex options are gone\n- Android now runs on Android 11 and newer (before: Android 13)\n- Self-hosted servers need to be updated to get all new features",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.6.0/AIOBooks-iOS.ipa",
+          "size": 6784618,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.5.0",
           "date": "2026-12-24",
           "localizedDescription": "Accounts: register from the sign-in screen, the host approves new users. Change your username and password. Profiles are fully separate.\nManga: chapters of a series are kept in one folder with their own covers and AniList matching.\nCovers for books and manga are found automatically; your own choice always wins.\niPad and Android tablets: adaptive layouts.\niOS: Spotlight search for your library.\nUpdate your server to the current image before using the new account features.",
