@@ -3,6 +3,7 @@ package me.febsho.aiobooks.feature.library
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.material3.Icon
@@ -10,6 +11,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +28,7 @@ import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.feature.catalog.WishlistShelf
+import me.febsho.aiobooks.feature.reader.BookmarkSheet
 import me.febsho.aiobooks.shell.*
 
 private val kinds = listOf<BookKind?>(null, BookKind.audio, BookKind.ebook, BookKind.comic, BookKind.manga)
@@ -33,10 +38,16 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
     var kind by remember(model.router.libraryVisit) { mutableStateOf(model.router.libraryKind) }
     var query by remember { mutableStateOf("") }
     var downloaded by remember(model.router.libraryVisit) { mutableStateOf(false) }
-    var sort by remember(model.router.libraryVisit) { mutableIntStateOf(0) }
+    val configuration = model.preferences.value<LibraryLayout>("library") ?: LibraryLayout()
+    val view = configuration.view.takeIf { it in listOf("grid", "list", "shelves") } ?: "grid"
+    val sort = configuration.sort
+    val group = configuration.group.ifBlank { if (view == "shelves") "series" else "" }
+    fun configure(next: LibraryLayout) = model.preferences.put("library", next)
     var facet by remember(model.router.libraryVisit) { mutableStateOf("") }
     var deleting by remember { mutableStateOf<LibraryItem?>(null) }
     var details by remember { mutableStateOf<LibraryItem?>(null) }
+    var collection by remember { mutableStateOf<LibraryItem?>(null) }
+    var bookmark by remember { mutableStateOf<LibraryItem?>(null) }
     /** Stops anything that could write over the new state first. A null mark resets the progress. */
     fun change(item: LibraryItem, mark: Position?) {
         model.scope.launch {
@@ -52,24 +63,23 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         }
     }
     fun position(item: LibraryItem) = model.positions[item.id]?.takeIf { it.reset != true }
-    fun groups(item: LibraryItem): List<String> {
-        val raw = when (sort) {
-            2 -> item.author
-            3 -> item.facets["series"].orEmpty()
-            4 -> item.facets["genres"].orEmpty()
-            else -> ""
-        }
-        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-    }
     val matches = model.library.filter { item ->
         (kind == null || item.kind == kind) && (!(downloaded || model.offline) || model.local(item.id) != null) &&
             (query.isBlank() || "${item.title} ${item.author} ${item.folder}".contains(query.trim(), true))
     }
-    val facets = matches.flatMap(::groups).distinct().sortedBy { it.lowercase() }
-    val items = matches.filter { facet !in facets || facet in groups(it) }.let { list ->
-        if (sort == 0) list.sortedByDescending { position(it)?.at ?: 0 }
-        else list.sortedWith(compareBy<LibraryItem> { groups(it).firstOrNull()?.lowercase().orEmpty() }.thenBy { it.title.lowercase() })
-    }
+    val facets = matches.map { libraryGroup(it, group) }.filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
+    val items = sortLibrary(matches.filter { facet !in facets || facet == libraryGroup(it, group) }, sort, model.positions)
+    fun actions(item: LibraryItem, source: String): List<BookAction> = listOf(
+        BookAction(if (item.kind == BookKind.audio) "Play" else "Open",
+            if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook) { model.open(item, source) },
+        BookAction("View details", Icons.Default.Info) { details = item },
+        BookAction("Collections", Icons.Default.CollectionsBookmark) { collection = item },
+        BookAction("Bookmarks", Icons.Default.Bookmark) { bookmark = item },
+        model.finishAction(item),
+    ) + model.downloadActions(item) + listOfNotNull(
+        BookAction("Edit metadata", Icons.Default.Edit, enabled = !model.offline) { model.router.push(Route.editor(item.id)) },
+        BookAction("Reset progress", Icons.Default.Replay) { change(item, null) }.takeIf { position(item) != null },
+        BookAction("Delete from library", Icons.Default.Delete, destructive = true, enabled = !model.offline) { deleting = item })
     val connected = listOf(TrackerService.anilist to "AniList", TrackerService.hardcover to "Hardcover")
         .filter { !model.tracking.overview?.accounts?.get(it.first.rawValue).isNullOrEmpty() }
     var tracker by remember(model.router.libraryVisit) { mutableStateOf<TrackerService?>(null) }
@@ -98,7 +108,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
             }
         }
         else PullToRefreshBox(model.loadingLibrary, { model.scope.launch { model.refreshLibrary() } }, Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Adaptive(when (model.theme.prefs.covers) {
+        LazyVerticalGrid(if (view != "grid") GridCells.Fixed(1) else GridCells.Adaptive(when (model.theme.prefs.covers) {
             "small" -> 110.dp
             "large" -> 170.dp
             else -> 145.dp
@@ -108,17 +118,27 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SearchField(query, { query = it }, "Find a title or author")
                     filterChips()
-                    val sorts = listOf("Recently opened", "Title A–Z", "Author", "Series", "Genre")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Secondary("${items.size} ${if (items.size == 1) "title" else "titles"}", Modifier.weight(1f))
-                        DropDown(sorts[sort], sorts, sort) { sort = it; facet = "" }
+                    val views = listOf("grid", "list", "shelves")
+                    val sorts = listOf("recent" to "Recently opened", "added" to "Recently added", "title" to "Title",
+                        "author" to "Author", "progress" to "Progress")
+                    val groups = listOf("" to "No grouping", "author" to "Author", "series" to "Series", "genres" to "Genres")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Secondary("${items.size} titles", Modifier.weight(1f))
+                        ViewSwitch(views.indexOf(view)) { configure(configuration.copy(view = views[it])) }
+                        GlassMenuButton(Icons.Default.SwapVert, "Sort and group",
+                            sorts.map { (key, name) -> BookAction(name, checked = key == sort) { configure(configuration.copy(sort = key)) } } +
+                                groups.map { (key, name) ->
+                                    BookAction(if (key.isEmpty()) name else "Group by ${name.lowercase()}", checked = key == group) {
+                                        configure(configuration.copy(group = key)); facet = ""
+                                    }
+                                })
                     }
                     if (facets.isNotEmpty()) DropDown(facet.ifEmpty { "All groups" }, listOf("All groups") + facets,
-                            facets.indexOf(facet) + 1) { facet = if (it == 0) "" else facets[it - 1] }
+                        facets.indexOf(facet) + 1) { facet = if (it == 0) "" else facets[it - 1] }
                     if (model.offline) Secondary("Offline. Showing downloaded titles.")
                     model.libraryError?.let { Secondary(it) }
                     val resume = items.firstOrNull { (position(it)?.done ?: 1.0) < .95 }
-                    if (query.isBlank() && sort == 0 && resume != null) GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
+                    if (query.isBlank() && sort == "recent" && resume != null) GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
                         val source = "resume/${resume.id}"
                         Row(Modifier.fillMaxWidth().clickable { model.open(resume, source) }.padding(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -134,6 +154,9 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                     }
                 }
             }
+            if (kind == null && !downloaded && query.isBlank()) item("collections", span = { GridItemSpan(maxLineSpan) }) {
+                CollectionsShelf(model)
+            }
             if (kind == null && !downloaded && query.isBlank() && !model.saved.state?.wishlist.isNullOrEmpty()) {
                 item("wishlist", span = { GridItemSpan(maxLineSpan) }) { WishlistShelf(model, horizontal = 0) }
             }
@@ -144,54 +167,29 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                     else GlassButton({ model.router.select(AppTab.discovery) }) { Text("Open Discovery") }
                 }
             }
-            items(items, key = { it.id }) { item ->
-                val source = "library/${item.id}"
-                val mark = position(item)
-                val actions = listOf(
-                    BookAction(if (item.kind == BookKind.audio) "Play" else "Open",
-                        if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook) { model.open(item, source) },
-                    BookAction("View details", Icons.Default.Info) { details = item },
-                ) + model.downloadActions(item) + listOfNotNull(
-                    BookAction("Edit metadata", Icons.Default.Edit, enabled = !model.offline) {
-                        model.router.push(Route.editor(item.id))
-                    },
-                    BookAction("Mark as finished", Icons.Default.Check) {
-                        change(item, Position(done = 1.0, file = maxOf(0, item.files.size - 1), fileDone = true, value = 0.0))
-                    }.takeIf { (mark?.done ?: 0.0) < .95 },
-                    BookAction("Reset progress", Icons.Default.Replay) { change(item, null) }.takeIf { mark != null },
-                    BookAction("Delete from library", Icons.Default.Delete, destructive = true,
-                        enabled = !model.offline) { deleting = item })
-                GlassContextMenu(actions, Modifier.rise(lazyCell = true), onClick = { model.open(item, source) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box {
-                            model.Cover(item.cover, item.title, item.author, item.kind, Modifier.fillMaxWidth(), source)
-                            var menu by remember { mutableStateOf(false) }
-                            Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
-                                GlassMenu(menu, { menu = false }, actions) {
-                                    Box(Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f))
-                                        .clickable { menu = true }, contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.MoreHoriz, "Actions for ${item.title}", Modifier.size(20.dp), tint = Color.White)
-                                    }
+            val shelves = items.groupBy { libraryGroup(it, group).ifBlank { "Other titles" } }
+            if (view == "shelves") {
+                shelves.forEach { (name, books) ->
+                    item("shelf/$name") {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Heading(name)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(books, key = { it.id }) { item ->
+                                    val source = "library/shelf/${item.id}"
+                                    LibraryCard(model, item, source, actions(item, source), position(item),
+                                        Modifier.width(122.dp), stacked = group == "series" && books.size > 1)
                                 }
                             }
-                            if (model.local(item.id) != null) Icon(Icons.Default.ArrowCircleDown, "Downloaded",
-                                Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = .7f), CircleShape),
-                                tint = Color.White)
                         }
-                        model.fractions[item.id]?.let { LinearProgressIndicator({ it.toFloat() }, Modifier.fillMaxWidth()) }
-                        model.downloadErrors[item.id]?.let { Secondary(it) }
-                        Text(item.title, style = Theme.bookCaption, fontSize = 17.sp, lineHeight = 22.sp, color = Color.White, maxLines = 4)
-                        Secondary(groups(item).firstOrNull() ?: item.author.ifEmpty { "Unknown author" }, lines = 2)
-                        val detail = mark?.let { p ->
-                            when {
-                                p.done >= .95 -> "✓ Finished"
-                                item.kind == BookKind.audio -> clock(p.value ?: 0.0)
-                                p.value != null -> "Page ${p.value!!.toInt() + 1}"
-                                else -> "${(p.done * 100).toInt()}%"
-                            }
-                        }
-                        Text(listOfNotNull(item.kind.singular(), detail).joinToString(" · "), style = Theme.caption,
-                            color = LocalAccent.current)
+                    }
+                }
+            } else {
+                val sections = if (group.isEmpty()) mapOf("" to items) else shelves
+                sections.forEach { (name, books) ->
+                    if (name.isNotBlank()) item("group/$name", span = { GridItemSpan(maxLineSpan) }) { Heading(name) }
+                    items(books, key = { it.id }) { item ->
+                        val source = "library/${item.id}"
+                        LibraryCard(model, item, source, actions(item, source), position(item), list = view == "list")
                     }
                 }
             }
@@ -199,6 +197,14 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         }
     }
     details?.let { BookDetails(model, it) { details = null } }
+    collection?.let { CollectionPicker(model, it) { collection = null } }
+    bookmark?.let { item ->
+        val mark = position(item)
+        BookmarkSheet(model, item, Bookmark(item = item.id, file = mark?.file ?: 0,
+            page = mark?.value?.toInt() ?: 0, count = mark?.count ?: 0, label = "Last position"), {
+            model.openBookmark(item, it)
+        }, allowAdd = false) { bookmark = null }
+    }
     deleting?.let { item ->
         ConfirmationDialog("Delete “${item.title}”?", "Its files are removed from the server and from Audiobookshelf. This cannot be undone.",
             listOf(BookAction("Delete", destructive = true) {
@@ -210,6 +216,67 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                     } catch (e: Exception) { model.report(e) }
                 }
             }), { deleting = null })
+    }
+}
+
+@Composable
+private fun LibraryCard(model: AppModel, item: LibraryItem, source: String, actions: List<BookAction>,
+                        mark: Position?, modifier: Modifier = Modifier, list: Boolean = false, stacked: Boolean = false) {
+    @Composable fun cover(frame: Modifier) {
+        Box(frame) {
+            if (stacked) Spacer(Modifier.matchParentSize().padding(start = 5.dp).background(Color(0xff3f384a), RoundedCornerShape(10.dp)))
+            model.Cover(item.cover, item.title, item.author, item.kind,
+                Modifier.fillMaxWidth().padding(end = if (stacked) 5.dp else 0.dp), source, ratio = .70f, pixelLimit = 520)
+            if (mark != null) LinearProgressIndicator({ mark.done.toFloat().coerceIn(0f, 1f) },
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp).height(4.dp),
+                color = LocalAccent.current, trackColor = Color.Black.copy(alpha = .7f))
+            if (model.local(item.id) != null) Icon(Icons.Default.ArrowCircleDown, "Downloaded",
+                Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = .7f), CircleShape), tint = Color.White)
+        }
+    }
+    @Composable fun copy(frame: Modifier) {
+        Column(frame, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.title, style = Theme.bookCaption, color = Color.White, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Secondary(item.author.ifBlank { "Unknown author" }, lines = 1)
+            val finished = model.saved.isSetAside(item)
+            Text(listOfNotNull(item.kind.singular(), when {
+                finished -> "Finished"
+                mark != null -> "${(mark.done * 100).toInt()}%"
+                else -> null
+            }).joinToString(" · "), style = Theme.caption, color = LocalAccent.current, maxLines = 1)
+            model.fractions[item.id]?.let { LinearProgressIndicator({ it.toFloat() }, Modifier.fillMaxWidth()) }
+        }
+    }
+    GlassContextMenu(actions, modifier, onClick = { model.open(item, source) }) {
+        if (list) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            cover(Modifier.width(58.dp))
+            copy(Modifier.weight(1f))
+            GlassMenuButton(Icons.Default.MoreHoriz, "Actions for ${item.title}", actions)
+        } else Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box {
+                cover(Modifier.fillMaxWidth())
+                GlassMenuButton(Icons.Default.MoreHoriz, "Actions for ${item.title}", actions, Modifier.align(Alignment.TopEnd).scale(.64f))
+            }
+            copy(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Grid, list or shelves as three symbols. */
+@Composable
+private fun ViewSwitch(selected: Int, select: (Int) -> Unit) {
+    GlassSurface(shape = CircleShape) {
+        Row(Modifier.padding(3.dp)) {
+            listOf(Icons.Default.GridView to "Grid", Icons.Default.ViewList to "List", Icons.Default.LibraryBooks to "Shelves")
+                .forEachIndexed { index, (icon, label) ->
+                    Box(Modifier.size(46.dp, 40.dp).clip(CircleShape)
+                        .background(if (index == selected) Color.White.copy(alpha = .22f) else Color.Transparent)
+                        .clickable { select(index) }, contentAlignment = Alignment.Center) {
+                        Icon(icon, label, Modifier.size(20.dp), tint = Color.White.copy(alpha = if (index == selected) 1f else .7f))
+                    }
+                }
+        }
     }
 }
 

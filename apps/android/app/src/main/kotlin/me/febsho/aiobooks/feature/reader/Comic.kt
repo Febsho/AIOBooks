@@ -87,9 +87,9 @@ val translationLanguages = listOf("de", "en", "fr", "es", "it", "pt", "nl", "pl"
 fun languageName(code: String): String = Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH)
 
 /** Reads the speech bubbles of a page and letters their translation back into them, on the device. */
-suspend fun translatePage(image: Bitmap, target: String): Bitmap = withContext(Dispatchers.Default) {
+suspend fun translatePage(image: Bitmap, target: String, lettering: Boolean = false): Bitmap = withContext(Dispatchers.Default) {
     val found = bubbles(image)
-    require(found.isNotEmpty()) { "No text found on this page." }
+    if (found.isEmpty()) return@withContext image
     val sample = found.joinToString(" ") { it.text }.take(2000)
     val source = LanguageIdentification.getClient().use { it.identifyLanguage(sample).await() }
     val from = TranslateLanguage.fromLanguageTag(source) ?: error("The language couldn’t be detected.")
@@ -111,7 +111,7 @@ suspend fun translatePage(image: Bitmap, target: String): Bitmap = withContext(D
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (Color.red(pixel) + Color.green(pixel) + Color.blue(pixel) < 360) Color.WHITE else Color.BLACK
             textSize = line * .95f
-            typeface = Typeface.create("casual", Typeface.BOLD)
+            typeface = if (lettering) Typeface.SERIF else Typeface.create("casual", Typeface.BOLD)
         }
         fun layout() = StaticLayout.Builder.obtain(texts[i], 0, texts[i].length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER).build()
@@ -126,4 +126,15 @@ suspend fun translatePage(image: Bitmap, target: String): Bitmap = withContext(D
         canvas.restore()
     }
     page
+}
+
+internal suspend fun translateText(text: String, target: String): String = withContext(Dispatchers.Default) {
+    val source = LanguageIdentification.getClient().use { it.identifyLanguage(text.take(2000)).await() }
+    val from = TranslateLanguage.fromLanguageTag(source) ?: error("The language couldn’t be detected.")
+    val to = TranslateLanguage.fromLanguageTag(target) ?: error("This translation language isn’t supported.")
+    if (from == to) return@withContext text
+    Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build()).use { translator ->
+        translator.downloadModelIfNeeded().await()
+        text.split('\n').map { if (it.isBlank()) it else translator.translate(it).await() }.joinToString("\n")
+    }
 }

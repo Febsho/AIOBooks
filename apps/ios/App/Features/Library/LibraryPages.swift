@@ -9,7 +9,10 @@ struct LibraryPaper: Codable, Equatable {
   var translate: Bool?
   var language: String?
   var translating: Bool { translate == true }
-  var targetLanguage: String { language ?? Locale.current.language.languageCode?.identifier ?? "de" }
+  var targetLanguage: String {
+    let target = language ?? Locale.current.language.languageCode?.identifier ?? "de"
+    return PageTranslation.languages.contains(target) ? target : "de"
+  }
   var guided: Bool { panelMode == true }
   var paired: Bool { !guided && layout != "Single" }
   func start(_ n: Int) -> Int {
@@ -141,6 +144,11 @@ struct LibraryLeaf: Identifiable, Sendable {
   private var opened = false
   private var prefsKey = ""
   private var lastFile = -1
+  private var importedPaper: LibraryPaper?
+  private var coverage = ReadingCoverage()
+  var nextTitle: LibraryItem?
+  var nextCatalogBook: Book?
+  var reachedEndByTurning = false
   init(_ book: LibraryItem) { self.book = book }
   var ext: String {
     book.files.indices.contains(file)
@@ -163,14 +171,47 @@ struct LibraryLeaf: Identifiable, Sendable {
     return "\(n+1)" + (last > n + 1 ? "–\(last)" : "") + " / \(count)"
   }
   var options: ReaderOptions {
-    paper.options(bounds: bounds, scale: scale, textLayout: textLayout)
+    model?.local(book.id)?.options ?? paper.options(bounds: bounds, scale: scale, textLayout: textLayout)
   }
-  func open(_ model: AppModel, size: CGSize, scale: Double) async {
+
+  private var readerKey: String { "reader." + book.kind.rawValue }
+  private var titleKey: String { "title." + book.id }
+  func applyPreferences() {
+    guard let model else { return }
+    let shared: ReaderPreferences? = model.settings.values.get(readerKey)
+    let title: TitlePreferences? = model.settings.values.get(titleKey)
+    if let shared {
+      paper.layout = ["Single", "Double", "Cover + pairs"].contains(shared.layout) ? shared.layout : "Single"
+      paper.size = ["Fit page", "Fit width", "Enlarge"].contains(shared.size) ? shared.size : "Fit page"
+      paper.tone = ["Original", "Warm", "Night"].contains(shared.tone) ? shared.tone : "Original"
+      paper.turn = ["flip", "fade", "none"].contains(shared.turn) ? shared.turn : "flip"
+      paper.rtl = shared.rtl
+      paper.edges = shared.edges
+      paper.preload = shared.preload
+      if PageTranslation.languages.contains(shared.translateTo) { paper.language = shared.translateTo }
+    }
+    if let font = title?.font, [14, 17, 20, 24].contains(font) { paper.font = font }
+    importedPaper = paper
+  }
+
+  var preferencesChanged: [String: PreferenceEntry] {
+    guard let model else { return [:] }
+    return model.settings.values.entries.filter { $0.key == readerKey || $0.key == titleKey }
+  }
+
+  private var sharedPaper: ReaderPreferences {
+    ReaderPreferences(layout: paper.layout, size: paper.size, tone: paper.tone,
+      turn: paper.turn ?? Preferences.load().turn, rtl: paper.rtl, edges: paper.edges,
+      preload: paper.preload, translateTo: paper.targetLanguage)
+  }
+  func open(_ model: AppModel, size: CGSize, scale: Double, bookmark: Bookmark? = nil) async {
     self.model = model
     bounds = size
     self.scale = scale
     prefsKey = "aio.media." + model.accountID + "." + book.kind.rawValue
     paper = .saved(for: book.kind, account: model.accountID, itemID: book.id)
+    applyPreferences()
+    coverage = model.loadCoverage(ReadingCoverage.self, book) ?? ReadingCoverage()
     model.playback.reading = nil
     model.history.record(book)
     model.category = book.kind
@@ -179,7 +220,8 @@ struct LibraryLeaf: Identifiable, Sendable {
     opened = true
     let position = model.positions[book.id]
     file = position.map { ReaderProgress.resumeFile($0, files: book.files.count) } ?? 0
-    load(0, resume: position, save: position == nil || position?.reset == true)
+    if let bookmark { open(bookmark) }
+    else { load(0, resume: position, save: position == nil || position?.reset == true) }
   }
   func resize(_ size: CGSize) {
     bounds = size
@@ -189,11 +231,20 @@ struct LibraryLeaf: Identifiable, Sendable {
     guard let model else { return }
     UserDefaults.standard.set(value, forKey: LibraryPaper.fontKey(account: model.accountID, itemID: book.id))
     paper.font = value
+    model.editTitle(book.id) { $0.font = value }
   }
 
   func update(_ old: LibraryPaper) {
     guard opened else { return }
     UserDefaults.standard.set(try? JSONEncoder().encode(paper), forKey: prefsKey)
+    let fromSync = importedPaper == paper
+    importedPaper = nil
+    if let model, !fromSync, [BookKind.ebook, .comic, .manga].contains(book.kind),
+       old.layout != paper.layout || old.size != paper.size || old.tone != paper.tone
+       || old.turn != paper.turn || old.rtl != paper.rtl || old.edges != paper.edges
+       || old.preload != paper.preload || old.targetLanguage != paper.targetLanguage {
+      model.settings.set(sharedPaper, for: readerKey, model: model)
+    }
     if old.rtl != paper.rtl { recognized.removeAll() }
     if old.guided != paper.guided || (paper.guided && old.rtl != paper.rtl)
       || old.layout != paper.layout || old.font != paper.font || old.size != paper.size {
@@ -211,15 +262,16 @@ struct LibraryLeaf: Identifiable, Sendable {
     clear()
     load(0, resume: position, save: false, delay: true)
   }
-  func select(_ index: Int) {
-    guard index != file else { return }
+  func select(_ index: Int, page target: Int = 0, turned: Bool = false) {
+    guard book.files.indices.contains(index) else { return }
+    if index == file { load(target, turned: turned); return }
     file = index
     clear()
     visible = []
     page = 0
     count = 0
     clearDownload()
-    load(0)
+    load(target, turned: turned)
   }
   private func clearDownload() {
     fetching?.cancel()
@@ -238,6 +290,8 @@ struct LibraryLeaf: Identifiable, Sendable {
     indexing = false
     indexError = false
     contents = ReaderContents()
+    chapterLevels = [:]
+    indexedContents = false
     scanned = 0
     recognized.removeAll()
     translations.removeAll()
@@ -288,6 +342,8 @@ struct LibraryLeaf: Identifiable, Sendable {
     return data
   }
   var contents = ReaderContents()
+  var chapterLevels: [Int: Int] = [:]
+  private var indexedContents = false
   var scanned = 0
   var indexing = false
   var indexError = false
@@ -314,35 +370,54 @@ struct LibraryLeaf: Identifiable, Sendable {
   }
 
   private func indexArchive() {
-    guard archiveTask == nil, let model, ["cbz", "epub"].contains(ext),
-      book.files.indices.contains(file) else { return }
+    guard archiveTask == nil, !indexedContents, let model, book.files.indices.contains(file) else { return }
+    if let chapters = model.local(book.id)?.chapters(file: file) {
+      applyChapters(chapters)
+      return
+    }
+    guard !model.offline else { return }
     let path = book.files[file].url
     indexing = true
     archiveTask = Task {
       defer { if !Task.isCancelled { indexing = false } }
       do {
-        let found = try await ReaderContents.archive(client: model.client, path: path,
-          comic: ext == "cbz", count: count)
-        try Task.checkCancellation()
-        contents = found
-        for (n, data) in raw { recordHeading(data.text, page: n) }
+        do {
+          let chapters = try await model.client.readerContents(itemID: book.id, file: file, layout: options.layout)
+          try Task.checkCancellation()
+          applyChapters(chapters)
+        } catch ClientError.http(404, _) {
+          guard ["cbz", "epub"].contains(ext) else { return }
+          let found = try await ReaderContents.archive(client: model.client, path: path, comic: ext == "cbz", count: count)
+          try Task.checkCancellation()
+          contents = found
+          for (n, data) in raw { recordHeading(data.text, page: n) }
+        }
       } catch {
         if !Task.isCancelled { indexError = true }
       }
     }
   }
 
+  private func applyChapters(_ chapters: [ReaderChapter]) {
+    indexedContents = true
+    for chapter in chapters where (0..<count).contains(chapter.page) {
+      contents.starts[chapter.page] = chapter.title
+      chapterLevels[chapter.page] = max(0, min(5, chapter.level - 1))
+    }
+  }
+
   private func recordHeading(_ text: String, page n: Int) {
-    guard ext != "cbz", let title = contents.heading(text),
+    guard !indexedContents, ext != "cbz", let title = contents.heading(text),
       contents.starts[n-1] != title else { return }
     contents.starts[n] = title
   }
 
   func scanHeadings() async {
+    guard !indexedContents else { return }
     guard !loading, let model else { return }
     let token = generation
     await archiveTask?.value
-    guard !Task.isCancelled, token == generation, ext != "cbz" else { return }
+    guard !Task.isCancelled, !indexedContents, token == generation, ext != "cbz" else { return }
     let local = model.local(book.id)
     var request = options
     request.inline = false
@@ -368,17 +443,93 @@ struct LibraryLeaf: Identifiable, Sendable {
   }
 
   func exportPage(_ n: Int) async throws -> CGImage {
-    guard let model else { throw ClientError.invalidResponse }
-    let data: ReaderPage
-    if ext == "cbz" || model.local(book.id) != nil { data = try await fetch(n) }
-    else {
+    guard let original = visible.first(where: { $0.id == n }) else { throw ClientError.invalidResponse }
+    let translated = paper.translating ? translations[translationKey(n, paper.targetLanguage)] : nil
+    var leaf = translated ?? original
+    if translated == nil, let model, !model.offline, model.local(book.id) == nil, leaf.image != nil {
       var request = options
       request.width = 3200
-      data = try await model.client.readerPage(itemID: book.id, file: file, page: n, options: request)
+      if let data = try? await model.client.readerPage(itemID: book.id, file: file, page: n, options: request),
+         let highRes = try? await LibraryLeaf.decode(data, n, limit: 4200) {
+        leaf = highRes
+      }
     }
-    guard let image = try await LibraryLeaf.decode(data, n, limit: 100_000).image?.cgImage
-    else { throw ClientError.invalidResponse }
-    return image
+    let image = leaf.image ?? PageTranslation.plainBookPage(leaf.text, size: CGSize(width: 720, height: 980), font: 30)
+    guard let image, let toned = PageTranslation.applyTone(paper.tone, to: image) else {
+      throw ClientError.invalidResponse
+    }
+    return toned
+  }
+
+  func onlineTranslation(_ leaf: LibraryLeaf, target: String) async throws -> LibraryLeaf? {
+    guard let model, !model.offline, book.kind == .ebook else { return nil }
+    let file = self.file
+    let options = self.options
+    while !Task.isCancelled {
+      do {
+        switch try await model.client.translatedPage(itemID: book.id, file: file, page: leaf.id,
+                                                     language: target, options: options) {
+        case .preparing(let progress):
+          translationNote = "Preparing language · " + min(1, max(0, progress)).formatted(.percent.precision(.fractionLength(0)))
+          try await Task.sleep(for: .seconds(2))
+        case .ready(let page, _, let translated):
+          if !translated { return leaf }
+          return try await LibraryLeaf.decode(page, leaf.id, limit: 3200)
+        }
+      } catch ClientError.http(let code, _) where [404, 501, 503].contains(code) { return nil }
+      catch let error as URLError where error.isConnectivityFailure { return nil }
+      catch ClientError.unauthorized { model.expired(ClientError.unauthorized(nil)); return nil }
+    }
+    throw CancellationError()
+  }
+
+  func search(_ query: String) async throws -> (hits: [BookSearch.Hit], more: Bool) {
+    guard let model else { throw CancellationError() }
+    let token = generation
+    if !model.offline {
+      do {
+        let response = try await model.client.searchBook(itemID: book.id, file: file, query: query, layout: options.layout)
+        guard token == generation else { throw CancellationError() }
+        return (response.hits, response.more)
+      } catch ClientError.http(404, _) {}
+      catch let error as URLError where error.isConnectivityFailure {}
+    }
+    let local = model.local(book.id)
+    guard local != nil || !model.offline else { return ([], false) }
+    var request = options
+    request.inline = false
+    var results: [BookSearch.Hit] = []
+    let file = self.file
+    for page in 0..<count {
+      try Task.checkCancellation()
+      guard token == generation else { throw CancellationError() }
+      let text = if let local { try await local.page(file: file, page: page).text }
+      else { try await model.client.readerPage(itemID: book.id, file: file, page: page, options: request).text }
+      results += BookSearch.matches(query, in: text, page: page, limit: 51 - results.count)
+      if results.count > 50 { return (Array(results.prefix(50)), true) }
+    }
+    return (results, false)
+  }
+
+  func loadNextCatalogBook() async {
+    guard reachedEndByTurning, nextTitle == nil, let model else { return }
+    let next = await model.nextCatalogInSeries(after: book)
+    if !Task.isCancelled { nextCatalogBook = next }
+  }
+
+  func thumbnail(_ n: Int) async -> LibraryLeaf? {
+    guard let model, n >= 0, n < count else { return nil }
+    let file = self.file
+    let data: ReaderPage?
+    if let raw = raw[n] { data = raw }
+    else if let local = model.local(book.id) { data = try? await local.page(file: file, page: n) }
+    else {
+      var request = options
+      request.width = 600
+      data = try? await model.client.readerPage(itemID: book.id, file: file, page: n, options: request)
+    }
+    guard let data, self.file == file, !Task.isCancelled else { return nil }
+    return try? await LibraryLeaf.decode(data, n, limit: 180)
   }
 
   var recapKey: RecapKey {
@@ -507,7 +658,7 @@ struct LibraryLeaf: Identifiable, Sendable {
   }
   func load(
     _ target: Int, resume: Position? = nil, bookmark: Bookmark? = nil, save: Bool = true, delay: Bool = false,
-    fade: Bool = false, backward: Bool = false
+    fade: Bool = false, backward: Bool = false, turned: Bool = false
   ) {
     guard let model, opened, model.active else { return }
     preparation?.cancel()
@@ -571,6 +722,15 @@ struct LibraryLeaf: Identifiable, Sendable {
         loading = false
         status = ""
         clock.viewedPages(views, of: book, into: &model.history)
+        let finished = coverage.see(file: file, count: total, pages: result.map(\.id),
+                                    files: book.files.count, turned: turned)
+        model.saveCoverage(coverage, book)
+        if finished { model.saved.mark(book, finished: true, model: model) }
+        if turned, file == book.files.count - 1, result.last?.id == total - 1 {
+          if !finished { resolveCoverageCounts(model, finalFile: file, count: total, visible: result.map(\.id)) }
+          reachedEndByTurning = true
+          nextTitle = model.nextInSeries(after: book)
+        }
         warm()
         if save {
           let position = mark
@@ -588,6 +748,41 @@ struct LibraryLeaf: Identifiable, Sendable {
       }
     }
   }
+  private func resolveCoverageCounts(_ model: AppModel, finalFile: Int, count: Int, visible: [Int]) {
+    let missing = coverage.uncountedFiles(in: book.files.count)
+    guard !missing.isEmpty else { return }
+    let options = self.options
+    Task { [weak self, book, coverage] in
+      var atTurn = coverage
+      var learned: [Int: Int] = [:]
+      for index in missing {
+        guard model.active else { return }
+        let page: ReaderPage?
+        if let local = model.local(book.id) { page = try? await local.page(file: index, page: 0) }
+        else {
+          var request = options
+          request.inline = false
+          request.width = 600
+          page = try? await model.client.readerPage(itemID: book.id, file: index, page: 0, options: request)
+        }
+        if let page {
+          atTurn.learn(file: index, pages: page.count)
+          learned[index] = page.count
+        }
+      }
+      guard model.active else { return }
+      var latest = model.loadCoverage(ReadingCoverage.self, book) ?? atTurn
+      for (file, total) in learned where latest.uncountedFiles(in: book.files.count).contains(file) {
+        latest.learn(file: file, pages: total)
+      }
+      self?.coverage = latest
+      model.saveCoverage(latest, book)
+      if atTurn.see(file: finalFile, count: count, pages: visible, files: book.files.count, turned: true) {
+        model.saved.mark(book, finished: true, model: model)
+      }
+    }
+  }
+
   private func warm() {
     preload?.cancel()
     let low = max(0, page - 2)

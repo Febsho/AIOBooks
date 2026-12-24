@@ -199,7 +199,6 @@ class SourceState {
                 if (book.kind == BookKind.manga || book.kind == BookKind.comic) launch {
                     try {
                         val entries = model.client.aidokuSources().entries
-                        if (entries.isEmpty() && book.kind == BookKind.manga) warn("Add manga sources in Connections.")
                         feeds(entries.map { Feed(it, 0) }, book, language, chapter, model)
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { if (!model.expired(e)) warn("Manga sources · " + errorMessage(e)) }
@@ -218,8 +217,7 @@ class SourceState {
                 when (result) {
                     is SearchResult.Release -> result.item.takeIf { it.kind == kind && it.match != null }
                         ?.let { ReleaseRow(it, null, false) }
-                    is SearchResult.Library -> result.item.takeIf { it.kind == kind && it.match != null }
-                        ?.let { ReleaseRow(null, it, false) }
+                    is SearchResult.Library -> null
                 }
             }, book.kind)
         } catch (e: CancellationException) { throw e }
@@ -379,7 +377,7 @@ fun LazyListScope.sourcePanel(
     }
     if (rows.isEmpty()) item("sources-empty") {
         if (state.busy) LoadingView("Searching connected sources …")
-        else Secondary(if (state.rows.isEmpty()) "No matching releases. Check your sources or try another search."
+        else Secondary(if (state.rows.isEmpty()) "No matching releases. Try another search."
             else "Check filters or show uncertain matches.")
     }
     items(rows, key = { it.id }) { row -> ReleaseCard(model, row, review) }
@@ -390,7 +388,6 @@ fun LazyListScope.sourcePanel(
 
 @Composable
 private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -> Unit) {
-    val context = LocalContext.current
     Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(row.displayTitle, fontWeight = FontWeight.SemiBold)
         Text(row.summary, style = Theme.caption, color = Theme.secondary)
@@ -398,15 +395,8 @@ private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -
         row.match?.sourceYears?.takeIf { it.isNotEmpty() }?.let {
             Text("Source year " + it.joinToString(", "), style = Theme.caption, color = Theme.secondary)
         }
-        val orbit = row.orbit
         val release = row.release
-        val orbitUrl = orbit?.let { siblingUrl(context, "bookorbit", "/book/${it.orbit}") }
-        if (orbit != null) {
-            if (orbitUrl != null) GlassButton({
-                context.startActivity(Intent(Intent.ACTION_VIEW,
-                    Uri.parse(orbitUrl)))
-            }) { Text("Open in BookOrbit ↗") }
-        } else if (release != null) {
+        if (release != null) {
             val job = model.catalog.job(release)
             if (job != null) {
                 Text(listOf(job.status, job.detail).filter { it.isNotEmpty() }.joinToString(" · "),

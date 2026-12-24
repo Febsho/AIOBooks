@@ -110,7 +110,7 @@ enum class SettingsTopic(val title: String, val hint: String, val icon: androidx
     listening("Listening", "Speed, skipping and sleep timer", Icons.Default.Headphones, Color(0xffff2d55)),
     goals("Goals and saved", "Daily and yearly goal, authors", Icons.Default.TrackChanges, Color(0xffff3b30)),
     sync("Sync and tracking", "Other servers, AniList, Hardcover", Icons.Default.Sync, Color(0xff34c759)),
-    downloads("Sources and downloads", "Connections, language and Wi-Fi", Icons.Default.Download, Color(0xff007aff)),
+    downloads("Downloads", "Offline storage and Wi-Fi", Icons.Default.Download, Color(0xff007aff)),
     data("Storage and backup", "Storage, backup, history and reset", Icons.Default.Storage, Color(0xff8e8e93)),
     about("About", "Version and updates", Icons.Default.Info, Color(0xff5856d6)),
 }
@@ -160,6 +160,7 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
     val theme = model.theme
     val p = theme.prefs
     var picking by remember { mutableStateOf(false) }
+    var overviewEditor by remember { mutableStateOf(false) }
     var reset by remember { mutableStateOf(false) }
     var clearCovers by remember { mutableStateOf(false) }
     var storageRevision by remember { mutableIntStateOf(0) }
@@ -194,6 +195,7 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
                     }
                     PickerRow("Cover size", p.covers, sizeOptions) { theme.prefs = p.copy(covers = it) }
                     PreferenceSwitch("Short titles", p.shortTitles) { theme.prefs = p.copy(shortTitles = it) }
+                    PreferenceSwitch("Reduce transparency", p.reduceTransparency) { theme.prefs = p.copy(reduceTransparency = it) }
                     PreferenceSwitch("Haptics", p.haptics) { theme.prefs = p.copy(haptics = it) }
                 }
             }
@@ -208,10 +210,7 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
             }
             item {
                 FormSection(header = "Shown on Overview") {
-                    PreferenceSwitch("Statistics", p.homeStats) { theme.prefs = p.copy(homeStats = it) }
-                    PreferenceSwitch("Yearly goal", p.homeGoal) { theme.prefs = p.copy(homeGoal = it) }
-                    PreferenceSwitch("Recently added", p.homeRecent) { theme.prefs = p.copy(homeRecent = it) }
-                    PreferenceSwitch("Wishlist", p.homeWishlist) { theme.prefs = p.copy(homeWishlist = it) }
+                    FormRow("Customize Overview", icon = Icons.Default.Edit, onClick = { overviewEditor = true })
                 }
             }
             item {
@@ -307,12 +306,14 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
         SettingsTopic.downloads -> {
             item {
                 FormSection(header = "Sources") {
-                    FormRow("Connections", icon = Icons.Default.Link, onClick = { model.router.push(Route.connections) })
+                    FormRow("Sources are managed in the web version", chevron = false)
                     PickerRow("Source language", theme.language, catalogLanguages) { theme.language = it }
                 }
             }
             item {
                 FormSection(header = "Downloads") {
+                    FormRow("Manage downloads", icon = Icons.Default.Storage,
+                        onClick = { model.router.push(Route.Page("Downloads manager") { DownloadsManager(model, it) }) })
                     PreferenceSwitch("Wi-Fi only downloads", p.wifiOnly) { theme.prefs = p.copy(wifiOnly = it) }
                 }
             }
@@ -362,6 +363,7 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
         }
         }
     }
+    if (overviewEditor) me.febsho.aiobooks.feature.home.OverviewEditor(model) { overviewEditor = false }
     if (picking) ColourSheet(model, accent) { picking = false }
     if (clearCovers) ConfirmPreference("Clear cover cache?", "Downloaded books and progress are kept.",
         { clearCovers = false }) {
@@ -661,247 +663,5 @@ private fun TrackerMatchRow(model: AppModel, entry: TrackerLog, service: Tracker
             editing = true
         }
         task.Status()
-    }
-}
-
-// Connections
-
-private val connectionTypes = listOf(ConnectionType.indexer, ConnectionType.prowlarr, ConnectionType.hydra,
-    ConnectionType.server, ConnectionType.torbox)
-
-private val ConnectionType.badge get() = when (this) {
-    ConnectionType.indexer -> "Newznab"
-    ConnectionType.prowlarr -> "Prowlarr"
-    ConnectionType.hydra -> "NZBHydra2"
-    ConnectionType.server -> "Usenet"
-    ConnectionType.torbox -> "TorBox"
-}
-
-private val ConnectionType.menuLabel get() = when (this) {
-    ConnectionType.indexer -> "Indexer · Newznab"
-    ConnectionType.server -> "Usenet · Download server"
-    else -> badge
-}
-
-private data class Draft(
-    val type: ConnectionType, val existingId: String? = null, val label: String = "", val preset: String? = null,
-    val address: String = "", val name: String = "", val port: String = "563", val priority: Int = 0,
-    val count: String = "4", val username: String = "", val key: String = "",
-)
-
-private fun fresh(config: ConnectionsOverview, type: ConnectionType): Draft {
-    val entries = if (type == ConnectionType.server) config.servers else config.presets
-    val preset = if (type == ConnectionType.indexer || type == ConnectionType.server)
-        if ("SceneNZBs" in entries) "SceneNZBs" else entries.keys.sorted().firstOrNull() else null
-    return Draft(type, preset = preset, address = preset?.let { entries[it] }.orEmpty(), priority = config.active.size)
-}
-
-private fun numberText(value: Any?, fallback: String) =
-    value?.toString()?.trim('"')?.takeIf { it.isNotEmpty() && it != "null" } ?: fallback
-
-private suspend fun submit(model: AppModel, draft: Draft, action: ConnectionAction) {
-    val server = draft.type == ConnectionType.server
-    val result = model.client.configureConnection(action, draft.type, draft.existingId, draft.key,
-        draft.preset ?: draft.name, if (server) null else draft.address, if (server) draft.address else null,
-        if (server) draft.username else null, if (server) draft.port.toIntOrNull() else null,
-        if (server) draft.priority else null, if (server) draft.count.toIntOrNull() else null)
-    check(result.ok) { "Invalid server response" }
-}
-
-@Composable
-fun ConnectionsView(model: AppModel, insets: PaddingValues) {
-    var config by remember { mutableStateOf<ConnectionsOverview?>(null) }
-    var editor by remember { mutableStateOf<Draft?>(null) }
-    var expanded by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    val task = rememberTask(model)
-    fun load() = task.run("Loading connections …") { config = model.client.connections() }
-    fun reload() { model.scope.launch {
-        try { config = model.client.connections() }
-        catch (e: CancellationException) { throw e } catch (e: Exception) { model.report(e) }
-    } }
-    LaunchedEffect(Unit) { load() }
-    Page(insets, horizontal = 0) {
-        item { Secondary("Changes apply to all administrators on this server.", Modifier.padding(horizontal = 32.dp)) }
-        item("aidoku-head") {
-            FormSection {
-                FormRow("Aidoku · Manga and comic sources", chevron = false, divider = false,
-                    onClick = { expanded = !expanded }) {
-                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
-                }
-            }
-        }
-        if (expanded) item("aidoku") { AidokuSection(model) }
-        item { task.Status(Modifier.padding(horizontal = 32.dp)) }
-        if (task.failed) item { Box(Modifier.padding(16.dp)) { Action("Retry") { load() } } }
-        config?.let { data ->
-            data.warnings.forEach { warning ->
-                item { Text(warning, Modifier.padding(horizontal = 32.dp), color = Theme.destructive, style = Theme.caption) }
-            }
-            item("servers") {
-                FormSection(header = "Download servers · ${data.active.size}") {
-                    if (data.active.isEmpty()) CardBody { Secondary("Configure a TLS server for Usenet downloads.") }
-                    data.active.forEachIndexed { index, server ->
-                        val draft = Draft(ConnectionType.server, server.name, server.host, address = server.host,
-                            name = server.name, username = server.username, port = numberText(server.port, "563"),
-                            count = numberText(server.connections, "4"), priority = server.priority)
-                        ConnectionRow(model, draft, "${if (index == 0) "Primary" else "Backup $index"} · TLS ${draft.port} · ${draft.count} Connections",
-                            null, { editor = draft }, ::reload)
-                    }
-                }
-            }
-            item("indexers") {
-                FormSection(header = "Indexer") {
-                    val hosts = data.sources.mapNotNull { Uri.parse(it.url).host?.lowercase() }.toSet()
-                    if (data.builtins.isEmpty() && data.sources.isEmpty())
-                        Secondary("Add an indexer to search for titles.", Modifier.padding(16.dp))
-                    data.builtins.filter { it.host.lowercase() !in hosts }.forEach { builtin ->
-                        val draft = Draft(ConnectionType.indexer, "prowlarr-${builtin.id}", builtin.name,
-                            address = builtin.url, name = builtin.name)
-                        ConnectionRow(model, draft, "Prowlarr", null, { editor = draft }, ::reload)
-                    }
-                    data.sources.forEach { source ->
-                        val type = ConnectionType.entries.find { it.rawValue == source.type } ?: ConnectionType.indexer
-                        val draft = Draft(type, source.id, source.name, address = source.url, name = source.name)
-                        ConnectionRow(model, draft, type.badge + " · " + (Uri.parse(source.url).host ?: source.url),
-                            "Remove", { editor = draft }, ::reload)
-                    }
-                }
-            }
-            item("cloud") {
-                FormSection(header = "Cloud") {
-                    val draft = Draft(ConnectionType.torbox, "torbox", "TorBox")
-                    ConnectionRow(model, draft, if (data.custom) "Custom key" else "Server key",
-                        if (data.custom) "Reset" else null, { editor = draft }, ::reload)
-                }
-            }
-            item("new") {
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    GlassButton({ editor = fresh(data, ConnectionType.indexer) }, prominent = true) {
-                        Icon(Icons.Default.Add, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("New connection")
-                    }
-                }
-            }
-        }
-        notice?.let { item { Secondary(it, Modifier.padding(horizontal = 32.dp)) } }
-    }
-    val data = config
-    val draft = editor
-    if (data != null && draft != null) ConnectionEditor(model, data, draft, { editor = null }) {
-        notice = "Verified and saved."
-        editor = null
-        reload()
-    }
-}
-
-@Composable
-private fun ConnectionRow(model: AppModel, draft: Draft, detail: String, removal: String?, edit: () -> Unit,
-    reload: () -> Unit) {
-    val task = rememberTask(model)
-    var confirm by remember { mutableStateOf(false) }
-    CardBody {
-        Text(draft.label, fontWeight = FontWeight.SemiBold)
-        Secondary(detail)
-        Buttons {
-            Action("Test", !task.busy) {
-                task.run("Testing …") {
-                    submit(model, draft, ConnectionAction.test)
-                    task.message = "✓ Connected"
-                }
-            }
-            Action("Edit", !task.busy, perform = edit)
-            if (removal != null) Action(removal, !task.busy, destructive = true) { confirm = true }
-        }
-        task.Status()
-    }
-    if (confirm && removal != null) {
-        val reset = removal == "Reset"
-        ConfirmationDialog(if (reset) "Reset to the server key?" else "Remove connection?",
-            if (reset) "“${draft.label}” will be reset." else "“${draft.label}” will be removed for all administrators.",
-            listOf(BookAction(removal, destructive = true) {
-                task.run("Please wait …") {
-                    val result = if (reset) model.client.resetConnections()
-                        else model.client.removeConnection(draft.existingId.orEmpty())
-                    check(result.ok) { "Invalid server response" }
-                    reload()
-                }
-            })) { confirm = false }
-    }
-}
-
-@Composable
-private fun ConnectionEditor(model: AppModel, config: ConnectionsOverview, initial: Draft, dismiss: () -> Unit,
-    saved: () -> Unit) {
-    var draft by remember { mutableStateOf(initial) }
-    val task = rememberTask(model)
-    val context = LocalContext.current
-    val server = draft.type == ConnectionType.server
-    val presets = if (server) config.servers else config.presets
-    val addressLabel = when (draft.type) {
-        ConnectionType.server -> "Server"
-        ConnectionType.prowlarr, ConnectionType.hydra -> "Base URL"
-        else -> "API URL"
-    }
-    val help = when (draft.type) {
-        ConnectionType.indexer -> if (draft.existingId != null) "Changing the URL requires a new API key. Changes apply only to AIOBooks."
-            else "Use the API key from your indexer account. Saved connections take priority over Prowlarr."
-        ConnectionType.prowlarr -> "Find the API key under Settings → General. All enabled Usenet indexers will be searched. Allow local addresses in INDEXER_ORIGINS."
-        ConnectionType.hydra -> "Enter your NZBHydra2 Newznab API key. The server adds /api automatically. Allow local addresses in INDEXER_ORIGINS."
-        ConnectionType.server -> "TLS is enabled. Priority determines which server is tried first."
-        ConnectionType.torbox -> "Find your API key in TorBox settings. It replaces the existing key for searches and downloads."
-    }
-    val invalid = (draft.existingId == null && draft.key.isEmpty()) ||
-        (draft.type != ConnectionType.torbox && draft.address.isBlank()) ||
-        (server && ((draft.port.toIntOrNull() ?: 0) !in 1..65535 || (draft.count.toIntOrNull() ?: 0) !in 1..100))
-    BookSheet({ if (!task.busy) dismiss() }) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Heading(if (draft.existingId == null) "New connection" else "Edit ${draft.label}")
-            MenuPicker("Connection", draft.type.rawValue, connectionTypes.map { it.rawValue to it.menuLabel }) { raw ->
-                draft = fresh(config, ConnectionType.entries.first { it.rawValue == raw })
-                task.message = null
-            }
-            if (server || draft.type == ConnectionType.indexer) MenuPicker("Provider", draft.preset.orEmpty(),
-                presets.keys.sorted().map { it to it } + ("" to "Custom address …")) { choice ->
-                val preset = choice.ifEmpty { null }
-                draft = fresh(config, draft.type).copy(preset = preset, address = preset?.let { presets[it] }.orEmpty())
-            }
-            if (draft.preset == null && draft.type in listOf(ConnectionType.indexer, ConnectionType.hydra, ConnectionType.prowlarr))
-                Field("Name", draft.name) { draft = draft.copy(name = it) }
-            if (draft.type != ConnectionType.torbox) {
-                if (draft.preset != null) Secondary("$addressLabel: ${draft.address}")
-                else Field(addressLabel, draft.address) { draft = draft.copy(address = it) }
-            }
-            if (server) {
-                Field("TLS port", draft.port, number = true) { draft = draft.copy(port = it) }
-                MenuPicker("Priority", "${draft.priority}", (0..maxOf(config.active.size, draft.priority))
-                    .map { "$it" to if (it == 0) "Primary" else "Backup $it" }) { draft = draft.copy(priority = it.toInt()) }
-                Field("Connections", draft.count, number = true) { draft = draft.copy(count = it) }
-                Field("Username", draft.username) { draft = draft.copy(username = it) }
-            }
-            Field(if (server) "Password" else "API key", draft.key, secret = true) { draft = draft.copy(key = it) }
-            if (draft.existingId != null) Secondary("Leave blank to keep the current value")
-            Secondary(help)
-            if (draft.type == ConnectionType.torbox) Text("Open TorBox ↗", Modifier.clickable {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://torbox.app/settings")))
-            }, color = LocalAccent.current)
-            Buttons {
-                Action("Test", !task.busy && !invalid) {
-                    task.run("Testing connection …") {
-                        submit(model, draft, ConnectionAction.test)
-                        task.message = "Connection successful."
-                    }
-                }
-                Action("Test & save", !task.busy && !invalid, prominent = true) {
-                    task.run("Testing connection …") {
-                        submit(model, draft, ConnectionAction.save)
-                        saved()
-                    }
-                }
-            }
-            task.Status()
-        }
     }
 }

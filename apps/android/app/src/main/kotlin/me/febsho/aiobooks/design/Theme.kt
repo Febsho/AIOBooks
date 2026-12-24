@@ -7,6 +7,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.*
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.*
@@ -56,9 +57,9 @@ val LocalEffectsPaused = compositionLocalOf { false }
 
 @Composable
 fun AIOBooksTheme(theme: String = "graphite", accent: String = "", kind: String = "audio",
-    motion: String = "full", reducedTransparency: Boolean = false, content: @Composable () -> Unit) {
+    motion: String = "full", reducedTransparency: Boolean = false, automatic: Color? = null, content: @Composable () -> Unit) {
     val canvas = Theme.background(theme)
-    val tint = Theme.accent(kind, accent)
+    val target = automatic?.takeIf { accent.isBlank() || accent == "Automatic" } ?: Theme.accent(kind, accent)
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resolver = LocalView.current.context.contentResolver
     var disabled by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
@@ -69,6 +70,8 @@ fun AIOBooksTheme(theme: String = "graphite", accent: String = "", kind: String 
         resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
         onDispose { resolver.unregisterContentObserver(observer) }
     }
+    val reduceMotion = disabled || motion == "reduced"
+    val tint by animateColorAsState(target, if (reduceMotion) snap() else tween(360), label = "Accent colour")
     MaterialTheme(
         colorScheme = darkColorScheme(primary = tint, secondary = tint, onPrimary = Color.Black,
             background = canvas, onBackground = Color.White, surface = canvas, onSurface = Color.White,
@@ -78,7 +81,7 @@ fun AIOBooksTheme(theme: String = "graphite", accent: String = "", kind: String 
             bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 20.sp), bodySmall = Theme.caption)
     ) {
         CompositionLocalProvider(LocalCanvasColor provides canvas, LocalAccent provides tint,
-            LocalReducedMotion provides (disabled || motion == "reduced"),
+            LocalReducedMotion provides reduceMotion,
             LocalReducedTransparency provides reducedTransparency,
             LocalEffectsPaused provides (lifecycle.value != Lifecycle.State.RESUMED),
             LocalContentColor provides Color.White) {

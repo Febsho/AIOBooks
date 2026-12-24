@@ -53,10 +53,10 @@ fun Chips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier
     Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
-            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                .selectable(on, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
-                Text(label, Modifier.background(if (on) LocalAccent.current.copy(alpha = .18f)
-                    else Color.White.copy(alpha = .11f), CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
+            GlassSurface(Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                .selectable(on, role = Role.Tab) { onSelect(i) }, refract = false,
+                tint = if (on) LocalAccent.current.copy(alpha = .18f) else Color.Transparent) {
+                Text(label, Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     color = if (on) LocalAccent.current else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }

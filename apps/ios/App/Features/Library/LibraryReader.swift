@@ -12,6 +12,11 @@ struct ReaderView: View {
   @State private var idleTimerBeforeReading: Bool?
   @State private var club = false
   @State private var bookmarks = false
+  @State private var search = false
+  @State private var timeline = false
+  @State private var timelineSection = TimelineSection.chapters
+  @State private var note: String?
+  @State private var noteID = UUID()
   @State private var r: LibraryPages
   @State private var chapters = false
   @State private var exporting = false
@@ -28,7 +33,11 @@ struct ReaderView: View {
   @State private var turnID = UUID()
   @GestureState private var dragging = false
   @FocusState private var keys: Bool
-  init(item: LibraryItem) { _r = State(initialValue: LibraryPages(item)) }
+  let bookmark: Bookmark?
+  init(item: LibraryItem, bookmark: Bookmark? = nil) {
+    self.bookmark = bookmark
+    _r = State(initialValue: LibraryPages(item))
+  }
   private func setScreenAwake(_ awake: Bool) {
     if awake, idleTimerBeforeReading == nil {
       idleTimerBeforeReading = UIApplication.shared.isIdleTimerDisabled
@@ -42,7 +51,6 @@ struct ReaderView: View {
   private var paper: LibraryPaper { r.paper }
   private var style: String { reduce ? "none" : paper.turn ?? theme.prefs.turn }
   private var art: Bool { r.book.kind != .ebook }
-  private var dark: Bool { art || paper.tone == "Night" }
   private var sign: Int { paper.rtl ? -1 : 1 }
   var body: some View {
     GeometryReader { geo in
@@ -51,6 +59,13 @@ struct ReaderView: View {
         (art ? Color.black : paper.color).ignoresSafeArea()
         canvas(focus ? geo.size : space)
         if !focus {
+          if !art && paper.tone != "Night" {
+            LinearGradient(colors: [.black.opacity(0.82), .black.opacity(0.52), .clear],
+                           startPoint: .top, endPoint: .bottom)
+              .frame(height: 76 + geo.safeAreaInsets.top)
+              .frame(maxHeight: .infinity, alignment: .top).ignoresSafeArea(edges: .top)
+              .allowsHitTesting(false)
+          }
           VStack {
             header
             Spacer()
@@ -66,7 +81,8 @@ struct ReaderView: View {
       .modifier(ReaderTranslation(reader: r))
       .task {
         keys = true
-        await r.open(model, size: space, scale: scale)
+        await r.open(model, size: space, scale: scale, bookmark: bookmark)
+        if let bookmark { note = bookmark.text; noteID = UUID() }
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(5)) } catch { return }
           r.clock.tick(
@@ -90,6 +106,7 @@ struct ReaderView: View {
         cancel()
         r.reloadVariant()
       }
+      .onChange(of: r.preferencesChanged) { r.applyPreferences() }
       .onChange(of: r.paper) { old, _ in
         cancel()
         r.update(old)
@@ -111,7 +128,7 @@ struct ReaderView: View {
       }
       .focusable().focused($keys).focusEffectDisabled()
       .onKeyPress { key in
-        guard !club, !bookmarks, !settings, !recap, !chapters, !exporting else { return .ignored }
+        guard !club, !bookmarks, !settings, !recap, !chapters, !exporting, !search else { return .ignored }
         r.clock.readerInteracted()
         switch key.key {
         case .leftArrow: turn(-sign)
@@ -140,34 +157,42 @@ struct ReaderView: View {
         }
       }
     }
-    .environment(\.colorScheme, dark ? .dark : .light)
+    .environment(\.colorScheme, .dark)
     .statusBarHidden(focus)
     // Pinching out of a zoomed page and dragging to turn must never close the reader.
     .interactiveDismissDisabled()
-    // The status bar follows the presentation, not the environment: dark text on light paper.
-    .preferredColorScheme(dark ? .dark : .light)
+    .preferredColorScheme(.dark)
     .sheet(isPresented: $club, onDismiss: { keys = true }) {
       ClubView(book: ClubTitle(r.book), position: ClubPosition(
-        progress: r.mark.done, label: "Page \(r.label(r.page))"))
+        progress: r.mark.done, label: "Page \(r.label(r.page))")).readerDark()
     }
     .sheet(isPresented: $bookmarks, onDismiss: { keys = true }) {
       ReaderBookmarks(reader: r) { mark in
         cancel()
-        r.open(mark)
-      }
+        showBookmark(mark)
+      }.readerDark()
     }
-    .sheet(isPresented: $settings, onDismiss: { keys = true }) { options }
+    .sheet(isPresented: $settings, onDismiss: { keys = true }) { options.readerDark() }
     .sheet(isPresented: $chapters, onDismiss: { keys = true }) {
       ReaderChapters(reader: r) { file, page in
         cancel()
-        if file != r.file { r.select(file) } else { r.load(page) }
-      }
+        r.select(file, page: page)
+      }.readerDark()
     }
     .sheet(isPresented: $exporting, onDismiss: { keys = true }) {
-      PanelExport(reader: r)
+      PanelExport(reader: r).readerDark()
     }
     .sheet(isPresented: $recap, onDismiss: { keys = true }) {
-      ReaderRecap(reader: r)
+      ReaderRecap(reader: r).readerDark()
+    }
+    .sheet(isPresented: $search, onDismiss: { keys = true }) {
+      ReaderSearchView(reader: r) { cancel(); r.load($0) }.readerDark()
+    }
+    .task(id: r.reachedEndByTurning) { await r.loadNextCatalogBook() }
+    .task(id: noteID) {
+      guard note != nil else { return }
+      do { try await Task.sleep(for: .seconds(4)) } catch { return }
+      note = nil
     }
     .alert(
       "Page unavailable.",
@@ -185,85 +210,113 @@ struct ReaderView: View {
     r.count > 0 && marks.contains { $0 >= r.page && $0 < r.page + max(1, r.visible.count) }
   }
   private var header: some View {
-    HStack {
-      Button("Close reader", systemImage: "xmark") { dismiss() }
-      Spacer()
-      Text(r.book.title).font(.subheadline.weight(.medium)).lineLimit(1).accessibilityAddTraits(
-        .isHeader)
-      Spacer()
-      if r.hasContents {
-        Button("Chapters", systemImage: "list.bullet") { chapters = true }
-          .disabled(r.loading || direction != 0)
-      }
-      if paper.guided {
-        Button("Exit panel mode", systemImage: "rectangle.expand.vertical") {
-          r.paper.panelMode = false
-        }
-        Button("Save or share panel", systemImage: "square.and.arrow.up") { exporting = true }
-          .disabled(r.loading || r.visible.isEmpty)
-      }
-      Button(paper.translating ? "Show original" : "Translate",
-             systemImage: paper.translating ? "character.bubble.fill" : "character.bubble") {
-        r.paper.translate = !paper.translating
-      }.tint(paper.translating ? accent : nil)
-      Button("Bookmarks", systemImage: marked ? "bookmark.fill" : "bookmark") { bookmarks = true }
-        .tint(marked ? accent : nil).disabled(r.loading || r.visible.isEmpty || direction != 0)
-        .accessibilityValue(marked ? "This page has a bookmark" : "")
-      Menu("More", systemImage: "ellipsis") {
-        Button("Previously on", systemImage: "text.book.closed") { recap = true }
-        Button("Book club", systemImage: "person.2") { club = true }
-      }.disabled(r.loading || r.visible.isEmpty || direction != 0)
-      Button("Reader settings", systemImage: "textformat.size") { settings = true }
-    }.buttonStyle(.glass).labelStyle(.iconOnly)
+    GlassEffectContainer(spacing: 7) {
+      HStack(spacing: 7) {
+        headerButton("Close reader", icon: "xmark") { dismiss() }
+        Text(r.book.title).font(.subheadline.weight(.medium)).lineLimit(1)
+          .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
+        headerButton(paper.translating ? "Show original" : "Translate",
+                     icon: paper.translating ? "character.bubble.fill" : "character.bubble") {
+          r.paper.translate = !paper.translating
+        }.foregroundStyle(paper.translating ? accent : .primary)
+        headerButton("Bookmarks", icon: marked ? "bookmark.fill" : "bookmark") {
+          timelineSection = .bookmarks
+          withAnimation(reduce ? nil : .spring) { timeline.toggle() }
+        }.foregroundStyle(marked ? accent : .primary)
+          .disabled(r.loading || r.visible.isEmpty || direction != 0)
+        Menu {
+          if r.book.kind == .ebook {
+            Button("Search in book", systemImage: "magnifyingglass") { search = true }
+          }
+          Button("Save or share page", systemImage: "square.and.arrow.up") { exporting = true }
+            .disabled(r.loading || r.visible.isEmpty)
+          if r.hasContents { Button("Contents", systemImage: "list.bullet") { chapters = true } }
+          Button("Manage bookmarks", systemImage: "bookmark") { bookmarks = true }
+          Button("Previously on", systemImage: "text.book.closed") { recap = true }
+          Button("Book club", systemImage: "person.2") { club = true }
+          FinishTitleButton(item: r.book)
+          if paper.guided {
+            Button("Exit panel mode", systemImage: "rectangle.expand.vertical") { r.paper.panelMode = false }
+          }
+        } label: {
+          Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            .glassEffect(.regular.tint(Color.black.opacity(0.42)).interactive(), in: .circle)
+        }.accessibilityLabel("More")
+        headerButton("Reader settings", icon: "textformat.size") { settings = true }
+      }.foregroundStyle(.white)
+    }
   }
+
+  private func headerButton(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).frame(width: 44, height: 44)
+        .glassEffect(.regular.tint(Color.black.opacity(0.42)).interactive(), in: .circle)
+    }.buttonStyle(.plain).accessibilityLabel(label)
+  }
+
+  private func showBookmark(_ bookmark: Bookmark) {
+    cancel()
+    r.open(bookmark)
+    note = bookmark.text
+    noteID = UUID()
+  }
+
   private var dock: some View {
     let n = preview ?? r.page
+    let total = Double(max(1, r.count - 1))
+    let chapters = r.contents.starts.keys.sorted().filter { $0 > 0 }
+    let stride = max(1, chapters.count / 40)
+    let chapterTicks = chapters.enumerated().filter { $0.offset.isMultiple(of: stride) }.map { _, page in
+      TimelineMarker(id: "chapter-\(page)", fraction: Double(page) / total,
+        label: r.contents.starts[page] ?? "Chapter", note: nil, action: { cancel(); r.load(page) })
+    }
+    let bookmarks = model.account.bookmarks.bookmarks(of: r.book.id).filter { $0.file == r.file }.map { mark in
+      TimelineMarker(id: mark.id, fraction: Double(mark.page(of: r.count)) / total,
+        label: mark.label, note: mark.text, action: { showBookmark(mark) })
+    }
     return VStack(spacing: 0) {
+      if let next = r.nextTitle {
+        Button("Up next: \(next.title)", systemImage: "arrow.right.circle") {
+          model.requestTitle(ContinueWriter.token(account: model.accountID, id: next.id))
+        }.buttonStyle(.glass).padding(.vertical, 4)
+      } else if let book = r.nextCatalogBook {
+        Button("Up next: \(book.title)", systemImage: "arrow.right.circle") { model.requestCatalogBook(book) }
+          .buttonStyle(.glass).padding(.vertical, 4)
+      }
+      if let note { BookmarkNote(note: note).padding(.top, 4) }
+      TimelineHandle(expanded: $timeline)
+      if timeline {
+        ReaderTimelinePanel(reader: r, section: $timelineSection, jump: showBookmark) {
+          cancel()
+          r.load($0)
+        }.padding(.bottom, 6)
+      }
       if let title = r.chapter(at: n).flatMap({ r.contents.starts[$0] }) {
         Text(title).font(.caption).lineLimit(1)
-      } else if r.showFiles {
+      } else if r.showFiles, r.book.files.indices.contains(r.file) {
         Text(r.fileTitle(r.file)).font(.caption).lineLimit(1)
       }
       HStack {
         arrow(-sign, "chevron.left")
         Slider(
           value: Binding(get: { Double(n) }, set: { preview = paper.start(Int($0.rounded())) }),
-          in: 0...Double(max(1, r.count - 1)), step: 1
-        ) {
-          Text("Page")
-        } onEditingChanged: { editing in
+          in: 0...total, step: 1
+        ) { Text("Page") } onEditingChanged: { editing in
           if !editing { commitPreview() }
         }
         .environment(\.layoutDirection, .leftToRight).disabled(r.count < 2 || r.loading)
-        .overlay {
-          if r.count > 1, r.contents.starts.count < 150 {
-            Canvas { context, size in
-              for page in r.contents.starts.keys where page > 0 {
-                let x = 14 + (size.width - 28) * CGFloat(page) / CGFloat(r.count - 1)
-                context.fill(Path(CGRect(x: x, y: size.height/2 - 4, width: 1, height: 8)),
-                  with: .color(.primary.opacity(0.65)))
-              }
-            }.allowsHitTesting(false)
-          }
-        }
-        .overlay {
-          if r.count > 1 {
-            let marks = marks, color = accent
-            Canvas { context, size in
-              for page in marks {
-                let x = 14 + (size.width - 28) * CGFloat(page) / CGFloat(r.count - 1)
-                context.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: size.height / 2 - 14, width: 5, height: 5)),
-                             with: .color(color))
-              }
-            }.allowsHitTesting(false)
-          }
-        }
         .accessibilityValue(r.label(n))
-        .accessibilityAdjustableAction { action in turn(action == .increment ? 1 : -1) }
+        .overlay { TimelineRailMarkers(markers: chapterTicks + bookmarks) }
         Text(r.label(n)).font(.caption.monospacedDigit()).fixedSize()
         arrow(sign, "chevron.right")
       }
-    }.padding(.horizontal, 12).padding(.vertical, 6).frame(maxWidth: 640).glassEffect()
+    }.foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 4).frame(maxWidth: 680)
+      .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+        let delta = value.translation.height
+        guard abs(delta) > abs(value.translation.width), !timeline || value.startLocation.y < 48 else { return }
+        withAnimation(reduce ? nil : .spring(duration: 0.37)) { timeline = delta < 0 }
+      })
+      .glassEffect(.regular.tint(Color.black.opacity(0.48)), in: .rect(cornerRadius: 24))
   }
   private func commitPreview() {
     if let preview, preview != r.page {
@@ -341,7 +394,7 @@ struct ReaderView: View {
                 Text(Locale.current.localizedString(forLanguageCode: code) ?? code).tag(code)
               }
             }
-            Text("Translated on this device. The first use may ask to download the language.")
+            Text(art ? "Translated on this device. The first use may ask to download the language." : "Books use the server when available. On-device translation may need a language download.")
               .font(.footnote).foregroundStyle(.secondary)
           }
         }
@@ -451,7 +504,7 @@ struct ReaderView: View {
       })
       .simultaneousGesture(LongPressGesture().onEnded { _ in
         if !r.loading, direction == 0, !r.visible.isEmpty { exporting = true }
-      }, isEnabled: art)
+      })
       .simultaneousGesture(drag(size), isEnabled: paper.guided || paper.size == "Fit page")
       .onChange(of: dragging) {
         if !dragging && !settling {
@@ -533,16 +586,20 @@ struct ReaderView: View {
   private func can(_ d: Int) -> Bool {
     !r.loading && !settling && !r.visible.isEmpty && (
       (paper.guided && r.panels.indices.contains(r.panelIndex + d))
-        || (d > 0 ? r.next < r.count : r.page > 0))
+        || (d > 0 ? (r.next < r.count || r.file + 1 < r.book.files.count) : r.page > 0))
   }
   private func turn(_ d: Int) {
     guard can(d) else { return }
     let n = d > 0 ? r.next : r.previous
+    if d > 0, n >= r.count, !r.panels.indices.contains(r.panelIndex + d) {
+      r.select(r.file + 1, turned: true)
+      return
+    }
     if paper.guided {
       if r.panels.indices.contains(r.panelIndex + d) {
         r.panelIndex += d
       } else {
-        r.load(n, fade: !reduce && style != "none", backward: d < 0)
+        r.load(n, fade: !reduce && style != "none", backward: d < 0, turned: d > 0)
       }
       return
     }
@@ -558,7 +615,7 @@ struct ReaderView: View {
             settle(true)
           } else {
             cancel()
-            r.load(n)
+            r.load(n, turned: d > 0)
           }
         }
       } else {
@@ -566,7 +623,7 @@ struct ReaderView: View {
       }
     } else {
       cancel()
-      r.load(n, fade: style == "fade")
+      r.load(n, fade: style == "fade", turned: d > 0)
     }
   }
   private func cancel() {
@@ -581,7 +638,8 @@ struct ReaderView: View {
     guard direction != 0, !settling else { return }
     settling = true
     let token = turnID
-    let n = direction > 0 ? r.next : r.previous
+    let forward = direction > 0
+    let n = forward ? r.next : r.previous
     Task { @MainActor in
       // Give a button-initiated turn one frame to mount the stationary leaf.
       if fraction == 0 && commit { try? await Task.sleep(for: .milliseconds(17)) }
@@ -590,7 +648,10 @@ struct ReaderView: View {
         fraction = commit ? 1 : 0
       } completion: {
         guard token == turnID else { return }
-        if commit { r.load(n) }
+        if commit {
+          if forward, n >= r.count { r.select(r.file + 1, turned: true) }
+          else { r.load(n, turned: forward) }
+        }
         cancel()
       }
     }
@@ -665,5 +726,13 @@ struct ReaderChapters: View {
     }
     .foregroundStyle(selected ? accent : Color.primary)
     .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+extension View {
+  func readerDark() -> some View {
+    environment(\.colorScheme, .dark).preferredColorScheme(.dark)
+      // Glass would take on the colour of light paper behind it.
+      .presentationBackground(Color(white: 0.085))
   }
 }

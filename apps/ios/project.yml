@@ -4,7 +4,7 @@ options:
     iOS: "26.0"
 settings:
   base:
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.3.0"
     CURRENT_PROJECT_VERSION: "1"
 packages:
   AIOBooksKit:
@@ -17,6 +17,7 @@ targets:
       - path: App
         excludes: [CONTRACTS.md]
       - Shared/ContinueSnapshot.swift
+      - Shared/ContinuePlaybackIntent.swift
     dependencies:
       - target: ContinueWidget
         embed: true
@@ -53,6 +54,8 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         NSPhotoLibraryAddUsageDescription: Save comic and manga panels to your photo library.
         AppIdentifierPrefix: $(AppIdentifierPrefix)
+        AIOBooksAppGroups: [group.me.febsho.aiobooks]
+        AIOBooksKeychainGroup: $(AppIdentifierPrefix)me.febsho.aiobooks.shared
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [audio, fetch]
@@ -69,11 +72,13 @@ targets:
     sources:
       - Widgets
       - Shared/ContinueSnapshot.swift
+      - Shared/ContinuePlaybackIntent.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.febsho.aiobooks.continue
         CODE_SIGN_ENTITLEMENTS: Shared/Widget.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) AIOBOOKS_WIDGET"
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "6.0"
@@ -85,5 +90,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppIdentifierPrefix: $(AppIdentifierPrefix)
+        AIOBooksAppGroups: [group.me.febsho.aiobooks]
+        AIOBooksKeychainGroup: $(AppIdentifierPrefix)me.febsho.aiobooks.shared
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

@@ -64,6 +64,8 @@ class ServerAddress(input: String) {
     }
 }
 
+private const val SESSION_LIFETIME = 400L * 24 * 60 * 60
+
 class AIOBooksClient(
     val server: ServerAddress,
     private val store: SessionStore = MemorySessionStore(),
@@ -110,7 +112,7 @@ class AIOBooksClient(
             val age = cookie.drop(1).map { it.trim() }.firstOrNull { it.startsWith("max-age=", true) }
                 ?.drop(8)?.toLongOrNull() ?: 43200L
             if (age <= 0) throw ClientError.invalidSessionCookie
-            val next = StoredSession(cookie.first().drop(4), user.username, Instant.now().plusSeconds(minOf(43200L, age)))
+            val next = StoredSession(cookie.first().drop(4), user.username, Instant.now().plusSeconds(minOf(SESSION_LIFETIME, age)))
             if (!next.hasValidCookie) throw ClientError.invalidSessionCookie
             val key = "$origin\n${user.username}"
             synchronized(store) { store.save(next, key) }
@@ -192,7 +194,20 @@ class AIOBooksClient(
     @Synchronized
     private fun validate(request: Request, response: Response, data: ByteArray? = null, login: Boolean = false) {
         if (!login && request.tag(Revision::class.java)?.value != revision) throw ClientError.sessionChanged
-        if (response.isSuccessful || response.code == 304) return
+        if (response.isSuccessful || response.code == 304) {
+            val current = session
+            if (!login && current != null && request.header("Cookie") != null) {
+                val now = Instant.now()
+                val next = current.copy(expiresAt = now.plusSeconds(SESSION_LIFETIME))
+                if (next.expiresAt.epochSecond - current.expiresAt.epochSecond >= 3600) {
+                    synchronized(store) {
+                        if (store.load(storeKey)?.sid == current.sid) store.save(next, storeKey)
+                    }
+                    session = next
+                }
+            }
+            return
+        }
         val message = data?.let { runCatching {
             kitJson.parseToJsonElement(it.decodeToString()).jsonObject["error"]?.jsonPrimitive?.takeIf { p -> p.isString }?.content
         }.getOrNull() }

@@ -61,7 +61,6 @@ struct DiscoveryView: View {
             SavedBookShelf(title: "New from your authors",
                            books: model.saved.followedNews.filter { allowed($0, hidden: hidden) },
                            source: "discovery/authors", showsOwnership: true)
-            if hasLibraryLinks { introduction }
             switch loadedKind == kind ? state : .loading {
             case .loading:
               CatalogShelfPlaceholder()
@@ -131,23 +130,6 @@ struct DiscoveryView: View {
   private var isLoading: Bool {
     if case .loading = state { return true }
     return false
-  }
-
-  private var introduction: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 14) { libraryLinks }
-      VStack(alignment: .leading, spacing: 8) { libraryLinks }
-    }
-    .font(.subheadline.weight(.semibold))
-  }
-
-  private var hasLibraryLinks: Bool {
-    siblingURL("bookorbit", path: "/library/1") != nil || siblingURL("bookshelf") != nil
-  }
-
-  @ViewBuilder private var libraryLinks: some View {
-    if let url = siblingURL("bookorbit", path: "/library/1") { Link("BookOrbit ↗", destination: url) }
-    if let url = siblingURL("bookshelf") { Link("Audiobookshelf ↗", destination: url) }
   }
 
   private func preload(_ category: BookKind) {
@@ -361,8 +343,11 @@ private struct CatalogHero: View {
   @Environment(\.reducedMotion) private var reduce
   @Environment(\.effectsPaused) private var effectsPaused
   @Environment(\.scenePhase) private var phase
-  @State private var selection = 0
+  @Environment(AppModel.self) private var model
+  @Environment(Theme.self) private var theme
+  @State private var selectedID: String?
   @State private var visible = false
+  @State private var scrollPhase = ScrollPhase.idle
   @GestureState private var touching = false
 
   var body: some View {
@@ -370,49 +355,93 @@ private struct CatalogHero: View {
       groups.first { $0.title.hasPrefix(prefix) && !$0.items.isEmpty }
     }.first?.items ?? groups.first?.items ?? []
     let picks = Array(catalogUnique(ordered).prefix(8))
-    let playing = !reduce && !effectsPaused && visible && phase == .active && !paused && !touching
+    let reduceMotion = reduce
+    let selected = picks.firstIndex { $0.id == selectedID } ?? 0
+    let playing = !reduce && !effectsPaused && visible && phase == .active && !paused && !touching && scrollPhase == .idle
     if !picks.isEmpty {
-      let index = min(selection, picks.count - 1)
+      let book = picks[selected]
       ZStack(alignment: .bottom) {
-        CatalogHeroSlide(book: picks[index], rank: index + 1, wide: wide, height: height, playing: playing,
-                         paged: picks.count > 1)
-          .id(picks[index].id).transition(.opacity)
+        ScrollView(.horizontal) {
+          LazyHStack(spacing: 0) {
+            ForEach(picks.indices, id: \.self) { index in
+              let item = picks[index]
+              CatalogHeroSlide(book: item, rank: index + 1, wide: wide, height: height,
+                               playing: playing && index == selected, paged: picks.count > 1)
+                .containerRelativeFrame(.horizontal)
+                .scrollTransition(.interactive, axis: .horizontal) { slide, progress in
+                  slide.opacity(reduceMotion ? 1 : 1 - abs(progress.value) * 0.35)
+                }.id(item.id)
+            }
+          }.scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $selectedID, anchor: .center)
+        .onScrollPhaseChange { _, phase in scrollPhase = phase }
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($touching) { _, flag, _ in flag = true })
+
+        VStack(alignment: .leading, spacing: 2) {
+        GlassEffectContainer {
+          HStack(spacing: 10) {
+            Button {
+              let source = "discovery/hero/" + book.id
+              if let owned = model.ownedBook(book) { model.open(owned, source: source) }
+              else { model.router.detail(book, source: source) }
+            } label: {
+              Text(model.ownedBook(book) == nil ? "Details" : "Open in My Library").frame(minWidth: 136)
+                .foregroundStyle(.black)
+            }.buttonStyle(.glassProminent)
+            WishlistButton(book: book)
+          }
+        }.padding(.horizontal, wide ? 44 : 20)
         if picks.count > 1 {
           HStack(spacing: 0) {
-            ForEach(picks.indices, id: \.self) { i in
-              Button { select(i) } label: {
-                Capsule().fill(i == index ? Color.white : .white.opacity(0.45))
-                  .frame(width: i == index ? 20 : 7, height: 7)
-                  .frame(minWidth: 32, minHeight: 44)
-                  .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .accessibilityLabel("Show title \(i + 1) of \(picks.count)")
-              .accessibilityAddTraits(i == index ? .isSelected : [])
+            ForEach(picks.indices, id: \.self) { index in
+              Button { select(picks[index].id) } label: {
+                Capsule().fill(index == selected ? Color.white : .white.opacity(0.45))
+                  .frame(width: index == selected ? 18 : 6, height: 6)
+                  .frame(minWidth: 26, minHeight: 36).contentShape(Rectangle())
+              }.buttonStyle(.plain)
+                .accessibilityLabel("Show title \(index + 1) of \(picks.count)")
+                .accessibilityAddTraits(index == selected ? .isSelected : [])
             }
-          }
+          }.frame(maxWidth: .infinity)
         }
+        }.padding(.bottom, picks.count > 1 ? 4 : 20)
       }
-      .contentShape(Rectangle())
-      .simultaneousGesture(DragGesture(minimumDistance: 0)
-        .updating($touching) { _, value, _ in value = true }
-        .onEnded { drag in
-          let dx = drag.translation.width
-          guard abs(dx) > 42, abs(dx) > abs(drag.translation.height) else { return }
-          select((index + (dx < 0 ? 1 : -1) + picks.count) % picks.count)
-        })
+      .background {
+        theme.accent(book.kind).opacity(0.16)
+          .overlay(alignment: .bottom) {
+            HeroAmbientColor(path: book.cover).id(book.cover).transition(.opacity)
+          }
+      }
       .onScrollVisibilityChange(threshold: 0.2) { visible = $0 }
-      .task(id: [playing ? 1 : 0, index, picks.count]) {
+      .task(id: [String(playing), book.id]) {
         guard playing, picks.count > 1 else { return }
         do { try await Task.sleep(for: .seconds(7)) } catch { return }
-        select((index + 1) % picks.count)
+        select(picks[(selected + 1) % picks.count].id)
       }
-      .onChange(of: picks.map(\.id)) { selection = 0 }
+      .onChange(of: picks.map(\.id)) { selectedID = picks.first?.id }
     }
   }
 
-  private func select(_ index: Int) {
-    withAnimation(reduce ? nil : .easeInOut(duration: 0.28)) { selection = index }
+  private func select(_ id: String) {
+    withAnimation(reduce ? nil : .spring(duration: 0.44, bounce: 0.15)) { selectedID = id }
+  }
+}
+
+private struct HeroAmbientColor: View {
+  let path: String
+  @Environment(AppModel.self) private var model
+  @Environment(\.reducedMotion) private var reduce
+  @State private var color = Color.clear
+  var body: some View {
+    color.opacity(0.30).allowsHitTesting(false)
+      .task(id: path) {
+        guard let image = try? await CatalogArtwork.image(path, alternate: "", client: model.client, covers: model.covers, limit: 150),
+              let first = await model.covers.palette(image: image).first, !Task.isCancelled else { return }
+        withAnimation(reduce ? nil : .easeInOut(duration: 0.35)) { color = first.color }
+      }
   }
 }
 
@@ -441,9 +470,9 @@ private struct CatalogHeroSlide: View {
       copy
       if horizontal { cover }
     }
-    .padding(.horizontal, horizontal ? 44 : 20).padding(.top, horizontal ? 24 : 22).padding(.bottom, paged ? 44 : 20)
+    .padding(.horizontal, horizontal ? 44 : 20).padding(.top, horizontal ? 24 : 22).padding(.bottom, paged ? 98 : 76)
     // Every title gets the same height, so the buttons stay in place.
-    .frame(minHeight: type.isAccessibilitySize ? nil : horizontal ? max(360, height) : max(430, height * 1.15))
+    .frame(minHeight: type.isAccessibilitySize ? nil : horizontal ? max(380, height) : max(500, height * 1.25))
     .frame(maxWidth: .infinity)
     .background {
       GeometryReader { geometry in
@@ -509,21 +538,11 @@ private struct CatalogHeroSlide: View {
         Text(info.description).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(wide ? 3 : 2)
           .fixedSize(horizontal: false, vertical: true)
       }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { actions }
-        VStack(alignment: .leading, spacing: 8) { actions }
-      }.padding(.top, 5)
+
     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
   }
 
-  @ViewBuilder private var actions: some View {
-    if let owned = model.ownedBook(book) {
-      Button { model.open(owned, source: source) } label: { Text("Open in My Library").foregroundStyle(.black) }.buttonStyle(.glassProminent)
-    } else {
-      Button { model.router.detail(book, source: source) } label: { Text("Details").foregroundStyle(.black) }.buttonStyle(.glassProminent)
-    }
-    WishlistButton(book: book)
-  }
+
 }
 
 private struct CatalogRandomPicker: View {

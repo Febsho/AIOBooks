@@ -7,8 +7,8 @@ func libraryTime(_ seconds: Double) -> String {
 }
 
 extension LibraryItem {
-  @MainActor func artwork(_ source: String? = nil, natural: Bool = false, illuminate: Bool = false, pixelLimit: Int = 800) -> CoverView {
-    CoverView(path: cover, title: title, author: author, kind: kind, source: source, natural: natural, illuminate: illuminate, pixelLimit: pixelLimit)
+  @MainActor func artwork(_ source: String? = nil, natural: Bool = false, illuminate: Bool = false, pixelLimit: Int = 800, fixedRatio: CGFloat? = nil) -> CoverView {
+    CoverView(path: cover, title: title, author: author, kind: kind, source: source, natural: natural, illuminate: illuminate, pixelLimit: pixelLimit, fixedRatio: fixedRatio)
   }
   var medium: String {
     CatalogKinds.singular(kind)
@@ -25,7 +25,9 @@ struct LibraryView: View {
   @State private var positionInList = ScrollPosition()
   @State private var query = ""
   @State private var filter = "All"
-  @State private var sort = "Recently opened"
+  @State private var selectedBookmarks: LibraryItem?
+  @State private var newCollectionItem: LibraryItem?
+  @State private var collectionName = ""
   @State private var facet = ""
   @State private var details: LibraryItem?
   @State private var deleting: LibraryItem?
@@ -35,21 +37,39 @@ struct LibraryView: View {
     _filter = State(initialValue: kind.map(CatalogKinds.plural) ?? "All")
   }
   private let services = ["AniList", "Hardcover"]
-  private func groups(_ b: LibraryItem) -> [String] {
-    let raw =
-      sort == "Author"
-      ? b.author : b.facets[sort == "Genre" ? "genres" : sort == "Series" ? "series" : ""] ?? ""
-    return raw.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter {
-      !$0.isEmpty
+  private var settings: LibraryPreferences {
+    model.settings.values.get("library") ?? LibraryPreferences()
+  }
+  private let sorts = [("Recently opened", "recent"), ("Recently added", "added"), ("Title", "title"), ("Author", "author"), ("Progress", "progress")]
+  private let grouping = [("None", ""), ("Author", "author"), ("Series", "series"), ("Genre", "genres")]
+
+  private func preference(_ path: WritableKeyPath<LibraryPreferences, String>) -> Binding<String> {
+    Binding(get: { settings[keyPath: path] }, set: { value in
+      var next = settings
+      next[keyPath: path] = value
+      model.settings.set(next, for: "library", model: model)
+    })
+  }
+
+  private func groups(_ book: LibraryItem) -> [String] {
+    let group = settings.view == "shelves" && settings.group.isEmpty ? "series" : settings.group
+    let raw = switch group {
+    case "author": book.author
+    case "series": book.facets["series"]?.replacingOccurrences(
+      of: #"(?i)[, ]+(?:#\s*|(?:book|vol\.?|volume|part)\s+)\d+(?:\.\d+)?\b"#,
+      with: "", options: .regularExpression) ?? AppModel.seriesInfo(book)?.name.capitalized ?? ""
+    case "genres": book.facets["genres"] ?? ""
+    default: ""
     }
+    return raw.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
   }
   private func position(_ b: LibraryItem) -> Position? {
     guard let p = model.positions[b.id], p.reset != true else { return nil }
     return p
   }
   private func detail(_ b: LibraryItem) -> String {
+    if model.saved.isSetAside(b, at: position(b)) { return "✓ Finished" }
     guard let p = position(b) else { return "" }
-    if p.done >= ActivityHistory.finishedThreshold { return "✓ Finished" }
     if b.kind == .audio { return libraryTime(p.value ?? 0) }
     if let v = p.value { return "Page \((v+1).formatted(.number.precision(.fractionLength(0))))" }
     return p.done.formatted(.percent.precision(.fractionLength(0)))
@@ -57,7 +77,7 @@ struct LibraryView: View {
   var body: some View {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let matches = model.library.filter { b in
-      (filter == "All" || (filter == "Downloaded" && model.local(b.id) != nil) || CatalogKinds.plural(b.kind) == filter)
+      (!model.offline || model.local(b.id) != nil) && (filter == "All" || (filter == "Downloaded" && model.local(b.id) != nil) || CatalogKinds.plural(b.kind) == filter)
         && (q.isEmpty
           || [b.title, b.author, b.folder].joined(separator: " ").localizedCaseInsensitiveContains(
             q))
@@ -65,11 +85,18 @@ struct LibraryView: View {
     let facets = Set(matches.flatMap(groups)).sorted()
     let books = matches.filter { !facets.contains(facet) || groups($0).contains(facet) }.sorted {
       a, b in
-      if sort == "Recently opened" { return (position(a)?.at ?? 0) > (position(b)?.at ?? 0) }
-      let order = (groups(a).first ?? "").localizedStandardCompare(groups(b).first ?? "")
-      return order == .orderedSame
-        ? a.title.localizedStandardCompare(b.title) == .orderedAscending
-        : order == .orderedAscending
+      switch settings.sort {
+      case "added" where a.added != b.added: return a.added > b.added
+      case "author" where a.author != b.author:
+        return a.author.localizedStandardCompare(b.author) == .orderedAscending
+      case "progress" where (position(a)?.done ?? 0) != (position(b)?.done ?? 0):
+        return (position(a)?.done ?? 0) > (position(b)?.done ?? 0)
+      case "recent" where (position(a)?.at ?? 0) != (position(b)?.at ?? 0):
+        return (position(a)?.at ?? 0) > (position(b)?.at ?? 0)
+      default:
+        let order = a.title.localizedStandardCompare(b.title)
+        return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+      }
     }
     Group {
       if services.contains(filter) {
@@ -90,7 +117,6 @@ struct LibraryView: View {
         filter = model.router.libraryKind.map(CatalogKinds.plural) ?? "All"
         query = ""
         facet = ""
-        sort = "Recently opened"
         model.category = booksKind(filter) ?? .audio
         positionInList.scrollTo(edge: .top)
       }
@@ -102,6 +128,18 @@ struct LibraryView: View {
       }
       .navigationDestination(isPresented: Binding(get: { details != nil }, set: { if !$0 { details = nil } })) {
         if let details { OwnedDetail(item: details) }
+      }
+      .sheet(item: $selectedBookmarks) { TitleBookmarksView(item: $0) }
+      .alert("New collection", isPresented: Binding(get: { newCollectionItem != nil }, set: { if !$0 { newCollectionItem = nil } }),
+             presenting: newCollectionItem) { item in
+        TextField("Name", text: $collectionName)
+        Button("Create") {
+          let name = collectionName.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !name.isEmpty {
+            model.saveCollection(BookCollection(name: String(name.prefix(200)), items: [item.id], created: ProfileSettings.now))
+          }
+        }
+        Button("Cancel", role: .cancel) {}
       }
       .navigationTitle("My Library").navigationSubtitle(model.offline ? "Offline" : "")
       .onAppear { model.category = booksKind(filter) ?? .audio }
@@ -127,49 +165,61 @@ struct LibraryView: View {
           Text("\(books.count) " + (books.count == 1 ? "title" : "titles"))
             .foregroundStyle(.secondary)
           if type < .xxLarge { Spacer(minLength: 0) }
-          Picker("Group library", selection: $sort) {
-            ForEach(["Recently opened", "Title A–Z", "Author", "Series", "Genre"], id: \.self) {
-              Text($0)
-            }
+          HStack(spacing: 8) {
+            Picker("View", selection: preference(\.view)) {
+              Label("Grid", systemImage: "square.grid.2x2").tag("grid")
+              Label("List", systemImage: "list.bullet").tag("list")
+              Label("Shelves", systemImage: "books.vertical").tag("shelves")
+            }.pickerStyle(.segmented).labelStyle(.iconOnly).fixedSize()
+            Menu {
+              Picker("Sort", selection: preference(\.sort)) {
+                ForEach(sorts, id: \.1) { Text($0.0).tag($0.1) }
+              }
+              Section("Group") {
+                Picker("Group", selection: preference(\.group)) {
+                  ForEach(grouping, id: \.1) { Text($0.0).tag($0.1) }
+                }
+                if !facets.isEmpty {
+                  Picker("Show only", selection: $facet) {
+                    Text("All groups").tag("")
+                    ForEach(facets, id: \.self) { Text($0) }
+                  }.pickerStyle(.menu)
+                }
+              }
+            } label: {
+              Label("Sort and group", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+                .frame(width: 24, height: 24)
+            }.buttonStyle(.glass).buttonBorderShape(.circle)
           }
-          if !facets.isEmpty {
-            Picker("All groups", selection: $facet) {
-              Text("All groups").tag("")
-              ForEach(facets, id: \.self) { Text($0) }
-            }
-          }
-        }.pickerStyle(.menu)
+        }
         if (model.loadingLibrary && model.library.isEmpty) || busy {
           if busy { LoadingView() }
           else { CatalogShelfPlaceholder().accessibilityLabel("Loading library") }
         } else if let error = model.libraryError, model.library.isEmpty {
           ErrorView(message: error) { Task { await model.refreshLibrary() } }
         } else {
-          if q.isEmpty, sort == "Recently opened",
-            let b = books.first(where: { (position($0)?.done ?? 1) < ActivityHistory.finishedThreshold })
+          if q.isEmpty, settings.sort == "recent",
+            let b = books.first(where: { position($0) != nil && !model.saved.isSetAside($0, at: position($0)) })
           {
             ribbon(b)
           }
           if filter == "All", q.isEmpty {
+            CollectionsRail()
             SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [],
                            source: "library/wishlist", tileWidth: 104)
           }
           if books.isEmpty {
             ContentUnavailableView {
-              Label(model.library.isEmpty ? "Your library is empty" : "No matching titles", systemImage: "books.vertical")
+              Label(model.offline ? "No matching downloads" : model.library.isEmpty ? "Your library is empty" : "No matching titles",
+                    systemImage: "books.vertical")
             } actions: {
-              Button(model.library.isEmpty ? "Browse Discovery" : "Show all titles") {
-                if model.library.isEmpty { model.router.tab = .discovery }
+              Button(model.library.isEmpty && !model.offline ? "Browse Discovery" : "Clear filters") {
+                if model.library.isEmpty && !model.offline { model.router.tab = .discovery }
                 else { query = ""; filter = "All"; facet = "" }
               }.buttonStyle(.glass)
             }
           }
-          LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: min(width * theme.prefs.coverScale, 260)), spacing: 16, alignment: .top)],
-            spacing: 22
-          ) {
-            ForEach(books, id: \.id) { b in card(b, illuminate: b.id == books.first?.id) }
-          }
+          libraryResults(books)
         }
       }.padding().frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
     }
@@ -217,41 +267,77 @@ struct LibraryView: View {
   private func booksKind(_ name: String) -> BookKind? {
     CatalogKinds.all.first { CatalogKinds.plural($0) == name }
   }
-  private func card(_ b: LibraryItem, illuminate: Bool) -> some View {
-    Button {
-      model.open(b, source: "library/" + b.id)
+  @ViewBuilder private func libraryResults(_ books: [LibraryItem]) -> some View {
+    if settings.view == "shelves" {
+      let shelves = Dictionary(grouping: books) { groups($0).first ?? "Other titles" }
+      ForEach(shelves.keys.sorted(), id: \.self) { name in
+        let shelf = shelves[name] ?? []
+        VStack(alignment: .leading, spacing: 10) {
+          Label(name, systemImage: shelf.count > 1 ? "rectangle.stack.fill" : "book.closed.fill")
+            .font(.shelfHeading).accessibilityAddTraits(.isHeader)
+          ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 14) {
+              ForEach(shelf, id: \.id) { book in
+                card(book, source: "library/shelf/" + name + "/" + book.id, stacked: shelf.count > 1 && shelf.first?.id == book.id)
+                  .frame(width: 132)
+              }
+            }
+          }.scrollIndicators(.hidden)
+        }
+      }
+    } else if settings.view == "list" {
+      LazyVStack(alignment: .leading) {
+        ForEach(books, id: \.id) { card($0, source: "library/list/" + $0.id, list: true) }
+      }
+    } else {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: min(width * theme.prefs.coverScale, 260)),
+                                         spacing: 16, alignment: .top)], spacing: 22) {
+        ForEach(books, id: \.id) { card($0, source: "library/grid/" + $0.id) }
+      }
+    }
+  }
+
+  private func card(_ book: LibraryItem, source: String, list: Bool = false, stacked: Bool = false) -> some View {
+    let layout = list ? AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+    return Button {
+      model.open(book, source: source)
     } label: {
-      VStack(alignment: .leading, spacing: 5) {
-        b.artwork("library/" + b.id, illuminate: illuminate)
-          .overlay(alignment: .bottomTrailing) {
-            if model.local(b.id) != nil {
-              Image(systemName: "arrow.down.circle.fill").symbolRenderingMode(.palette)
-                .foregroundStyle(.white, .black.opacity(0.7)).padding(6).accessibilityLabel("Downloaded")
+      layout {
+        Color.clear.aspectRatio(0.71, contentMode: .fit)
+          .overlay {
+            book.artwork(source, pixelLimit: list ? 240 : 560, fixedRatio: 0.71)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          }.clipped()
+          .background {
+            if stacked {
+              RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.17)).offset(x: 5, y: 3)
             }
           }
-        if let fraction = model.fractions[b.id] {
-          ProgressView(value: fraction).accessibilityLabel("Downloading")
-        }
-        if let message = model.downloadErrors[b.id] { Text(message).foregroundStyle(.secondary) }
-        Text(b.title).font(.headline).lineLimit(type.isAccessibilitySize ? nil : 4)
-          .fixedSize(horizontal: false, vertical: true)
-        Text(groups(b).first ?? (b.author.isEmpty ? "Unknown author" : b.author)).foregroundStyle(
-          .secondary
-        ).lineLimit(2)
-        Text([b.medium, detail(b)].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(
-          .tint)
-      }.font(.caption)
-    }.buttonStyle(.plain).contextMenu { actions(b) }
-      .overlay(alignment: .topTrailing) {
-        Menu {
-          actions(b)
-        } label: {
-          Image(systemName: "ellipsis").frame(width: 36, height: 36)
-            .foregroundStyle(.white).background(.black.opacity(0.54), in: Circle())
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-        }.accessibilityLabel("Options for " + b.title).padding(5)
-      }
-      .rise(lazyCell: true)
+          .overlay(alignment: .bottom) {
+            if let progress = position(book)?.done {
+              ProgressView(value: min(1, max(0, progress))).padding(5).background(.black.opacity(0.67))
+                .accessibilityLabel("Progress")
+            }
+          }
+          .overlay(alignment: .topTrailing) {
+            if model.local(book.id) != nil {
+              Image(systemName: "arrow.down.circle.fill").symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .black.opacity(0.75)).padding(5).accessibilityLabel("Downloaded")
+            }
+          }.frame(width: list ? 55 : nil)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(book.title).font(.headline).lineLimit(2, reservesSpace: true)
+          Text(book.author.isEmpty ? "Unknown author" : book.author).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.tail)
+          Text([book.medium, detail(book)].filter { !$0.isEmpty }.joined(separator: " · "))
+            .foregroundStyle(.tint).lineLimit(1)
+          if let fraction = model.fractions[book.id] {
+            ProgressView(value: fraction).accessibilityLabel("Downloading")
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }.buttonStyle(.plain).contextMenu { actions(book) }
   }
   private func downloadOptions(_ item: LibraryItem) -> ReaderOptions {
     let paper = LibraryPaper.saved(for: item.kind, account: model.accountID, itemID: item.id)
@@ -268,15 +354,26 @@ struct LibraryView: View {
     Button("View details", systemImage: "info.circle") { details = b }
     DownloadActions(item: b, options: downloadOptions(b))
     Button("Edit metadata", systemImage: "pencil") { model.router.push(.editor(b.id)) }
-    if (position(b)?.done ?? 0) < SavedState.finishedThreshold {
-      Button("Mark as finished", systemImage: "checkmark") { change(b, finish: true) }
+    FinishTitleButton(item: b)
+    Button("Bookmarks", systemImage: "bookmark") { selectedBookmarks = b }
+    Menu("Collections", systemImage: "rectangle.stack") {
+      ForEach(model.settings.values.collections) { collection in
+        let included = collection.items.contains(b.id)
+        Button(collection.name, systemImage: included ? "checkmark" : "plus") {
+          var updated = collection
+          if included { updated.items.removeAll { $0 == b.id } }
+          else { updated.items.append(b.id) }
+          model.saveCollection(updated)
+        }
+      }
+      Button("New collection", systemImage: "plus") { collectionName = ""; newCollectionItem = b }
     }
     if position(b) != nil {
       Button("Reset progress", systemImage: "arrow.counterclockwise") { change(b) }
     }
     Button("Delete from library", systemImage: "trash", role: .destructive) { deleting = b }
   }
-  private func change(_ b: LibraryItem, finish: Bool = false, delete: Bool = false) {
+  private func change(_ b: LibraryItem, delete: Bool = false) {
     guard !busy else { return }
     busy = true
     Task {
@@ -294,13 +391,8 @@ struct LibraryView: View {
           try model.downloads.update(model.library)
           await model.refreshLibrary()
         }
-        if finish {
-          await model.playback.write(
-            b, Position(done: 1, file: max(0, b.files.count - 1), fileDone: true, value: 0))
-        } else {
-          try await model.progress.reset(itemID: b.id)
-          await model.refreshPositions()
-        }
+        try await model.progress.reset(itemID: b.id)
+        await model.refreshPositions()
         await model.playback.flush()
       } catch { model.report(error) }
     }

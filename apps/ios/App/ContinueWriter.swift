@@ -32,6 +32,12 @@ import WidgetKit
     guard model.active else { return }
     let positions = model.positions
     let recent = model.library.compactMap { item -> (LibraryItem, Position)? in
+      guard !model.saved.isSetAside(item, at: positions[item.id]), (!model.offline || model.local(item.id) != nil) else { return nil }
+      if let active = model.playback.current, active.id == item.id, model.playback.playing {
+        let stamp = positions[item.id]
+        return (item, .init(at: max(stamp?.at ?? 0, ProfileSettings.now), done: stamp?.done ?? 0,
+                            file: stamp?.file ?? 0, value: stamp?.value, left: stamp?.left))
+      }
       guard let mark = positions[item.id], mark.reset != true, mark.at > 0 else { return nil }
       return (item, mark)
     }.sorted { $0.1.at > $1.1.at }
@@ -57,7 +63,8 @@ import WidgetKit
       books.append(.init(token: token, title: String(item.title.prefix(96)),
                          author: String(item.author.prefix(64)), format: format,
                          percent: Int((min(1, max(0, mark.done)) * 100).rounded()),
-                         remaining: Self.remaining(item, mark), source: source, hue: hue))
+                         remaining: Self.remaining(item, mark), source: source, hue: hue,
+                         playing: format == .audio && model.playback.current?.id == item.id && model.playback.playing))
     }
     if Set(books.map(\.source)) != Set(last.map(\.source)) {
       artwork?.cancel()
@@ -136,5 +143,28 @@ private extension CoverCache {
       if data.count <= 12 * 1024 { return (data, hue) }
     }
     return nil
+  }
+}
+
+@MainActor final class WidgetPlaybackRequest {
+  static let shared = WidgetPlaybackRequest()
+  weak var session: Session?
+
+  func perform(token: String, pause: Bool) async {
+    guard let session else { return }
+    await session.restore()
+    for _ in 0..<120 where session.restoring {
+      do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+    }
+    guard let model = session.model else { return }
+    func match() -> LibraryItem? {
+      model.library.first { $0.kind == .audio && ContinueWriter.token(account: model.accountID, id: $0.id) == token }
+    }
+    if match() == nil && !model.offline { await model.refreshLibrary() }
+    guard let item = match(), !model.offline || model.local(item.id) != nil else { return }
+    if pause {
+      if model.playback.current?.id == item.id { model.playback.pause() }
+    } else { model.playback.start(item) }
+    model.publishWidget()
   }
 }

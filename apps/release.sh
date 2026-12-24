@@ -28,7 +28,7 @@ done
 (cd "$work" && zip -qry AIOBooks-iOS.ipa Payload)
 
 gh release create "apps-v$version" "$work/AIOBooks-iOS.ipa" "$work/AIOBooks-Android.apk" \
-  --repo Febsho/AIOBooks-Server --target main --title "AIOBooks Apps $version" --notes "$notes"
+  --repo Febsho/AIOBooks --target main --title "AIOBooks Apps $version" --notes "$notes"
 python3 -I "$apps/altstore.py" "$version" "$notes" "$(stat -f %z "$work/AIOBooks-iOS.ipa")"
 git -C "$apps" add altstore.json
 git -C "$apps" commit -qm "Apps $version: update SideStore source"

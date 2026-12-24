@@ -29,8 +29,8 @@ import UserNotifications
   }
 
   func load(_ model: AppModel) async {
-    guard !model.offline, !updating, !unavailable else { return }
-    _ = await update(.get, model: model, quiet: true)
+    guard !model.offline, !updating else { return }
+    if !unavailable { _ = await update(.get, model: model, quiet: true) }
     await flushFinished(model)
   }
 
@@ -44,6 +44,7 @@ import UserNotifications
       try Task.checkCancellation()
       guard model.active else { return false }
       state = response
+      UserDefaults.standard.set(try? JSONEncoder().encode(response), forKey: namespace + ".server")
       if case .follow = action {
         let defaults = UserDefaults.standard
         let key = "aio.authorNotificationsRequested"
@@ -55,7 +56,6 @@ import UserNotifications
       return true
     } catch ClientError.http(404, _) {
       unavailable = true
-      state = nil
       news = []
     } catch {
       if quiet { model.expired(error) }
@@ -64,49 +64,99 @@ import UserNotifications
     return false
   }
 
-  func record(_ item: LibraryItem, position: Position, model: AppModel) -> Bool {
-    guard position.done >= SavedState.finishedThreshold, position.reset != true, !unavailable else { return false }
-    let key = Self.key(title: item.title, author: item.author)
-    let namespace = "aio.finished." + model.accountID
+  private struct FinishChange: Codable, Equatable {
+    let entry: SavedState.Finished?
+    let at: Int64
+  }
+  private var pending: [String: FinishChange] = [:]
+  private var local: [String: SavedState.Finished] = [:]
+  private var namespace = ""
+
+  func restore(_ account: String) {
+    namespace = "aio.completion." + account
     let defaults = UserDefaults.standard
-    guard !Self.normalized(item.title).isEmpty,
-      [.audio, .ebook, .comic, .manga].contains(item.kind),
-      !(defaults.stringArray(forKey: namespace) ?? []).contains(key),
-      state?.finished.contains(where: { $0.key == key }) != true
-    else { return false }
-
-    var pending = pendingFinished(model)
-    guard pending[key] == nil else { return false }
-    let at = position.at > 0 ? position.at : Int64(Date().timeIntervalSince1970 * 1000)
-    pending[key] = .init(key: key, title: item.title, author: item.author, kind: item.kind, at: at)
-    savePending(pending, model)
-    return true
+    func read<T: Decodable>(_ key: String, as type: T.Type) -> T? {
+      defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+    state = read(namespace + ".server", as: SavedState.self)
+    pending = read(namespace + ".pending", as: [String: FinishChange].self) ?? [:]
+    local = read(namespace + ".local", as: [String: SavedState.Finished].self) ?? [:]
   }
 
-  private func pendingFinished(_ model: AppModel) -> [String: SavedState.Finished] {
-    guard let data = UserDefaults.standard.data(forKey: "aio.pendingFinished." + model.accountID) else { return [:] }
-    return (try? JSONDecoder().decode([String: SavedState.Finished].self, from: data)) ?? [:]
+  var finished: [SavedState.Finished] {
+    var entries = Dictionary((state?.finished ?? []).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    entries.merge(local) { _, value in value }
+    for (key, change) in pending { entries[key] = change.entry }
+    return entries.values.sorted { $0.at > $1.at }
   }
 
-  private func savePending(_ entries: [String: SavedState.Finished], _ model: AppModel) {
-    UserDefaults.standard.set(try? JSONEncoder().encode(entries), forKey: "aio.pendingFinished." + model.accountID)
+  func finishedThisYear(_ date: Date = Date()) -> [SavedState.Finished] {
+    finished.filter { Calendar.current.isDate(Date(timeIntervalSince1970: Double($0.at) / 1000),
+                                             equalTo: date, toGranularity: .year) }
+  }
+
+  func isFinished(_ item: LibraryItem) -> Bool {
+    finished.contains { $0.key == Self.key(title: item.title, author: item.author) }
+  }
+
+  /// Finished and not started again since: a title that is being repeated belongs to "Continue" once more.
+  func isSetAside(_ item: LibraryItem, at mark: Position?) -> Bool {
+    let key = Self.key(title: item.title, author: item.author)
+    guard let entry = finished.first(where: { $0.key == key }) else { return false }
+    guard let mark, mark.reset != true else { return true }
+    return mark.done >= 0.95 || mark.at < entry.at + 60_000
+  }
+
+  func mark(_ item: LibraryItem, finished value: Bool, model: AppModel) {
+    let key = Self.key(title: item.title, author: item.author)
+    guard value != isFinished(item), !Self.normalized(item.title).isEmpty,
+          [.audio, .ebook, .comic, .manga].contains(item.kind) else { return }
+    let at = ProfileSettings.now
+    let entry = value ? SavedState.Finished(key: key, title: item.title, author: item.author, kind: item.kind, at: at) : nil
+    queue(key, change: FinishChange(entry: entry, at: at), model: model)
+    if !value { model.finishedDownloadsToRemove.remove(item.id) }
+    if value, UserDefaults.standard.bool(forKey: "aio.removeFinishedDownload." + model.accountID),
+       model.local(item.id) != nil {
+      model.finishedDownloadsToRemove.insert(item.id)
+      model.removeFinishedDownloadsIfIdle()
+    }
+    model.publishWidget()
+    if let position = model.positions[item.id] {
+      Task { await model.tracking.sync(item, position: position, model: model) }
+    }
+  }
+
+  func unfinish(_ key: String, model: AppModel) {
+    if let titles = model.ownershipIndex[key] { model.finishedDownloadsToRemove.subtract(titles.map(\.id)) }
+    queue(key, change: FinishChange(entry: nil, at: ProfileSettings.now), model: model)
+    model.publishWidget()
+  }
+
+  private func queue(_ key: String, change: FinishChange, model: AppModel) {
+    pending[key] = change
+    saveCompletion()
+    Task { await flushFinished(model) }
+  }
+
+  private func saveCompletion() {
+    UserDefaults.standard.set(try? JSONEncoder().encode(pending), forKey: namespace + ".pending")
+    UserDefaults.standard.set(try? JSONEncoder().encode(local), forKey: namespace + ".local")
   }
 
   func flushFinished(_ model: AppModel) async {
-    guard !model.offline, !unavailable, !updating, !submitting else { return }
+    guard !model.offline, !updating, !submitting else { return }
     submitting = true
     defer { submitting = false }
-    let namespace = "aio.finished." + model.accountID
-    let defaults = UserDefaults.standard
-    for entry in pendingFinished(model).values.sorted(by: { $0.at < $1.at }) {
-      if Task.isCancelled || !model.active { return }
-      if state?.finished.contains(where: { $0.key == entry.key }) != true {
-        guard await update(.finish(entry), model: model, quiet: true) else { return }
+    while model.active, !Task.isCancelled,
+          let (key, change) = pending.min(by: { $0.value.at < $1.value.at }) {
+      if unavailable { local[key] = change.entry }
+      else {
+        let action = change.entry.map(SavedAction.finish) ?? .unfinish(key)
+        if !(await update(action, model: model, quiet: true)) && !unavailable { return }
+        if unavailable { local[key] = change.entry }
       }
-      defaults.set((defaults.stringArray(forKey: namespace) ?? []) + [entry.key], forKey: namespace)
-      var remaining = pendingFinished(model)
-      remaining[entry.key] = nil
-      savePending(remaining, model)
+      if pending[key] == change { pending[key] = nil }
+      saveCompletion()
     }
   }
 

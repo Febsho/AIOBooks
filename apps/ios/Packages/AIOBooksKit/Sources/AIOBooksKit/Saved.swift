@@ -1,21 +1,21 @@
 import Foundation
 
-public struct SavedState: Decodable, Sendable {
+public struct SavedState: Codable, Sendable {
     public static let finishedThreshold = 0.98
 
-    public struct Author: Decodable, Sendable, Identifiable {
+    public struct Author: Codable, Sendable, Identifiable {
         public let name: String
         public let since: Int64
         public var id: String { name }
     }
 
-    public struct Hidden: Decodable, Sendable, Identifiable {
+    public struct Hidden: Codable, Sendable, Identifiable {
         public let id: String
         public let title: String
         public let author: String
     }
 
-    public struct Finished: Codable, Sendable {
+    public struct Finished: Codable, Equatable, Sendable {
         public let key: String
         public let title: String
         public let author: String
@@ -48,7 +48,7 @@ public struct SavedState: Decodable, Sendable {
 
 public enum SavedAction: Sendable {
     case get, wish(Book), unwish(String), follow(String), unfollow(String)
-    case hide(Book), unhide(String), goal(Int), finish(SavedState.Finished)
+    case hide(Book), unhide(String), goal(Int), finish(SavedState.Finished), unfinish(String)
 
     fileprivate var body: JSONObject {
         switch self {
@@ -60,6 +60,7 @@ public enum SavedAction: Sendable {
         case .hide(let book): ["action": .string("hide"), "book": .object(book.catalogFields)]
         case .unhide(let id): ["action": .string("unhide"), "id": .string(id)]
         case .goal(let books): ["action": .string("goal"), "books": .integer(Int64(books))]
+        case .unfinish(let key): ["action": .string("unfinish"), "key": .string(key)]
         case .finish(let book):
             ["action": .string("finish"), "key": .string(book.key), "title": .string(book.title),
              "author": .string(book.author), "kind": .string(book.kind.rawValue), "at": .integer(book.at)]

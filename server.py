@@ -204,9 +204,12 @@ def install(app, sessions):
                         stored[name] = generate_password_hash(data['password'])
                     _store(USERS, stored)
                 # Signed-in browsers of that account have to sign in again.
-                for key, value in list(sessions.items()):
-                    if value['username'] == name and key != request.sid:
-                        sessions.pop(key, None)
+                if hasattr(sessions, 'forget_user'):
+                    sessions.forget_user(name, request.sid)
+                else:
+                    for key, value in list(sessions.items()):
+                        if value['username'] == name and key != request.sid:
+                            sessions.pop(key, None)
             elif action != 'load':
                 abort(400)
             # Other profiles see who there is, not how the server is set up.

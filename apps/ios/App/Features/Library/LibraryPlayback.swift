@@ -52,6 +52,13 @@ import SwiftUI
   private var commands: [(MPRemoteCommand, Any)] = []
   private var session = UUID()
   private var lastSpeed = ""
+  private var listening = ListeningCoverage()
+  private var heardFrom: PlaybackLocation?
+  private var lastCoverageSave = Date()
+  private var sleepChapterEnd: Double?
+  private var fading = false
+  var nextTitle: LibraryItem?
+  var nextCatalogBook: Book?
   private var readyAtEnd = false
   private var seekID = UUID()
   private let unavailable = "Audio unavailable. Check your session or file format."
@@ -129,9 +136,6 @@ import SwiftUI
     do {
       let saved = try await model.progress.save(itemID: item.id, kind: item.kind, position: mark)
       guard model.active else { return }
-      if model.saved.record(item, position: mark, model: model) {
-        Task { await model.saved.flushFinished(model) }
-      }
       guard saved else { return }
       await model.refreshPositions()
       await model.tracking.sync(item, position: mark, model: model)
@@ -246,11 +250,12 @@ import SwiftUI
     }
   }
 
-  func start(_ item: LibraryItem) {
+  func start(_ item: LibraryItem, bookmark: Bookmark? = nil) {
     lastWasAudio = true
     guard let model else { return }
     model.history.record(item)
     if current?.id == item.id {
+      if let bookmark { jump(bookmark) }
       if !playing && recovery == nil { play() }
       return
     }
@@ -258,7 +263,14 @@ import SwiftUI
     current = item
     state = PlayerState(fileCount: item.files.count)
     lastSpeed = Preferences.load().speed
-    state.setSpeed(Double(lastSpeed) ?? 1)
+    let title: TitlePreferences? = model.settings.values.get("title." + item.id)
+    state.setSpeed(title?.speed ?? Double(lastSpeed) ?? 1)
+    listening = model.loadCoverage(ListeningCoverage.self, item) ?? ListeningCoverage()
+    lastCoverageSave = Date()
+    heardFrom = nil
+    nextTitle = nil
+    nextCatalogBook = nil
+    model.accentArtwork = item.cover
     player.volume = Float(
       min(1, max(0, UserDefaults.standard.object(forKey: "aio.volume") as? Double ?? 1)))
     lastSave = Date()
@@ -269,16 +281,17 @@ import SwiftUI
       recovery = try? JSONDecoder().decode(SleepRecovery.self, from: data)
     }
     shouldStartDefaultTimer = recovery == nil
-    load(state.resume(mark), autoplay: recovery == nil)
+    let bookmarkLocation = bookmark.flatMap { item.files.indices.contains($0.file) ? PlaybackLocation(file: $0.file, seconds: Double($0.page)) : nil }
+    load(bookmarkLocation ?? state.resume(mark), autoplay: bookmarkLocation != nil || recovery == nil,
+         saveOnReady: bookmarkLocation != nil)
     markAwake(location)
-    catchUp = Task {
-      await pull(item, limit: 5000)
-      guard !Task.isCancelled, token == session else { return }
-      catchUp = nil
-      if let latest = model.positions[item.id], latest.at > (mark?.at ?? 0) {
-        adopt(latest)
-      } else if !playing && recovery == nil {
-        remember()
+    if bookmarkLocation == nil {
+      catchUp = Task {
+        await pull(item, limit: 5000)
+        guard !Task.isCancelled, token == session else { return }
+        catchUp = nil
+        if let latest = model.positions[item.id], latest.at > (mark?.at ?? 0) { adopt(latest) }
+        else if !playing && recovery == nil { remember() }
       }
     }
     probe = Task {
@@ -421,6 +434,7 @@ import SwiftUI
     try audio.setActive(true)
   }
   private func load(_ target: PlaybackLocation, autoplay: Bool, saveOnReady: Bool = false) {
+    heardFrom = nil
     seekID = UUID()
     loadTask?.cancel()
     resetSilence()
@@ -506,6 +520,7 @@ import SwiftUI
     playing = true
     status = state.timeline == nil ? "Using individual tracks" : ""
     clock.audioStarted()
+    heardFrom = location
     lastTick = Date()
     player.playImmediately(atRate: Float(state.speed))
     publish()
@@ -566,8 +581,11 @@ import SwiftUI
         current, ready: ready && !seeking && player.timeControlStatus == .playing,
         into: &model.history)
     }
+    if let current { model?.saveCoverage(listening, current) }
+    heardFrom = nil
     player.pause()
     playing = false
+    model?.publishWidget()
     pausedAt = Date()
     if save { remember() }
     publish()
@@ -605,7 +623,31 @@ import SwiftUI
       clock.audioPaused(current, ready: !seeking, into: &model.history)
     }
     if duration > 0 { location = .init(file: location.file, seconds: duration) }
+    recordListening()
+    if let current, let model {
+      model.saveCoverage(listening, current)
+      if location.file == current.files.count - 1 {
+        let total = state.timeline?.duration ?? (current.files.count == 1 ? duration : 0)
+        if listening.finished(duration: total, naturalEnd: true) {
+          model.saved.mark(current, finished: true, model: model)
+        }
+        nextTitle = model.nextInSeries(after: current)
+        if nextTitle == nil {
+          let token = session
+          Task {
+            let next = await model.nextCatalogInSeries(after: current)
+            if session == token, self.current?.id == current.id { nextCatalogBook = next }
+          }
+        }
+      }
+    }
+    heardFrom = nil
     remember()
+    if timer < 0, let end = sleepChapterEnd, let timeline = state.timeline,
+       location.file + 1 < state.fileCount, timeline.elapsed(at: location) < end - 0.1 {
+      load(.init(file: location.file + 1, seconds: 0), autoplay: true)
+      return
+    }
     switch state.trackEnded(file: location.file) {
     case .advance(let next): load(next, autoplay: true)
     case .pause:
@@ -614,12 +656,11 @@ import SwiftUI
     case .finished:
       pause(save: false)
       status = "Finished"
+      model?.removeFinishedDownloadsIfIdle()
     }
   }
   private func tick() {
-    if case .deadline = state.sleepTimer, state.timerExpired() {
-      finishTimer(atEnd: false)
-    }
+    tickSleep()
     guard ready, !seeking else { return }
     if player.currentItem?.status == .failed {
       let unauthorized = player.currentItem?.errorLog()?.events.contains { $0.errorStatusCode == 401 }
@@ -634,12 +675,16 @@ import SwiftUI
     if t.isFinite { location = .init(file: location.file, seconds: max(0, t)) }
     if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
     guard playing else { return }
-    if player.timeControlStatus == .playing { scanSilence() }
+    if player.timeControlStatus == .playing {
+      recordListening()
+      scanSilence()
+    } else { heardFrom = nil }
     if -lastTick.timeIntervalSinceNow >= 5, let model {
       let pref = Preferences.load().speed
       if pref != lastSpeed {
         lastSpeed = pref
-        speed(Double(pref) ?? 1)
+        let override: TitlePreferences? = current.flatMap { model.settings.values.get("title." + $0.id) }
+        applySpeed(override?.speed ?? Double(pref) ?? 1)
       }
       clock.tick(
         playing: current, audioReady: player.timeControlStatus == .playing, into: &model.history)
@@ -650,6 +695,18 @@ import SwiftUI
       publish()
     }
   }
+  private func recordListening() {
+    if let previous = heardFrom, previous.file == location.file,
+       location.seconds - previous.seconds <= max(1.2, state.speed * 0.9) {
+      listening.hear(file: location.file, from: previous.seconds, to: location.seconds)
+    }
+    heardFrom = location
+    if -lastCoverageSave.timeIntervalSinceNow > 4, let current {
+      model?.saveCoverage(listening, current)
+      lastCoverageSave = Date()
+    }
+  }
+
   private func remember() {
     guard catchUp == nil, let item = current, ready, !seeking, duration > 0 || state.timeline != nil else { return }
     lastSave = Date()
@@ -662,6 +719,10 @@ import SwiftUI
   }
   func go(_ target: PlaybackLocation, automatic: Bool = false) {
     guard current != nil else { return }
+    heardFrom = nil
+    if !automatic, timer < 0, let timeline = state.timeline {
+      sleepChapterEnd = state.section(timeline.chapterIndex(at: target)).map { $0.start + $0.duration }
+    }
     if !automatic {
       catchUp?.cancel()
       catchUp = nil
@@ -685,6 +746,7 @@ import SwiftUI
         guard let self, self.seekID == token, self.ready else { return }
         self.seeking = false
         if done {
+          if self.playing { self.heardFrom = self.location }
           self.remember()
           self.publish()
         }
@@ -692,23 +754,71 @@ import SwiftUI
     }
   }
   func seek(_ delta: Double) { go(state.seek(from: location, by: delta, trackDuration: duration)) }
+  func jump(_ bookmark: Bookmark) {
+    guard current?.files.indices.contains(bookmark.file) == true else { return }
+    go(.init(file: bookmark.file, seconds: Double(bookmark.page)))
+  }
   func jump(_ i: Int) { if let section = state.section(i) { go(section.location) } }
   func speed(_ rate: Double) {
+    applySpeed(rate)
+    if let current, let model { model.editTitle(current.id) { $0.speed = state.speed } }
+  }
+
+  func applySpeed(_ rate: Double) {
     state.setSpeed(rate)
     if playing && ready && player.rate != 0 { player.rate = Float(state.speed) }
     publish()
   }
-  func volume(_ value: Double) { player.volume = Float(value) }
+  func volume(_ value: Double) { if !fading { player.volume = Float(value) } }
   func sleep(_ minutes: Int) {
     shouldStartDefaultTimer = false
     dismissRecovery()
     timerStart = minutes == 0 ? nil : location
     timer = minutes
+    fading = false
+    player.volume = normalVolume
+    sleepChapterEnd = minutes < 0 && state.timeline != nil ? state.section(index).map { $0.start + $0.duration } : nil
     state.setSleepTimer(
       minutes == 0
         ? .off
         : minutes < 0 ? .endOfTrack : .deadline(Date().addingTimeInterval(Double(minutes) * 60)))
   }
+  private var normalVolume: Float {
+    Float(min(1, max(0, UserDefaults.standard.object(forKey: "aio.volume") as? Double ?? 1)))
+  }
+
+  var sleepRemaining: Double {
+    if case .deadline(let time) = state.sleepTimer { return time.timeIntervalSinceNow }
+    if let end = sleepChapterEnd, let timeline = state.timeline {
+      return (end - timeline.elapsed(at: location)) / state.speed
+    }
+    if duration > 0 { return (duration - location.seconds) / state.speed }
+    return .infinity
+  }
+
+  private func tickSleep() {
+    guard timer != 0, playing else { return }
+    let left = sleepRemaining
+    if left <= 0 {
+      state.setSleepTimer(.off)
+      finishTimer(atEnd: false)
+    } else if left < 15 {
+      fading = true
+      player.volume = normalVolume * Float(left / 15)
+    }
+  }
+
+  func extendSleep() {
+    guard timer != 0 || recovery != nil else { return }
+    let wasPlaying = playing
+    if case .deadline(let end) = state.sleepTimer, timer > 0 {
+      state.setSleepTimer(.deadline(max(Date(), end).addingTimeInterval(300)))
+      fading = false
+      player.volume = normalVolume
+    } else { sleep(5) }
+    if !wasPlaying { play() }
+  }
+
   private var recoveryKey: String? {
     guard let model, let current else { return nil }
     return "sleep.\(model.accountID).\(current.id)"
@@ -716,7 +826,9 @@ import SwiftUI
 
   private func finishTimer(atEnd: Bool) {
     timer = 0
-    defer { timerStart = nil }
+    fading = false
+    player.volume = normalVolume
+    defer { timerStart = nil; sleepChapterEnd = nil }
     guard playing, let timerStart, let key = recoveryKey else { return }
     pause(save: !atEnd)
     status = "Sleep timer ended"
@@ -761,6 +873,7 @@ import SwiftUI
   }
 
   private func publish() {
+    model?.publishWidget()
     guard let item = current else { return }
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: item.title, MPMediaItemPropertyArtist: item.author,

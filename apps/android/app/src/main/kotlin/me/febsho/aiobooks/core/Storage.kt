@@ -31,7 +31,7 @@ data class Preferences(
     val discoveryKind: String = "audio", val discoveryLanguage: String? = null,
     val hideOwned: Boolean = false, val sleep: String = "0", val awake: Boolean = true,
     val textSize: String = "medium", val notifyAuthors: Boolean = true, val wifiOnly: Boolean = false,
-    val skipSilence: Boolean? = null, val onlineChapters: Boolean? = null
+    val skipSilence: Boolean? = null, val onlineChapters: Boolean? = null, val reduceTransparency: Boolean = false
 )
 
 class ThemePreferences(private val storage: SharedPreferences) {

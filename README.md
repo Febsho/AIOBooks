@@ -1,72 +1,64 @@
-# AIOBooks
+<h1 align="center">AIOBooks</h1>
 
-Your own library for books, audiobooks, comics and manga: a server you host, a web app, and native apps for **iOS** and **Android**. Discover titles, find releases, add them to your library, and read or listen on any device.
+<p align="center">Your own library for books, audiobooks, comics and manga.<br>
+A server you host, a web app, and native apps for iOS and Android.</p>
 
-**[Download the apps](https://github.com/Febsho/AIOBooks-Server/releases)** · [Install](#install-the-apps) · [Host your own server](#host-your-own-server)
+<p align="center">
+<a href="https://github.com/Febsho/AIOBooks/releases">Download the apps</a> ·
+<a href="#install-the-apps">Install</a> ·
+<a href="#host-your-own-server">Host your own server</a> ·
+<a href="docs/guide.md">Guide</a>
+</p>
 
-## Apps for iOS and Android
-
-| My Library (iOS) | Discovery | Player | Statistics |
+| Overview | Discovery | Reader | Player |
 | --- | --- | --- | --- |
-| <img src="apps/screenshots/ios-library.jpg" alt="ios library" width="220"> | <img src="apps/screenshots/ios-discovery.jpg" alt="ios discovery" width="220"> | <img src="apps/screenshots/ios-player.jpg" alt="ios player" width="220"> | <img src="apps/screenshots/ios-statistics.jpg" alt="ios statistics" width="220"> |
+| <img src="apps/screenshots/ios-overview.jpg" alt="Overview on iPhone" width="210"> | <img src="apps/screenshots/ios-discovery.jpg" alt="Discovery on iPhone" width="210"> | <img src="apps/screenshots/ios-reader.jpg" alt="Comic reader on iPhone" width="210"> | <img src="apps/screenshots/ios-player.jpg" alt="Audiobook player on iPhone" width="210"> |
 
-| Overview (Android) | My Library | Player | Reader |
-| --- | --- | --- | --- |
-| <img src="apps/screenshots/android-overview.jpg" alt="android overview" width="220"> | <img src="apps/screenshots/android-library.jpg" alt="android library" width="220"> | <img src="apps/screenshots/android-player.jpg" alt="android player" width="220"> | <img src="apps/screenshots/android-reader.jpg" alt="android reader" width="220"> |
+<p align="center"><img src="docs/screenshots/overview.png" alt="The web app on a computer" width="860"></p>
+<p align="center"><sub>Screenshots with test data.</sub></p>
 
-<sub>Screenshots with test data.</sub>
+## Features
 
-### In both apps
+The web app, the iOS app and the Android app share the same features and the same account.
 
-- **Offline:** download titles and read or listen without a connection.
-- **Player:** chapters across files, playback speed, sleep timer with "I fell asleep" rewind, controls on the lock screen.
-- **Reader:** page curl, single or double pages, right-to-left for manga, zoom, chapter list.
-- **Manga and comics:** panel-by-panel mode, on-device translation, empty speech bubbles, save or share a panel.
-- **Switch between audiobook and ebook** of the same title and continue at the same passage.
-- **"Previously on":** a recap of what you read so far, generated on the device.
-- **Book club:** notes on passages, exchanged as a file with friends.
-- **Discover and download:** charts and curated lists, source search, review before downloading, activity view.
-- **Explore** more from an author, a series, or similar titles.
-- **Statistics and history**, daily goal and streaks.
-- **Trackers:** AniList and Hardcover. **Sync:** Audiobookshelf and BookOrbit.
-- **Several accounts** on one device, a "Continue" widget, themes and accent colours.
-- **Updates:** the app tells you when a new version is out.
+**Read**
+- Page curl, single or double pages, right-to-left for manga, zoom, panel by panel
+- Timeline with chapters and bookmarks that opens into chapters, bookmarks and page thumbnails
+- Bookmarks with notes, search inside a book, paper and layout settings for each kind of title
+- Translation right on the page, at the original letter size
+- Share a page or a single panel as a picture, with empty speech bubbles if you like
 
-Recaps need Apple Intelligence on iOS or Gemini Nano on Android. Format switching uses on-device speech recognition and, without a clear match, offers an estimated position.
+**Listen**
+- Chapters across files, bookmarks with notes, speed for each title, skip silence
+- Sleep timer with fade-out, end of chapter, and rewind after falling asleep
+- Switch between audiobook and ebook of the same title and carry on at the same passage
 
-## Web app
+**Keep track**
+- Statistics, history, daily and yearly goal, streaks and a year in review
+- Everything syncs per profile: positions, bookmarks, statistics, settings and collections
+- Sync with Audiobookshelf and BookOrbit, trackers for AniList and Hardcover
 
-![Discovering new books](docs/screenshots/discover.png)
+**Discover**
+- Charts, curated lists, genres, daily picks and a random pick
+- Author pages with their main books and release dates, wishlist, new books from authors you follow
+- Release search, review before downloading, and streaming that starts right away
 
-- **Discover** charts, curated lists and genres.
-- **Search** your Usenet indexers and connected sources for a title.
-- **Download or stream** a release with the built-in Usenet downloader. Streaming starts without downloading the whole file.
-- **Read and listen** in the browser, on a phone or a computer.
-- **Sync** your position with Audiobookshelf and BookOrbit.
+**In the apps**
+- Offline titles with a downloads manager, home-screen widgets for reading and listening
+- Lock screen controls, several profiles, themes, and an accent colour taken from the cover
 
-| My Library | Reader |
-| --- | --- |
-| ![The library](docs/screenshots/library.png) | ![The built-in reader](docs/screenshots/reader.png) |
-
-## What would still be nice
-
-Ideas and open points, not promises:
-
-- Test the apps on more real devices. So far they were mainly tested in the iOS Simulator and Android Emulator.
-- Layouts made for iPad and Android tablets.
-- Apps for Apple TV, Mac, Windows and Linux.
-- Updates on iOS without SideStore (needs TestFlight and a paid Apple developer account).
+Sources and connections are set up in the web app.
 
 ## Install the apps
 
-Get the files from [Releases](https://github.com/Febsho/AIOBooks-Server/releases). On first start, enter the address of your own server.
+Get the files from [Releases](https://github.com/Febsho/AIOBooks/releases). On first start, enter the address of your own server.
 
-**Android** (13 or newer, arm64): install `AIOBooks-Android.apk`. Later versions install from inside the app (Settings → App).
+**Android** (13 or newer, arm64): install `AIOBooks-Android.apk`. Later versions install from inside the app.
 
-**iOS** (26 or newer): `AIOBooks-iOS.ipa` is unsigned and meant for [SideStore](https://sidestore.io) or AltStore. Add this source to get updates:
+**iOS** (26 or newer): `AIOBooks-iOS.ipa` is meant for [SideStore](https://sidestore.io) or AltStore. Add this source to get updates:
 
 ```
-https://raw.githubusercontent.com/Febsho/AIOBooks-Server/main/apps/altstore.json
+https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/altstore.json
 ```
 
 With a free Apple ID the app has to be re-signed every 7 days. Build instructions are in [apps/](apps/README.md).
@@ -82,11 +74,11 @@ You need Docker with Docker Compose.
 **1. Get the code.**
 
 ```bash
-git clone https://github.com/Febsho/AIOBooks-Server.git
+git clone https://github.com/Febsho/AIOBooks.git
 ```
 
 ```bash
-cd AIOBooks-Server
+cd AIOBooks
 ```
 
 **2. Prepare the folders.** The app runs as user `1001`.
@@ -138,6 +130,7 @@ Under **Settings → Server**:
 
 - `data/settings/orbit.key`: BookOrbit API key. The BookOrbit address is set in `orbit.py`.
 - `data/settings/tiny.bin`: Whisper model, checks the language of audiobooks
+- `data/settings/translation/`: translation models, fetched the first time a language is used (about 100 MB each)
 - `.env` values such as `NEWZNAB_URL`, `TORBOX_API_KEY` and `INDEXER_ORIGINS` (local indexer addresses), see `.env.example`
 
 Never commit `.env` or the settings folder. They contain your keys.
@@ -162,3 +155,20 @@ The [guide](docs/guide.md) explains each feature in detail:
 - [Manga chapters and sources](docs/guide.md#manga-chapters-and-sources)
 - [My Library](docs/guide.md#my-library)
 - [Sync](docs/guide.md#sync-with-audiobookshelf-and-bookorbit)
+
+## Development
+
+| Folder | Content |
+| --- | --- |
+| `*.py`, `index.html`, `static/` | Server and web app |
+| `tests/` | Server tests |
+| `apps/ios`, `apps/android` | Native apps |
+| `docs/` | Guide and screenshots |
+
+```bash
+python -m unittest discover -s tests -t .
+```
+
+## Credits
+
+Catalog data comes from Open Library, Audible, Apple Books, AniList and Google Books. Translations use models from [Argos Open Tech](https://github.com/argosopentech/argos-translate) (OPUS). Manga sources run in [Sumidoku](https://github.com/Sumidoku/Sumidoku), see [its licence](LICENSE.sumidoku).

@@ -79,10 +79,11 @@ extension TrackerService {
 
   func sync(_ item: LibraryItem, position: Position, model: AppModel) async {
     guard model.active, !item.id.isEmpty, position.reset != true, didLoadAccounts, !accounts.isEmpty else { return }
-    let done = position.done.isFinite ? min(1, max(0, position.done)) : 0
+    let finished = model.saved.isFinished(item)
+    let done = finished ? 1 : position.done.isFinite ? min(0.94, max(0, position.done)) : 0
     let fileDone = position.fileDone == true
     let submission = Submission(bucket: Int((done * 50).rounded(.down)),
-                                completedFile: fileDone ? position.file : nil, finished: done >= 0.95)
+                                completedFile: fileDone ? position.file : nil, finished: finished)
     if let previous = sent[item.id], previous.matches(submission),
        previous.retryAfter.map({ $0 > .now }) ?? true {
       return

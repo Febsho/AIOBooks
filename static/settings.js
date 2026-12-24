@@ -3,7 +3,7 @@
 const by=id=>document.getElementById(id);
 const DEFAULTS={accent:'',theme:'graphite',motion:'full',start:'Overview',covers:'medium',shortTitles:true,
  homeStats:true,homeGoal:true,homeRecent:true,homeWishlist:true,discoveryKind:'audio',hideOwned:false,
- skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,sleep:'0',awake:true,textSize:'medium'};
+ skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium'};
 const VALUES={theme:['graphite','black','midnight','forest','plum'],motion:['full','reduced'],
  start:['Overview','My Library','Discovery','Statistics'],covers:['small','medium','large'],
  discoveryKind:['audio','ebook','comic','manga'],skip:['10','15','30','45'],
@@ -24,7 +24,7 @@ function apply(){
  root.dataset.theme=prefs.theme;root.dataset.covers=prefs.covers;
  // Inline on body, so that it wins over the colour of the open category.
  if(/^#[0-9a-f]{6}$/i.test(prefs.accent))document.body.style.setProperty('--accent',prefs.accent);
- else document.body.style.removeProperty('--accent');
+ else{document.body.style.removeProperty('--accent');window.restoreAutomaticAccent?.()}
  root.classList.toggle('calm',prefs.motion==='reduced');
  window.applyPlayerPrefs?.()
 }
@@ -83,9 +83,8 @@ function appearance(){
      pref('Animations','motion',[['full','Full'],['reduced','Reduced']]))]
 }
 function overview(){
- return [group('Start',pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']])),
-   group('Shown on Overview',flag('Statistics','homeStats'),flag('Yearly goal','homeGoal'),
-     flag('Recently added','homeRecent'),flag('Wishlist','homeWishlist'))]
+ return [group('Overview',pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']]),
+   row('Sections',button('Edit',libraryFeatures.editHome)))]
 }
 function discoveryPreferences(){
  const language=by('discoveryLanguage');
@@ -95,15 +94,16 @@ function discoveryPreferences(){
    })),flag('Hide titles in my library','hideOwned'))
 }
 function goals(saved){
- const key='aio.goal.'+by('user').textContent;
- const goal=choose([15,30,45,60,90,120].map(n=>[String(n),n+' min']),localStorage.getItem(key)||'30',
-   value=>{localStorage.setItem(key,value);window.refreshDashboard?.()});
+ const current=profilePrefs.get('goal',{minutes:30}).minutes;
+ const goal=choose([...new Set([15,30,45,60,90,120,current])].sort((a,b)=>a-b).map(n=>[String(n),n+' min']),String(current),
+   value=>profilePrefs.set('goal',{minutes:Number(value)}));
  return [group('Daily goal',row('Reading and listening time',goal)),saved]
 }
 window.setSkipSilence=value=>set('skipSilence',value);
 const listening=()=>[group('Playback',
  pref('Skip buttons','skip',[['10','10 sec'],['15','15 sec'],['30','30 sec'],['45','45 sec']]),
  pref('Playback speed','speed',[.8,1,1.15,1.25,1.5,1.75,2].map(n=>[String(n),n+'×'])),
+ flag('Look up chapters online','onlineChapters'),
  pref('Rewind after a pause','rewind',[['0','Off'],['5','5 sec'],['10','10 sec'],['30','30 sec']],'When you resume after 30 seconds or more'),
  ...(window.AudioContext||window.webkitAudioContext?[flag('Skip silence','skipSilence')]:[])),
  group('Night',pref('Default sleep timer','sleep',[['0','Off'],...[15,30,45,60].map(n=>[String(n),n+' min'])],'Starts with playback between 22:00 and 05:00'))];
@@ -443,7 +443,7 @@ const PAGES=[
  ['listening','Listening','Speed, skipping and sleep timer','M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'],
  ['goals','Goals and saved','Daily and yearly goal, authors','M12 3a9 9 0 1 0 9 9M12 8a4 4 0 1 0 4 4M12 12l8-8M16 4v4h4'],
  ['sync','Sync and tracking','Other servers, AniList, Hardcover','M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5'],
- ['downloads','Sources and downloads','Connections and release list','M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
+ ['downloads','Downloads and sources','Offline storage, connections and release list','M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
  ['data','Storage and backup','Backup, history and reset','M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0'],
  ['account','Account and server','Profiles, password and server','M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 5 0 0 1 16 0v2'],
  ['about','About','Version and updates','M12 11v6M12 7h.1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z']
@@ -459,12 +459,12 @@ function draw(){
  const content={
    appearance:appearance(),home:[...overview(),discoveryPreferences()],reading:[reading()],listening:listening(),goals:[...goals(year),saved],
    sync:[sync.box,track.box],
-   downloads:[group('Sources',row('Connections',button('Manage',()=>{dialog.close();by('settings').click()}),'Usenet, indexers, debrid and sources'),
+   downloads:[group('Downloads',row('Manage downloads',button('Open',offlineTitles.manager))),group('Sources',row('Connections',button('Manage',()=>{dialog.close();by('settings').click()}),'Usenet, indexers, debrid and sources'),
      row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage))),rules.box],
    data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
      group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
    account:[host.box],
-   about:[group('AIOBooks',text('p','Version 1.2.0','prefLabel'),link('Release notes and updates','https://github.com/Febsho/AIOBooks-Server/releases'))]
+   about:[group('AIOBooks',text('p','Version 1.3.0','prefLabel'),link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'))]
  };
  const nav=text('nav','','prefNav'),pages=text('div','','prefPages'),pageHead=text('div','','prefHead'),title=text('h2');
  nav.setAttribute('aria-label','Settings topics');nav.append(text('h2','Settings'));

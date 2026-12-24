@@ -8,6 +8,7 @@ struct StatisticsView: View {
     @Environment(\.reducedMotion) private var reduceMotion
     @State private var range: ActivityHistory.Range = .month
     @State private var showTable = false
+    @State private var yearReview = false
     private let ranges: [ActivityHistory.Range] = [.week, .month, .year, .all]
 
     var body: some View {
@@ -18,6 +19,7 @@ struct StatisticsView: View {
             HomePage(resetTooltipOn: range.rawValue) {
                 rangePicker
                 YearGoalCard(date: date)
+                Button("Year in review", systemImage: "sparkles.rectangle.stack") { yearReview = true }.buttonStyle(.glass)
                 HomeLibraryStatus()
                 summary(report)
                 timeChart(report)
@@ -38,6 +40,7 @@ struct StatisticsView: View {
             }
         }
         .livingCanvas()
+        .sheet(isPresented: $yearReview) { YearReviewView() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: Route.history) { Label("History", systemImage: "clock") }
@@ -87,7 +90,7 @@ struct StatisticsView: View {
             HomeTile(name: "Reading", value: HomeText.duration(total.reading), note: share(total.reading, total.seconds))
             HomeTile(name: "Listening", value: HomeText.duration(total.listening), note: share(total.listening, total.seconds))
             HomeTile(name: "Pages viewed", value: String(total.pages), note: pagesPerDay)
-            HomeTile(name: "Titles opened", value: String(report.titlesOpened), note: "\(report.finishedTitles) finished overall")
+            HomeTile(name: "Titles opened", value: String(report.titlesOpened), note: "\(model.saved.finished.count) finished overall")
             HomeTile(name: "Active days", value: String(total.activeDays), note: "of \(report.days.count)")
             HomeTile(name: "Daily average", value: HomeText.duration(total.dailyAverage), note: "on active days")
             HomeTile(name: "Longest day", value: HomeText.duration(longestTime),

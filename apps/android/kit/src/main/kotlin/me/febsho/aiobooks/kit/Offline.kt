@@ -102,6 +102,8 @@ class OfflineTitle internal constructor(internal val directory: File, private va
     val item get() = record.item
     val options get() = record.options
     val complete get() = record.complete
+    fun diskBytes(): Long = directory.listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
+    val downloadedAt get() = File(directory, "manifest.json").lastModified()
     internal fun persist() = File(directory, "manifest.json").writeJson(record)
     private val timelineURL get() = File(directory, "timeline.json")
     private fun suffix(file: Int) = item.files[file].let { part ->
@@ -110,6 +112,11 @@ class OfflineTitle internal constructor(internal val directory: File, private va
     private fun resourceURL(file: Int) = File(directory, "file-$file.${suffix(file)}")
     private fun exportOnly(file: Int) = suffix(file) in listOf("azw", "azw3", "cbr")
     private fun pageURL(file: Int, page: Int) = File(directory, "$file-$page.json")
+    private fun contentsURL(file: Int) = File(directory, "contents-$file.json")
+    suspend fun contents(file: Int): ReaderChapters? = withContext(Dispatchers.IO) {
+        if (!complete || file !in item.files.indices) return@withContext null
+        runCatching { contentsURL(file).readJson<ReaderChapters>() }.getOrNull()
+    }
     fun original(file: Int) = if (complete && file in item.files.indices && exportOnly(file)) resourceURL(file) else null
     fun audio(file: Int) = if (complete && item.kind == BookKind.audio && file in item.files.indices) resourceURL(file) else null
     fun timeline(): TimelineResponse {
@@ -119,6 +126,9 @@ class OfflineTitle internal constructor(internal val directory: File, private va
     suspend fun page(file: Int, page: Int): ReaderPage = withContext(Dispatchers.IO) {
         if (!complete) throw ClientError.invalidResponse
         pageURL(file, page).readJson<ReaderPage>()
+    }
+    suspend fun cacheContents(file: Int, chapters: ReaderChapters) = withContext(Dispatchers.IO) {
+        if (complete && file in item.files.indices && directory.isDirectory) contentsURL(file).writeJson(chapters)
     }
     private val wholeFiles get() = item.files.indices.filter { item.kind == BookKind.audio || exportOnly(it) }
     val hasRenderedPages get() = wholeFiles.size < item.files.size

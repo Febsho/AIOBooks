@@ -27,7 +27,7 @@ import me.febsho.aiobooks.feature.reader.readText
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
 
-private data class RecapKey(val account: String, val book: String, val file: Int, val page: Int, val count: Int)
+private data class RecapKey(val account: String, val book: String, val file: Int, val page: Int, val count: Int, val layout: String?)
 
 private val recaps = mutableMapOf<RecapKey, String>()
 
@@ -37,20 +37,20 @@ continue the story, or reveal later events. Keep names and chronology accurate.
 """
 
 /** Recent pages up to this one, oldest first, cut to what the on-device model can read. */
-private suspend fun AppModel.recapChunks(item: LibraryItem, key: RecapKey, rtl: Boolean, status: (String) -> Unit): List<String> {
+private suspend fun AppModel.recapChunks(item: LibraryItem, key: RecapKey, rtl: Boolean, options: ReaderOptions, status: (String) -> Unit): List<String> {
     val saved = local(item.id)
     val pages = RecapSource.pages(key.page)
     val texts = mutableListOf<String>()
     var bytes = 0
     for ((index, n) in pages.withIndex()) {
         currentCoroutineContext().ensureActive()
-        var value = saved?.page(key.file, n)
-            ?: client.readerPage(item.id, key.file, n, ReaderOptions(inline = false))
+        val value = saved?.page(key.file, n)
+            ?: client.readerPage(item.id, key.file, n, options.copy(inline = false))
         var text = value.text
         if (item.kind == BookKind.comic || item.kind == BookKind.manga) {
             status("Reading page ${index + 1} of ${pages.size}…")
             var data = value.inlineImage
-            if (data == null && value.image.isNotEmpty()) data = client.resource(endpoint.path(value.image)).data
+            if (data == null && value.image.isNotEmpty()) data = client.readerImage(item.id, key.file, n, options).data
             val image = withContext(Dispatchers.Default) { data?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
             if (image != null) text = readText(image, rtl)
         }
@@ -69,14 +69,14 @@ private suspend fun GenerativeModel.ask(prompt: String, tokens: Int): String {
 }
 
 @Composable
-fun ReaderRecap(model: AppModel, item: LibraryItem, file: Int, page: Int, count: Int, rtl: Boolean, onDismiss: () -> Unit) {
+fun ReaderRecap(model: AppModel, item: LibraryItem, file: Int, page: Int, count: Int, rtl: Boolean, options: ReaderOptions, onDismiss: () -> Unit) {
     var summary by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Gathering recent pages…") }
     var message by remember { mutableStateOf<String?>(null) }
     val unavailable = "On-device recaps need Gemini Nano, which is unavailable on this device."
 
     LaunchedEffect(Unit) {
-        val key = RecapKey(model.accountID, item.id, file, page, count)
+        val key = RecapKey(model.accountID, item.id, file, page, count, options.layout)
         recaps[key]?.let { summary = it; status = ""; return@LaunchedEffect }
         var client: GenerativeModel? = null
         try {
@@ -90,7 +90,7 @@ fun ReaderRecap(model: AppModel, item: LibraryItem, file: Int, page: Int, count:
             }
             if (state == FeatureStatus.DOWNLOADING) { message = "Gemini Nano is still getting ready. Try again later."; return@LaunchedEffect }
             if (state != FeatureStatus.AVAILABLE) { message = unavailable; return@LaunchedEffect }
-            val chunks = model.recapChunks(item, key, rtl) { status = it }
+            val chunks = model.recapChunks(item, key, rtl, options) { status = it }
             if (item.kind != BookKind.ebook && chunks.joinToString("").count { it.isLetter() } < 40) {
                 message = "Too little text was recognized on these pages for a reliable recap."
                 return@LaunchedEffect

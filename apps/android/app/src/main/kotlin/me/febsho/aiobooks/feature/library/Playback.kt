@@ -2,6 +2,7 @@ package me.febsho.aiobooks.feature.library
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.net.Uri
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -12,6 +13,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -50,6 +52,14 @@ class PlaybackController {
     var recovery by mutableStateOf<SleepRecovery?>(null)
         private set
     private var timerStart: PlaybackLocation? = null
+    private var chapterEnd: PlaybackLocation? = null
+    private var shake: SleepShake? = null
+    private var fading = false
+    private var coverage: CoverageStore<ListeningCoverage>? = null
+    private var heard: Pair<PlaybackLocation, Long>? = null
+    var nextTitle by mutableStateOf<LibraryItem?>(null)
+        private set
+    val finishingChapter get() = revision.let { chapterEnd != null }
 
     private var model: AppModel? = null
     private var player: ExoPlayer? = null
@@ -87,7 +97,7 @@ class PlaybackController {
             while (true) {
                 delay(250)
                 count++
-                if (current != null) tick()
+                if (current != null) tick(trackTime = count % 20 == 0)
                 if (count % 240 == 0 && model?.active == true) model?.scope?.launch {
                     if (model?.offline == true) model?.refreshLibrary() else model?.pullPositions()
                 }
@@ -98,28 +108,67 @@ class PlaybackController {
         }
     }
 
-    private fun tick() {
+    private fun tick(trackTime: Boolean) {
         val model = model ?: return
         val p = player ?: return
         if (p.playbackState == Player.STATE_READY) {
             location = PlaybackLocation(p.currentMediaItemIndex, p.currentPosition / 1000.0)
             duration = p.duration.takeIf { it != C.TIME_UNSET }?.let { it / 1000.0 } ?: duration
+            coverage?.let { it.value = it.value.track(location.file, duration) }
         }
-        model.record {
+        if (trackTime && playing) model.record {
             clock.tick(current.takeIf { playing }, false, p.playbackState == Player.STATE_READY,
                 null, true, false, it)
         }
+        if (p.isPlaying) captureAudio(location) else heard = null
         val sleep = state.sleepTimer
-        if (sleep is PlayerState.SleepTimer.deadline) {
-            timer = maxOf(0, (sleep.date.epochSecond - Instant.now().epochSecond).toInt())
-            if (state.timerExpired()) fallAsleep()
+        val remaining = when (sleep) {
+            is PlayerState.SleepTimer.deadline -> (sleep.date.toEpochMilli() - System.currentTimeMillis()) / 1000.0
+            PlayerState.SleepTimer.endOfTrack -> {
+                val end = chapterEnd ?: PlaybackLocation(location.file, duration)
+                val timeline = state.timeline
+                when {
+                    timeline != null -> timeline.elapsed(end) - timeline.elapsed(location)
+                    end.file == location.file -> end.seconds - location.seconds
+                    end.file < location.file -> 0.0
+                    else -> Double.POSITIVE_INFINITY
+                }
+            }
+            else -> null
+        }
+        if (remaining != null && remaining.isFinite()) {
+            timer = kotlin.math.ceil(remaining).toInt().coerceAtLeast(0)
+            if (playing && remaining <= 8) {
+                fading = true
+                p.volume = volume * (remaining / 8).toFloat().coerceIn(0f, 1f)
+            }
+            if (remaining <= 0.0) fallAsleep()
         }
         if (playing && System.currentTimeMillis() - lastSave > 10_000) remember()
+    }
+
+    private fun captureAudio(at: PlaybackLocation) {
+        val now = SystemClock.elapsedRealtime()
+        val previous = heard
+        heard = at to now
+        if (previous == null || state.fileCount <= 0) return
+        val store = coverage ?: return
+        if (at.file == previous.first.file) {
+            val span = audioInterval(previous.first.seconds, at.seconds, (now - previous.second) / 1000.0, state.speed) ?: return
+            store.value = store.value.hear(at.file, span)
+        } else if (at.file == previous.first.file + 1) {
+            val end = store.value.durations[previous.first.file] ?: return
+            val span = audioInterval(previous.first.seconds, end + at.seconds,
+                (now - previous.second) / 1000.0, state.speed) ?: return
+            store.value = store.value.hear(previous.first.file, Coverage.Span(span.start, end))
+                .hear(at.file, Coverage.Span(0.0, at.seconds))
+        }
     }
 
     private fun fallAsleep() {
         timerStart?.let { keep(SleepRecovery(it, location)) }
         pause()
+        sleep(0)
         status = "Sleep timer ended"
         timer = 0
         revision++
@@ -141,8 +190,11 @@ class PlaybackController {
         }
         stop()
         current = item
+        nextTitle = null
+        coverage = CoverageStore(model, item, "audioCoverage", ListeningCoverage.serializer(), ListeningCoverage())
         state = PlayerState(item.files.size)
-        state.setSpeed(model.theme.prefs.speed.toDoubleOrNull() ?: 1.0)
+        state.setSpeed(model.preferences.value<TitleSettings>("title.${item.id}")?.speed
+            ?: model.theme.prefs.speed.toDoubleOrNull() ?: 1.0)
         revision++
         val mark = model.positions[item.id]
         location = state.resume(mark)
@@ -158,6 +210,9 @@ class PlaybackController {
             if (current?.id != item.id) return@launch
             val speed = state.speed
             this@PlaybackController.tracks = tracks
+            coverage?.let { store ->
+                tracks.forEachIndexed { index, track -> if (track != null) store.value = store.value.track(index, track.duration) }
+            }
             val next = PlayerState(item.files.size, tracks)
             next.setSpeed(speed)
             next.setSleepTimer(state.sleepTimer)
@@ -227,6 +282,7 @@ class PlaybackController {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playing == playWhenReady) return
                 playing = playWhenReady
+                model.widget.update(model)
                 if (playWhenReady) {
                     clock.audioStarted(Instant.now())
                     val hour = java.time.LocalTime.now().hour
@@ -242,22 +298,37 @@ class PlaybackController {
             override fun onPlaybackStateChanged(value: Int) {
                 status = if (value == Player.STATE_BUFFERING) "Loading …" else ""
                 if (value == Player.STATE_ENDED) {
+                    val wasPlaying = playing && engine.playWhenReady && heard != null
+                    if (wasPlaying) captureAudio(PlaybackLocation(engine.currentMediaItemIndex, engine.currentPosition / 1000.0))
+                    val finished = coverage?.value?.finished(state.fileCount, wasPlaying) == true
                     playing = false
-                    remember(finished = true)
+                    engine.pause()
+                    if (finished) current?.let { item ->
+                        model.saved.mark(item, true)
+                        nextTitle = nextInSeries(item, model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) })
+                        if (nextTitle != null && model.router.media == null)
+                            model.toast = "Finished ${item.title}. The next title is in the player."
+                    }
+                    remember(finished = finished)
+                    model.widget.update(model)
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
-                    && state.sleepTimer == PlayerState.SleepTimer.endOfTrack) {
-                    state.setSleepTimer(PlayerState.SleepTimer.off)
-                    revision++
-                    engine.pause()
-                }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    state.sleepTimer == PlayerState.SleepTimer.endOfTrack &&
+                    (chapterEnd == null || chapterEnd!!.file < engine.currentMediaItemIndex)) fallAsleep()
                 if (mediaItem != null) location = PlaybackLocation(engine.currentMediaItemIndex, engine.currentPosition / 1000.0)
+            }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) heard = null
             }
             override fun onPlayerError(error: PlaybackException) {
                 playing = false
-                status = "Audio unavailable. Check your session or file format."
+                val causes = generateSequence<Throwable>(error) { it.cause?.takeUnless { cause -> cause === it } }.take(8)
+                if (causes.any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 401 })
+                    model.expired(ClientError.unauthorized())
+                status = if (model.offline) "Audio unavailable offline." else "Audio unavailable. Check the file format or try again."
+                model.widget.update(model)
             }
         })
         player = engine
@@ -316,8 +387,12 @@ class PlaybackController {
     }
 
     fun useDownload(id: String) {
-        if (current?.id != id || model?.local(id) == null) return
-        prepare(playing)
+        val active = model ?: return
+        if (current?.id != id) return
+        if (active.offline && active.local(id) == null) {
+            pause()
+            status = "Connect to keep listening."
+        } else prepare(playing)
     }
 
     fun play() {
@@ -348,6 +423,8 @@ class PlaybackController {
     }
 
     fun seek(target: PlaybackLocation) {
+        if (target.file !in 0 until state.fileCount) return
+        heard = null
         location = target
         markAwake()
         player?.seekTo(target.file, (target.seconds * 1000).toLong())
@@ -358,21 +435,56 @@ class PlaybackController {
     fun jump(section: Int) { state.scrub(section, 0.0, duration)?.let(::seek) }
 
     fun speed(value: Double) {
+        if (value !in PlayerState.speeds) return
         state.setSpeed(value)
+        current?.let { item ->
+            val preferences = model?.preferences ?: return@let
+            val key = "title.${item.id}"
+            preferences.put(key, (preferences.value<TitleSettings>(key) ?: TitleSettings()).copy(speed = value))
+        }
         player?.setPlaybackSpeed(state.speed.toFloat())
         revision++
     }
 
-    /** minutes > 0 is a countdown, -1 the end of the file, 0 off. */
+    /** A positive value sets a countdown. A negative value stops at the current chapter boundary. */
     fun sleep(minutes: Int) {
         state.setSleepTimer(when {
             minutes > 0 -> PlayerState.SleepTimer.deadline(Instant.now().plusSeconds(minutes * 60L))
             minutes < 0 -> PlayerState.SleepTimer.endOfTrack
             else -> PlayerState.SleepTimer.off
         })
+        if (minutes != 0 && shake == null) shake = model?.app?.let { SleepShake(it, ::extendSleep) }
+        if (minutes == 0) { shake?.close(); shake = null }
+        chapterEnd = if (minutes < 0) {
+            val timeline = state.timeline
+            timeline?.chapters?.getOrNull(index + 1)?.location
+                ?: if (timeline != null) PlaybackLocation(state.fileCount - 1,
+                    timeline.duration - timeline.offsets.last()) else null
+        } else null
+        fading = false
+        player?.volume = volume
         timerStart = location.takeIf { minutes != 0 }
         timer = maxOf(0, minutes * 60)
         revision++
+    }
+
+    fun extendSleep() {
+        if (state.sleepTimer == PlayerState.SleepTimer.off) return
+        val now = Instant.now()
+        val base = (state.sleepTimer as? PlayerState.SleepTimer.deadline)?.date?.takeIf { it > now } ?: now
+        chapterEnd = null
+        state.setSleepTimer(PlayerState.SleepTimer.deadline(base.plusSeconds(5 * 60L)))
+        fading = false
+        player?.volume = volume
+        status = "Sleep timer extended by 5 min"
+        revision++
+    }
+
+    fun openNext() {
+        val item = nextTitle ?: return
+        nextTitle = null
+        model?.router?.media = null
+        model?.open(item)
     }
 
     private val recoveryKey get() = current?.let { "sleep.${model?.accountID}.${it.id}" }
@@ -413,7 +525,7 @@ class PlaybackController {
         private set
     fun volume(value: Float) {
         volume = value
-        player?.volume = value
+        if (!fading) player?.volume = value
         model?.app?.storage?.edit()?.putFloat("aio.volume", value)?.apply()
     }
 
@@ -443,6 +555,7 @@ class PlaybackController {
         val item = current ?: return
         if (player?.playbackState == Player.STATE_IDLE) return
         lastSave = System.currentTimeMillis()
+        coverage?.persist()
         var mark = state.progress(location, duration)
         if (finished) mark = mark.copy(done = 1.0, left = 0.0)
         val previous = pendingSave
@@ -480,6 +593,15 @@ class PlaybackController {
             } finally { pausingHere = false }
         }
         current = null
+        nextTitle = null
+        coverage?.persist()
+        coverage = null
+        heard = null
+        state.setSleepTimer(PlayerState.SleepTimer.off)
+        shake?.close()
+        shake = null
+        chapterEnd = null
+        fading = false
         status = ""
         timer = 0
         recovery = null

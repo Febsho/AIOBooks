@@ -1,0 +1,5 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/continue_listening_widget_description" android:minWidth="235dp" android:minHeight="110dp" android:minResizeWidth="110dp" android:minResizeHeight="60dp"
+    android:targetCellWidth="3" android:targetCellHeight="2" android:resizeMode="horizontal|vertical"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:previewLayout="@layout/listening_widget_preview" android:updatePeriodMillis="0" />

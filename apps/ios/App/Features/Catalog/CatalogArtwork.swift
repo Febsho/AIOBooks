@@ -7,6 +7,23 @@ struct CatalogCoverColor: Sendable {
   let brightness: Double
 
   var color: Color { Color(hue: hue, saturation: saturation, brightness: brightness) }
+
+  var readableOnDark: Self {
+    let light = max(0.86, brightness)
+    let targetLuminance = 0.23
+    var saturation = min(0.95, max(0.42, self.saturation))
+    func luminosity(_ saturation: Double) -> Double {
+      let uiColor = UIColor(hue: hue, saturation: saturation, brightness: light, alpha: 1)
+      var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+      uiColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+      func linear(_ channel: Double) -> Double {
+        channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+      }
+      return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+    while saturation > 0.05 && luminosity(saturation) < targetLuminance { saturation -= 0.05 }
+    return Self(hue: hue, saturation: max(0, saturation), brightness: light)
+  }
 }
 
 enum CatalogArtwork {

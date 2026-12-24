@@ -5,8 +5,8 @@ import SwiftUI
 @MainActor @Observable final class Updates {
   static let shared = Updates()
 
-  static let source = "https://raw.githubusercontent.com/Febsho/AIOBooks-Server/main/apps/altstore.json"
-  private static let feed = "https://api.github.com/repos/Febsho/AIOBooks-Server/releases?per_page=30"
+  static let source = "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/altstore.json"
+  private static let feed = "https://api.github.com/repos/Febsho/AIOBooks/releases?per_page=30"
   private static let tag = "apps-v"
 
   struct Release: Equatable {

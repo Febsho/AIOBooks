@@ -8,6 +8,7 @@ import sys
 import library_tools
 import profiles
 import streaming
+import translation
 import hashlib
 import html
 import json
@@ -427,6 +428,97 @@ def _contents(path, suffix, layout):
             for level, title, page in entries[:2000] if 0 < page <= count and title.strip()]
 
 
+def _search(path, suffix, query, layout):
+    """Pages with a match and the words around it, in reading order."""
+    pattern = re.compile(r'\s+'.join(map(re.escape, query.split())), re.I)
+    hits = []
+    if suffix == 'txt':
+        count = _read_page(path, suffix, 0, False, 0, None)[0]
+        pages = ((n, _read_page(path, suffix, n, False, 0, None)[2]) for n in range(count))
+    else:
+        def pages_of():
+            n = 0
+            while True:
+                # Taken page by page, so that someone reading meanwhile does not have to wait.
+                with _LOCK:
+                    document = _open(path, path.stat(), layout)
+                    if n >= len(document):
+                        return
+                    text = document.load_page(n).get_text('text')
+                yield n, text
+                n += 1
+        pages = pages_of()
+    for number, text in pages:
+        text = ' '.join(text.split())
+        for match in pattern.finditer(text):
+            if len(hits) >= 200:
+                return hits, True
+            start, end = max(0, match.start()-60), min(len(text), match.end()+80)
+            hits.append(dict(page=number, before=('…' if start else '')+text[start:match.start()], match=match[0],
+                             after=text[match.end():end]+('…' if end < len(text) else '')))
+    return hits, False
+
+
+_TRANSLATED = OrderedDict()
+
+
+def _translated(path, suffix, page_number, width, layout, target, language):
+    """The page as a picture with translated text, or the plain page when there is nothing to translate."""
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, page_number, width, layout, target)
+    with _CACHE_LOCK:
+        if key in _TRANSLATED:
+            _TRANSLATED.move_to_end(key)
+            return _TRANSLATED[key]
+    if suffix == 'txt':
+        count, _, text = _read_page(path, suffix, page_number, False, 0, None)
+        source = translation.language_of(text, language)
+        lines = translation.translate(text.split('\n'), source, target)
+        return dict(count=count, image='', text='\n'.join(lines), source=source, translated=source != target)
+    fitz = _fitz()
+    count, image, text = _page_data(path, suffix, page_number, True, width, layout)
+    drawn = len(re.findall(r'\w', text)) < 20
+    if drawn:
+        groups = translation.bubbles(image, translation.language_of('', language))
+        source = translation.language_of(' '.join(group['text'] for group in groups), language)
+        made = None if source == target else translation.comic_page(fitz, image, groups, source, target)
+        scale = 1
+    else:
+        source = translation.language_of(text, language)
+        made = None
+        if source != target:
+            # MuPDF is not thread-safe, so the page is copied out and translated on its own.
+            with _LOCK:
+                document = _open(path, stat, layout)
+                copy = fitz.open('pdf', document.convert_to_pdf(from_page=page_number, to_page=page_number)) \
+                    if not document.is_pdf else fitz.open()
+                if document.is_pdf:
+                    copy.insert_pdf(document, from_page=page_number, to_page=page_number)
+            texts = [row['text'] for row in translation._paragraphs(copy[0])]
+            translation.translate(texts, source, target)
+            with _LOCK:
+                made = translation.book_page(fitz, copy, 0, source, target)
+                copy.close()
+        scale = 0
+    if made is not None:
+        with _LOCK:
+            page = made[0]
+            factor = scale or min((width or 1600)/max(1, page.rect.width), 8192/max(page.rect.width, page.rect.height))
+            pixels = page.get_pixmap(matrix=fitz.Matrix(factor, factor), alpha=False)
+            image = pixels.tobytes('png')
+            if len(image) > 2 << 20:
+                image = pixels.tobytes('jpeg', jpg_quality=92)
+            text = page.get_text('text').strip()
+            made.close()
+    result = dict(count=count, image='data:'+_mime(image)+';base64,'+base64.b64encode(image).decode(), text=text,
+                  source=source, translated=made is not None)
+    with _CACHE_LOCK:
+        _TRANSLATED[key] = result
+        while len(_TRANSLATED) > 60:
+            _TRANSLATED.popitem(last=False)
+    return result
+
+
 def _ocr(image, language):
     lang = str(language or 'eng').lower().split('-', 1)[0].split('_', 1)[0]
     lang = {'en':'eng', 'de':'deu', 'ja':'jpn','es':'spa','fr':'fra','it':'ita'}.get(lang, lang)
@@ -521,6 +613,44 @@ def install(app, sessions):
         if image and inline:
             image_url='data:'+_mime(image)+';base64,'+base64.b64encode(image).decode()
         response = jsonify(count=count, image=image_url, text=text)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/reader/<item_id>/<int:file_index>/search')
+    def aio_library_search(item_id, file_index):
+        _authenticated(sessions)
+        directory, files, _ = _locate(item_id)
+        path, suffix = _file(directory, files, file_index)
+        if suffix not in _READER or suffix == 'cbz':
+            abort(415, description='This file has no text to search.')
+        query = ' '.join(request.args.get('q', '').split())[:100]
+        if len(query) < 2:
+            abort(400, description='Enter at least two letters.')
+        hits, more = _search(path, suffix, query, _view(request.args, suffix)[1])
+        response = jsonify(hits=hits, more=more)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/reader/<item_id>/<int:file_index>/<int:page_number>/translated')
+    def aio_library_translated(item_id, file_index, page_number):
+        _authenticated(sessions)
+        directory, files, _ = _locate(item_id)
+        path, suffix = _file(directory, files, file_index)
+        target = request.args.get('lang', '')
+        if suffix not in _READER:
+            abort(415)
+        if target not in translation.LANGUAGES:
+            abort(400, description='This language is not available.')
+        if not translation.available():
+            return jsonify(error='Translation is not installed on this server.'), 501
+        width, layout = _view(request.args, suffix)
+        try:
+            result = _translated(path, suffix, page_number, width, layout, target, _metadata(directory).get('language', ''))
+        except translation.Preparing as progress:
+            return jsonify(preparing=round(float(progress.args[0]), 2)), 202
+        except translation.Unavailable as error:
+            return jsonify(error=str(error)), 503
+        response = jsonify(result)
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 

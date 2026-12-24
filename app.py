@@ -11,7 +11,9 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
 app.config['MAX_CONTENT_LENGTH']=65536
-sessions={}
+import signins
+from functools import lru_cache
+sessions=signins.Sessions()
 import threading,unicodedata,contextvars
 gate=threading.RLock()
 history=Path('/settings/jobs.json')
@@ -135,7 +137,8 @@ def start_session(username,token=''):
     for key,v in list(sessions.items()):
         if v['until']<time.time():sessions.pop(key,None)
     sid=secrets.token_urlsafe(32)
-    sessions[sid]=dict(username=username,token=token,until=time.time()+43200,books=[],results={})
+    sessions[sid]=dict(username=username,token=token,until=time.time()+signins.LIFETIME,books=[],results={})
+    sessions.remember(sid)
     if token:
         profiles.add_admin(username)
         sync.signed_in(username,token)
@@ -146,9 +149,17 @@ def start_session(username,token=''):
     # A single account gets only 'sid': the installed Android app reads just the last cookie.
     if len(kept)>1:set_session_cookie(res,'sids','.'.join(kept[-8:]))
     return res
+@app.after_request
+def renew_cookie(response):
+    # Opening the page or the app extends the sign-in on this device.
+    sid=request.cookies.get('sid','')
+    if request.path=='/session' and response.status_code==200 and sid:
+        set_session_cookie(response,'sid',sid)
+        if request.cookies.get('sids'):set_session_cookie(response,'sids',request.cookies['sids'])
+    return response
 def set_session_cookie(res,name,value):
     # Plain HTTP is only used when the app is opened that way, e.g. inside a home network.
-    res.set_cookie(name,value,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=43200)
+    res.set_cookie(name,value,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=signins.LIFETIME)
 def browser_sessions():
     found=[]
     listed=request.cookies.get('sids','').split('.')
@@ -337,6 +348,41 @@ def ratings_api():
     entries=request.user.get('catalog',{})
     books=[entries[i] for i in dict.fromkeys(ids) if i in entries and entries[i]['kind']!='manga']
     return jsonify(ratings=ratings.lookup_many(books))
+
+@app.post('/author')
+def author_api():
+    name=(string_field(request.json,'name') or '').strip()[:200]
+    language=string_field(request.json,'lang') or ''
+    if not name:abort(400,description='Enter an author.')
+    found=[dict(catalog.present(b),catalogLang='global') for b in author_books(name.casefold(),name,language[:2],int(time.time()//21600))]
+    remember_catalog(request.user,[('Author',found)])
+    return jsonify(name=name,books=found)
+
+@lru_cache(maxsize=300)
+def author_books(key,name,language,bucket):
+    import authors
+    return tuple(authors.lookup(name,language))
+
+@app.post('/edition')
+def edition_api():
+    """Audible editions of an audiobook and their official chapter lists, for the web player."""
+    query,asin,region=(string_field(request.json,k) or '' for k in ('query','asin','region'))
+    try:
+        if asin:
+            if not re.fullmatch('[A-Z0-9]{10}',asin) or region not in ('us','de'):abort(400)
+            return jsonify(catalog.get('https://api.audnex.us/books/'+asin+'/chapters',dict(region=region)))
+        query=' '.join(query.split())[:200]
+        if not query:abort(400)
+        def shop(store):
+            return catalog.get('https://api.audible.'+store+'/1.0/catalog/products',
+                               dict(keywords=query,num_results=10,response_groups='product_desc,product_attrs,contributors')).get('products') or []
+        found={}
+        for store in ('com','de'):
+            try:found[store]=shop(store)
+            except requests.RequestException:pass
+        if not found:raise requests.RequestException()
+        return jsonify(stores=found)
+    except (requests.RequestException,ValueError):return jsonify(error='Audible cannot be reached right now.'),502
 
 @app.post('/detail')
 def catalog_detail():
@@ -1053,7 +1099,8 @@ def forget_profile(name):
     profiles.forget(name,Path('/local'))
     for module,store_lock,path in ((sync,sync.lock,sync.store),(stats,stats.lock,stats.store),
                                    (trackers,trackers.lock,trackers.store),(releasefmt,releasefmt._lock,releasefmt.PATH),
-                                   (saved,saved.lock,saved.store),(bookmarks,bookmarks.lock,bookmarks.store)):
+                                   (saved,saved.lock,saved.store),(bookmarks,bookmarks.lock,bookmarks.store),
+                                   (preferences,preferences.lock,preferences.store)):
         with store_lock:
             data=server._load(path)
             if data.pop(name,None) is not None:server._store(path,data)
@@ -1072,5 +1119,7 @@ import saved
 saved.install(app,remember_catalog)
 import bookmarks
 bookmarks.install(app)
+import preferences
+preferences.install(app)
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
     threading.Thread(target=catalog.daily_refresh,daemon=True).start()

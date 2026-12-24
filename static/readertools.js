@@ -16,17 +16,19 @@ by('readToolsClose').onclick=quick;
 // ---- Where we are ----
 const pageLabel=n=>'Page '+(n+1);
 function chapterAt(page){return contents.filter(c=>c.page<=page).at(-1)}
+let contentsStatus='';
 async function loadContents(){
- const v=view(),key=v.item?[v.item.id,v.file,v.layout].join('/'):'';
+ const v=view(),item=v.item,key=item?[item.id,v.file,v.layout].join('/'):'';
  if(!key||key===contentsKey)return;
- contentsKey=key;contents=[];
+ contentsKey=key;contents=[];contentsStatus='Loading chapters …';
  try{
-   const response=await fetch('/reader/'+v.item.id+'/'+v.file+'/contents'+(v.layout?'?layout='+v.layout:''));
+   const url='/reader/'+item.id+'/'+v.file+'/contents'+(v.layout?'?layout='+v.layout:'');
+   const response=await offlineTitles.asset(item,url);
    const result=response.ok?(await response.json()).chapters:[];
    if(contentsKey!==key)return;
-   contents=result
- }catch{if(contentsKey===key)contentsKey=''}
- marks();if(mode==='contents')showContents()
+   contents=result;contentsStatus=response.ok||response.status===404?'':'Could not load chapters.'
+ }catch{if(contentsKey===key){contentsKey='';contentsStatus='Could not load chapters.'}}
+ marks();if(mode==='contents'&&view().total)showContents(false)
 }
 // The page a bookmark stands for in the current layout.
 const pageOf=(row,total)=>row.count===total?Math.min(total-1,row.page):Math.max(0,Math.min(total-1,Math.floor(row.place*total+1e-6)));
@@ -34,48 +36,78 @@ const here=()=>{const v=view();return v.item?bookmarks.of(v.item.id).filter(r=>r
  const page=pageOf(r,v.total);return page>=v.page&&page<v.page+v.shown}):[]};
 function marks(){
  const v=view();if(!v.item||!v.total)return;
- const line=by('pageMarks'),at=n=>v.total>1?100*n/(v.total-1)+'%':'0%';
- const nodes=contents.length<=60?contents.filter(c=>c.page).map(c=>{const m=text('i');m.style.left=at(c.page);return m}):[];
- for(const row of bookmarks.of(v.item.id))if(row.file===v.file){const m=text('i','','saved');m.style.left=at(pageOf(row,v.total));nodes.push(m)}
- line.replaceChildren(...nodes);
+ const line=by('pageMarks'),at=n=>v.total>1?100*n/(v.total-1):0;
  const chapter=chapterAt(v.page)?.title||'';by('readChapter').textContent=chapter===v.item.title?'':chapter;
  const on=here().length>0;
  by('readBookmark').setAttribute('aria-pressed',String(on));
- by('readBookmark').setAttribute('aria-label',on?'Bookmarks on this page':'Add bookmark')
+ by('readBookmark').setAttribute('aria-label',on?'Bookmarks on this page':'Add bookmark');
+ const bubble=line.querySelector('.timelineBubble');line.replaceChildren();if(bubble)line.append(bubble);
+ for(const c of contents)if(c.page)readerExtras.flag(line,at(c.page),c.title,()=>v.go(v.file,c.page));
+ for(const row of bookmarks.of(v.item.id))if(row.file===v.file){
+   const page=pageOf(row,v.total),go=()=>v.go(v.file,page);
+   readerExtras.flag(line,at(page),row.label||pageLabel(page),go,row.text,true)
+ }
 }
-document.addEventListener('readerPage',()=>{loadContents();marks();panels.moved();if(mode==='bookmarks')showBookmarks()});
-document.addEventListener('readerClosed',()=>{quick();panels.stop();contentsKey='';contents=[]});
-document.addEventListener('bookmarksChanged',()=>{if(sheet.open){marks();if(mode==='bookmarks'&&!body.contains(document.activeElement))showBookmarks()}});
+document.addEventListener('readerPage',()=>{
+ loadContents();marks();panels.moved();
+ if(mode==='pages')showPages();
+ else if(mode==='bookmarks'&&!body.querySelector('textarea'))showBookmarks();
+ else if(mode==='contents')showContents(false);
+ else if(mode==='share')quick()
+});
+document.addEventListener('readerArtwork',()=>panels.moved(true));
+document.addEventListener('readerClosed',()=>{quick();panels.stop();contentsKey='';contents=[];contentsStatus=''});
+document.addEventListener('bookmarksChanged',()=>{if(sheet.open){marks();if(mode==='bookmarks'&&!body.querySelector('textarea'))showBookmarks()}});
 
-// ---- Contents and bookmarks ----
 const tabs=active=>{
  const row=text('div','','segments');
- for(const [name,label,open] of [['contents','Contents',showContents],['bookmarks','Bookmarks',showBookmarks]]){
-   const b=button(label,open,'');b.setAttribute('aria-pressed',String(name===active));row.append(b)
+ for(const [name,label,open] of [['contents','Chapters',showContents],['bookmarks','Bookmarks',showBookmarks],['pages','Pages',showPages]]){
+   const b=button(label,()=>open(),'');b.setAttribute('aria-pressed',String(name===active));row.append(b)
  }
  return row
 };
-function showContents(){
- const v=view();openTool('contents','Contents');body.append(tabs('contents'));loadContents();
+function showContents(fetchList=true){
+ const v=view();if(!v.total)return;
+ openTool('contents','Timeline');body.append(tabs('contents'),button('Add bookmark',()=>showBookmarks(true),'toolButton primary'));
+ if(fetchList)loadContents();
  if(v.item.files.length>1){
    const files=text('div','','toolList');
-   v.item.files.forEach((file,i)=>{const b=button('',()=>{v.go(i,0);quick()},'toolRow');b.append(text('strong',file.name.replace(/\.[^.]+$/,'')));
+   v.item.files.forEach((file,i)=>{const b=button('',()=>{quick();v.go(i,0)},'toolRow');b.append(text('strong',file.name.replace(/\.[^.]+$/,'')));
      if(i===v.file)b.setAttribute('aria-current','true');files.append(b)});
    const more=text('details');more.append(text('summary','Files · '+v.item.files.length),files);body.append(more)
  }
- if(!contents.length){body.append(note('This file has no chapter list.'));return}
+ if(!contents.length){body.append(note(contentsStatus||'This file has no chapter list.'));return}
  const list=text('div','','toolList'),current=chapterAt(v.page);
  for(const chapter of contents){
-   const b=button('',()=>{v.go(v.file,chapter.page);quick()},'toolRow');
-   b.style.paddingLeft=12+Math.min(4,(chapter.level||1)-1)*14+'px';
+   const b=button('',()=>{quick();v.go(v.file,chapter.page)},'toolRow');
+   b.style.paddingLeft=12+Math.max(0,Math.min(4,(chapter.level||1)-1))*14+'px';
    b.append(text('strong',chapter.title),text('small',String(chapter.page+1)));
    if(chapter===current)b.setAttribute('aria-current','true');
    list.append(b)
  }
- body.append(list);
- // Not scrollIntoView: it would also shift the reader sideways while the panel slides in.
- const active=list.querySelector('[aria-current]');if(active)body.scrollTop=list.offsetTop+active.offsetTop-body.clientHeight/2
+ body.append(list)
 }
+function showPages(start){
+ const v=view();if(!v.total)return;
+ const run=openTool('pages','Timeline'),grid=text('div','','thumbnailGrid'),size=18,startPage=start??Math.floor(v.page/size)*size;
+ const controls=text('div','','toolActions'),end=Math.min(startPage+size,v.total);
+ const back=button('Previous pages',()=>showPages(startPage-size)),next=button('More pages',()=>showPages(startPage+size));
+ back.disabled=startPage===0;next.disabled=end>=v.total;controls.append(back,next);
+ body.append(tabs('pages'),button('Add bookmark',()=>showBookmarks(true),'toolButton primary'),grid,controls);
+ for(let n=startPage;n<end;n++){
+   const b=button('',()=>{quick();v.go(v.file,n)},'pageThumb'),label=text('span',pageLabel(n));b.append(label);
+   if(n>=v.page&&n<v.page+v.shown)b.setAttribute('aria-current','true');
+   grid.append(b);v.thumbnail(n).then(node=>{
+     if(run!==job)return;
+     if(node.tagName==='IMG'){node.alt='';b.prepend(node)}
+     else{const page=text('span',node.textContent.slice(0,160),'thumbText');page.setAttribute('aria-hidden','true');b.prepend(page)}
+   }).catch(()=>{if(run===job)b.prepend(text('span','Preview unavailable','thumbText'))})
+ }
+}
+by('readerTimelineHandle').onclick=()=>drawer.hidden?showContents():quick();
+by('readerPanelHandle').onclick=quick;
+readerExtras.grab(by('readerTimelineHandle'),quick,()=>showContents());
+readerExtras.grab(by('readerPanelHandle'),quick);
 function editor(value,save,cancel){
  const form=text('form','','noteForm'),input=text('textarea');
  input.value=value;input.maxLength=4000;input.rows=4;input.placeholder='Add a note (optional)';input.setAttribute('aria-label','Note');
@@ -86,7 +118,7 @@ function editor(value,save,cancel){
  setTimeout(()=>input.focus());return form
 }
 function showBookmarks(adding=false){
- const v=view(),item=v.item;openTool('bookmarks','Bookmarks');body.append(tabs('bookmarks'));
+ const v=view(),item=v.item;if(!v.total)return;openTool('bookmarks','Timeline');body.append(tabs('bookmarks'));
  if(adding===true){
    const chapter=chapterAt(v.page),label=[chapter?.title,pageLabel(v.page)].filter(Boolean).join(' · ');
    const mark={item:item.id,file:v.file,page:v.page,count:v.total,place:v.total?v.page/v.total:0,label};
@@ -96,7 +128,10 @@ function showBookmarks(adding=false){
  const rows=bookmarks.of(item.id);
  if(!rows.length&&adding!==true)body.append(note('No bookmarks yet. Add as many as you like, each with its own note. They appear on all your devices.'));
  for(const row of rows){
-   const card=text('div','','toolCard'),open=button('',async()=>{await v.go(row.file,total=>pageOf(row,total));quick()},'bookmarkOpen');
+   const card=text('div','','toolCard'),open=button('',async()=>{
+     quick();await v.go(row.file,total=>pageOf(row,total));
+     if(row.text)readerExtras.bubble(by('pageMarks'),row.text,100*v.page/Math.max(1,v.total-1))
+   },'bookmarkOpen');
    open.append(text('strong',row.label||pageLabel(row.page)),text('small',
      [item.files.length>1?item.files[row.file]?.name.replace(/\.[^.]+$/,''):'',new Date(row.created).toLocaleDateString()].filter(Boolean).join(' · ')));
    card.append(open);if(row.text)card.append(text('p',row.text,'bookmarkText'));
@@ -106,8 +141,7 @@ function showBookmarks(adding=false){
    card.append(actions);body.append(card)
  }
 }
-by('readContents').onclick=()=>mode==='contents'?quick():view().total&&showContents();
-by('readBookmark').onclick=()=>{if(view().total)showBookmarks(!here().length)};
+by('readBookmark').onclick=()=>{if(view().total){if(mode==='bookmarks')quick();else showBookmarks()}};
 
 // ---- Panel by panel (the same detection as in the apps) ----
 function findPanels(pixels,width,height,rtl){
@@ -172,21 +206,21 @@ const panels=(()=>{
    count.textContent=(index+1)+' / '+list.length;
    if(motionOK())canvas.animate([{opacity:.3},{opacity:1}],{duration:180})
  }
- function moved(){
+ function moved(force=false){
    if(!on)return;
    const v=view(),key=[v.item?.id,v.file,v.page,v.shown].join('/');
-   if(key===seen)return;seen=key;
+   if(!force&&key===seen)return;seen=key;
    const images=v.images();
    if(!images.length){stop();return}
-   list=images.flatMap(detect);index=backwards?list.length-1:0;backwards=false;draw()
+   list=images.flatMap(detect);index=force?Math.min(index,list.length-1):backwards?list.length-1:0;backwards=false;draw()
  }
  function step(delta){
    if(list[index+delta]){index+=delta;draw();return}
    const v=view();if(!v.canTurn(delta))return;
    backwards=delta<0;v.turn(delta)
  }
- function start(){on=true;seen='';stage.hidden=false;moved()}
- function stop(){on=false;stage.hidden=true;list=[]}
+ function start(){on=true;seen='';stage.hidden=false;by('guidedToggle').checked=true;moved()}
+ function stop(){on=false;stage.hidden=true;list=[];by('guidedToggle').checked=false}
  let from=null;
  stage.onpointerdown=e=>from={x:e.clientX,y:e.clientY};
  stage.onclick=e=>{
@@ -195,7 +229,8 @@ const panels=(()=>{
    const forward=Math.abs(dx)>40?dx<0:e.clientX>innerWidth/2;step(forward!==view().rtl?1:-1)
  };
  stage.querySelector('button').onclick=()=>stop();
- return {moved,start,stop,step,get on(){return on},get canvas(){return canvas}}
+ stage.ondblclick=()=>stop();
+ return {moved,start,stop,step,get on(){return on},get canvas(){return canvas},get panelIndex(){return index},get panelPage(){return Number(list[index]?.image.dataset.page)}}
 })();
 sheet.addEventListener('keydown',e=>{
  if(e.target.matches('input,textarea,select'))return;
@@ -203,22 +238,24 @@ sheet.addEventListener('keydown',e=>{
    e.preventDefault();e.stopImmediatePropagation();panels.step((e.key==='ArrowRight')!==view().rtl?1:-1)
  }else if(!e.metaKey&&!e.ctrlKey&&e.key==='b'&&view().total){e.preventDefault();showBookmarks(!here().length)}
 },true);
+by('guidedToggle').onchange=()=>{if(by('guidedToggle').checked){by('readSettingsClose').click();panels.start()}else panels.stop()};
 window.stopPanels=()=>{const on=panels.on;panels.stop();return on};
 
 // ---- Save or share ----
-async function sharePage(){
- let canvas=panels.canvas;
- if(!panels.on){
-   const images=view().images();if(!images.length)return;
-   canvas=text('canvas');canvas.width=images.reduce((n,i)=>n+i.naturalWidth,0);canvas.height=Math.max(...images.map(i=>i.naturalHeight));
-   let x=0;for(const image of images){canvas.getContext('2d').drawImage(image,x,0);x+=image.naturalWidth}
- }
- const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
- const name=view().item.title.replace(/[^\p{L}\p{N}]+/gu,' ').trim().slice(0,80)+' – '+(view().page+1)+'.png',file=new File([blob],name,{type:'image/png'});
- if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[file]})){await navigator.share({files:[file]}).catch(()=>{});return}
- const link=text('a');link.href=URL.createObjectURL(blob);link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+function sharePage(){
+ openTool('share','Save or share panel');
+ const detect=node=>{
+   if(!(node instanceof HTMLImageElement)||view().item.kind==='ebook')return [];
+   const scale=Math.min(1,512/Math.max(node.naturalWidth,node.naturalHeight)),w=Math.round(node.naturalWidth*scale),h=Math.round(node.naturalHeight*scale);
+   if(w<64||h<64)return [];
+   const canvas=Object.assign(text('canvas'),{width:w,height:h}),g=canvas.getContext('2d',{willReadFrequently:true});
+   g.drawImage(node,0,0,w,h);
+   const rgba=g.getImageData(0,0,w,h).data,grey=new Uint8Array(w*h);
+   for(let i=0;i<grey.length;i++)grey[i]=(rgba[i*4]*299+rgba[i*4+1]*587+rgba[i*4+2]*114)/1000;
+   return findPanels(grey,w,h,view().rtl)
+ };
+ readerExtras.share(body,detect,panels.on?panels.panelIndex:0)
 }
-
 // ---- Text of pages, translation and recap ----
 async function pageText(page){
  const v=view(),base='/reader/'+v.item.id+'/'+v.file+'/'+page+'?'+(v.layout?'layout='+v.layout:'');
@@ -226,35 +263,6 @@ async function pageText(page){
  // Comics hold no text, so the server recognises it.
  if(result.text.trim().length<8&&v.item.kind!=='ebook')result=await fetch(base+'&ocr=1').then(r=>r.ok?r.json():result);
  return result.text.trim()
-}
-const LANGUAGES=[['de','German'],['en','English'],['fr','French'],['es','Spanish'],['it','Italian'],['pt','Portuguese'],['nl','Dutch'],['pl','Polish'],['tr','Turkish'],['ja','Japanese'],['ko','Korean'],['zh','Chinese']];
-async function translate(){
- const run=openTool('translate','Translate page'),v=view();body.append(note('Reading the page …'));
- let source;
- try{source=(await Promise.all(Array.from({length:v.shown},(_,i)=>pageText(v.page+i)))).join('\n\n').trim()}
- catch(e){if(run===job)body.replaceChildren(note(e.message));return}
- if(run!==job)return;
- if(!source){body.replaceChildren(note('No text was found on this page.'));return}
- const original=text('p',source,'pageText'),output=text('p','','pageText');output.setAttribute('aria-live','polite');
- if(!('Translator' in window)){
-   body.replaceChildren(note('This browser has no on-device translation. Use Chrome or Edge on a computer, or select the text below and translate it with your browser.'),original);return
- }
- const target=text('select');for(const [code,name] of LANGUAGES)target.add(new Option(name,code));
- target.value=localStorage.getItem('aio.translateTo')||'de';target.setAttribute('aria-label','Translate to');
- const go=button('Translate',async()=>{
-   go.disabled=true;localStorage.setItem('aio.translateTo',target.value);output.textContent='Preparing …';
-   try{
-     let from=v.item.language?.slice(0,2);
-     if('LanguageDetector' in window){const guess=(await (await LanguageDetector.create()).detect(source))[0];if(guess?.confidence>.5)from=guess.detectedLanguage.slice(0,2)}
-     from=LANGUAGES.some(([c])=>c===from)?from:'en';
-     if(from===target.value){output.textContent='This page is already in that language.';return}
-     const translator=await Translator.create({sourceLanguage:from,targetLanguage:target.value,monitor:m=>m.addEventListener('downloadprogress',e=>{if(run===job)output.textContent='Downloading language … '+Math.round(e.loaded*100)+'%'})});
-     const result=await translator.translate(source);if(run===job)output.textContent=result
-   }catch{if(run===job)output.textContent='This language pair is not available on this device.'}
-   finally{go.disabled=false}
- },'toolButton primary');
- const row=text('div','','toolActions');row.append(target,go);
- const more=text('details');more.append(text('summary','Original text'),original);body.replaceChildren(row,output,more)
 }
 async function recap(){
  const run=openTool('recap','Previously on'),v=view(),last=v.page;
@@ -295,23 +303,26 @@ const club=(()=>{
  const write=data=>localStorage.setItem(key(),JSON.stringify(data));
  const id=item=>[item.kind,words(item.title),words(item.author)].join('|');
  const valid=(s,limit)=>typeof s==='string'&&s.trim()&&s.length<=limit&&!/[\u0000-\u0009\u000b-\u001f\u007f]/.test(s);
- function open(){
-   const v=view(),item=v.item,data=read(),book=data.books[id(item)]??={furthest:0,notes:[]};
-   const progress=Math.min(1,(v.file+(v.total?v.page/v.total:0))/item.files.length);
+ function open(audioItem,audioLabel,elapsed,length,host){
+   const v=view(),item=audioItem?.kind?audioItem:v.item;if(!item)return;
+   const data=read(),book=data.books[id(item)]??={furthest:0,notes:[]};
+   const progress=Math.min(1,host?(elapsed/(length||1)):(v.file+(v.total?v.page/v.total:0))/item.files.length);
+   const place=host?audioLabel:pageLabel(v.page);
    book.furthest=Math.max(book.furthest,progress,v.done(item));write(data);
-   openTool('club','Book club');
+   if(host)host.replaceChildren();else openTool('club','Book club');
+   const root=host||body,redraw=()=>open(audioItem,audioLabel,elapsed,length,host);
    const input=text('textarea');input.rows=3;input.maxLength=500;input.placeholder='Write a note for your friends';input.setAttribute('aria-label','Note');input.onkeydown=e=>e.stopPropagation();
-   const add=button('Add note on page '+(v.page+1),()=>{
+   const add=button('Add note · '+place,()=>{
      if(!valid(input.value,500))return;
      if(book.notes.filter(n=>!n.sender).length>=100)return notify('Note limit reached. Delete some notes first.');
-     book.notes.push({id:crypto.randomUUID?.().toUpperCase()||'',progress,label:pageLabel(v.page),text:input.value.trim()});write(data);open()
+     book.notes.push({id:crypto.randomUUID?.().toUpperCase()||'',progress,label:place,text:input.value.trim()});write(data);redraw()
    },'toolButton primary wide');
-   body.append(input,add);
+   root.append(input,add);
    for(const entry of [...book.notes].sort((a,b)=>a.progress-b.progress)){
      const card=text('div','','toolCard'),visible=!entry.sender||book.furthest>=entry.progress;
      card.append(text('strong',entry.sender||'You'),text('small',visible?entry.label:'Unlocks at '+Math.ceil(entry.progress*100)+'%'));
      if(visible)card.append(text('p',entry.text,'bookmarkText'));
-     card.append(button('Delete',()=>{book.notes=book.notes.filter(n=>n!==entry);write(data);open()},'toolButton danger'));body.append(card)
+     card.append(button('Delete',()=>{book.notes=book.notes.filter(n=>n!==entry);write(data);redraw()},'toolButton danger'));root.append(card)
    }
    const file=text('input');file.type='file';file.accept='.aioclub';file.hidden=true;
    file.onchange=async()=>{
@@ -322,7 +333,7 @@ const club=(()=>{
          !data_.notes.every(n=>typeof n.id==='string'&&n.progress>=0&&n.progress<=1&&valid(n.label,80)&&valid(n.text,500)))throw Error('Invalid Book club file.');
        if(id(data_.book)!==id(item))throw Error('These notes belong to a different title, author or format.');
        const known=new Set(book.notes.map(n=>n.id));
-       book.notes.push(...data_.notes.filter(n=>!known.has(n.id)).map(({id,progress,label,text})=>({id,progress,label,text,sender:data_.name})));write(data);open()
+       book.notes.push(...data_.notes.filter(n=>!known.has(n.id)).map(({id,progress,label,text})=>({id,progress,label,text,sender:data_.name})));write(data);redraw()
      }catch(e){notify(e instanceof SyntaxError?'Invalid Book club file.':e.message)}
    };
    const name=text('input');name.value=data.name;name.placeholder='Your name for friends';name.maxLength=40;name.setAttribute('aria-label','Your name for friends');
@@ -336,11 +347,14 @@ const club=(()=>{
      const link=text('a');link.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,book:{title:item.title,author:item.author||'',kind:item.kind},name:data.name,notes})]));
      link.download='Book club.aioclub';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
    }));
-   body.append(note('Exchange notes'),name,actions,file)
+   root.append(note('Exchange notes'),name,actions,file)
  }
  return open
 })();
 
+window.showAudioClub=(item,label,elapsed,length)=>{
+ const {body}=libraryFeatures.sheet('Book club');club(item,label,elapsed,length,body)
+};
 // ---- More ----
 function more(){
  if(mode==='more')return quick();
@@ -351,9 +365,11 @@ function more(){
  row('Bookmarks',quantity(bookmarks.of(v.item.id).length,'bookmark'),showBookmarks);
  if(comic&&v.images().length){
    row('Panel by panel',panels.on?'On':'One panel at a time',()=>{panels.on?panels.stop():panels.start();quick()});
-   row(panels.on?'Save this panel':'Save this page','As a picture',()=>{sharePage();quick()})
+
  }
- row('Translate page','On this device',translate);
+ row('Save or share panel','Full page or detected panel',sharePage);
+ row('Search in book','Find text on a page',()=>{openTool('search','Search in book');readerExtras.search(body,(file,page)=>{quick();v.go(file,page)})});
+ row(readerExtras.translated?'Show original':'Translate page','In place',()=>{quick();readerExtras.translated?readerExtras.stop():readerExtras.start()});
  row('Previously on','A recap of the recent pages',recap);
  row('Book club','Exchange notes with friends',club);
  if(counterpart(v.item))row('Switch to the audiobook','At about the same place',()=>{quick();switchFormat(v.item)});

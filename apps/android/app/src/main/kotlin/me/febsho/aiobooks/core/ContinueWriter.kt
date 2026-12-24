@@ -22,7 +22,7 @@ import me.febsho.aiobooks.kit.*
 @Serializable
 data class ContinueSnapshot(
     val token: String, val title: String, val author: String, val format: String,
-    val percent: Int, val remaining: String?, val source: String, val hue: Double?
+    val percent: Int, val remaining: String?, val source: String, val hue: Double?, val playing: Boolean = false
 ) {
     val url get() = "aiobooks://continue/$token"
     fun cover(context: Context): File? = if (hue != null && source.matches(Regex("[a-f0-9]{32}")))
@@ -80,9 +80,14 @@ class ContinueWriter internal constructor(private val app: BooksApp) {
 
     fun update(model: AppModel) {
         if (!model.active) return
-        val recent = model.library.mapNotNull { item ->
-            model.positions[item.id]?.takeIf { it.reset != true && it.at > 0 }?.let { item to it }
-        }.sortedByDescending { it.second.at }
+        val selected = model.playback.current
+        val candidates = model.library.filter { !model.saved.isSetAside(it) ||
+            (selected?.id == it.id && model.playback.playing) }
+        val recent = candidates.mapNotNull { item ->
+            val position = model.positions[item.id]?.takeIf { it.reset != true && it.at > 0 }
+                ?: if (selected?.id == item.id || model.playback.reading?.id == item.id) Position(at = System.currentTimeMillis()) else null
+            position?.let { item to it }
+        }.sortedWith(compareByDescending<Pair<LibraryItem, Position>> { it.first.id == selected?.id }.thenByDescending { it.second.at })
         val counts = mutableMapOf<String, Int>()
         val missing = mutableMapOf<String, String>()
         val books = recent.mapNotNull { (item, mark) ->
@@ -100,7 +105,7 @@ class ContinueWriter internal constructor(private val app: BooksApp) {
             val hue = last.find { it.source == source }?.hue
             if (hue == null && source.isNotEmpty()) missing[source] = item.cover
             ContinueSnapshot(key, item.title.take(96), item.author.take(64), format,
-                (mark.done.coerceIn(0.0, 1.0) * 100).roundToInt(), remaining(item, mark), source, hue)
+                (mark.done.coerceIn(0.0, 1.0) * 100).roundToInt(), remaining(item, mark), source, hue, selected?.id == item.id && model.playback.playing)
         }
         if (books.map { it.source }.toSet() != last.map { it.source }.toSet()) {
             artwork?.cancel()

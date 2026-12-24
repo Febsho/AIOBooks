@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>AIOBooksAppGroups</key>
+	<array>
+		<string>group.me.febsho.aiobooks</string>
+	</array>
+	<key>AIOBooksKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)me.febsho.aiobooks.shared</string>
 	<key>AppIdentifierPrefix</key>
 	<string>$(AppIdentifierPrefix)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>

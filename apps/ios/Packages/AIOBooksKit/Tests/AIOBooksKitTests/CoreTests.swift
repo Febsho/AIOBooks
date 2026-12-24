@@ -548,3 +548,120 @@ private func stubClient(host: String, store: any SessionStore = MemorySessionSto
     #expect(saved.finishedThisYear(at: start, calendar: calendar) == 1)
     #expect(saved.finishedThisYear(at: end, calendar: calendar) == 1)
 }
+
+private func stubBody(_ request: URLRequest) throws -> JSONObject? {
+    if let data = request.httpBody { return try JSONDecoder().decode(JSONObject.self, from: data) }
+    guard let stream = request.httpBodyStream else { return nil }
+    stream.open()
+    defer { stream.close() }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while stream.hasBytesAvailable {
+        let count = stream.read(&buffer, maxLength: 4096)
+        if count <= 0 { break }
+        data.append(contentsOf: buffer.prefix(count))
+    }
+    return data.isEmpty ? nil : try JSONDecoder().decode(JSONObject.self, from: data)
+}
+
+@Test func v13ReaderAuthorAndPreferenceEndpointsUseTheSharedWireFormat() async throws {
+    let host = "v13.example"
+    let store = MemorySessionStore()
+    let origin = "https://" + host
+    store.save(.init(sid: "fixture", username: "test", expiresAt: .distantFuture), origin: origin)
+    StubProtocol.register(host) { request in
+        let url = try #require(request.url)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        switch url.path {
+        case "/preferences":
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            if let body = try stubBody(request) {
+                #expect(body["since"] == .integer(3))
+                #expect(body["changes"] == .object(["goal": .object(["at": .integer(42), "value": .object(["minutes": .integer(45)])])]))
+            }
+            return .init(status: 200, body: #"{"rev":4,"values":{"goal":{"at":42,"value":{"minutes":45}}}}"#)
+        case "/author":
+            #expect(request.httpMethod == "POST")
+            if let body = try stubBody(request) {
+                #expect(body["name"] == .string("A. Writer"))
+                #expect(body["lang"] == .string("de"))
+            }
+            return .init(status: 200, body: #"{"name":"A. Writer","books":[{"id":"one","kind":"audio","title":"Story","released":"2025-01-03","votes":500,"series":"Stories","number":2.5,"rating":{"value":4.5}}]}"#)
+        case "/reader/book/1/search":
+            #expect(query.contains(.init(name: "q", value: "A+B")))
+            #expect(query.contains(.init(name: "layout", value: "320x600x17")))
+            return .init(status: 200, body: #"{"hits":[{"page":3,"before":"See ","match":"A+B","after":" again"}],"more":true}"#)
+        case "/reader/book/1/contents":
+            #expect(query.contains(.init(name: "layout", value: "320x600x17")))
+            return .init(status: 200, body: #"{"chapters":[{"page":1,"title":"Start","level":1}]}"#)
+        case "/reader/book/1/3/translated":
+            #expect(query.contains(.init(name: "lang", value: "de")))
+            #expect(query.contains(.init(name: "w", value: "1000")))
+            #expect(query.contains(.init(name: "layout", value: "320x600x17")))
+            return .init(status: 202, body: #"{"preparing":0.4}"#)
+        case "/reader/book/1/4/translated":
+            return .init(status: 200, body: #"{"count":24,"image":"","text":"Hallo","source":"en","translated":true}"#)
+        case "/reader/book/1/5/translated":
+            return .init(status: 503, body: #"{"error":"unavailable"}"#)
+        case "/saved":
+            #expect(request.httpMethod == "POST")
+            if let body = try stubBody(request) {
+                #expect(body["action"] == .string("unfinish"))
+                #expect(body["key"] == .string("story|a. writer"))
+            }
+            return .init(status: 200, body: #"{"wishlist":[],"authors":[],"hidden":[],"yearGoal":5,"finished":[]}"#)
+        default:
+            Issue.record("Unexpected route \(url.path)")
+            return .init(status: 404)
+        }
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host, store: store)
+    var preferences = ProfilePreferences()
+    preferences.set(GoalPreferences(minutes: 45), for: "goal", at: 42)
+    let reply = try await client.preferences(since: 3, changes: preferences.batch(), account: "test")
+    #expect(reply.rev == 4)
+    let author = try await client.author(name: "A. Writer", language: "de")
+    #expect(author.books.first?.number == 2.5)
+    #expect(author.books.first?.released == "2025-01-03")
+    let layout = "320x600x17"
+    let search = try await client.searchBook(itemID: "book", file: 1, query: "A+B", layout: layout)
+    #expect(search.hits.first?.page == 3)
+    #expect(search.more)
+    let contents = try await client.readerContents(itemID: "book", file: 1, layout: layout)
+    #expect(contents.first?.title == "Start")
+    let options = ReaderOptions(width: 1000, layout: layout)
+    let waiting = try await client.translatedPage(itemID: "book", file: 1, page: 3, language: "de", options: options)
+    guard case .preparing(let progress) = waiting else { Issue.record("Expected preparation"); return }
+    #expect(progress == 0.4)
+    let result = try await client.translatedPage(itemID: "book", file: 1, page: 4, language: "de", options: options)
+    guard case .ready(let page, let source, let translated) = result else { Issue.record("Expected page"); return }
+    #expect(page.text == "Hallo")
+    #expect(source == "en" && translated)
+    await #expect(throws: ClientError.http(status: 503, message: "unavailable")) {
+        try await client.translatedPage(itemID: "book", file: 1, page: 5, language: "de", options: options)
+    }
+    #expect(try await client.saved(.unfinish("story|a. writer"), account: "test").finished.isEmpty)
+}
+
+@Test func longLivedSessionReloadsAndRenewsOnValidation() async throws {
+    let host = "renewal.example"
+    let origin = "https://" + host
+    let store = MemorySessionStore()
+    StubProtocol.register(host) { request in
+        let cookie = "sid=fixture; Secure; HttpOnly; Max-Age=34560000"
+        return .init(status: 200, headers: ["Set-Cookie": cookie], body: #"{"username":"test"}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host, store: store)
+    try await client.login(username: "test", password: "example")
+    let signedIn = try #require(store.load(origin: origin + "\ntest"))
+    #expect(signedIn.expiresAt.timeIntervalSinceNow > 399 * 86_400)
+    store.save(.init(sid: signedIn.sid, username: "test", expiresAt: Date().addingTimeInterval(3600)), origin: origin + "\ntest")
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [StubProtocol.self]
+    let restored = try AIOBooksClient(server: ServerAddress(host), store: store, configuration: config, profile: "test")
+    _ = try await restored.validateSession()
+    #expect(try #require(store.load(origin: origin + "\ntest")).expiresAt.timeIntervalSinceNow > 399 * 86_400)
+}

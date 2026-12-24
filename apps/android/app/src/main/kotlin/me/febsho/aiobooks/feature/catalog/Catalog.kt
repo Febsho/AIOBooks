@@ -49,6 +49,7 @@ class CatalogController {
     var jobActions by mutableStateOf<Set<String>>(emptySet())
         private set
     // An empty value is a submission still waiting for its server job id.
+    private val seenCommitted = mutableSetOf<String>()
     private var transfers by mutableStateOf<Map<String, String>>(emptyMap())
     fun cached(kind: BookKind) = groups[kind]
 
@@ -98,7 +99,8 @@ class CatalogController {
         catch (e: Exception) { jobError = errorMessage(e); throw e }
         jobsLoaded = true
         jobError = null
-        if (jobs.any { it.id in before && !it.active }) model.refreshLibrary()
+        val completed = jobs.filter { it.committed == true && seenCommitted.add(it.id) }
+        if (completed.isNotEmpty() || jobs.any { it.id in before && !it.active }) model.refreshLibrary()
     }
 
     suspend fun run(model: AppModel) {
@@ -160,11 +162,6 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (!model.expired(e)) error = errorMessage(e) }
     }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val links = remember(context) {
-        listOfNotNull(siblingUrl(context, "bookorbit", "/library/1")?.let { "BookOrbit ↗" to it },
-            siblingUrl(context, "bookshelf")?.let { "Audiobookshelf ↗" to it })
-    }
     Page(insets, horizontal = 0) {
         item {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
@@ -175,22 +172,6 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
         }
         if (!groups.isNullOrEmpty()) item("hero/${kind.rawValue}") {
             DiscoveryHero(model, groups)
-        }
-        if (links.isNotEmpty()) item("introduction") {
-            run {
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    links.forEach { (title, url) ->
-                        Text(title, Modifier.clickable {
-                            try {
-                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(url)))
-                            } catch (_: android.content.ActivityNotFoundException) {
-                                model.toast = "No browser is available."
-                            }
-                        }, color = LocalAccent.current, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                    }
-                }
-            }
         }
         val news = model.saved.news.filter(model.saved::visible)
         if (news.isNotEmpty()) item("author-news") { model.BookShelf("New from your authors", news, "discovery") }
@@ -408,7 +389,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                 .border(.5.dp, Color.White.copy(alpha = .14f), shape).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 model.Cover(book.cover, book.title, book.author, book.kind,
-                    Modifier.width(226.dp).align(Alignment.CenterHorizontally).driftingCover(), source,
+                    Modifier.width(226.dp).align(Alignment.CenterHorizontally), source,
                     illuminate = true, pixelLimit = 1200)
                 Secondary(book.kind.label() + (catalogText(book.year)?.let { " · $it" } ?: ""))
                 Text(model.catalogTitle(book), style = Theme.bookHeading)
@@ -459,12 +440,16 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                     else Secondary(provider)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (owned != null) GlassButton({ model.open(owned) }, prominent = true) {
+                    if (owned != null) GlassButton({ model.open(owned, source) }, prominent = true) {
                         Text(if (book.kind == BookKind.audio) "Listen" else "Read")
                     }
                     GlassButton({ club = true }) { Text("Book club") }
                 }
-                owned?.let { SwitchFormatButton(model, it) }
+                owned?.let { item ->
+                    val action = model.finishAction(item)
+                    GlassButton(action.perform) { Text(action.title) }
+                    SwitchFormatButton(model, item)
+                }
             }
         }
         item("explore") { ExploreLinks(model, book) }
@@ -550,9 +535,3 @@ fun ActivityView(model: AppModel, insets: PaddingValues) {
  * The library servers sit next to the AIOBooks server (aiobooks.host, bookorbit.host, bookshelf.host),
  * so their addresses follow from the one the user signed in to.
  */
-internal fun siblingUrl(context: android.content.Context, name: String, path: String = ""): String? {
-    val origin = context.getSharedPreferences("aiobooks", android.content.Context.MODE_PRIVATE)
-        .getString("serverOrigin", null) ?: return null
-    val host = android.net.Uri.parse(origin).host?.takeIf { it.startsWith("aiobooks.") } ?: return null
-    return "https://$name${host.removePrefix("aiobooks")}$path"
-}

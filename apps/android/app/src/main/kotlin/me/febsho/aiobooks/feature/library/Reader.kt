@@ -6,6 +6,12 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.serialization.json.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
@@ -18,6 +24,7 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.Path
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -109,13 +116,39 @@ private fun ContentDrawScope.pageFold(t: Float, rtl: Boolean, backing: Color, gr
 }
 
 private fun tint(r: Float, g: Float, b: Float) = ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(r, g, b, 1f) })
-private val paperTones = mapOf("Warm" to tint(1f, .93f, .8f), "Night" to tint(.62f, .55f, .48f))
+private fun paperFilter(tone: String, visual: Boolean) = when (tone) {
+    "Warm" -> tint(1f, .93f, .8f)
+    "Night" -> if (visual) tint(.62f, .55f, .48f) else ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+        -.77f, 0f, 0f, 0f, 221f, 0f, -.77f, 0f, 0f, 221f, 0f, 0f, -.77f, 0f, 221f, 0f, 0f, 0f, 1f, 0f
+    )))
+    else -> null
+}
+
+private fun styled(bitmap: ImageBitmap, tone: String, visual: Boolean): ImageBitmap {
+    if (tone == "Original") return bitmap
+    val values = when (tone) {
+        "Warm" -> floatArrayOf(1f, .93f, .8f)
+        "Night" -> if (visual) floatArrayOf(.62f, .55f, .48f) else floatArrayOf(-.77f, -.77f, -.77f)
+        else -> return bitmap
+    }
+    val bias = if (tone == "Night" && !visual) 221f else 0f
+    val image = bitmap.asAndroidBitmap()
+    val result = android.graphics.Bitmap.createBitmap(image.width, image.height, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(floatArrayOf(
+            values[0], 0f, 0f, 0f, bias, 0f, values[1], 0f, 0f, bias, 0f, 0f, values[2], 0f, bias, 0f, 0f, 0f, 1f, 0f
+        ))
+    }
+    android.graphics.Canvas(result).drawBitmap(image, 0f, 0f, paint)
+    return result.asImageBitmap()
+}
 
 /** One record per format, with the same fields as the iOS app. */
 @Serializable
 data class ReaderPaper(
     val layout: String = "Single", val size: String = "Fit page", val tone: String = "Original", val font: Int = 17,
     val turn: String? = null, val rtl: Boolean = false, val edges: Boolean = true, val preload: Boolean = true,
+    val translateTo: String = "",
 ) {
     companion object {
         fun key(account: String, kind: BookKind) = "aio.media.$account.${kind.rawValue}"
@@ -128,48 +161,83 @@ data class ReaderPaper(
                     else -> 17
                 })
     }
-    fun save(model: AppModel, kind: BookKind) =
-        model.app.storage.edit().putString(key(model.accountID, kind), kitJson.encodeToString(serializer(), this)).apply()
+    fun shared(defaultTurn: String) = buildJsonObject {
+        put("layout", layout)
+        put("size", size)
+        put("tone", tone)
+        put("turn", turn ?: defaultTurn)
+        put("rtl", rtl)
+        put("edges", edges)
+        put("preload", preload)
+        put("translateTo", translateTo)
+    }
+
+    fun save(model: AppModel, item: LibraryItem, previous: ReaderPaper) {
+        if (copy(font = previous.font) != previous)
+            model.preferences.change("reader.${item.kind.rawValue}", shared(model.theme.prefs.turn))
+        if (font != previous.font) {
+            val key = "title.${item.id}"
+            model.preferences.put(key, (model.preferences.value<TitleSettings>(key) ?: TitleSettings()).copy(font = font))
+        }
+    }
 }
 
-/** First page of every spread. */
-private fun spreads(count: Int, layout: String): List<Int> = when (layout) {
-    "Double" -> (0 until count step 2).toList()
-    "Cover + pairs" -> if (count == 0) emptyList() else listOf(0) + (1 until count step 2).toList()
-    else -> (0 until count).toList()
-}
+internal class Loaded(val count: Int, val text: String, val image: ImageBitmap?)
 
-private class Loaded(val count: Int, val text: String, val image: ImageBitmap?)
+private suspend fun AppModel.page(item: LibraryItem, file: Int, page: Int, options: ReaderOptions): Loaded =
+    withContext(Dispatchers.IO) {
+        val value = local(item.id)?.page(file, page) ?: client.readerPage(item.id, file, page, options)
+        decodePage(value, item.id, file, page, options)
+    }
 
-private suspend fun AppModel.page(item: LibraryItem, file: Int, page: Int): Loaded {
-    val saved = local(item.id)
-    val value = saved?.page(file, page) ?: client.readerPage(item.id, file, page)
-    var bytes = value.inlineImage
-    if (bytes == null && value.image.isNotEmpty()) bytes = client.resource(endpoint.path(value.image)).data
-    val bitmap = withContext(Dispatchers.Default) {
-        bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+internal suspend fun AppModel.decodePage(value: ReaderPage, item: String, file: Int, page: Int, options: ReaderOptions): Loaded {
+    val bitmap = withContext(Dispatchers.IO) {
+        val bytes = value.inlineImage ?: if (value.image.isNotEmpty())
+            client.readerImage(item, file, page, options).data else null
+        bytes?.let {
+            val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(it, 0, it.size, dimensions)
+            var sample = 1
+            val limit = maxOf(480, options.width ?: 1800)
+            while (dimensions.outWidth / sample > limit * 1.5 || dimensions.outHeight / sample > 4200) sample *= 2
+            val decode = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(it, 0, it.size, decode)?.asImageBitmap()
+        }
     }
     return Loaded(value.count, value.text, bitmap)
 }
 
 @Composable
-fun ReaderView(model: AppModel, item: LibraryItem) {
+fun ReaderView(model: AppModel, item: LibraryItem) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    ReaderContent(model, item, maxWidth.value.toDouble(), maxHeight.value.toDouble())
+}
+
+@Composable
+private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, height: Double) {
     val mark = remember(item.id) { model.positions[item.id] }
-    var file by remember(item.id) { mutableIntStateOf(mark?.let { ReaderProgress.resumeFile(it, item.files.size) } ?: 0) }
+    val initialBookmark = remember(item.id) { model.router.media?.bookmark?.takeIf { it.file in item.files.indices } }
+    var file by remember(item.id) { mutableIntStateOf(initialBookmark?.file ?: mark?.let { ReaderProgress.resumeFile(it, item.files.size) } ?: 0) }
     var count by remember(item.id, file) { mutableIntStateOf(0) }
     var current by remember(item.id, file) { mutableIntStateOf(0) }
     var failure by remember(item.id, file) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var chrome by remember { mutableStateOf(true) }
-    var paper by remember { mutableStateOf(ReaderPaper.load(model, item.kind)) }
-    fun change(next: ReaderPaper) { paper = next; next.save(model, item.kind) }
+    val oldPaper = remember(item.id) { ReaderPaper.load(model, item.kind) }
+    val paper = (model.preferences.value<ReaderPaper>("reader.${item.kind.rawValue}") ?: oldPaper).copy(
+        font = model.preferences.value<TitleSettings>("title.${item.id}")?.font
+            ?.takeIf { it in listOf(14, 17, 20, 24) } ?: oldPaper.font)
+    fun change(next: ReaderPaper) { next.save(model, item, paper) }
     val turn = paper.turn ?: model.theme.prefs.turn
     val calm = LocalReducedMotion.current
     var options by remember { mutableStateOf(false) }
     var guided by remember { mutableStateOf(false) }
-    var translation by remember { mutableStateOf<String?>(null) }
+    var showOriginal by remember(paper.translateTo) { mutableStateOf(false) }
+    val translation = paper.translateTo.takeIf { it.isNotBlank() && !showOriginal }
+    var translationState by remember { mutableStateOf<String?>(null) }
+    var translationFailure by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf(false) }
     var club by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf<ImageBitmap?>(null) }
+    var exporting by remember { mutableStateOf(false) }
     var recap by remember { mutableStateOf(false) }
     var chapters by remember { mutableStateOf(false) }
     // Where a finger last took hold of the page, as a fraction of its height.
@@ -177,15 +245,50 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
     var zoomStep by remember { mutableFloatStateOf(1f) }
     var zoomable by remember { mutableStateOf(false) }
     var jumpTo by remember { mutableStateOf<Int?>(null) }
-    var jumpMark by remember { mutableStateOf<Bookmark?>(null) }
+    var jumpMark by remember { mutableStateOf(initialBookmark) }
     var bookmarks by remember { mutableStateOf(false) }
-    val index = remember(item.id, file) { ReaderIndex(model, item, file) }
-    LaunchedEffect(index, count) { if (count > 0) index.archive(count) }
-    var shown by remember { mutableStateOf<ImageBitmap?>(null) }
     val visual = item.kind == BookKind.comic || item.kind == BookKind.manga
+    val density = LocalDensity.current.density.toDouble()
+    val layout = if (guided) "Single" else paper.layout
+    val ext = item.files.getOrNull(file)?.let { it.ext.ifBlank { it.name.substringAfterLast('.', "") } }.orEmpty()
+    val networkOptions = readerOptions(width, height, density, layout != "Single",
+        readerUsesTextLayout(ext), paper.font, paper.size)
+    val request = model.local(item.id)?.options ?: networkOptions
+    val index = remember(item.id, file, request.layout) { ReaderIndex(model, item, file, request.layout) }
+    LaunchedEffect(index, count) { if (count > 0) index.archive(count) }
+    var shown by remember { mutableStateOf<List<Pair<Int, Loaded>>>(emptyList()) }
+    var shownPanel by remember { mutableIntStateOf(-1) }
+    var naturalFile by remember { mutableStateOf<Int?>(null) }
+    var lastDisplayed by remember(item.id, file, request.layout, layout) { mutableStateOf<Int?>(null) }
+    val coverage = remember(item.id) { CoverageStore(model, item, "readerCoverage", ReadingCoverage.serializer(), ReadingCoverage()) }
+    var nextTitle by remember(item.id) { mutableStateOf<LibraryItem?>(null) }
+    val tone = remember(paper.tone, visual) { paperFilter(paper.tone, visual) }
+    val backdrop = rememberGlassBackdrop()
+    val activityClock = remember(item.id) { ActivityClock() }
+    val life = LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val ready by rememberUpdatedState(shown.isNotEmpty() && failure == null)
+    val visible by rememberUpdatedState(life.value == Lifecycle.State.RESUMED && model.router.media?.item?.id == item.id)
+    var lastReadPages by remember(file, request.layout) { mutableStateOf<List<Int>>(emptyList()) }
+    LaunchedEffect(item.id) {
+        while (true) {
+            delay(ActivityClock.tickInterval.inWholeMilliseconds)
+            if (ready && visible) model.record {
+                activityClock.tick(reading = item, pageReady = true, readerVisible = true, into = it)
+            } else activityClock.audioStarted()
+        }
+    }
 
     val view = LocalView.current
     val awake = model.theme.prefs.awake
+    // Books fill the whole screen with paper, so the clock has to be readable on a light page.
+    val lightPaper = !visual && paper.tone != "Night"
+    DisposableEffect(view, lightPaper) {
+        val window = generateSequence(view.context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>().firstOrNull()?.window
+        val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        bars?.isAppearanceLightStatusBars = lightPaper
+        onDispose { bars?.isAppearanceLightStatusBars = false }
+    }
     DisposableEffect(view, awake) {
         val previous = view.keepScreenOn
         view.keepScreenOn = awake
@@ -195,17 +298,19 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
         model.playback.reading = item
         model.record { it.record(item) }
     }
-    LaunchedEffect(item.id, file, attempt) {
+    LaunchedEffect(item.id, file, attempt, request) {
         failure = null
         try {
-            val first = model.page(item, file, 0)
-            current = mark?.takeIf { it.file == file || it.value == null }
+            val first = model.page(item, file, 0, request)
+            require(first.count > 0) { "This file has no readable pages." }
+            val previous = count.takeIf { it > 0 }?.let { ReaderProgress.position(file, item.files.size, current, it) } ?: mark
+            current = previous?.takeIf { it.file == file || it.value == null }
                 ?.let { ReaderProgress.resumePage(it, file, item.files.size, first.count) } ?: 0
             jumpTo?.let { current = it.coerceIn(0, maxOf(0, first.count - 1)); jumpTo = null }
             jumpMark?.let { current = it.page(first.count); jumpMark = null }
             count = first.count
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            if (!model.expired(e)) failure = errorMessage(e)
+            model.expired(e); failure = errorMessage(e)
         }
     }
 
@@ -218,14 +323,24 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
             }
             count == 0 -> LoadingView(modifier = Modifier.align(Alignment.Center))
             else -> {
-                val layout = if (guided) "Single" else paper.layout
-                key(file, count, layout, paper.rtl) {
-                    val starts = remember { spreads(count, layout) }
+                key(file, count, layout, paper.rtl, request.layout) {
+                    val starts = remember { readerSpreads(count, layout) }
                     val pager = rememberPagerState(starts.indexOfLast { it <= current }.coerceAtLeast(0)) { starts.size }
                     val scope = rememberCoroutineScope()
                     fun last(spread: Int) = (starts.getOrElse(spread + 1) { count }) - 1
-                    LaunchedEffect(jumpTo) {
-                        jumpTo?.let { page -> pager.scrollToPage(starts.indexOfLast { it <= page }.coerceAtLeast(0)); jumpTo = null }
+                    var jumped by remember { mutableStateOf(false) }
+                    LaunchedEffect(jumpTo, jumpMark) {
+                        val page = jumpMark?.page(count) ?: jumpTo
+                        if (page != null) {
+                            val destination = starts.indexOfLast { it <= page }.coerceAtLeast(0)
+                            if (destination != pager.settledPage) {
+                                jumped = true
+                                lastDisplayed = null
+                                pager.scrollToPage(destination)
+                            }
+                            jumpTo = null
+                            jumpMark = null
+                        }
                     }
                     LaunchedEffect(pager.settledPage) {
                         val spread = pager.settledPage
@@ -244,9 +359,10 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                     // Hardware keyboards: arrows turn, + - 0 zoom, Escape closes.
                     val keys = remember { FocusRequester() }
                     LaunchedEffect(Unit) { runCatching { keys.requestFocus() } }
-                    HorizontalPager(pager, Modifier.fillMaxSize().pointerInput(Unit) {
+                    HorizontalPager(pager, Modifier.fillMaxSize().recordGlass(if (chrome) backdrop else null).pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(false, PointerEventPass.Initial)
+                            activityClock.readerInteracted()
                             grab = (down.position.y / maxOf(1, size.height)).coerceIn(0f, 1f)
                         }
                     }.onKeyEvent { event ->
@@ -271,29 +387,65 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                         val pages = (starts[index]..last(index)).toList()
                         var loaded by remember { mutableStateOf<List<Loaded>?>(null) }
                         var error by remember { mutableStateOf<String?>(null) }
-                        LaunchedEffect(index, attempt) {
-                            try { loaded = pages.map { model.page(item, file, it) } }
+                        LaunchedEffect(index, attempt, request) {
+                            error = null
+                            try { loaded = pages.map { model.page(item, file, it, request) } }
                             catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { if (!model.expired(e)) error = errorMessage(e) }
+                            catch (e: Exception) { model.expired(e); error = errorMessage(e) }
                         }
                         var panels by remember { mutableStateOf<List<ComicPanel>>(emptyList()) }
                         var panel by remember { mutableIntStateOf(0) }
-                        var translated by remember { mutableStateOf<List<ImageBitmap?>>(emptyList()) }
+                        var translated by remember { mutableStateOf<List<Loaded>>(emptyList()) }
                         val images = loaded?.map { it.image }
-                        LaunchedEffect(loaded, guided) {
+                        LaunchedEffect(loaded, guided, paper.rtl) {
                             panel = 0
                             val image = images?.firstOrNull()
                             panels = if (guided && image != null) detectPanels(image.asAndroidBitmap(), paper.rtl) else emptyList()
                         }
-                        LaunchedEffect(loaded, translation) {
+                        val settled = pager.settledPage == index
+                        LaunchedEffect(loaded, translation, settled, model.offline) {
                             translated = emptyList()
-                            val target = translation
-                            if (images != null && target != null) try {
-                                translated = images.map { it?.let { image -> translatePage(image.asAndroidBitmap(), target).asImageBitmap() } }
+                            if (!settled) return@LaunchedEffect
+                            translationState = null
+                            translationFailure = false
+                            val source = loaded ?: return@LaunchedEffect
+                            val target = translation ?: return@LaunchedEffect
+                            translationState = "Translating…"
+                            try {
+                                translated = source.mapIndexed { i, leaf ->
+                                    model.translateLeaf(item, file, pages[i], leaf, request, target, visual) {
+                                        translationState = "Preparing language · ${(it * 100).toInt()}%"
+                                    }
+                                }
+                                translationState = null
                             } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { model.toast = e.message ?: "Translation failed." }
+                            catch (e: Exception) {
+                                translationFailure = true
+                                translationState = e.message ?: "Translation failed."
+                            }
                         }
-                        if (pager.settledPage == index) SideEffect { shown = images?.firstOrNull() }
+                        val displayed = if (translation != null && translated.isNotEmpty()) translated else loaded
+                        if (settled) SideEffect {
+                            shown = displayed?.let { pages.zip(it) }.orEmpty()
+                            shownPanel = if (guided) panel else -1
+                        }
+                        LaunchedEffect(settled, loaded) {
+                            if (!settled || loaded == null) return@LaunchedEffect
+                            val end = last(index)
+                            val viewed = pages.count { it !in lastReadPages }
+                            if (viewed > 0) model.record { activityClock.viewedPages(viewed, item, it) }
+                            lastReadPages = pages
+                            coverage.value = coverage.value.see(file, count, request.layout.orEmpty(), starts[index], end)
+                            coverage.persist()
+                            val turned = !jumped && (lastDisplayed == index - 1 || naturalFile == file)
+                            if (coverage.value.finished(file, item.files.size, end, turned)) model.saved.mark(item, true)
+                            if (turned && file == item.files.lastIndex && end == count - 1) {
+                                nextTitle = nextInSeries(item, model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) })
+                            }
+                            naturalFile = null
+                            lastDisplayed = index
+                            jumped = false
+                        }
                         val tap: (Float, Float) -> Unit = { x, width ->
                             val left = x < width * .28f
                             val right = x > width * .72f
@@ -304,12 +456,13 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                                     guided && forward && panel < panels.lastIndex -> panel++
                                     guided && back && panel > 0 -> panel--
                                     forward && index < starts.lastIndex -> move(index + 1)
-                                    forward && file < item.files.lastIndex -> file++
+                                    forward && file < item.files.lastIndex -> { naturalFile = file + 1; file++ }
                                     back && index > 0 -> move(index - 1)
                                     !forward && !back -> chrome = !chrome
                                 }
                             }
                         }
+                        val latestTap by rememberUpdatedState(tap)
                         val backing = LocalCanvasColor.current
                         val curl = !calm && turn == "flip"
                         fun away() = (pager.currentPage - index) + pager.currentPageOffsetFraction
@@ -331,11 +484,11 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                                 this@drawWithContent.pageFold(t, paper.rtl, backing, grab)
                             }
                                                 }.pointerInput(index, panels.size, paper.edges) {
-                            detectTapGestures { tap(it.x, this.size.width.toFloat()) }
+                            detectTapGestures { latestTap(it.x, this.size.width.toFloat()) }
                         }, contentAlignment = Alignment.Center) {
-                            val spread = loaded
+                            val spread = displayed
                             when {
-                                error != null -> Secondary(error!!)
+                                error != null -> ErrorView(error.orEmpty()) { attempt++ }
                                 spread == null -> LoadingView()
                                 spread.all { it.image != null } -> {
                                     var zoom by remember { mutableFloatStateOf(1f) }
@@ -350,7 +503,7 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                                         dx = if (zoom == 1f) 0f else dx + pan.x
                                         dy = if (zoom == 1f) 0f else dy + pan.y
                                     }
-                                    val pictures = spread.mapIndexed { i, page -> translated.getOrNull(i) ?: page.image!! }
+                                    val pictures = spread.mapNotNull { it.image }
                                         .let { if (paper.rtl) it.reversed() else it }
                                     val focus = panels.getOrNull(panel)
                                     var box by remember { mutableStateOf(IntSize.Zero) }
@@ -373,7 +526,7 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                                         pictures.forEach {
                                             Image(it, "Page", Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Fit,
                                                 alignment = if (pictures.size == 1) Alignment.Center else if (it === pictures.first()) Alignment.CenterEnd else Alignment.CenterStart,
-                                                colorFilter = paperTones[paper.tone])
+                                                colorFilter = tone)
                                         }
                                     } else BoxWithConstraints(gestures, contentAlignment = Alignment.Center) {
                                         val width = maxWidth * if (paper.size == "Enlarge") 1.65f else 1f
@@ -381,24 +534,30 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                                             Row(Modifier.width(width).heightIn(min = this@BoxWithConstraints.maxHeight), verticalAlignment = Alignment.CenterVertically) {
                                                 pictures.forEach {
                                                     Image(it, "Page", Modifier.weight(1f).aspectRatio(it.width.toFloat() / it.height),
-                                                        contentScale = ContentScale.Fit, colorFilter = paperTones[paper.tone])
+                                                        contentScale = ContentScale.Fit, colorFilter = tone)
                                                 }
                                             }
                                         }
                                     }
                                 }
                                 else -> SelectionContainer {
-                                    Row(Modifier.fillMaxSize().statusBarsPadding(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Row(Modifier.fillMaxSize().background(when (paper.tone) {
+                                        "Night" -> Color(0xff181818)
+                                        "Warm" -> Color(0xfffaedd1)
+                                        else -> Color.White
+                                    }).statusBarsPadding(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                         spread.forEach { page ->
                                             Text(page.text, Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
                                                 .padding(horizontal = if (spread.size > 1) 12.dp else 24.dp, vertical = 72.dp),
-                                                fontFamily = FontFamily.Serif, fontSize = (paper.font + 1).sp, lineHeight = ((paper.font + 1) * 1.55f).sp)
+                                                fontFamily = FontFamily.Serif, fontSize = paper.font.sp, lineHeight = (paper.font * 1.55f).sp,
+                                                color = if (paper.tone == "Night") Color(0xffdddddd) else Color(0xff171717))
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    GlassBackdrop(backdrop) {
                     if (chrome && zoomable && LocalConfiguration.current.screenWidthDp > 600) {
                         Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 70.dp, end = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -415,39 +574,105 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                                     GlassIconButton(Icons.AutoMirrored.Filled.List, "Chapters", { chapters = true })
                                 val here = starts[pager.currentPage]..last(pager.currentPage)
                                 val marked = model.account.bookmarks.bookmarks(item.id).any { it.file == file && it.page(count) in here }
+                                val language = remember { java.util.Locale.getDefault().language.takeIf { it in translationLanguages } ?: "de" }
+                                GlassIconButton(Icons.Default.Translate, if (translation != null) "Show original" else "Translate", {
+                                    if (paper.translateTo.isBlank()) change(paper.copy(translateTo = language)) else showOriginal = !showOriginal
+                                }, prominent = translation != null)
                                 GlassIconButton(if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                     if (marked) "Bookmarks, this page has one" else "Bookmarks", { bookmarks = true })
-                                GlassMenuButton(Icons.Default.MoreHoriz, "More", listOf(
+                                GlassMenuButton(Icons.Default.MoreHoriz, "More", listOfNotNull(
                                     BookAction("Previously on", Icons.AutoMirrored.Filled.MenuBook) { recap = true },
                                     BookAction("Book club", Icons.Default.Groups) { club = true },
+                                    BookAction("Save or share panel", Icons.Default.Share, enabled = shown.isNotEmpty()) { exporting = true },
+                                    BookAction("Search in book", Icons.Default.Search) { search = true }.takeIf { !visual },
+                                    model.finishAction(item),
                                 ))
                                 GlassIconButton(Icons.Default.Tune, "Reading options", { options = true })
                             }
                         }
-                        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(20.dp),
+                        val at = starts[pager.currentPage]
+                        fun go(page: Int) { naturalFile = null; jumpTo = page }
+                        val chapter = index.starts.keys.filter { it <= at }.maxOrNull()
+                        val entries = item.files.indices.flatMap { chapterFile ->
+                            val rows = if (chapterFile == file) index.starts.entries.sortedBy { it.key }.map { (page, name) ->
+                                TimelineEntry(name, page.toFloat() / maxOf(1, count - 1), page == chapter,
+                                    "Page ${page + 1}", index.levels[page] ?: 0) { go(page) }
+                            } else emptyList()
+                            if (index.showFiles) listOf(TimelineEntry(index.fileTitle(chapterFile),
+                                current = chapterFile == file && chapter == null) {
+                                go(0)
+                                if (chapterFile != file) file = chapterFile
+                            }) + rows else rows
+                        }
+                        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            var drag by remember { mutableStateOf<Float?>(null) }
-                            val at = drag?.let { starts[it.toInt()] } ?: starts[pager.currentPage]
-                            val title = index.starts.keys.filter { it <= at }.maxOrNull()?.let { index.starts[it] }
-                                ?: if (index.showFiles) index.fileTitle(file) else null
-                            if (title != null) Secondary(title)
-                            Secondary("Page ${at + 1} of $count")
-                            if (starts.size > 1) IOSSlider(drag ?: pager.currentPage.toFloat(), { drag = it },
-                                range = 0f..starts.lastIndex.toFloat(), onFinished = {
-                                    drag?.let { scope.launch { pager.scrollToPage(it.toInt()) } }
-                                    drag = null
-                                })
+                            nextTitle?.let { next ->
+                                GlassButton({
+                                    model.router.media = null
+                                    model.open(next)
+                                }, Modifier.padding(bottom = 6.dp)) {
+                                    Text("Next in series · ${next.title}", maxLines = 1)
+                                }
+                            }
+                            if (paper.translateTo.isNotBlank()) {
+                                translationState?.let { status ->
+                                    GlassSurface(Modifier.padding(bottom = 4.dp), refract = false) {
+                                        Secondary(status, Modifier.padding(8.dp), lines = 2)
+                                    }
+                                }
+                                val retry = translationFailure && !showOriginal
+                                if (retry) GlassButton({
+                                    showOriginal = !showOriginal
+                                }, Modifier.padding(bottom = 6.dp)) {
+                                    Text("Keep original", maxLines = 1)
+                                }
+                            }
+                            MediaTimeline(model, item, "Page ${at + 1} of $count", at.toFloat() / maxOf(1, count - 1), entries,
+                                { it.takeIf { it.file == file }?.page(count)?.toFloat()?.div(maxOf(1, count - 1)) },
+                                { Bookmark(item = item.id, file = file, page = current, count = count, label = "Page ${current + 1}") },
+                                { mark ->
+                                    naturalFile = null
+                                    if (mark.file == file) go(mark.page(count))
+                                    else if (mark.file in item.files.indices) { jumpMark = mark; file = mark.file }
+                                }, { go((it * (count - 1)).toInt()) }) { close ->
+                                ReaderThumbnails(count, current, tone, { page ->
+                                    try {
+                                        val leaf = model.page(item, file, page, request.copy(width = 280))
+                                        leaf.image ?: textPageImage(leaf.text, paper.font, request.layout)
+                                    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                                }) { go(it); close() }
+                            }
                         }
                     }
                 }
             }
         }
+        }
         if (count == 0) GlassIconButton(Icons.Default.Close, "Close", { model.router.media = null },
             Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp))
     }
     if (club) ClubSheet(model, item.club, model.positions[item.id]?.let { it.done to "Page ${current + 1}" }) { club = false }
-    exporting?.let { PanelExport(it, paper.rtl) { exporting = null } }
-    if (recap) ReaderRecap(model, item, file, current, count, paper.rtl) { recap = false }
+    if (exporting) {
+        val snapshot = remember { shown }
+        val snapshotFile = remember { file }
+        val snapshotTarget = remember { translation.takeIf { translationState == null } }
+        PanelExport(snapshot.map { it.first }, paper.rtl, initialPanel = shownPanel, loadPage = { page ->
+            val leaf = snapshot.firstOrNull { it.first == page }?.second ?: error("Page is unavailable.")
+            val image = if (leaf.image != null && !model.offline && model.local(item.id) == null) {
+                try {
+                    val full = request.copy(width = 2800)
+                    val original = model.page(item, snapshotFile, page, full)
+                    val target = snapshotTarget
+                    val rendered = if (target != null) model.translateLeaf(item, snapshotFile, page, original, full, target, visual) {}
+                        else original
+                    rendered.image ?: leaf.image
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { leaf.image }
+            } else leaf.image ?: textPageImage(leaf.text, paper.font, request.layout)
+            withContext(Dispatchers.Default) { styled(image, paper.tone, visual) }
+        }) { exporting = false }
+    }
+    if (search) ReaderSearchSheet(model, item, file, count, request, { jumpTo = it }) { search = false }
+    if (recap) ReaderRecap(model, item, file, current, count, paper.rtl, request) { recap = false }
     if (chapters) ContentsSheet(index, current, count, { chosen, page ->
         jumpTo = page
         if (chosen != file) file = chosen
@@ -471,29 +696,27 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
             }
             fun same(vararg names: String) = names.map { it to it }
             FormSection {
-                model.downloadActions(item).forEach { action ->
+                model.downloadActions(item, request).forEach { action ->
                     FormRow(action.title, onClick = { action.perform(); options = false }, chevron = false)
                 }
             }
             SwitchFormatButton(model, item)
-            if (model.local(item.id) != null && !visual)
+            if (model.local(item.id) != null && readerUsesTextLayout(ext))
                 Box(Modifier.padding(horizontal = 20.dp)) { Secondary("Downloaded pages keep their original text size. Remove the download to reflow the text.") }
             if (visual) FormRow("Panel by panel", chevron = false) { IOSSwitch(guided, { guided = it }) }
             if (guided) Box(Modifier.padding(horizontal = 20.dp)) { Secondary("Tap either side or swipe to move. Pages without clear gutters appear in full.") }
             if (!guided) pick("Layout", same("Single", "Double", "Cover + pairs"), paper.layout) { change(paper.copy(layout = it)) }
-            if (!visual) pick("Text size", listOf("14" to "S", "17" to "M", "20" to "L", "24" to "XL"), paper.font.toString()) { change(paper.copy(font = it.toInt())) }
+            if (!visual && (readerUsesTextLayout(ext) || ext.trim('.').equals("txt", true))) pick("Text size", listOf("14" to "S", "17" to "M", "20" to "L", "24" to "XL"), paper.font.toString()) { change(paper.copy(font = it.toInt())) }
             if (!guided && visual) pick("Page size", same("Fit page", "Fit width", "Enlarge"), paper.size) { change(paper.copy(size = it)) }
             pick("Paper", same("Original", "Warm", "Night"), paper.tone) { change(paper.copy(tone = it)) }
-            if (visual) pick("Translate text on the page", listOf("" to "Off") + translationLanguages.map { it to languageName(it) },
-                translation.orEmpty()) { translation = it.ifEmpty { null } }
-            if (translation != null) Box(Modifier.padding(horizontal = 20.dp)) { Secondary("Translated on this device. The first use may ask to download the language.") }
+            pick("Translate text on the page", listOf("" to "Off") + translationLanguages.map { it to languageName(it) },
+                paper.translateTo) { change(paper.copy(translateTo = it)) }
+            if (translation != null && (visual || model.offline)) Box(Modifier.padding(horizontal = 20.dp)) { Secondary("Translated on this device. The first use may download the language.") }
             pick("Page turn", listOf("flip" to "Curl", "fade" to "Fade", "none" to "Instant"), turn) { change(paper.copy(turn = it)) }
             pick("Direction", listOf("no" to "Left to right", "yes" to "Right to left"), if (paper.rtl) "yes" else "no") { change(paper.copy(rtl = it == "yes")) }
             FormRow("Tap edges to turn", chevron = false) { IOSSwitch(paper.edges, { change(paper.copy(edges = it)) }) }
             FormRow("Preload pages", chevron = false) { IOSSwitch(paper.preload, { change(paper.copy(preload = it)) }) }
-            if (visual) shown?.let { image ->
-                FormRow("Save or share panel", onClick = { exporting = image; options = false })
-            }
+            if (shown.isNotEmpty()) FormRow("Save or share panel", onClick = { exporting = true; options = false })
             if (item.files.size > 1) FormSection(header = "File") {
                 item.files.forEachIndexed { i, entry ->
                     FormRow(entry.name, chevron = false, onClick = { file = i; options = false }) {

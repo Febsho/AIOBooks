@@ -2,8 +2,8 @@ import datetime, json, pathlib, sys
 
 version, notes, size = sys.argv[1], sys.argv[2], int(sys.argv[3])
 path = pathlib.Path(__file__).with_name("altstore.json")
-repo = "https://github.com/Febsho/AIOBooks-Server"
-raw = "https://raw.githubusercontent.com/Febsho/AIOBooks-Server/main/apps"
+repo = "https://github.com/Febsho/AIOBooks"
+raw = "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps"
 versions = json.loads(path.read_text())["apps"][0]["versions"] if path.exists() else []
 entry = {"version": version, "date": datetime.date.today().isoformat(), "localizedDescription": notes,
          "downloadURL": f"{repo}/releases/download/apps-v{version}/AIOBooks-iOS.ipa", "size": size,

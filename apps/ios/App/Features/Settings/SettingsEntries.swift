@@ -12,7 +12,7 @@ enum SettingsTopic: String, CaseIterable, Hashable {
     case .listening: "Listening"
     case .goals: "Goals and saved"
     case .sync: "Sync and tracking"
-    case .downloads: "Sources and downloads"
+    case .downloads: "Downloads"
     case .data: "Storage and backup"
     case .about: "About"
     }
@@ -25,7 +25,7 @@ enum SettingsTopic: String, CaseIterable, Hashable {
     case .listening: "Speed, skipping and sleep timer"
     case .goals: "Daily and yearly goal, authors"
     case .sync: "Other servers, AniList, Hardcover"
-    case .downloads: "Connections, language and Wi-Fi"
+    case .downloads: "Offline storage, language and Wi-Fi"
     case .data: "Storage, backup, history and reset"
     case .about: "Version and updates"
     }
@@ -210,10 +210,11 @@ struct SettingsTopicView: View {
       }
     }
     Section("Shown on Overview") {
-      Toggle("Statistics", isOn: $theme.prefs.homeStats)
-      Toggle("Yearly goal", isOn: $theme.prefs.homeGoal)
-      Toggle("Recently added", isOn: $theme.prefs.homeRecent)
-      Toggle("Wishlist", isOn: $theme.prefs.homeWishlist)
+      Button("Edit overview sections") {
+        model.router.tab = .overview
+        model.router.paths[.overview] = []
+        model.router.editOverviewRequested = true
+      }
     }
     Section("Discovery") {
       picker("Start category", $theme.prefs.discoveryKind, CatalogKinds.all.map {
@@ -281,7 +282,8 @@ struct SettingsTopicView: View {
   @ViewBuilder private var downloads: some View {
     @Bindable var theme = theme
     Section("Sources") {
-      NavigationLink(value: Route.connections) { Label("Connections", systemImage: "network") }
+      NavigationLink(value: Route.downloads) { Label("Downloads manager", systemImage: "internaldrive") }
+      Text("Sources are managed in the web version").font(.footnote).foregroundStyle(.secondary)
       Picker("Source language", selection: $theme.language) {
         ForEach(Self.languages, id: \.0) { Text($0.1).tag($0.0) }
       }

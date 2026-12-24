@@ -8,11 +8,8 @@ private typealias Selection = WidgetSelection
 private extension WidgetSelection {
   var description: String {
     switch self {
-    case .latest: "Pick up where you left off."
+    case .reading: "Return to your latest book, comic, or manga."
     case .listening: "Resume your latest audiobook."
-    case .reading: "Return to your latest e-book."
-    case .comics: "Return to your latest comic or manga."
-    case .shelf: "Open a recent title straight from its cover."
     }
   }
 }
@@ -44,8 +41,7 @@ private struct Provider: TimelineProvider {
   }
 
   private func entry(_ context: Context) -> Entry {
-    let count = selection == .shelf ? (context.family == .systemLarge ? 6 : 3) : 1
-    let books = selection.visible(Book.read()).prefix(count)
+    let books = selection.visible(Book.read())
     return Entry(volumes: books.map { Volume(book: $0, image: $0.cover.flatMap { UIImage(data: $0) }) })
   }
 
@@ -55,7 +51,7 @@ private struct Provider: TimelineProvider {
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-    completion(Timeline(entries: [entry(context)], policy: .never))
+    completion(Timeline(entries: [entry(context)], policy: .after(Date().addingTimeInterval(900))))
   }
 }
 
@@ -120,8 +116,8 @@ private struct Feature: View {
     let book = volume.book
     let lock = family == .accessoryRectangular
     let small = family == .systemSmall
-    let large = family == .systemLarge
-    let vertical = small || large
+    let large = family == .systemLarge || family == .systemExtraLarge
+    let vertical = small || family == .systemLarge
     let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
       : AnyLayout(HStackLayout(spacing: lock ? 7 : 16))
     layout {
@@ -135,7 +131,7 @@ private struct Feature: View {
           }.widgetAccentable()
         }
       } else {
-        Jacket(volume: volume).frame(maxWidth: lock ? 44 : large ? .infinity : 124)
+        Jacket(volume: volume).frame(maxWidth: lock ? 44 : large ? 170 : 124)
       }
       VStack(alignment: .leading, spacing: lock || small ? 3 : 6) {
         if !small {
@@ -152,38 +148,15 @@ private struct Feature: View {
           Text("\(book.percent)%").bold()
           Spacer(minLength: 0)
           if let left = book.remaining { Text(left) }
+          if book.format == .audio && !lock {
+            Button(intent: ContinuePlaybackIntent(token: book.token, pause: book.playing == true)) {
+              Image(systemName: book.playing == true ? "pause.fill" : "play.fill")
+                .frame(minWidth: 26, minHeight: 24)
+            }.buttonStyle(.plain)
+              .accessibilityLabel(book.playing == true ? "Pause audiobook" : "Play audiobook")
+          }
         }.font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
       }.fixedSize(horizontal: false, vertical: true)
-    }
-  }
-}
-
-private struct Shelf: View {
-  let volumes: [Volume]
-  var body: some View {
-    VStack(spacing: 10) {
-      HStack {
-        Label("Shelf", systemImage: "books.vertical.fill").widgetAccentable()
-        Spacer()
-        Text("Recently opened").opacity(0.75)
-      }.font(.caption.bold())
-      let columns = volumes.count == 4 ? 2 : 3
-      ForEach(0..<(volumes.count + columns - 1) / columns, id: \.self) { row in
-        HStack(alignment: .bottom, spacing: 14) {
-          ForEach(volumes.dropFirst(row * columns).prefix(columns)) { volume in
-            if let url = volume.book.url {
-              Link(destination: url) {
-                VStack(spacing: 4) {
-                  Jacket(volume: volume)
-                  Bar(volume: volume)
-                  Label(volume.book.remaining ?? "\(volume.book.percent)%", systemImage: volume.book.format.icon)
-                    .font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-              }.accessibilityLabel(volume.label)
-            }
-          }
-        }
-      }
     }
   }
 }
@@ -199,28 +172,33 @@ private struct WidgetView: View {
     let first = entry.volumes.first
     Group {
       if let first {
-        if selection == .shelf && entry.volumes.count > 1 {
-          Shelf(volumes: entry.volumes)
-        } else {
-          Group {
-            if family == .accessoryCircular { Ring(volume: first) }
-            else { Feature(volume: first) }
-          }
-          .accessibilityElement(children: .ignore).accessibilityLabel(first.label)
+        switch family {
+        case .accessoryInline:
+          Label("\(first.book.title) · \(first.book.percent)%", systemImage: first.book.format.icon)
+        case .accessoryCircular:
+          Ring(volume: first).accessibilityLabel(first.label)
+        default:
+          Feature(volume: first)
         }
-      } else if family == .accessoryCircular {
-        Image(systemName: "books.vertical.fill").widgetAccentable()
       } else {
-        VStack(spacing: 5) {
-          Label(selection.rawValue, systemImage: "books.vertical.fill").font(.headline).widgetAccentable()
-          Text(family == .accessoryRectangular ? "Open AIOBooks" : "Start a title in AIOBooks to see it here.")
-            .font(.caption).multilineTextAlignment(.center)
+        let icon = selection == .listening ? "headphones" : "book.fill"
+        let message = Book.canShare ? "Open a title in AIOBooks" : "Open AIOBooks • Sharing unavailable"
+        switch family {
+        case .accessoryInline:
+          Label(message, systemImage: icon)
+        case .accessoryCircular:
+          Image(systemName: icon).widgetAccentable().accessibilityLabel(message)
+        default:
+          VStack(spacing: 5) {
+            Label(selection.title, systemImage: icon).font(.headline).widgetAccentable()
+            Text(message).font(.caption).multilineTextAlignment(.center)
+          }
         }
       }
     }
     .privacySensitive()
     .foregroundStyle(mode == .fullColor && background ? Color.white : Color.primary)
-    .widgetURL(first?.book.url)
+    .widgetURL(first?.book.url ?? URL(string: "aiobooks://library"))
     .containerBackground(for: .widget) {
       let tone = first?.tone ?? .indigo
       Rectangle().fill(tone)
@@ -245,25 +223,19 @@ private extension LibraryWidget {
     StaticConfiguration(kind: selection.rawValue, provider: Provider(selection: selection)) { entry in
       WidgetView(selection: selection, entry: entry)
     }
-    .configurationDisplayName(Text(selection.rawValue))
+    .configurationDisplayName(Text(selection.title))
     .description(Text(selection.description))
-    .supportedFamilies(selection == .shelf ? [.systemMedium, .systemLarge]
-      : [.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge,
+                        .accessoryCircular, .accessoryRectangular, .accessoryInline])
   }
 }
 
-private struct ContinueWidget: LibraryWidget { let selection = Selection.latest }
 private struct ListeningWidget: LibraryWidget { let selection = Selection.listening }
 private struct ReadingWidget: LibraryWidget { let selection = Selection.reading }
-private struct ComicsWidget: LibraryWidget { let selection = Selection.comics }
-private struct ShelfWidget: LibraryWidget { let selection = Selection.shelf }
 
 @main struct LibraryWidgets: WidgetBundle {
   var body: some Widget {
-    ContinueWidget()
-    ListeningWidget()
     ReadingWidget()
-    ComicsWidget()
-    ShelfWidget()
+    ListeningWidget()
   }
 }

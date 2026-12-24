@@ -79,9 +79,42 @@ public struct OfflineTitle: Sendable {
     public var item: LibraryItem { record.item }
     public var options: ReaderOptions { record.options }
     public var complete: Bool { record.complete }
+    public var created: Date {
+        (try? directory.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+    }
+
+    @concurrent public func storageBytes() async -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileAllocatedSizeKey, .fileSizeKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        return files.reduce(0) { total, url in
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return total }
+            return total + Int64(values.fileAllocatedSize ?? values.fileSize ?? 0)
+        }
+    }
     fileprivate func persist() throws { try directory.appending(path: "manifest.json").write(record) }
 
     private var timelineURL: URL { directory.appending(path: "timeline.json") }
+    private func contentsURL(_ file: Int) -> URL { directory.appending(path: "contents-\(file).json") }
+    public func chapters(file: Int) -> [ReaderChapter]? {
+        guard complete, item.files.indices.contains(file) else { return nil }
+        return try? contentsURL(file).read([ReaderChapter].self)
+    }
+    @concurrent public func cacheContents(client: AIOBooksClient, allowsCellular: Bool) async {
+        guard complete, hasRenderedPages else { return }
+        for file in item.files.indices where !exportOnly(file) {
+            guard !Task.isCancelled else { return }
+            let destination = contentsURL(file)
+            if FileManager.default.fileExists(atPath: destination.path) { continue }
+            do {
+                let chapters = try await client.readerContents(itemID: item.id, file: file, layout: options.layout,
+                                                               allowsCellular: allowsCellular)
+                try Task.checkCancellation()
+                try destination.write(chapters)
+            } catch ClientError.http(404, _) { return }
+            catch { }
+        }
+    }
+
     private func suffix(_ file: Int) -> String {
         let part = item.files[file]
         let suffix = part.ext.isEmpty ? (part.name as NSString).pathExtension : part.ext

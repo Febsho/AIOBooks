@@ -18,97 +18,6 @@ import me.febsho.aiobooks.feature.library.ReaderPaper
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
 
-/** Extension sources (Aidoku), shown on the Connections page. */
-@Composable
-fun AidokuSection(model: AppModel) {
-    var state by remember { mutableStateOf<AidokuState?>(null) }
-    var address by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("") }
-    var series by remember { mutableStateOf("") }
-    var sources by remember { mutableStateOf<Map<String, String>?>(null) }
-    var selected by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    fun act(block: suspend () -> Unit) {
-        busy = true
-        message = null
-        model.scope.launch {
-            try { block() }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (!model.expired(e)) message = errorMessage(e) }
-            finally { busy = false }
-        }
-    }
-    LaunchedEffect(Unit) { act { state = model.client.aidokuSources(); address = state?.index.orEmpty() } }
-    FormSection(header = "Extension sources",
-        footer = "Paste an HTTPS source-list URL that you choose. Only sources you connect are searched. Extensions can make network requests and may require sign-in.") {
-        state?.entries?.forEach { entry ->
-            AidokuRow(entry, busy) { action, user, secret ->
-                act {
-                    state = model.client.aidoku(action, entry.id, user, secret)
-                    message = when (action) {
-                        AidokuAction.login -> "Signed in."
-                        AidokuAction.logout -> "Signed out."
-                        AidokuAction.reset -> "Source cache cleared."
-                        AidokuAction.update -> "Source list checked and package reloaded."
-                        AidokuAction.remove -> null
-                    }
-                }
-            }
-        }
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Your source list URL (HTTPS)", address) { address = it; sources = null; selected = "" }
-            GlassButton({ act { sources = model.client.aidokuIndex(address.trim()).sources } },
-                enabled = !busy && address.startsWith("https://")) { Text("Load list") }
-            sources?.let { list ->
-                Field("Find a source", filter) { filter = it }
-                list.filter { filter.isBlank() || "${it.key} ${it.value}".contains(filter.trim(), true) }
-                    .entries.sortedBy { it.value }.take(20).forEach { (adapter, name) ->
-                        FormRow(name, chevron = false, onClick = { selected = adapter }) {
-                            if (selected == adapter) androidx.compose.material3.Icon(Icons.Default.Check, "Selected")
-                        }
-                    }
-                if (selected == "multi.cubari") Field("Series JSON with direct image links", series) { series = it }
-                GlassButton({ act {
-                    state = model.client.connectAidoku(selected, address.trim(), series.trim().takeIf { selected == "multi.cubari" })
-                    message = "Source connected."
-                } }, prominent = true, enabled = !busy && selected.isNotEmpty()) { Text("Connect") }
-            }
-            if (busy) Secondary("Please wait …")
-            message?.let { Text(it) }
-        }
-    }
-}
-
-@Composable
-private fun AidokuRow(entry: AidokuEntry, busy: Boolean, perform: (AidokuAction, String?, String?) -> Unit) {
-    var user by remember { mutableStateOf("") }
-    var secret by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text(entry.name, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-        if (entry.adapter == "en.madokami") {
-            val host = android.net.Uri.parse(entry.index).host ?: "your configured source list"
-            Secondary("This login is shared. Only sign in if you trust the extension from $host.")
-            Field("Madokami username", user) { user = it }
-            Field("Madokami password", secret, secret = true) { secret = it }
-            GlassButton({ val password = secret; secret = ""; perform(AidokuAction.login, user.trim(), password) },
-                enabled = !busy && user.isNotBlank() && secret.isNotEmpty()) { Text("Sign in") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (entry.adapter !in listOf("multi.mangadex", "multi.cubari"))
-                GlassButton({ perform(AidokuAction.update, null, null) }, enabled = !busy) { Text("Update") }
-            if (entry.adapter == "en.comix")
-                GlassButton({ perform(AidokuAction.reset, null, null) }, enabled = !busy) { Text("Reset cache") }
-            if (entry.adapter == "en.madokami")
-                GlassButton({ perform(AidokuAction.logout, null, null) }, enabled = !busy) { Text("Sign out") }
-            GlassButton({ confirm = true }, enabled = !busy) { Text("Disconnect", color = Theme.destructive) }
-        }
-    }
-    if (confirm) ConfirmationDialog("Disconnect source?", "“${entry.name}” is no longer searched.",
-        listOf(BookAction("Disconnect", destructive = true) { perform(AidokuAction.remove, null, null) })) { confirm = false }
-}
-
 private val choices = mapOf(
     "spread" to mapOf("1" to "Single", "2" to "Double", "cover" to "Cover + pairs"),
     "readZoom" to mapOf("fit" to "Fit page", "width" to "Fit width", "large" to "Enlarge"),
@@ -116,7 +25,6 @@ private val choices = mapOf(
     "turn" to mapOf("flip" to "flip", "fade" to "fade", "none" to "none"),
 )
 
-/** Export and import in the web app's flat string format, so backups work on every client. */
 private fun export(model: AppModel): String {
     val user = model.username
     return buildJsonObject {
@@ -129,8 +37,7 @@ private fun export(model: AppModel): String {
         put("aio.history.$user", kitJson.encodeToString(model.history))
         // The browser stores each reader control separately.
         for (kind in listOf(BookKind.ebook, BookKind.comic, BookKind.manga, BookKind.audio)) {
-            if (!model.app.storage.contains(ReaderPaper.key(model.accountID, kind))) continue
-            val paper = ReaderPaper.load(model, kind)
+            val paper = model.preferences.value<ReaderPaper>("reader.${kind.rawValue}") ?: ReaderPaper.load(model, kind)
             val prefix = "aio.reader.$user.${kind.rawValue}."
             for ((web, values) in choices) {
                 val native = when (web) { "spread" -> paper.layout; "readZoom" -> paper.size; "paperTone" -> paper.tone; else -> paper.turn }
@@ -174,14 +81,17 @@ private suspend fun restore(model: AppModel, text: String) {
         if (values.keys.none { it.startsWith(prefix) }) continue
         fun native(web: String) = choices.getValue(web)[values[prefix + web]]
         val old = ReaderPaper.load(model, kind)
-        old.copy(
+        val paper = old.copy(
             layout = native("spread") ?: old.layout, size = native("readZoom") ?: old.size,
             tone = native("paperTone") ?: old.tone, turn = native("turn") ?: old.turn,
             font = values[prefix + "textSize"]?.toIntOrNull()?.takeIf { it in listOf(14, 17, 20, 24) } ?: old.font,
             rtl = values[prefix + "readDirection"]?.let { it == "rtl" } ?: old.rtl,
             edges = values[prefix + "tapEdges"]?.let { it == "yes" } ?: old.edges,
             preload = values[prefix + "preload"]?.let { it == "on" } ?: old.preload,
-        ).save(model, kind)
+        )
+        model.app.storage.edit().putString(ReaderPaper.key(model.accountID, kind),
+            kitJson.encodeToString(ReaderPaper.serializer(), paper)).apply()
+        model.preferences.change("reader.${kind.rawValue}", paper.shared(model.theme.prefs.turn))
     }
     model.refreshPositions()
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
@@ -40,6 +41,8 @@ import java.time.format.DateTimeFormatter
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.feature.catalog.WishlistShelf
 import me.febsho.aiobooks.feature.catalog.YearGoal
+import me.febsho.aiobooks.feature.library.CollectionsShelf
+import me.febsho.aiobooks.feature.settings.DownloadsManager
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
@@ -92,13 +95,21 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
         in 12..17 -> "Good afternoon"
         else -> "Good evening"
     }
-    val recent = model.library.filter { model.positions[it.id]?.let { p -> p.reset != true && p.done < .995 } == true }
+    val layout = overviewLayout(model)
+    val recent = model.library.filter { (!model.offline || model.local(it.id) != null) && !model.saved.isSetAside(it) &&
+        model.positions[it.id]?.let { p -> p.reset != true } == true }
         .sortedByDescending { model.positions[it.id]?.at ?: 0 }.take(8)
     val report = model.activity.report(ActivityHistory.Range.week, model.library, model.positions)
     val today = report.days.lastOrNull()?.totals?.seconds ?: 0.0
     Page(insets, horizontal = 0) {
-        item { Text("$greeting, ${model.username}", Modifier.padding(horizontal = 16.dp), fontSize = 22.sp,
-            fontWeight = FontWeight.Bold) }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("$greeting, ${model.username}", Modifier.weight(1f), fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 2)
+            }
+        }
+        for (section in layout.order.filterNot { it in layout.hidden }) when (section) {
+        "continue" -> {
         if (recent.isNotEmpty()) item("hero") {
             val position = remember(recent.map { it.id }) { Animatable(0f) }
             val index by remember(position) { derivedStateOf { ringFront(position.value, recent.size) } }
@@ -144,11 +155,10 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                     style = Theme.shelfHeading, textAlign = TextAlign.Center)
             }
         }
-        if (model.theme.prefs.homeStats) item("tiles") {
+        }
+        "stats" -> item("tiles") {
             val accent = LocalAccent.current
             val dim = Color.White.copy(alpha = .16f)
-            val goal = if (model.goal > 0) model.goal else ActivityHistory.defaultGoalMinutes
-            val done = ActivityHistory.goalFraction(today, goal).toFloat()
             val most = maxOf(report.days.maxOfOrNull { it.totals.seconds } ?: 0.0, 1.0)
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 @Composable
@@ -163,38 +173,36 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                     }
                 }
                 tile("${report.streak.current}", "day streak", { model.router.select(AppTab.statistics) }) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         report.days.forEach {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (it.totals.seconds > 0) accent else dim))
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(if (it.totals.seconds > 0) accent else dim))
                         }
                     }
                 }
                 tile(time(report.totals.seconds), "this week", { model.router.select(AppTab.statistics) }) {
                     Row(Modifier.height(32.dp), verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         report.days.forEach {
-                            Box(Modifier.width(8.dp).height((5 + 25 * it.totals.seconds / most).dp).clip(CircleShape)
+                            Box(Modifier.width(7.dp).height((5 + 25 * it.totals.seconds / most).dp).clip(CircleShape)
                                 .background(Color.White.copy(alpha = .35f)))
                         }
                     }
                 }
-                tile(time(today), "of $goal min today", {
-                    val steps = ActivityHistory.goalMinutes
-                    model.goal = steps[(steps.indexOf(goal) + 1) % steps.size]
-                }) {
-                    val sweep by animateFloatAsState(360f * done, Motion.smooth(.4f), label = "goal")
-                    Canvas(Modifier.size(27.dp)) {
-                        drawCircle(dim, style = Stroke(5.dp.toPx()))
-                        drawArc(accent, -90f, sweep, false, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
-                    }
+                tile(time(today), "of ${model.goal} min today", { model.router.select(AppTab.statistics) }) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        { ActivityHistory.goalFraction(today, model.goal).toFloat() }, Modifier.size(28.dp),
+                        color = accent, strokeWidth = 5.dp, trackColor = dim, gapSize = 0.dp)
                 }
             }
         }
-        if (model.theme.prefs.homeGoal && (model.saved.state?.yearGoal ?: 0) > 0) item("year-goal") {
-            Box(Modifier.padding(horizontal = 16.dp)) { YearGoal(model, showProgress = true) }
+        "goal" -> item("yearly-goal") {
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                YearGoal(model, showProgress = true)
+            }
         }
+        "recent" -> {
         val items = model.library.sortedWith(compareByDescending<LibraryItem> { it.added }.thenBy { it.id }).take(12)
-        if (model.theme.prefs.homeRecent && items.isNotEmpty()) item("recent") {
+        if (items.isNotEmpty()) item("recent") {
             val month = model.library.count { added(it).let { d -> d.year == LocalDate.now().year && d.month == LocalDate.now().month } }
             Column(Modifier.rise(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { model.router.showLibrary() }.padding(horizontal = 16.dp).heightIn(min = 44.dp),
@@ -215,8 +223,99 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                 }
             }
         }
-        if (model.theme.prefs.homeWishlist && !model.saved.state?.wishlist.isNullOrEmpty()) {
-            item("wishlist") { WishlistShelf(model) }
+        }
+        "wishlist" -> if (!model.saved.state?.wishlist.isNullOrEmpty()) item("wishlist") { WishlistShelf(model) }
+        "next" -> {
+            val candidates = model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }
+            val next = (recent + model.library.filter(model.saved::isFinished)).mapNotNull { nextInSeries(it, candidates) }
+                .filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }.distinctBy { it.id }
+            if (next.isNotEmpty()) item("next") { OverviewShelf(model, "Up next in series", next) }
+        }
+        "downloads" -> item("downloads") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Heading("Downloads")
+                    Secondary("${model.titles.values.count { it.complete }} available offline")
+                }
+                GlassButton({ model.router.push(Route.Page("Downloads manager") { DownloadsManager(model, it) }) }) { Text("Manage") }
+            }
+            val downloaded = model.titles.values.filter { it.complete }.sortedByDescending { it.downloadedAt }.take(8).map { it.item }
+            if (downloaded.isNotEmpty()) OverviewShelf(model, null, downloaded)
+        }
+        "collections" -> item("collections") { CollectionsShelf(model, Modifier.padding(horizontal = 16.dp)) }
+        "finished" -> {
+            val finished = model.library.filter(model.saved::isFinished).sortedByDescending { model.positions[it.id]?.at ?: 0 }.take(12)
+            if (finished.isNotEmpty()) item("finished") { OverviewShelf(model, "Finished", finished) }
+        }
+        "library" -> item("library") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Heading("My Library")
+                    Secondary("${model.library.size} titles")
+                }
+                GlassButton({ model.router.showLibrary() }) { Text("Open") }
+            }
+        }
+        }
+    }
+    if (model.editingOverview) OverviewEditor(model, { model.editingOverview = false })
+}
+
+private val homeLabels = mapOf("continue" to "Continue", "stats" to "Statistics", "goal" to "Yearly goal",
+    "recent" to "Recently added", "next" to "Up next in series", "downloads" to "Downloads", "collections" to "Collections",
+    "wishlist" to "Wishlist", "finished" to "Finished this year", "library" to "My Library")
+
+private fun overviewLayout(model: AppModel): HomeLayout {
+    val defaults = model.theme.prefs
+    return (model.preferences.value<HomeLayout>("home") ?: HomeLayout(hidden = buildList {
+        if (!defaults.homeStats) add("stats")
+        if (!defaults.homeGoal) add("goal")
+        if (!defaults.homeRecent) add("recent")
+        if (!defaults.homeWishlist) add("wishlist")
+    })).normalized()
+}
+
+@Composable
+internal fun OverviewEditor(model: AppModel, close: () -> Unit) {
+    var layout by remember { mutableStateOf(overviewLayout(model)) }
+    BookSheet(close) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Heading("Customize Overview", Modifier.weight(1f))
+            GlassButton({ model.preferences.put("home", layout); close() }, prominent = true) { Text("Done") }
+        }
+        LazyColumn {
+            items(layout.order, key = { it }) { id ->
+                val index = layout.order.indexOf(id)
+                fun move(offset: Int) {
+                    val order = layout.order.toMutableList()
+                    order.removeAt(index)
+                    order.add(index + offset, id)
+                    layout = layout.copy(order = order)
+                }
+                FormRow(homeLabels[id].orEmpty(), chevron = false) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GlassIconButton(Icons.Default.KeyboardArrowUp, "Move ${homeLabels[id]} up", { move(-1) }, enabled = index > 0)
+                        GlassIconButton(Icons.Default.KeyboardArrowDown, "Move ${homeLabels[id]} down", { move(1) },
+                            enabled = index < layout.order.lastIndex)
+                        IOSSwitch(id !in layout.hidden, { visible ->
+                            layout = layout.copy(hidden = if (visible) layout.hidden - id else layout.hidden + id)
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewShelf(model: AppModel, heading: String?, books: List<LibraryItem>) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        heading?.let { Heading(it, Modifier.padding(horizontal = 16.dp)) }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(books, key = { it.id }) { book ->
+                val source = "overview/${heading ?: "downloads"}/${book.id}"
+                model.Tile(book.title, book.author, book.cover, book.kind, source, Modifier.width(110.dp)) { model.open(book, source) }
+            }
         }
     }
 }
@@ -332,12 +431,14 @@ private fun Legend() {
 fun StatisticsView(model: AppModel, insets: PaddingValues) {
     var range by remember { mutableIntStateOf(1) }
     var table by remember { mutableStateOf(false) }
+    var yearly by remember { mutableStateOf(false) }
     val ranges = ActivityHistory.Range.entries
     val report = model.activity.report(ranges[range], model.library, model.positions)
     val total = report.totals
     Page(insets) {
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
-        if (model.saved.state != null) item("year-goal") { YearGoal(model, showProgress = true) }
+        item("year-goal") { YearGoal(model, showProgress = true) }
+        item("year-in-review") { FormRow("Year in review", icon = Icons.Default.AutoAwesome, onClick = { yearly = true }) }
         item("tiles") {
             val longest = report.longestDay
             val longestTime = longest?.totals?.seconds ?: 0.0
@@ -348,7 +449,7 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
                 Triple("Listening", time(total.listening), share(total.listening)),
                 Triple("Pages viewed", "${total.pages}", if (total.activeDays > 0)
                     "${rounded(total.pages.toDouble() / total.activeDays)} per active day" else null),
-                Triple("Titles opened", "${report.titlesOpened}", "${report.finishedTitles} finished overall"),
+                Triple("Titles opened", "${report.titlesOpened}", "${model.saved.finishedCount} finished overall"),
                 Triple("Active days", "${total.activeDays}", "of ${report.days.size}"),
                 Triple("Daily average", time(total.dailyAverage), "on active days"),
                 Triple("Longest day", time(longestTime), if (longestTime > 0) longest?.let { date(it.date, "MMM d") } else null),
@@ -454,6 +555,7 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
             Secondary("Activity on all devices of this profile. Reading pauses after five idle minutes. Pages include repeat views.")
         }
     }
+    if (yearly) YearReviewSheet(model) { yearly = false }
 }
 
 @Composable

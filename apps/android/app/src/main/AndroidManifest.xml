@@ -51,9 +51,13 @@
                 <action android:name="android.media.browse.MediaBrowserService"/>
             </intent-filter>
         </service>
-        <receiver android:name=".widget.ContinueWidgetReceiver" android:exported="true" android:label="Continue">
+        <receiver android:name=".widget.ContinueWidgetReceiver" android:exported="true" android:label="@string/continue_reading_widget">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/continue_widget"/>
+        </receiver>
+        <receiver android:name=".widget.ListeningWidgetReceiver" android:exported="true" android:label="@string/continue_listening_widget">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/listening_widget"/>
         </receiver>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">

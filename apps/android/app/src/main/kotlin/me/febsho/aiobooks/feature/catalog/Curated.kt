@@ -11,6 +11,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.blur
@@ -122,20 +128,39 @@ internal fun randomPool(kind: BookKind, groups: List<CatalogGroup>): List<Book> 
 internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>) {
     val picks = remember(groups) { popular(groups).distinctBy { it.id }.take(8) }
     if (picks.isEmpty()) return
-    var selected by remember(picks.map { it.id }) { mutableIntStateOf(0) }
+    val pager = rememberPagerState { picks.size }
+    val scope = rememberCoroutineScope()
     var visible by remember { mutableStateOf(false) }
     var touching by remember { mutableStateOf(false) }
+    val dragged by pager.interactionSource.collectIsDraggedAsState()
     val calm = LocalReducedMotion.current
-    val playing = visible && !touching && !calm && !LocalEffectsPaused.current
+    val playing = visible && !touching && !dragged && !pager.isScrollInProgress && !calm && !LocalEffectsPaused.current
+    val selected = pager.settledPage.coerceIn(picks.indices)
+    val coverArt = remember(picks.map { it.cover }) { mutableStateMapOf<String, ImageBitmap>() }
+    val palette = remember(picks.map { it.cover }) { mutableStateMapOf<String, Color>() }
+    var direction by remember(picks.map { it.id }) { mutableIntStateOf(1) }
+    LaunchedEffect(picks) {
+        picks.forEach { book -> launch {
+            val art = model.catalog.artwork(book.cover, book.title, model, 320)
+            if (art != null) {
+                coverArt[book.id] = art
+                artworkColors(art).firstOrNull()?.let { palette[book.id] = it }
+            }
+        } }
+    }
     LaunchedEffect(playing, selected, picks.size) {
         if (playing && picks.size > 1) {
             delay(7000)
-            selected = (selected + 1) % picks.size
+            direction = when (selected) {
+                0 -> 1
+                picks.lastIndex -> -1
+                else -> direction
+            }
+            pager.animateScrollToPage(selected + direction, animationSpec = Motion.spring(.55f, .08f))
         }
     }
     val shape = RoundedCornerShape(28.dp)
-    BoxWithConstraints(Modifier.padding(horizontal = 16.dp).widthIn(max = 1200.dp).fillMaxWidth()
-        .shadow(18.dp, shape).clip(shape).border(1.dp, Color.White.copy(alpha = .12f), shape)
+    BoxWithConstraints(Modifier.widthIn(max = 1200.dp).fillMaxWidth()
         .onGloballyPositioned { visible = it.boundsInWindow().height >= it.size.height * .2f }
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -147,44 +172,53 @@ internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>) {
                     } while (pressed)
                 } finally { touching = false }
             }
-        }
-        .pointerInput(picks.size) {
-            var dx = 0f
-            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
-                if (abs(dx) > 40.dp.toPx()) {
-                    selected = (selected + if (dx < 0) 1 else picks.size - 1) % picks.size
-                }
-            }) { _, delta -> dx += delta }
         }, contentAlignment = Alignment.BottomCenter) {
         val wide = maxWidth >= 700.dp
-        Crossfade(selected, animationSpec = tween(if (calm) 0 else 260), label = "Discovery hero") { index ->
-            val book = picks[index.coerceIn(picks.indices)]
-            HeroSlide(model, book, index + 1, wide, playing && index == selected)
+        val current = pager.currentPage.coerceIn(picks.indices)
+        val fraction = pager.currentPageOffsetFraction
+        val neighbor = (current + if (fraction < 0f) -1 else 1).coerceIn(picks.indices)
+        val accent = LocalAccent.current
+        val background = palette[picks[current].id] ?: accent
+        val next = palette[picks[neighbor].id] ?: background
+        val blended = androidx.compose.ui.graphics.lerp(background, next, if (calm) 0f else abs(fraction))
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(blended.copy(alpha = .4f), Color.Transparent))))
+        HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = if (wide) 48.dp else 16.dp),
+            pageSpacing = if (wide) 14.dp else 8.dp, beyondViewportPageCount = 1, snapPosition = SnapPosition.Center,
+            flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1),
+                snapAnimationSpec = if (calm) androidx.compose.animation.core.snap() else Motion.spring(.42f, .08f)),
+            key = { picks[it].id }) { index ->
+            val book = picks[index]
+            Box(Modifier.fillMaxWidth().graphicsLayer {
+                val distance = abs(pager.getOffsetDistanceInPages(index)).coerceIn(0f, 1f)
+                val sizeFactor = if (calm) 1f else 1f - .075f * distance
+                scaleX = sizeFactor
+                scaleY = sizeFactor
+            }.shadow(18.dp, shape).clip(shape).border(1.dp, Color.White.copy(alpha = .12f), shape)) {
+                HeroSlide(model, book, index + 1, wide, playing && index == selected, coverArt[book.id])
+            }
         }
-        if (picks.size > 1) {
-            Row {
-                picks.indices.forEach { index ->
-                    Box(Modifier.size(30.dp, 40.dp).semantics {
-                        contentDescription = "Show title ${index + 1} of ${picks.size}"
-                        this.selected = index == selected
-                    }.clickable { selected = index }, contentAlignment = Alignment.Center) {
-                        Spacer(Modifier.size(if (index == selected) 20.dp else 7.dp, 7.dp)
-                            .background(if (index == selected) LocalAccent.current else Color.White.copy(alpha = .45f), CircleShape))
+        if (picks.size > 1) Row {
+            picks.indices.forEach { index ->
+                Box(Modifier.size(28.dp, 40.dp).semantics {
+                    contentDescription = "Show title ${index + 1} of ${picks.size}"
+                    this.selected = index == selected
+                }.clickable {
+                    scope.launch {
+                        if (calm) pager.scrollToPage(index)
+                        else pager.animateScrollToPage(index, animationSpec = Motion.spring(.48f, .08f))
                     }
+                }, contentAlignment = Alignment.Center) {
+                    Spacer(Modifier.size(if (index == selected) 18.dp else 6.dp, 6.dp)
+                        .background(if (index == selected) LocalAccent.current else Color.White.copy(alpha = .45f), CircleShape))
                 }
             }
         }
     }
-
 }
 
 @Composable
-private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
-                      playing: Boolean) {
+private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean, playing: Boolean, background: ImageBitmap?) {
     val source = "discovery/hero/${book.id}"
-    val background by produceState<ImageBitmap?>(null, book.cover) {
-        value = model.catalog.artwork(book.cover, book.title, model, 320)
-    }
     val info by produceState(book, book.id) {
         if (book.description.isBlank() && !book.id.startsWith("apple-") &&
             (book.kind == BookKind.ebook || book.kind == BookKind.comic)) {

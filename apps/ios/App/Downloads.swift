@@ -18,14 +18,37 @@ import SwiftUI
 }
 
 extension AppModel {
+  func removeFinishedDownloadsIfIdle() {
+    let ids = finishedDownloadsToRemove.filter { id in
+      router.media?.item.id != id && !(playback.current?.id == id && playback.playing)
+    }
+    for id in ids {
+      finishedDownloadsToRemove.remove(id)
+      removeDownload(id)
+    }
+  }
+
+  func importOffline(_ item: LibraryItem) {
+    let bounds = CGSize(width: 440, height: 760)
+    let paper = LibraryPaper.saved(for: item.kind, account: accountID, itemID: item.id)
+    let reflows = item.files.contains { ["epub", "mobi", "fb2"].contains($0.ext.lowercased()) }
+    download(item, options: paper.options(bounds: bounds, scale: 2, textLayout: reflows))
+  }
+
   func local(_ id: String) -> OfflineTitle? {
     guard let title = downloads.titles[id], title.complete else { return nil }
     return title
   }
 
+  func pauseDownload(_ id: String) {
+    pausedDownloads.insert(id)
+    if let title = downloads.titles[id] { BackgroundDownloads.shared.cancel(title.identity) }
+    cancelTransfer(id)
+  }
+
   func resumeDownloads() {
     for title in downloads.titles.values where !title.complete {
-      guard downloadErrors[title.item.id] == nil, !offline || !title.hasRenderedPages else { continue }
+      guard downloadErrors[title.item.id] == nil, !pausedDownloads.contains(title.item.id), !offline else { continue }
       download(title.item, options: title.options)
     }
   }
@@ -33,6 +56,8 @@ extension AppModel {
   func download(_ item: LibraryItem, options: ReaderOptions) {
     let id = item.id
     guard active, transfers[id] == nil, local(id) == nil else { return }
+    guard !offline else { toast = "Connect to download this title."; return }
+    pausedDownloads.remove(id)
     fractions[id] = 0
     downloadErrors[id] = nil
     transfers[id] = Task {
@@ -65,7 +90,10 @@ extension AppModel {
         }
         try Task.checkCancellation()
         try downloads.publish(result)
+        if !library.contains(where: { $0.id == id }) { library.append(result.item) }
         playback.useDownload(id)
+        publishWidget()
+        Task { await result.cacheContents(client: client, allowsCellular: allowsCellular) }
       } catch {
         if !Task.isCancelled && !expired(error) { downloadErrors[id] = errorMessage(error) }
       }
@@ -81,6 +109,7 @@ extension AppModel {
     if let title = downloads.titles[id] { BackgroundDownloads.shared.cancel(title.identity) }
     cancelTransfer(id)
     downloadErrors[id] = nil
+    pausedDownloads.remove(id)
     do { try downloads.remove(id) } catch { report(error) }
   }
 }

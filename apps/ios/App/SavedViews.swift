@@ -106,32 +106,26 @@ struct YearGoalCard: View {
   @Environment(AppModel.self) private var model
 
   var body: some View {
-    if let state = model.saved.state {
-      let count = state.finishedThisYear(at: date)
-      let fraction = state.yearGoal > 0 ? min(1, Double(count) / Double(state.yearGoal)) : 0
-      YearGoalButton { goal in
-        HStack(spacing: 16) {
-          ZStack {
-            Circle().strokeBorder(.quaternary, lineWidth: 5)
-            Circle().trim(from: 0, to: fraction)
-              .stroke(accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-              .rotationEffect(.degrees(-90)).padding(2.5)
-            Text(count.formatted()).font(.caption.bold()).minimumScaleFactor(0.5).padding(6)
-          }.frame(width: 48, height: 48).accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(goal > 0
-                 ? "\(count) of \(goal) " + (goal == 1 ? "book" : "books") + " this year"
-                 : "\(count) " + (count == 1 ? "book" : "books") + " this year")
-              .font(.headline)
-            Label(goal == 0 ? "Set yearly goal" : "Edit yearly goal", systemImage: "target")
-              .font(.subheadline).foregroundStyle(.secondary)
-          }
-          Spacer(minLength: 0)
-        }.padding(16).contentShape(Rectangle())
-      }
-      .buttonStyle(HomePressStyle())
-      .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
-    }
+    let goal = model.saved.state?.yearGoal ?? 0
+    let count = model.saved.finishedThisYear(date).count
+    let fraction = goal > 0 ? min(1, Double(count) / Double(goal)) : 0
+    NavigationLink(value: Route.finished) {
+      HStack(spacing: 16) {
+        ZStack {
+          Circle().strokeBorder(.quaternary, lineWidth: 5)
+          Circle().trim(from: 0, to: fraction)
+            .stroke(accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            .rotationEffect(.degrees(-90)).padding(2.5)
+          Text(count.formatted()).font(.caption.bold()).minimumScaleFactor(0.5).padding(6)
+        }.frame(width: 48, height: 48).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(goal > 0 ? "\(count) of \(goal)" : "\(count)").font(.headline)
+          Label("Finished this year", systemImage: "target").font(.subheadline).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.right").font(.caption.bold())
+      }.padding(16).contentShape(Rectangle())
+    }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
   }
 }
 
@@ -144,7 +138,7 @@ struct SavedSettingsRows: View {
         if state.authors.isEmpty { Text("No followed authors").foregroundStyle(.secondary) }
         ForEach(state.authors) { author in
           HStack {
-            Text(author.name)
+            NavigationLink(author.name, value: Route.author(author.name))
             Spacer()
             Button("Unfollow") { Task { await model.saved.update(.unfollow(author.name), model: model) } }
               .buttonStyle(.borderless).disabled(model.saved.updating)

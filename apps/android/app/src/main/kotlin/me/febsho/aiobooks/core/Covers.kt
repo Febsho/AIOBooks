@@ -180,10 +180,10 @@ class CoverCache internal constructor(
 @Composable
 fun AppModel.Cover(path: String, title: String, author: String, kind: BookKind,
                    modifier: Modifier = Modifier, source: String? = null, natural: Boolean = false,
-                   illuminate: Boolean = false, pixelLimit: Int = 800) {
+                   illuminate: Boolean = false, pixelLimit: Int = 800, ratio: Float? = null) {
     var image by remember(covers, path, pixelLimit) { mutableStateOf(covers.cached(path, pixelLimit)) }
     LaunchedEffect(covers, path, pixelLimit) {
         try { image = covers.image(path, pixelLimit) } catch (e: Exception) { expired(e) }
     }
-    CoverView(title, author, kind.rawValue, image, modifier, source, natural, illuminate)
+    CoverView(title, author, kind.rawValue, image, modifier, source, natural, illuminate, ratioOverride = ratio)
 }

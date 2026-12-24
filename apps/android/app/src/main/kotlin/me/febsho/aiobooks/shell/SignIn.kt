@@ -72,15 +72,15 @@ private fun CardField(label: String, value: String, secret: Boolean = false, ico
 fun SignInView(session: Session) {
     var user by remember(session.suggestedUser) { mutableStateOf(session.suggestedUser) }
     var password by remember { mutableStateOf("") }
-    val ready = user.isNotBlank() && password.isNotEmpty() && session.server.isNotBlank() && !session.busy
+    val ready = session.connected && user.isNotBlank() && password.isNotEmpty() && session.server.isNotBlank() && !session.busy
     LivingCanvas(listOf(Color(0xffff9500), Color(0xffff2d55), Color(0xff1a1a20))) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Spacer(Modifier.height(8.dp))
             Mark()
             Text("AIOBooks", style = Theme.bookHeading)
-            Text("Sign in", style = Theme.shelfHeading)
-            Secondary("Sign in with your AIOBooks account.")
+            Text(if (session.connected) "Sign in" else "You’re offline", style = Theme.shelfHeading)
+            Secondary(if (session.connected) "Sign in with your AIOBooks account." else "Connect to open AIOBooks for the first time.")
             if (session.profiles.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 session.profiles.forEach { profile ->
@@ -98,7 +98,7 @@ fun SignInView(session: Session) {
                     }
                 }
             }
-            GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
+            if (session.connected) GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
                     CardField("Server URL", session.server, icon = Icons.Default.Dns, ime = ImeAction.Next) { session.server = it }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Color.White.copy(alpha = .12f))
@@ -109,7 +109,7 @@ fun SignInView(session: Session) {
                 }
             }
             session.message?.let { Text(it, color = if (it == sessionExpiredMessage) Theme.secondary else Theme.destructive) }
-            GlassButton({ session.authenticate(user.trim(), password) }, Modifier.fillMaxWidth(),
+            if (session.connected) GlassButton({ session.authenticate(user.trim(), password) }, Modifier.fillMaxWidth(),
                 prominent = true, enabled = ready) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
                     if (session.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

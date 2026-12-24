@@ -63,7 +63,7 @@ struct ReaderBookmarks: View {
           }
         }
       }
-    }.presentationDetents([.medium, .large])
+    }.presentationDetents([.medium, .large]).readerDark()
   }
 
   private func remove(_ mark: Bookmark) { model.account.change(model) { $0.remove(mark.id) } }
@@ -82,7 +82,7 @@ struct ReaderBookmarks: View {
   }
 }
 
-private struct BookmarkEditor: View {
+struct BookmarkEditor: View {
   let bookmark: Bookmark
   let adding: Bool
   let save: (String) -> Void
@@ -111,6 +111,6 @@ private struct BookmarkEditor: View {
         text = bookmark.text
         focused = true
       }
-    }.presentationDetents([.medium, .large])
+    }.presentationDetents([.medium, .large]).readerDark()
   }
 }

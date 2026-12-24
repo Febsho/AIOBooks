@@ -140,7 +140,7 @@ struct CatalogChapterPage: Identifiable {
       do {
         let entries = try await model.client.aidokuSources().entries
         guard validSource(revision) else { return }
-        if entries.isEmpty && book.kind == .manga { addWarning("Add manga sources in Connections.") }
+        if entries.isEmpty && book.kind == .manga { addWarning("Sources are managed in the web version") }
         await fetchFeeds(entries.map { Feed(entry: $0, offset: 0) }, book: book, language: language,
                          chapter: chapter, revision: revision, model: model)
       } catch {

@@ -2,6 +2,8 @@ package me.febsho.aiobooks.feature.catalog
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -44,14 +46,15 @@ internal fun WishlistShelf(model: AppModel, horizontal: Int = 16) {
 
 @Composable
 internal fun YearGoal(model: AppModel, showProgress: Boolean = false) {
-    val goal = model.saved.state?.yearGoal ?: return
+    val goal = model.saved.state?.yearGoal ?: 0
+    var listing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     val count = model.saved.finishedThisYear
     val unit = if ((if (goal > 0) goal else count) == 1) "book" else "books"
     val action = if (goal > 0) "Edit yearly goal" else "Set yearly goal"
     if (showProgress) {
         val shape = RoundedCornerShape(22.dp)
-        GlassSurface(Modifier.fillMaxWidth().clip(shape).clickable(role = Role.Button) { editing = true }, shape) {
+        GlassSurface(Modifier.fillMaxWidth().clip(shape).clickable(role = Role.Button) { listing = true }, shape) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Box(contentAlignment = Alignment.Center) {
@@ -62,11 +65,25 @@ internal fun YearGoal(model: AppModel, showProgress: Boolean = false) {
                 Column {
                     Text(if (goal > 0) "$count of $goal $unit this year" else "$count $unit this year",
                         style = Theme.bookCaption)
-                    Text(action, color = LocalAccent.current)
+                    Text("View finished titles", color = LocalAccent.current)
                 }
             }
         }
     } else GlassButton({ editing = true }) { Text(action) }
+    if (listing && !editing) BookSheet({ listing = false }) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Heading("Finished this year", Modifier.weight(1f))
+            GlassButton({ editing = true }, enabled = !model.offline) { Text(action) }
+        }
+        LazyColumn {
+            if (model.saved.yearlyFinishes.isEmpty()) item { me.febsho.aiobooks.shell.Secondary("No finished titles this year.", Modifier.padding(16.dp)) }
+            items(model.saved.yearlyFinishes, key = { it.key }) { entry ->
+                FormRow(entry.title, subtitle = entry.author, chevron = false) {
+                    GlassIconButton(Icons.Default.Remove, "Remove ${entry.title} from finished", { model.saved.unfinish(entry) })
+                }
+            }
+        }
+    }
     if (editing) BookSheet({ editing = false }) {
         var value by remember { mutableIntStateOf(goal.takeIf { it > 0 } ?: 12) }
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

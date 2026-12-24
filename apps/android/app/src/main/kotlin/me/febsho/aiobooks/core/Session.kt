@@ -1,6 +1,11 @@
 package me.febsho.aiobooks.core
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.Job
@@ -19,6 +24,10 @@ fun errorMessage(error: Throwable): String = when (error) {
 class Session internal constructor(val app: BooksApp) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val storage = app.storage
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    var connected by mutableStateOf(connectivity.activeNetwork != null)
+        private set
+
     val theme = ThemePreferences(storage)
     var server by mutableStateOf(storage.getString("serverOrigin", null) ?: "")
     var model by mutableStateOf<AppModel?>(null)
@@ -43,6 +52,26 @@ class Session internal constructor(val app: BooksApp) {
     private var pendingShortcut: String? = null
     var incomingClub by mutableStateOf<ByteArray?>(null)
     var clubError by mutableStateOf<String?>(null)
+
+    // Below the properties: the first value arrives while the session is still being created.
+    init {
+        scope.launch {
+            callbackFlow {
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) { trySend(true) }
+                    override fun onLost(network: Network) { trySend(connectivity.activeNetwork != null) }
+                }
+                connectivity.registerDefaultNetworkCallback(callback)
+                trySend(connectivity.activeNetwork != null)
+                awaitClose { connectivity.unregisterNetworkCallback(callback) }
+            }.distinctUntilChanged().collect { available ->
+                connected = available
+                val active = model ?: return@collect
+                if (!available) active.offline = true
+                else if (active.offline && !active.needsSignIn) active.scope.launch { active.refreshLibrary() }
+            }
+        }
+    }
 
     private fun saveProfiles(next: List<Profile>) {
         profiles = next.distinct()
@@ -112,10 +141,10 @@ class Session internal constructor(val app: BooksApp) {
         app.io.launch { runCatching { app.client(Endpoint(profile.server), profile.username).logout() } }
     }
 
-    internal fun finish(old: AppModel, logout: Boolean, expired: Boolean) {
+    internal fun finish(old: AppModel, logout: Boolean) {
         if (model !== old) return
         model = null
-        if (expired) message = sessionExpiredMessage
+        if (logout) storage.edit().remove("signedIn.${old.accountID}").apply()
         finalSave = scope.launch {
             old.playback.pendingSave?.join()
             old.progress.close()
@@ -126,8 +155,17 @@ class Session internal constructor(val app: BooksApp) {
         if (logout) app.io.launch { runCatching { old.client.logout() } }
     }
 
+    suspend fun reauthenticate(active: AppModel, password: String) {
+        active.client.login(active.username, password)
+        if (model !== active) return
+        active.needsSignIn = false
+        active.refreshLibrary()
+        active.preferences.sync()
+        active.saved.syncFinishes()
+    }
+
     fun authenticate(user: String? = null, password: String? = null) {
-        if (busy || model != null) return
+        if (busy || model != null || (user != null && !connected)) return
         // Nothing to restore on a fresh install.
         if (user == null && server.isBlank()) { restoring = false; return }
         busy = true
@@ -141,22 +179,28 @@ class Session internal constructor(val app: BooksApp) {
                 if (!login) suggestedUser = name.orEmpty()
                 val client = withContext(Dispatchers.IO) { app.client(endpoint, name) }
                 var offline = false
+                var needsSignIn = false
                 val username = if (user != null && password != null) {
                     withContext(Dispatchers.IO) { client.login(user, password).username }
                 } else {
-                    val stored = client.storedUsername ?: return@launch
+                    val stored = client.storedUsername ?: name?.takeIf {
+                        storage.getBoolean("signedIn.${Profile(endpoint.origin, it).accountID}", false)
+                    } ?: return@launch
                     try {
+                        if (!connected) throw java.net.UnknownHostException()
                         val validated = withContext(Dispatchers.IO) { client.validateSession().username }
                         if (validated != stored) throw ClientError.sessionChanged
                         validated
                     } catch (e: Exception) {
-                        if (!e.isConnectivityFailure) throw e
+                        if (!e.isConnectivityFailure && e !is ClientError.unauthorized) throw e
+                        needsSignIn = e is ClientError.unauthorized
                         offline = true
                         stored
                     }
                 }
                 val profile = Profile(endpoint.origin, username)
                 select(profile)
+                storage.edit().putBoolean("signedIn.${profile.accountID}", true).apply()
                 saveProfiles(profiles + profile)
                 finalSave?.join()
                 val tab = if (offline) AppTab.library else initialTab
@@ -165,6 +209,7 @@ class Session internal constructor(val app: BooksApp) {
                     AppModel(this@Session, profile, endpoint, client, tab)
                 }
                 next.offline = offline
+                next.needsSignIn = needsSignIn
                 next.playback.attach(next)
                 model = next
                 initialTab = null
@@ -174,7 +219,8 @@ class Session internal constructor(val app: BooksApp) {
                 pendingShortcut?.let(next::requestShortcut)
                 pendingShortcut = null
                 with(next) {
-                    scope.launch { client.expirations.first(); expired(ClientError.unauthorized()) }
+                    scope.launch { client.expirations.collect { if (client.username == null) expired(ClientError.unauthorized()) } }
+                    scope.launch { preferences.run() }
                     scope.launch { playback.run() }
                     if (!offline) scope.launch { refreshLibrary() }
                     scope.launch { catalog.run(next) }

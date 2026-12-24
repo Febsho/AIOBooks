@@ -15,6 +15,7 @@ struct OwnedDetail: View {
         Button(item.kind == .audio ? "Play" : "Read", systemImage: item.kind == .audio ? "play.fill" : "book") {
           model.open(item)
         }.buttonStyle(.glassProminent)
+        FinishTitleButton(item: item).buttonStyle(.glass)
         SwitchFormatButton(item: item)
         if let description = metadata["description"] { Text(description) }
         ExploreLinks(title: item.title, author: item.author, kind: item.kind,
@@ -45,7 +46,7 @@ struct AuthorLink: View {
     } else {
       ForEach(names(name), id: \.self) { author in
         NavigationLink {
-          ExploreList(query: author, mode: .author, seed: seed)
+          AuthorView(name: author, seed: seed)
         } label: {
           HStack { Text(author); Image(systemName: "chevron.right").font(.caption) }
             .frame(minHeight: 44).contentShape(Rectangle())

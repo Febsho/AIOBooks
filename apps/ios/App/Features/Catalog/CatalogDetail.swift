@@ -107,6 +107,7 @@ struct DetailView: View {
         HStack(spacing: 8) {
           FollowAuthorButton(name: details.author)
           WishlistButton(book: book)
+          if let item = model.ownedBook(book) { FinishTitleButton(item: item).buttonStyle(.glass) }
         }
       }
       let rating = model.catalog.rating(details)
@@ -387,9 +388,7 @@ struct CatalogSourcePanel: View {
       if let years = row.match?.sourceYears, !years.isEmpty {
         Text("Source year " + years.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
       }
-      if let orbit = row.orbit, let url = siblingURL("bookorbit", path: "/book/\(orbit.orbit)") {
-        Link("Open in BookOrbit ↗", destination: url).buttonStyle(.bordered).buttonBorderShape(.capsule)
-      } else if let release = row.release {
+      if let release = row.release {
         let job = model.catalog.job(for: release)
         if let job {
           Text([job.status, job.detail].filter { !$0.isEmpty }.joined(separator: " · "))

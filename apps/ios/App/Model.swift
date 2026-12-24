@@ -1,5 +1,6 @@
 import AIOBooksKit
 import CryptoKit
+import Network
 import SwiftUI
 
 enum AppTab: String, CaseIterable {
@@ -11,10 +12,10 @@ enum AppTab: String, CaseIterable {
 }
 
 enum Route: Hashable {
-  case history, activity, settings, connections, sync, trackers, backup, profiles
+  case history, activity, settings, sync, trackers, backup, profiles
   case settingsTopic(SettingsTopic)
   case detail(Selection)
-  case editor(String)
+  case editor(String), author(String), finished, collection(UUID), downloads
   struct Selection: Hashable {
     let id = UUID()
     let book: Book
@@ -28,6 +29,7 @@ struct MediaPresentation: Identifiable {
   let id = UUID()
   let item: LibraryItem
   let source: String?
+  var bookmark: Bookmark? = nil
 }
 
 @MainActor @Observable final class Router {
@@ -38,6 +40,7 @@ struct MediaPresentation: Identifiable {
   var searchTitle = ""
   var searchVisit = UUID()
   var randomRequested = false
+  var editOverviewRequested = false
 
   func showLibrary(_ kind: BookKind? = nil) {
     libraryKind = kind
@@ -81,20 +84,29 @@ func errorMessage(_ error: Error) -> String {
   var offline = false
   var fractions: [String: Double] = [:]
   var downloadErrors: [String: String] = [:]
+  var pausedDownloads: Set<String> {
+    didSet { UserDefaults.standard.set(Array(pausedDownloads), forKey: "aio.pausedDownloads." + accountID) }
+  }
+  var finishedDownloadsToRemove: Set<String> {
+    didSet { UserDefaults.standard.set(Array(finishedDownloadsToRemove), forKey: "aio.finishedDownloads." + accountID) }
+  }
   @ObservationIgnored var transfers: [String: Task<Void, Never>] = [:]
   private let widget = ContinueWriter()
   private var libraryReady = false
   private var pulledLibraryPositions = false
   private var requestedTitle: String?
+  private var requestedCatalogBook: Book?
   private var continueListeningRequested = false
   let saved = SavedLibrary()
   let account: AccountSync
+  let settings: ProfileSettings
+  var needsSignIn = false
+  var accentArtwork: String?
   /// This device and the other devices of the profile together.
   var activity: ActivityHistory { history.adding(account.others) }
   let playback = PlaybackController()
   let catalog = CatalogController()
   let tracking = TrackingController()
-  var goal: Int { didSet { UserDefaults.standard.set(goal, forKey: "aio.goal." + accountID) } }
   var positions: [String: Position] = [:]
   @ObservationIgnored private(set) var historySave: Task<Void, Never>?
   var history: ActivityHistory {
@@ -121,6 +133,11 @@ func errorMessage(_ error: Error) -> String {
   private var revision = 0
   private let endSession: (Bool) -> Void
 
+  static func profileID(server: String, username: String) -> String {
+    SHA256.hash(data: Data((server + "\n" + username).utf8))
+      .map { String(format: "%02x", $0) }.joined()
+  }
+
   init(client: AIOBooksClient, username: String, tab: AppTab, endSession: @escaping (Bool) -> Void)
     throws
   {
@@ -128,19 +145,21 @@ func errorMessage(_ error: Error) -> String {
     self.username = username
     self.router = Router(tab: tab)
     self.endSession = endSession
-    let key = SHA256.hash(data: Data((client.server.url.absoluteString + "\n" + username).utf8)).map
-    { String(format: "%02x", $0) }.joined()
+    let key = Self.profileID(server: client.server.url.absoluteString, username: username)
     accountID = key
-    goal = UserDefaults.standard.object(forKey: "aio.goal." + key) as? Int ?? 30
+    pausedDownloads = Set(UserDefaults.standard.stringArray(forKey: "aio.pausedDownloads." + key) ?? [])
+    finishedDownloadsToRemove = Set(UserDefaults.standard.stringArray(forKey: "aio.finishedDownloads." + key) ?? [])
     history =
-      try UserDefaults.standard.data(forKey: "history." + key).map {
-        try JSONDecoder().decode(ActivityHistory.self, from: $0)
+      UserDefaults.standard.data(forKey: "history." + key).flatMap {
+        try? JSONDecoder().decode(ActivityHistory.self, from: $0)
       } ?? ActivityHistory()
     let file = URL.applicationSupportDirectory.appending(path: key + "/progress.json")
     try FileManager.default.createDirectory(
       at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     let directory = file.deletingLastPathComponent()
     account = AccountSync(folder: directory, accountID: key)
+    settings = ProfileSettings(folder: directory)
+    saved.restore(key)
     let cache = try OfflineLibrary(account: directory)
     downloads = cache
     library = cache.items
@@ -169,13 +188,15 @@ func errorMessage(_ error: Error) -> String {
   }
   @discardableResult func expired(_ error: Error) -> Bool {
     guard case ClientError.unauthorized = error else { return false }
-    finish(logout: false)
+    needsSignIn = true
+    offline = true
     return true
   }
   func report(_ error: Error) {
     if !expired(error) && active && !Task.isCancelled { failure = errorMessage(error) }
   }
   func refreshLibrary() async {
+    guard !needsSignIn else { return }
     revision += 1
     let request = revision
     loadingLibrary = true
@@ -184,6 +205,7 @@ func errorMessage(_ error: Error) -> String {
       if active, request == revision {
         loadingLibrary = false
         libraryReady = true
+        removeFinishedDownloadsIfIdle()
         if libraryError == nil && !offline { widget.update(self) }
         openRequestedTitle()
         continueListeningIfReady()
@@ -193,7 +215,7 @@ func errorMessage(_ error: Error) -> String {
       let items = try await client.library().items
       guard active, request == revision, !Task.isCancelled else { return }
       var ids = Set<String>()
-      library = items.filter { ids.insert($0.id).inserted }
+      library = (items + downloads.titles.values.filter(\.complete).map(\.item)).filter { ids.insert($0.id).inserted }
       offline = false
       let previous = downloads.titles
       do { try downloads.update(library) } catch { report(error) }
@@ -224,6 +246,10 @@ func errorMessage(_ error: Error) -> String {
   func refreshPositions() async {
     positions = await progress.snapshot.positions
     LibraryPaper.migrateTextSize(account: accountID, library: library, positions: positions)
+    if accentArtwork == nil {
+      accentArtwork = library.filter { positions[$0.id]?.reset != true && positions[$0.id] != nil }
+        .max { (positions[$0.id]?.at ?? 0) < (positions[$1.id]?.at ?? 0) }?.cover
+    }
     if libraryReady { widget.update(self) }
   }
 
@@ -240,7 +266,7 @@ func errorMessage(_ error: Error) -> String {
     }
     let item = current ?? library.filter {
       guard $0.kind == .audio, let mark = positions[$0.id] else { return false }
-      return mark.reset != true && mark.done < 0.98 && (!offline || local($0.id) != nil)
+      return mark.reset != true && !saved.isSetAside($0, at: mark) && (!offline || local($0.id) != nil)
     }.max { (positions[$0.id]?.at ?? 0) < (positions[$1.id]?.at ?? 0) }
     guard item != nil || (libraryReady && (pulledLibraryPositions || offline || libraryError != nil))
     else { return }
@@ -254,8 +280,20 @@ func errorMessage(_ error: Error) -> String {
     openRequestedTitle()
   }
 
+  func requestCatalogBook(_ book: Book) {
+    requestedCatalogBook = book
+    if router.media != nil { router.media = nil }
+    else { openRequestedTitle() }
+  }
+
   func openRequestedTitle() {
-    guard active, let token = requestedTitle else { return }
+    guard active else { return }
+    if let book = requestedCatalogBook, router.media == nil {
+      requestedCatalogBook = nil
+      router.detail(book)
+      return
+    }
+    guard let token = requestedTitle else { return }
     if let item = library.first(where: { ContinueWriter.token(account: accountID, id: $0.id) == token }) {
       if let media = router.media {
         if media.item.id == item.id { requestedTitle = nil }
@@ -272,8 +310,12 @@ func errorMessage(_ error: Error) -> String {
 
   func startOffline() {
     libraryReady = true
+    removeFinishedDownloadsIfIdle()
     resumeDownloads()
+    widget.update(self)
   }
+
+  func publishWidget() { widget.update(self) }
 
   func pullPositions() async {
     do { try await syncPositions() } catch { expired(error) }
@@ -299,15 +341,16 @@ func errorMessage(_ error: Error) -> String {
       }
     }
   }
-  func open(_ item: LibraryItem, source: String? = nil) {
+  func open(_ item: LibraryItem, source: String? = nil, bookmark: Bookmark? = nil) {
     guard active, router.media == nil else { return }
     if offline && local(item.id) == nil {
       toast = "This title isn’t downloaded. Connect to download it."
       return
     }
     category = item.kind
-    if item.kind == .audio { playback.start(item) } else { playback.pause(); playback.preferReading() }
-    router.media = MediaPresentation(item: item, source: source)
+    accentArtwork = item.cover
+    if item.kind == .audio { playback.start(item, bookmark: bookmark) } else { playback.pause(); playback.preferReading() }
+    router.media = MediaPresentation(item: item, source: source, bookmark: bookmark)
   }
   func openLibrary(folder: String) async {
     router.showLibrary()
@@ -327,6 +370,44 @@ func errorMessage(_ error: Error) -> String {
   var restoring = true
   var busy = false
   var message: String?
+  var showingReauthentication = false
+  var password = ""
+  var reauthenticationError: String?
+  var connected = true
+  @ObservationIgnored private let network = NWPathMonitor()
+  init() {
+    network.pathUpdateHandler = { [weak self] path in
+      let connected = path.status == .satisfied
+      Task { @MainActor in
+        self?.connected = connected
+        if !connected, let model = self?.model, model.active {
+          model.offline = true
+          model.publishWidget()
+        }
+        if connected, let model = self?.model, model.offline, !model.needsSignIn {
+          await model.refreshLibrary()
+          await model.settings.sync(model)
+        }
+      }
+    }
+    network.start(queue: DispatchQueue(label: "AIOBooks network"))
+  }
+
+  func reauthenticate() async {
+    guard !busy, connected, let model, !password.isEmpty else { return }
+    busy = true
+    defer { busy = false; password = "" }
+    do {
+      _ = try await model.client.login(username: model.username, password: password)
+      model.needsSignIn = false
+      model.offline = false
+      showingReauthentication = false
+      await model.refreshLibrary()
+      await model.settings.sync(model)
+      await model.saved.load(model)
+    } catch { reauthenticationError = errorMessage(error) }
+  }
+
   private var finalSave: Task<Void, Never>?
   private var tasks: [Task<Void, Never>] = []
   private var initialTab: AppTab?
@@ -377,6 +458,8 @@ func errorMessage(_ error: Error) -> String {
   /// Forgets a profile on this device. The account on the server stays.
   func forget(_ profile: Profile) {
     profiles.removeAll { $0 == profile }
+    let id = AppModel.profileID(server: profile.server, username: profile.username)
+    UserDefaults.standard.removeObject(forKey: "aio.remembered." + id)
     guard profile != current,
       let client = try? AIOBooksClient(
         server: ServerAddress(profile.server), store: KeychainSessionStore(), profile: profile.username)
@@ -422,10 +505,18 @@ func errorMessage(_ error: Error) -> String {
       if user == nil { suggestedUser = name ?? "" }
       let username: String
       var offline = false
+      var reauth = false
       if let user, let password {
         username = try await client.login(username: user, password: password).username
       } else {
-        guard let stored = await client.storedUsername else { return }
+        let storedIdentity = await client.storedUsername
+        let lastProfile = UserDefaults.standard.string(forKey: "aio.activeProfile")
+        guard let stored = storedIdentity ?? name.flatMap({ candidate in
+          let origin = address.url.absoluteString
+          let id = AppModel.profileID(server: origin, username: candidate)
+          let remembered = UserDefaults.standard.bool(forKey: "aio.remembered." + id)
+          return remembered || lastProfile == origin + "\n" + candidate ? candidate : nil
+        }) else { return }
         do {
           let current = try await client.validateSession().username
           guard current == stored else { throw ClientError.sessionChanged }
@@ -433,11 +524,18 @@ func errorMessage(_ error: Error) -> String {
         } catch let error as URLError where error.isConnectivityFailure {
           username = stored
           offline = true
+        } catch ClientError.unauthorized {
+          username = stored
+          offline = true
+          reauth = true
         }
       }
       server = client.server.url.absoluteString
       UserDefaults.standard.set(server, forKey: "serverOrigin")
       UserDefaults.standard.set(username, forKey: "aio.profile")
+      UserDefaults.standard.set(server + "\n" + username, forKey: "aio.activeProfile")
+      let remembered = "aio.remembered." + AppModel.profileID(server: server, username: username)
+      UserDefaults.standard.set(true, forKey: remembered)
       let signedIn = Profile(server: server, username: username)
       if !profiles.contains(signedIn) { profiles.append(signedIn) }
       suggestedUser = username
@@ -460,6 +558,8 @@ func errorMessage(_ error: Error) -> String {
         }
         self.model = nil
         if logout {
+          UserDefaults.standard.removeObject(forKey: "aio.activeProfile")
+          UserDefaults.standard.removeObject(forKey: remembered)
           Task { try? await client.logout() }
         } else if !self.switching {
           self.message = "Please sign in again."
@@ -467,6 +567,7 @@ func errorMessage(_ error: Error) -> String {
       }
       await model.refreshPositions()
       model.offline = offline
+      model.needsSignIn = reauth
       self.model = model
       if offline { model.startOffline() }
       // Presenting a full-screen reader or player can hide the tab view.
@@ -477,10 +578,10 @@ func errorMessage(_ error: Error) -> String {
         Task { await model.catalog.run(model) },
         Task { await model.tracking.run(model) },
         Task { await model.account.run(model) },
+        Task { await model.settings.run(model) },
         Task {
           for await _ in await client.expirations {
             model.expired(ClientError.unauthorized(nil))
-            break
           }
         },
       ]

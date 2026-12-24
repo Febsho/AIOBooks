@@ -153,22 +153,29 @@ public actor AIOBooksClient {
         let result = try await execute(request, login: true)
         guard operation == authOperation else { throw ClientError.sessionChanged }
         let user = try decode(UserSession.self, result.data)
-        guard let raw = result.response.value(forHTTPHeaderField: "Set-Cookie"),
-              let field = raw.split(separator: ";").first,
-              field.hasPrefix("sid="), !user.username.isEmpty else { throw ClientError.invalidSessionCookie }
-        let maxAge = raw.split(separator: ";").dropFirst()
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { $0.lowercased().hasPrefix("max-age=") }
-            .flatMap { Int($0.dropFirst(8)) } ?? 43_200
-        let newSession = StoredSession(sid: String(field.dropFirst(4)), username: user.username,
-                                       expiresAt: Date().addingTimeInterval(TimeInterval(min(43_200, maxAge))))
-        guard newSession.hasValidCookie, maxAge > 0 else { throw ClientError.invalidSessionCookie }
+        guard let newSession = updatedSession(result.response, username: user.username, fallbackAge: 43_200) else {
+            throw ClientError.invalidSessionCookie
+        }
         let key = Self.key(server.url.absoluteString, user.username)
         try store.save(newSession, origin: key)
         storeKey = key
         session = newSession
         revision += 1
         return user
+    }
+
+    private func updatedSession(_ response: HTTPURLResponse, username: String, fallbackAge: Int? = nil) -> StoredSession? {
+        guard let raw = response.value(forHTTPHeaderField: "Set-Cookie"),
+              let start = raw.range(of: #"(?:^|,\s*)sid="#, options: .regularExpression),
+              !username.isEmpty else { return nil }
+        let fields = raw[start.upperBound...].split(separator: ";", omittingEmptySubsequences: false)
+        guard let cookie = fields.first else { return nil }
+        let age = fields.dropFirst().map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.lowercased().hasPrefix("max-age=") }.flatMap { Int($0.dropFirst(8)) } ?? fallbackAge
+        guard let age, age > 0 else { return nil }
+        let result = StoredSession(sid: String(cookie), username: username,
+                                   expiresAt: Date().addingTimeInterval(TimeInterval(min(400 * 86_400, age))))
+        return result.hasValidCookie ? result : nil
     }
 
     public func validateSession() async throws -> UserSession { try await post("/session", [:]) }
@@ -248,6 +255,11 @@ public actor AIOBooksClient {
         let (data, response) = try await transport.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
         try validate(http, data: data, sentRevision: sentRevision, login: login)
+        if !login, let previous = session, let renewed = updatedSession(http, username: previous.username),
+           (try? store.load(origin: storeKey)) == previous {
+            try store.save(renewed, origin: storeKey)
+            session = renewed
+        }
         return ResourceResponse(data: data, response: http)
     }
 

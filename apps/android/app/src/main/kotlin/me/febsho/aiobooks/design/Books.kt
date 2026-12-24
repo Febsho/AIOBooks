@@ -17,6 +17,9 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextAlign
@@ -26,10 +29,35 @@ import kotlin.math.abs
 private val LocalZoom = compositionLocalOf<SharedTransitionScope?> { null }
 private val LocalDestination = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
+internal class CoverLocations {
+    private val bounds = mutableMapOf<String, Pair<Any, Rect>>()
+    operator fun get(source: String) = bounds[source]?.second
+    fun place(source: String, owner: Any, rect: Rect) {
+        if (!rect.isEmpty) bounds[source] = owner to rect
+    }
+    fun remove(source: String, owner: Any) {
+        if (bounds[source]?.first === owner) bounds.remove(source)
+    }
+}
+
+internal val LocalCoverLocations = compositionLocalOf<CoverLocations?> { null }
+
+@Composable
+private fun Modifier.trackCover(source: String?): Modifier {
+    val registry = LocalCoverLocations.current
+    if (source == null || registry == null) return this
+    val owner = remember(source) { Any() }
+    DisposableEffect(registry, source, owner) {
+        onDispose { registry.remove(source, owner) }
+    }
+    return this.onGloballyPositioned { registry.place(source, owner, it.boundsInRoot()) }
+}
+
 @Composable
 fun CoverTransitions(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val locations = remember { CoverLocations() }
     SharedTransitionLayout(modifier) {
-        CompositionLocalProvider(LocalZoom provides this, content = content)
+        CompositionLocalProvider(LocalZoom provides this, LocalCoverLocations provides locations, content = content)
     }
 }
 
@@ -50,9 +78,9 @@ fun Modifier.bookZoom(source: String?, scope: AnimatedVisibilityScope? = LocalDe
 @Composable
 fun CoverView(title: String, author: String, kind: String, image: ImageBitmap?,
     modifier: Modifier = Modifier, source: String? = null, natural: Boolean = false,
-    illuminate: Boolean = false, colors: List<Color> = emptyList()) {
+    illuminate: Boolean = false, colors: List<Color> = emptyList(), ratioOverride: Float? = null) {
     val audio = kind.equals("audio", true)
-    val ratio = if (audio) 1f else .68f
+    val ratio = ratioOverride ?: if (audio) 1f else .68f
     val hue = remember(title) { title.encodeToByteArray().fold(0) { n, b -> (31 * n + (b.toInt() and 255)) % 360 }.toFloat() }
     val shape = RoundedCornerShape(10.dp)
     val visible = remember { mutableStateOf(false) }
@@ -63,7 +91,7 @@ fun CoverView(title: String, author: String, kind: String, image: ImageBitmap?,
     val artRatio = if (natural && image != null) image.width.toFloat() / image.height else ratio
     Box(modifier.then(frame).visibility(visible).clearAndSetSemantics { contentDescription = "$title, $author" },
         contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.aspectRatio(artRatio).bookZoom(source).shadow(3.dp, shape).clip(shape)
+        Box(Modifier.aspectRatio(artRatio).trackCover(source).bookZoom(source).shadow(3.dp, shape).clip(shape)
             .background(Brush.linearGradient(listOf(Color.hsv(hue, .55f, .62f), Color.hsv(hue, .78f, .21f))))
             .border(1.dp, Color.White.copy(alpha = .15f), shape), contentAlignment = Alignment.Center) {
             Crossfade(image, animationSpec = tween(if (still || !visible.value) 0 else 220, easing = Motion.easeOut),

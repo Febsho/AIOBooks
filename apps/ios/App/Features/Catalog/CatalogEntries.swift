@@ -75,6 +75,8 @@ enum CatalogLoad<Value> {
   @ObservationIgnored private var ratingBatch: Set<String> = []
   @ObservationIgnored private var ratingWorker: Task<Void, Never>?
   @ObservationIgnored private var jobRevision = 0
+  @ObservationIgnored private var resolvingImports = false
+  @ObservationIgnored private var lastImportCheck = Date.distantPast
 
   private(set) var ratings: [String: Rating?] = [:]
   private(set) var jobs: [Job] = []
@@ -178,10 +180,19 @@ enum CatalogLoad<Value> {
   func refreshJobs(_ model: AppModel) async {
     jobRevision += 1
     let revision = jobRevision
+    guard !model.needsSignIn else { return }
     do {
       let response = try await model.client.jobs()
       guard revision == jobRevision, !Task.isCancelled else { return }
+      let previous = Dictionary(jobs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      let completed = response.jobs.contains { job in
+        let now = !job.active && (job.committed == true || job.status == "Import complete")
+        let old = previous[job.id]
+        return now && (old == nil || old?.active == true || old?.committed != true && old?.status != "Import complete")
+      }
       if jobs != response.jobs { jobs = response.jobs }
+      let resolving = !model.offline && resolveOfflineImports(model)
+      if completed && jobsLoaded && !resolving { Task { await model.refreshLibrary() } }
       let ids = Set(response.jobs.map(\.id))
       let current = transfers.filter { $0.value.isEmpty || ids.contains($0.value) }
       if current != transfers { transfers = current }
@@ -192,6 +203,37 @@ enum CatalogLoad<Value> {
         jobError = errorMessage(error)
       }
     }
+  }
+
+  private func resolveOfflineImports(_ model: AppModel) -> Bool {
+    guard !resolvingImports, -lastImportCheck.timeIntervalSinceNow > 8 else { return false }
+    let key = "aio.offlineImportJobs." + model.accountID
+    let defaults = UserDefaults.standard
+    let pending = Set(defaults.stringArray(forKey: key) ?? [])
+    let terminal = jobs.filter { pending.contains($0.id) && !$0.active }
+    guard !terminal.isEmpty else { return false }
+    resolvingImports = true
+    lastImportCheck = Date()
+    Task {
+      defer { resolvingImports = false }
+      if terminal.contains(where: { $0.committed == true || $0.status == "Import complete" }) {
+        await model.refreshLibrary()
+      }
+      guard model.active, !model.offline else { return }
+      var resolved = Set<String>()
+      for job in terminal {
+        if job.committed == true || job.status == "Import complete" {
+          guard let item = model.library.first(where: { $0.folder == job.title }) else { continue }
+          if model.downloads.titles[item.id] == nil && model.transfers[item.id] == nil {
+            model.importOffline(item)
+          }
+        }
+        resolved.insert(job.id)
+      }
+      let current = Set(defaults.stringArray(forKey: key) ?? [])
+      defaults.set(Array(current.subtracting(resolved)), forKey: key)
+    }
+    return true
   }
 
   func job(for release: Release) -> Job? {
@@ -216,6 +258,9 @@ enum CatalogLoad<Value> {
           selection, reviewID: reviewID, allowFallback: fallback)
         guard response.ok, !response.jobId.isEmpty else { throw ClientError.invalidResponse }
         transfers[release.id] = response.jobId
+        let key = "aio.offlineImportJobs." + model.accountID
+        let defaults = UserDefaults.standard
+        defaults.set(Array(Set(defaults.stringArray(forKey: key) ?? []).union([response.jobId])), forKey: key)
         await refreshJobs(model)
       } catch {
         transfers.removeValue(forKey: release.id)

@@ -86,6 +86,7 @@ struct Preferences: Encodable {
     "Automatic": "", "Peach": "#f7bd83", "Gold": "#ffd365", "Mint": "#94dfce", "Blue": "#8ab8ff",
     "Lilac": "#c6a4ff", "Rose": "#ff9bb3", "Coral": "#ff8f70", "Lime": "#a8e06c",
   ]
+  var artworkAccent: CatalogCoverColor?
   var prefs = Preferences.load() {
     didSet {
       if let data = try? JSONEncoder().encode(prefs) {
@@ -101,6 +102,7 @@ struct Preferences: Encodable {
     return scheme == .dark ? Color(rgb: hex) : Color(rgb: hex, light: true)
   }
   func accent(_ kind: BookKind) -> Color {
+    if prefs.accent.isEmpty, let artworkAccent { return artworkAccent.color }
     let automatic: [BookKind: String] = [.ebook: "#94dfce", .comic: "#ffd365", .manga: "#ffac9a"]
     return Color(rgb: prefs.accent.isEmpty ? automatic[kind] ?? "#f7bd83" : prefs.accent)
   }

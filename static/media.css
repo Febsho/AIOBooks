@@ -289,7 +289,6 @@ dialog [data-close],#compare .top [data-back]{width:36px;height:36px;padding:0!i
 /* Square audiobook art sits on the same baseline as book covers, so titles line up. */
 #libGrid .libArt.square{margin-top:50%}
 #libGrid .libItem{container-type:inline-size}
-#libGrid .libItem:has(.square) .editItem{top:calc(50cqw + 7px)}
 #mediaLibrary .libHead{border:0;padding-top:32px}
 #mediaLibrary .libHead h2{font-size:clamp(34px,5vw,58px);letter-spacing:-.055em;margin-top:8px}
 /* Long descriptions fade out instead of being cut through a line. */
@@ -419,8 +418,6 @@ dialog{border:0;box-shadow:0 30px 90px #000a}
 #dashboard :is(.dBook,.dHero) .libArt.square:before{background:none}
 #dashboard :is(.dBook,.dHero) .libArt:after{z-index:1;background:linear-gradient(119deg,#fff1 5%,#fff3 25%,#ffffff0d 26%,#fff2 29%,transparent 45%,#fff1 75%,transparent 98%),linear-gradient(25deg,transparent 55%,#fff1);transition:opacity .26s,translate .28s cubic-bezier(.22,.7,.2,1)}
 #dashboard :is(.dBook,.dHero):is(:hover,:focus-visible,:active) .libArt:after{opacity:0;translate:32% -8%}
-.dFlight{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;box-shadow:none;border-radius:0;overflow:hidden;animation:none;background:transparent}
-.dFlight::backdrop{background:transparent;backdrop-filter:none;animation:none}
 /* Entrance on the other tabs */
 #libGrid>.reveal,#libResume>.reveal{animation-duration:.28s}
 #shelves .reveal.in .tile{animation:dRise .26s cubic-bezier(.2,.8,.2,1) calc(var(--wait) + var(--n,0)*55ms) backwards}
@@ -491,10 +488,6 @@ dialog.ask p{margin:0 0 20px;color:#ffffffa6;font-size:14px;overflow-wrap:anywhe
 #mediaLibrary #libBody{overflow:visible}
 #detailPanel .extraInfo,#chapterChoices{overscroll-behavior:auto}
 /* Opening a title */
-.flyFace{position:absolute;inset:0;overflow:hidden;border-radius:inherit;display:grid;place-items:center;background:linear-gradient(140deg,hsl(var(--tone) 45% 44%),#171321);backface-visibility:hidden}
-.flyFace img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.flyFace b{padding:12%;text-align:center;font:600 18px/1.15 Georgia,serif}
-.flySleeve{position:fixed;box-shadow:0 24px 60px #000a}
 /* Settings */
 html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important}
 #prefsDialog{width:min(560px,calc(100% - 24px));max-height:92dvh;padding:0 20px 24px;border-radius:28px;background:#131317;overscroll-behavior:contain}

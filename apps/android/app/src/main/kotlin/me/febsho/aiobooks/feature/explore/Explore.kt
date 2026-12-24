@@ -136,7 +136,9 @@ private class Explore(val model: AppModel, val query: String, val mode: ExploreM
 private fun languageOf(model: AppModel) = model.app.storage.getString("explore.language", "").orEmpty()
 
 fun exploreRoute(model: AppModel, query: String, mode: ExploreMode) = Route.Page(
-    if (mode is ExploreMode.Similar) "More like this" else query) { insets -> ExploreList(model, query, mode, insets) }
+    if (mode is ExploreMode.Similar) "More like this" else query) { insets ->
+    if (mode == ExploreMode.Author) AuthorPage(model, query, insets) else ExploreList(model, query, mode, insets)
+}
 
 @Composable
 private fun AppModel.EntryCover(entry: Entry, modifier: Modifier, source: String) {

@@ -444,7 +444,7 @@ public struct LibraryFile: Codable, Sendable, Equatable {
     }
 }
 
-public struct LibraryItem: Codable, Sendable, Equatable {
+public struct LibraryItem: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let folder: String
     public let title: String

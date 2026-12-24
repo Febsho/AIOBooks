@@ -15,6 +15,7 @@ import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import me.febsho.aiobooks.design.BookAction
+import me.febsho.aiobooks.feature.library.ReaderPaper
 import me.febsho.aiobooks.kit.*
 
 private fun workName(identity: String) = "offline.$identity"
@@ -78,7 +79,7 @@ fun AppModel.local(id: String) = titles[id]?.takeIf { it.complete }
 
 internal fun AppModel.resumeDownloads() {
     for ((id, title) in titles) {
-        if (!title.complete && id !in downloadErrors && (!offline || !title.hasRenderedPages))
+        if (!title.complete && id !in pausedDownloads && id !in downloadErrors && (!offline || !title.hasRenderedPages))
             download(title.item, title.options)
     }
 }
@@ -99,7 +100,8 @@ private fun AppModel.cancelTransfer(id: String, title: OfflineTitle?) {
 
 internal suspend fun AppModel.updateDownloads(items: List<LibraryItem>) {
     val previous = titles
-    try { withContext(Dispatchers.IO) { downloads.update(items) } } catch (e: Exception) { report(e) }
+    try { withContext(Dispatchers.IO) { downloads.update(items) } }
+    catch (e: CancellationException) { throw e } catch (e: Exception) { report(e) }
     titles = downloads.titles
     for ((id, title) in previous) if (titles[id]?.identity != title.identity) cancelTransfer(id, title)
 }
@@ -107,11 +109,21 @@ internal suspend fun AppModel.updateDownloads(items: List<LibraryItem>) {
 fun AppModel.download(item: LibraryItem, options: ReaderOptions = ReaderOptions()) {
     val id = item.id
     if (!active || id in transfers || local(id) != null) return
+    if (needsSignIn) { toast = "Sign in again to download titles."; return }
+    downloadPaused(id, false)
     fractions[id] = 0.0
     downloadErrors.remove(id)
+    val chosen = if (item.kind == BookKind.audio || options.width != null) options else {
+        val config = app.resources.configuration
+        val paper = preferences.value<ReaderPaper>("reader.${item.kind.rawValue}") ?: ReaderPaper.load(this, item.kind)
+        val font = preferences.value<TitleSettings>("title.$id")?.font ?: paper.font
+        val extension = item.files.firstOrNull()?.let { it.ext.ifBlank { it.name.substringAfterLast('.', "") } }.orEmpty()
+        readerOptions(config.screenWidthDp.toDouble(), config.screenHeightDp.toDouble(), app.resources.displayMetrics.density.toDouble(),
+            paper.layout != "Single", readerUsesTextLayout(extension), font, paper.size)
+    }
     val transfer = scope.launch(start = CoroutineStart.LAZY) {
         try {
-            val title = withContext(Dispatchers.IO) { downloads.prepare(item, options) }
+            val title = withContext(Dispatchers.IO) { downloads.prepare(item, chosen) }
             titles = downloads.titles
             if (!active || title.complete || titles[id]?.identity != title.identity) return@launch
             val name = workName(title.identity)
@@ -137,7 +149,11 @@ fun AppModel.download(item: LibraryItem, options: ReaderOptions = ReaderOptions(
             }
             titles = downloads.titles
             if (!active || titles[id]?.identity != title.identity) return@launch
-            if (local(id) != null) playback.useDownload(id)
+            if (local(id) != null) {
+                if (library.none { it.id == id }) library = library + title.item
+                playback.useDownload(id)
+                widget.update(this@download)
+            }
             else if (done.state == WorkInfo.State.FAILED) {
                 val data = done.outputData
                 if (data.getBoolean("expired", false) && data.getString("credential") == client.credential())
@@ -158,13 +174,24 @@ fun AppModel.download(item: LibraryItem, options: ReaderOptions = ReaderOptions(
     transfer.start()
 }
 
-fun AppModel.removeDownload(id: String) {
+fun AppModel.pauseDownload(id: String) {
+    if (local(id) != null) return
+    downloadPaused(id, true)
+    cancelTransfer(id, titles[id])
+}
+
+fun AppModel.removeDownload(id: String, keepCurrent: Boolean = false) {
+    downloadPaused(id, false)
     cancelTransfer(id, titles[id])
     scope.launch {
         try {
             withContext(Dispatchers.IO) { downloads.remove(id) }
             titles = downloads.titles
-        } catch (e: Exception) { report(e) }
+            val opened = router.media?.item
+            if (!keepCurrent && offline && opened?.id == id && opened.kind != BookKind.audio) router.media = null
+            if (playback.current?.id == id && playback.playing) playback.useDownload(id)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { report(e) }
     }
 }
 
@@ -175,6 +202,7 @@ fun AppModel.downloadActions(item: LibraryItem, options: ReaderOptions = ReaderO
         downloadErrors[id]?.let { add(BookAction(it, enabled = false) {}) }
         if (id !in fractions) add(BookAction(if (id in titles) "Resume download" else "Download",
             Icons.Default.ArrowCircleDown) { download(item, options) })
+        if (id in fractions) add(BookAction("Pause download", Icons.Default.Pause) { pauseDownload(id) })
         if (id in fractions || id in titles) add(BookAction("Cancel download", Icons.Default.Cancel) { removeDownload(id) })
     }
 }

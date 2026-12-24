@@ -108,6 +108,83 @@ enum PageTranslation {
       options: .usesLineFragmentOrigin, context: nil)
   }
 
+  static func plainBookPage(_ text: String, size: CGSize, font: CGFloat) -> UIImage? {
+    bookPage(text, canvas: size, area: CGRect(origin: .zero, size: size)
+      .insetBy(dx: size.width * 0.075, dy: size.height * 0.06), font: font, background: nil)
+  }
+
+  @concurrent static func letterBook(_ image: CGImage, paragraphs: [String], lines: [Bubble]) async -> UIImage? {
+    let boxes = lines.flatMap(\.lines)
+    let measured = boxes.map(\.height).sorted()
+    let canvas = CGSize(width: image.width, height: image.height)
+    let page = CGRect(origin: .zero, size: canvas)
+    let bounds = boxes.reduce(CGRect.null) { $0.union($1) }
+    let defaultArea = page.insetBy(dx: page.width * 0.065, dy: page.height * 0.045)
+    let font = measured.isEmpty ? canvas.width * 0.038 : measured[measured.count / 2] * 1.22
+    let area = bounds.isNull ? defaultArea : defaultArea.union(bounds.insetBy(dx: -font, dy: -font)).intersection(page)
+    return bookPage(paragraphs.joined(separator: "\n\n"), canvas: canvas, area: area, font: font, background: image)
+  }
+
+  private static func bookPage(_ text: String, canvas: CGSize, area: CGRect, font: CGFloat,
+                               background: CGImage?) -> UIImage? {
+    guard canvas.width > 0, canvas.height > 0, area.width > 0, area.height > 0 else { return nil }
+    let style = NSMutableParagraphStyle()
+    style.alignment = .left
+    style.lineBreakMode = .byWordWrapping
+    style.hyphenationFactor = 1
+    let bounds = CGSize(width: area.width, height: .greatestFiniteMagnitude)
+    func lettering(_ size: CGFloat) -> NSAttributedString {
+      let font = UIFont(name: "Georgia", size: size) ?? UIFont.systemFont(ofSize: size)
+      return NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: style, .foregroundColor: UIColor.black])
+    }
+    var low: CGFloat = 0.25
+    var high = max(low, font)
+    for _ in 0..<14 {
+      let middle = (low + high) / 2
+      let needed = lettering(middle).boundingRect(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      if ceil(needed.height) + 2 <= area.height { low = middle } else { high = middle }
+    }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: canvas, format: format).image { renderer in
+      let full = CGRect(origin: .zero, size: canvas)
+      UIColor.white.setFill()
+      renderer.fill(full)
+      if let background { UIImage(cgImage: background).draw(in: full) }
+      renderer.fill(area)
+      renderer.cgContext.saveGState()
+      renderer.cgContext.clip(to: area)
+      lettering(low).draw(with: area, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      renderer.cgContext.restoreGState()
+    }
+  }
+
+  static func applyTone(_ tone: String, to image: UIImage) -> CGImage? {
+    guard tone != "Original", let source = image.cgImage else { return image.cgImage }
+    let size = CGSize(width: source.width, height: source.height)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+      let bounds = CGRect(origin: .zero, size: size)
+      UIColor.white.setFill()
+      ctx.fill(bounds)
+      image.draw(in: bounds)
+      if tone == "Warm" {
+        UIColor(red: 0.98, green: 0.93, blue: 0.82, alpha: 1).setFill()
+        ctx.cgContext.setBlendMode(.multiply)
+        ctx.fill(bounds)
+      } else if let filter = CIFilter(name: "CIColorInvert", parameters: [kCIInputImageKey: CIImage(cgImage: source)]),
+                let inverted = filter.outputImage?.applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: Double.pi]),
+                let dark = CIContext().createCGImage(inverted, from: inverted.extent) {
+        UIImage(cgImage: dark).draw(in: bounds)
+        UIColor.black.withAlphaComponent(0.06).setFill()
+        ctx.fill(bounds)
+      }
+    }.cgImage
+  }
+
   static func translate(_ texts: [String], with session: TranslationSession) async throws -> [String] {
     let requests = texts.enumerated().map {
       TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset))
@@ -148,7 +225,17 @@ struct ReaderTranslation: ViewModifier {
         do {
           let target = current.target
           for leaf in reader.untranslated {
-            if let image = leaf.image?.cgImage {
+            if reader.book.kind == .ebook {
+              let lines = if let image = leaf.image?.cgImage { try await PageTranslation.bubbles(image) } else { [PageTranslation.Bubble]() }
+              let paragraphs = leaf.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? lines.map(\.text) : Self.paragraphs(leaf.text)
+              let texts = try await PageTranslation.translate(paragraphs, with: session)
+              let lettered = if let image = leaf.image?.cgImage {
+                await PageTranslation.letterBook(image, paragraphs: texts, lines: lines)
+              } else { PageTranslation.plainBookPage(texts.joined(separator: "\n\n"), size: CGSize(width: 720, height: 980), font: CGFloat(reader.paper.font) * 2) }
+              guard request == current, !Task.isCancelled else { return }
+              reader.store(LibraryLeaf(id: leaf.id, image: lettered ?? leaf.image, text: texts.joined(separator: "\n\n")), of: leaf, into: target)
+            } else if let image = leaf.image?.cgImage {
               let bubbles = try await PageTranslation.bubbles(image)
               let texts = try await PageTranslation.translate(bubbles.map(\.text), with: session)
               let translated = zip(bubbles, texts).map { bubble, text in
@@ -178,14 +265,35 @@ struct ReaderTranslation: ViewModifier {
       }
   }
 
+  private static func paragraphs(_ text: String) -> [String] {
+    let blocks = text.components(separatedBy: "\n\n")
+    return blocks.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }.filter { !$0.isEmpty }
+  }
+
   private func prepare(_ current: Request) async {
     guard current.enabled, !current.loading, !reader.untranslated.isEmpty else {
       configuration = nil
       return
     }
+    configuration = nil
+    reader.translationStarted()
+    if reader.book.kind == .ebook {
+      do {
+        for leaf in reader.untranslated {
+          let translated = try await reader.onlineTranslation(leaf, target: current.target)
+          guard request == current, !Task.isCancelled else { return }
+          if let translated { reader.store(translated, of: leaf, into: current.target) }
+        }
+        if reader.untranslated.isEmpty { reader.translationEnded(nil); return }
+      } catch {
+        if request == current, !Task.isCancelled { reader.translationEnded("This page couldn’t be translated.") }
+        return
+      }
+    }
     var sample = ""
     for leaf in reader.untranslated {
-      if let image = leaf.image?.cgImage {
+      if reader.book.kind == .ebook, !leaf.text.isEmpty { sample += leaf.text }
+      else if let image = leaf.image?.cgImage {
         sample += ((try? await PageTranslation.bubbles(image)) ?? []).map(\.text).joined(separator: " ")
       } else {
         sample += leaf.text
@@ -204,10 +312,6 @@ struct ReaderTranslation: ViewModifier {
       return
     }
     reader.translationStarted()
-    if configuration?.source == source, configuration?.target == target {
-      configuration?.invalidate()
-    } else {
-      configuration = TranslationSession.Configuration(source: source, target: target)
-    }
+    configuration = TranslationSession.Configuration(source: source, target: target)
   }
 }

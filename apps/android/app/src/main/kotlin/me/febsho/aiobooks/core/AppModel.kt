@@ -24,7 +24,6 @@ sealed class Route(val title: String, val source: String? = null) {
     data object activity : Route("Activity")
     data object settings : Route("Settings")
     class settingsTopic(val topic: me.febsho.aiobooks.feature.settings.SettingsTopic) : Route(topic.title)
-    data object connections : Route("Connections")
     data object sync : Route("Sync")
     data object trackers : Route("Tracking")
     data object backup : Route("Backup and history")
@@ -35,7 +34,7 @@ sealed class Route(val title: String, val source: String? = null) {
         Route(title, source)
 }
 
-class MediaPresentation(val item: LibraryItem, val source: String? = null)
+class MediaPresentation(val item: LibraryItem, val source: String? = null, val bookmark: Bookmark? = null)
 class Entry(val tab: AppTab, val route: Route? = null, val reader: MediaPresentation? = null,
             val depth: Int = 0) {
     val key = UUID.randomUUID().toString()
@@ -96,10 +95,25 @@ class AppModel internal constructor(
     val catalog = CatalogController()
     val tracking = TrackingController()
     val saved = SavedController(this)
+    val preferences = SharedPreferences(this)
     internal val widget = ContinueWriter(app)
     internal val transfers = mutableMapOf<String, Job>()
     val fractions = mutableStateMapOf<String, Double>()
     val downloadErrors = mutableStateMapOf<String, String>()
+    var pausedDownloads by mutableStateOf(app.storage.getStringSet("pausedDownloads.$accountID", emptySet()).orEmpty().toSet())
+        private set
+    var removeFinishedDownloads by mutableStateOf(app.storage.getBoolean("removeFinished.$accountID", false))
+        private set
+
+    internal fun downloadPaused(id: String, paused: Boolean) {
+        pausedDownloads = if (paused) pausedDownloads + id else pausedDownloads - id
+        app.storage.edit().putStringSet("pausedDownloads.$accountID", pausedDownloads).apply()
+    }
+
+    fun setRemoveFinished(value: Boolean) {
+        removeFinishedDownloads = value
+        app.storage.edit().putBoolean("removeFinished.$accountID", value).apply()
+    }
     var titles by mutableStateOf(downloads.titles)
         internal set
     var positions by mutableStateOf(progress.snapshot.positions)
@@ -108,6 +122,7 @@ class AppModel internal constructor(
     var loadingLibrary by mutableStateOf(false)
     var libraryError by mutableStateOf<String?>(null)
     var offline by mutableStateOf(false)
+    var needsSignIn by mutableStateOf(false)
     var active by mutableStateOf(true)
         private set
     var category by mutableStateOf(BookKind.audio)
@@ -116,9 +131,9 @@ class AppModel internal constructor(
             .firstOrNull { it.rawValue == theme.prefs.discoveryKind } ?: BookKind.audio
     )
     var randomRequested by mutableStateOf(false)
+    var editingOverview by mutableStateOf(false)
     private var continueRequested = false
     private var receivedPositions = false
-    private var finishCheck: Job? = null
     var toast by mutableStateOf<String?>(null)
     var failure by mutableStateOf<String?>(null)
     private var revision = 0
@@ -127,8 +142,9 @@ class AppModel internal constructor(
     private var requestedTitle: String? = null
     private var goalValue by mutableIntStateOf(app.storage.getInt("aio.goal.$accountID", 30))
     var goal: Int
-        get() = goalValue
+        get() = preferences.value<DailyGoal>("goal")?.minutes ?: goalValue
         set(value) {
+            preferences.put("goal", DailyGoal(value))
             goalValue = value
             app.storage.edit().putInt("aio.goal.$accountID", value).apply()
         }
@@ -155,7 +171,7 @@ class AppModel internal constructor(
 
     fun signOut() = finish(logout = true)
     fun leave() = finish()
-    private fun finish(logout: Boolean = false, expired: Boolean = false) {
+    private fun finish(logout: Boolean = false) {
         if (!active) return
         router.media = null
         playback.stop()
@@ -164,11 +180,12 @@ class AppModel internal constructor(
         active = false
         cancelDownloads()
         covers.cancelPending()
-        session.finish(this, logout, expired)
+        session.finish(this, logout)
     }
     fun expired(error: Throwable): Boolean {
         if (error !is ClientError.unauthorized) return false
-        finish(expired = true)
+        offline = true
+        needsSignIn = true
         return true
     }
     fun report(error: Throwable) {
@@ -176,7 +193,7 @@ class AppModel internal constructor(
     }
 
     suspend fun refreshLibrary() {
-        if (!active) return
+        if (!active || needsSignIn || !session.connected) return
         val request = ++revision
         loadingLibrary = true
         libraryError = null
@@ -187,7 +204,10 @@ class AppModel internal constructor(
             library = items
             val wasOffline = offline
             offline = false
-            if (wasOffline) scope.launch { saved.start() }
+            if (wasOffline) scope.launch {
+                preferences.sync()
+                saved.start()
+            }
             updateDownloads(items)
             if (!active || request != revision) return
             resumeDownloads()
@@ -220,7 +240,6 @@ class AppModel internal constructor(
     fun refreshPositions() {
         positions = progress.snapshot.positions
         if (active && libraryReady) widget.update(this)
-        if (active && finishCheck?.isActive != true) finishCheck = scope.launch { saved.checkFinishes() }
     }
 
     suspend fun pullPositions() {
@@ -319,19 +338,24 @@ class AppModel internal constructor(
         }
     }
 
-    fun open(item: LibraryItem, source: String? = null) {
+    fun openBookmark(item: LibraryItem, mark: Bookmark) = open(item, bookmark = mark)
+
+    fun open(item: LibraryItem, source: String? = null, bookmark: Bookmark? = null) {
         if (!active || router.media != null) return
         if (offline && local(item.id) == null) {
             toast = "This title isn’t downloaded. Connect to download it."
             return
         }
         category = item.kind
-        if (item.kind == BookKind.audio) playback.start(item)
+        if (item.kind == BookKind.audio) {
+            playback.start(item)
+            bookmark?.takeIf { it.file in item.files.indices }?.let { playback.seek(PlaybackLocation(it.file, it.page.toDouble())) }
+        }
         else {
             playback.pause()
             playback.preferReading()
         }
-        router.media = MediaPresentation(item, source)
+        router.media = MediaPresentation(item, source, bookmark)
     }
 
     suspend fun openLibrary(folder: String) {

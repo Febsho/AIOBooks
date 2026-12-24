@@ -211,6 +211,7 @@ struct CoverView: View {
   var natural = false
   var illuminate = false
   var pixelLimit = 800
+  var fixedRatio: CGFloat? = nil
   @State private var tones: [Color] = []
   @Environment(AppModel.self) private var model
   @Environment(\.coverNamespace) private var zoom
@@ -261,7 +262,7 @@ struct CoverView: View {
         ], startPoint: .topLeading, endPoint: .bottomTrailing)
     )
     .aspectRatio(
-      size.map { $0.width / $0.height } ?? (kind == .audio ? 1 : 0.68), contentMode: .fit
+      fixedRatio ?? size.map { $0.width / $0.height } ?? (kind == .audio ? 1 : 0.68), contentMode: .fit
     )
     .overlay {
       if let loaded, loaded.0 == path {

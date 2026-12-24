@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AudioPlayerView: View {
   let item: LibraryItem
+  var initialBookmark: Bookmark? = nil
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @Environment(\.reducedMotion) private var reduce
@@ -12,13 +13,16 @@ struct AudioPlayerView: View {
   @State private var club: ClubSheet?
   @State private var chapters = false
   @State private var details = false
+  @State private var expanded = false
+  @State private var note: String?
+  @State private var noteID = UUID()
   @Environment(Theme.self) private var theme
   @AppStorage("aio.volume") private var volume = 1.0
 
   private var p: PlaybackController { model.playback }
   var body: some View {
     GeometryReader { geo in
-      let width = min(460, geo.size.width - 56, max(132, geo.size.height - 448))
+      let width = min(460, geo.size.width - 56, max(132, geo.size.height - 476))
       ScrollView {
         VStack(spacing: 14) {
           if p.recovery != nil {
@@ -40,10 +44,9 @@ struct AudioPlayerView: View {
             .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
             .padding(.bottom, 8)
           metadata
-          ChapterPosition(p: p, chapters: $chapters)
           HStack {
             Spacer()
-            Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward") { p.seek(-p.skip) }
+            Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward.\(Int(p.skip))") { p.seek(-p.skip) }
               .frame(minWidth: 44, minHeight: 44)
             Spacer()
             PlayPause(p: p).font(.system(size: 48)).frame(width: 68, height: 66)
@@ -61,11 +64,37 @@ struct AudioPlayerView: View {
           // The recovery and download controls inside use system button styles.
           SwitchFormatButton(item: item)
           if !p.status.isEmpty { Text(p.status).font(.caption).accessibilityAddTraits(.updatesFrequently) }
+          if p.status == "Finished" || p.status == "Sleep timer ended" {
+            if let next = p.nextTitle {
+              Button("Up next: \(next.title)", systemImage: "arrow.right.circle") {
+                model.requestTitle(ContinueWriter.token(account: model.accountID, id: next.id))
+              }.buttonStyle(.glass)
+            } else if let next = p.nextCatalogBook {
+              Button("Up next: \(next.title)", systemImage: "arrow.right.circle") {
+                model.requestCatalogBook(next)
+              }.buttonStyle(.glass)
+            }
+          }
           if let error = model.downloadErrors[item.id] { Text(error).font(.caption) }
         }
         .padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 12)
         .frame(maxWidth: 540, minHeight: geo.size.height).frame(maxWidth: .infinity)
       }.scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 2) {
+          VStack(spacing: 3) {
+            if let note { BookmarkNote(note: note) }
+            TimelineHandle(expanded: $expanded)
+            if expanded { AudioTimelinePanel(player: p, jump: jump) }
+            ChapterPosition(p: p, chapters: $chapters, jump: jump)
+          }.padding(.horizontal, 12).padding(.bottom, 4)
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+              let delta = value.translation.height
+              guard abs(delta) > abs(value.translation.width), !expanded || value.startLocation.y < 48 else { return }
+              withAnimation(reduce ? nil : .spring(duration: 0.37)) { expanded = delta < 0 }
+            })
+            .glassEffect(.regular.tint(Color.black.opacity(0.35)), in: .rect(cornerRadius: 22))
+            .frame(maxWidth: 540).padding(.horizontal, 12)
+        }
     }
     .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
     .background {
@@ -78,6 +107,17 @@ struct AudioPlayerView: View {
           }.clipped()
         }
       }.ignoresSafeArea()
+    }
+    .background { SleepShake(enabled: p.timer != 0 || p.recovery != nil, action: p.extendSleep) }
+    .onAppear { if let initialBookmark { note = initialBookmark.text; noteID = UUID() } }
+    .task(id: noteID) {
+      guard note != nil else { return }
+      do { try await Task.sleep(for: .seconds(4)) } catch { return }
+      note = nil
+    }
+    .onChange(of: model.settings.values.entries["title." + item.id]) {
+      let prefs: TitlePreferences? = model.settings.values.get("title." + item.id)
+      p.applySpeed(prefs?.speed ?? Double(Preferences.load().speed) ?? 1)
     }
     .accessibilityAction(.escape) { dismiss() }
     .sheet(item: $club) { sheet in
@@ -101,6 +141,12 @@ struct AudioPlayerView: View {
     }
   }
 
+  private func jump(_ mark: Bookmark) {
+    p.jump(mark)
+    note = mark.text
+    noteID = UUID()
+  }
+
   private var rewindChoices: some View {
     ForEach([5, 10, 15], id: \.self) { minutes in
       Button("−\(minutes) min") { p.recover(minutesBack: minutes) }
@@ -122,6 +168,7 @@ struct AudioPlayerView: View {
           club = ClubSheet(position: .audio(p))
         }
         Button("Book details", systemImage: "info.circle") { details = true }
+        FinishTitleButton(item: item)
         DownloadActions(item: item)
         if p.sections > 1 {
           Button("Chapters", systemImage: "list.bullet") { chapters = true }
@@ -156,7 +203,7 @@ struct AudioPlayerView: View {
           Picker("Sleep timer", selection: Binding(get: { p.timer }, set: p.sleep)) {
             Text("Off").tag(0)
             ForEach([10, 15, 20, 30, 45, 60], id: \.self) { n in Text("\(n) min").tag(n) }
-            Text("End of track").tag(-1)
+            Text("End of chapter").tag(-1)
           }
         } label: {
           Image(systemName: p.timer == 0 ? "moon" : "moon.fill").frame(height: 44)
@@ -168,9 +215,12 @@ struct AudioPlayerView: View {
             TimelineView(.periodic(from: .now, by: 1)) { time in
               Text(libraryTime(end.timeIntervalSince(time.date)))
             }
-          case .endOfTrack: Text(libraryTime(p.duration - p.location.seconds))
+          case .endOfTrack: Text(libraryTime(p.sleepRemaining))
           }
         }.font(.caption2.monospacedDigit())
+        if p.timer != 0 || p.recovery != nil {
+          Button("Extend 5 min", action: p.extendSleep).font(.caption2).buttonStyle(.glass)
+        }
       }.frame(maxWidth: .infinity)
       if p.sections > 1 {
         Button("Chapters", systemImage: "list.bullet") { chapters = true }
@@ -311,6 +361,8 @@ private struct EditionPicker: View {
 private struct ChapterPosition: View {
   let p: PlaybackController
   @Binding var chapters: Bool
+  let jump: (Bookmark) -> Void
+  @Environment(AppModel.self) private var model
   @State private var preview: Double?
   var body: some View {
     let timeline = p.state.timeline
@@ -325,6 +377,9 @@ private struct ChapterPosition: View {
           self.preview = nil
         }
       }.disabled(length <= 0)
+        .overlay {
+          if length > 0 { TimelineRailMarkers(markers: markers(length: length), inset: 0, ticks: false) }
+        }
         .onChange(of: length) { preview = nil }
       HStack {
         Text(libraryTime(t))
@@ -347,6 +402,24 @@ private struct ChapterPosition: View {
       }
     }
   }
+  private func markers(length: Double) -> [TimelineMarker] {
+    let timeline = p.state.timeline
+    let chapters = timeline?.chapters ?? []
+    let stride = max(1, chapters.count / 40)
+    let ticks = chapters.enumerated().filter { $0.offset > 0 && $0.offset.isMultiple(of: stride) }.map { i, chapter in
+      TimelineMarker(id: "chapter-\(i)", fraction: chapter.start / length,
+        label: p.title(i), note: nil, action: { p.jump(i) })
+    }
+    guard let item = p.current else { return ticks }
+    return ticks + model.account.bookmarks.bookmarks(of: item.id).compactMap { mark in
+      guard timeline != nil || mark.file == p.location.file else { return nil }
+      let position = PlaybackLocation(file: mark.file, seconds: Double(mark.page))
+      let fraction = (timeline?.elapsed(at: position) ?? position.seconds) / length
+      return TimelineMarker(id: mark.id, fraction: fraction, label: mark.label,
+                            note: mark.text, action: { jump(mark) })
+    }
+  }
+
 }
 
 private struct PlayerRail: View {
@@ -405,7 +478,7 @@ private struct PlayPause: View {
 private struct ForwardButton: View {
   let p: PlaybackController
   var body: some View {
-    Button("Forward \(Int(p.skip)) seconds", systemImage: "goforward") { p.seek(p.skip) }
+    Button("Forward \(Int(p.skip)) seconds", systemImage: "goforward.\(Int(p.skip))") { p.seek(p.skip) }
       .frame(minWidth: 44, minHeight: 44)
   }
 }

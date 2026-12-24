@@ -111,6 +111,7 @@ struct PanelExport: View {
   @State private var panels = [ComicPanel]()
   @State private var source: CGImage?
   @State private var empty = false
+  @State private var allowsEmpty = false
   @State private var message = ""
 
   init(reader: LibraryPages) {
@@ -135,7 +136,7 @@ struct PanelExport: View {
             }
           }
           let box = panels.indices.contains(index) ? panels[index] : nil
-          PanelPreview(source: source, panel: box, empty: $empty).id("\(page)/\(index)")
+          PanelPreview(source: source, panel: box, empty: $empty, allowsEmpty: allowsEmpty).id("\(page)/\(index)")
         } else if message.isEmpty { ProgressView("Preparing panel…") }
         else { Text(message) }
       }
@@ -147,13 +148,19 @@ struct PanelExport: View {
         source = nil
         message = ""
         do {
-          guard let leaf = reader.visible.first(where: { $0.id == page }), let image = leaf.image
-          else { throw ClientError.invalidResponse }
-          let found = reader.paper.guided ? reader.panels : await PanelPage.detect(image, rtl: reader.paper.rtl)
-          try Task.checkCancellation()
           let full = try await reader.exportPage(page)
+          let leaf = reader.visible.first(where: { $0.id == page })
+          let art = reader.book.kind != .ebook || (leaf?.image != nil
+            && (leaf?.text.split(whereSeparator: \.isWhitespace).count ?? 0) < 20)
+          allowsEmpty = art
+          if !art { empty = false }
+          let found = if !art { [ComicPanel]() }
+            else if reader.paper.guided && page == reader.page { reader.panels }
+            else if let untoned = reader.visible.first(where: { $0.id == page })?.image {
+            await PanelPage.detect(untoned, rtl: reader.paper.rtl)
+          } else { [ComicPanel]() }
           try Task.checkCancellation()
-          if !reader.paper.guided { index = 0 }
+          if !reader.paper.guided { index = -1 }
           panels = found
           source = full
         } catch { if !Task.isCancelled { message = "Couldn’t load the full page." } }
@@ -166,6 +173,7 @@ private struct PanelPreview: View {
   let source: CGImage
   let panel: ComicPanel?
   @Binding var empty: Bool
+  var allowsEmpty: Bool
   @State private var original: CGImage?
   @State private var edited: UIImage?
   @State private var message = ""
@@ -179,10 +187,10 @@ private struct PanelPreview: View {
         Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: .infinity)
       } else if message.isEmpty { ProgressView("Recognizing text…") }
       if !message.isEmpty { Text(message).font(.footnote) }
-      Toggle("Empty speech bubbles", isOn: $empty).disabled(saving)
+      if allowsEmpty { Toggle("Empty speech bubbles", isOn: $empty).disabled(saving) }
       if let image {
         HStack {
-          Button("Save panel", systemImage: "square.and.arrow.down") {
+          Button("Save", systemImage: "square.and.arrow.down") {
             saving = true
             Task {
               defer { saving = false }
@@ -203,8 +211,9 @@ private struct PanelPreview: View {
               } catch { message = "Couldn’t save to Photos." }
             }
           }
-          Button("Share panel", systemImage: "square.and.arrow.up") { sharing = true }
-            .sheet(isPresented: $sharing) { PanelShare(image: image) }
+          Button("Share", systemImage: "square.and.arrow.up") { sharing = true }
+            .sheet(isPresented: $sharing) { PanelShare(image: image).preferredColorScheme(.dark) }
+          Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.image = image; message = "Copied." }
         }.buttonStyle(.bordered).disabled(saving)
       }
     }

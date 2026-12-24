@@ -31,7 +31,14 @@ fun AppModel.owned(book: Book): LibraryItem? {
 }
 
 class SavedController(private val model: AppModel) {
-    var state by mutableStateOf<SavedState?>(null)
+    private val cacheKey = "saved.state.${model.accountID}"
+    private val pendingKey = "saved.pending.${model.accountID}"
+    private var pending by mutableStateOf(runCatching {
+        kitJson.decodeFromString<Map<String, FinishedTitle?>>(model.app.storage.getString(pendingKey, null) ?: "{}")
+    }.getOrDefault(emptyMap()))
+    var state by mutableStateOf(runCatching {
+        model.app.storage.getString(cacheKey, null)?.let { kitJson.decodeFromString<SavedState>(it) }
+    }.getOrNull())
         private set
     var news by mutableStateOf<List<Book>>(emptyList())
         private set
@@ -53,12 +60,19 @@ class SavedController(private val model: AppModel) {
         (!model.theme.prefs.hideOwned || model.owned(book) == null) &&
         (language.isEmpty() || book.lang.isEmpty() || book.lang == language)
 
-    val finishedThisYear: Int
+    private val finished: Map<String, FinishedTitle> get() =
+        (state?.finished.orEmpty().associateBy { it.key } + pending).mapNotNull { (key, value) ->
+            value?.let { key to it }
+        }.toMap()
+    val yearlyFinishes: List<FinishedTitle>
         get() {
             val zone = ZoneId.systemDefault()
             val year = Year.now(zone).value
-            return state?.finished.orEmpty().count { Instant.ofEpochMilli(it.at).atZone(zone).year == year }
+            return finished.values.filter { Instant.ofEpochMilli(it.at).atZone(zone).year == year }.sortedByDescending { it.at }
         }
+
+    val finishedCount get() = finished.size
+    val finishedThisYear get() = yearlyFinishes.size
 
     private suspend fun update(action: String, interactive: Boolean = false, fields: JsonObjectBuilder.() -> Unit = {}): Boolean {
         if (unsupported) return false
@@ -67,14 +81,15 @@ class SavedController(private val model: AppModel) {
             return false
         }
         return try {
-            state = model.client.saved(action, fields)
+            val next = model.client.saved(action, fields)
+            state = next
+            model.app.storage.edit().putString(cacheKey, kitJson.encodeToString(SavedState.serializer(), next)).apply()
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: ClientError.http) {
             if (e.status == 404) {
                 unsupported = true
-                state = null
                 news = emptyList()
             } else if (interactive) model.report(e)
             false
@@ -86,10 +101,10 @@ class SavedController(private val model: AppModel) {
 
     suspend fun start() {
         lock.withLock {
-            if (state == null && !update("get")) return
+            if (!update("get")) return
         }
         AuthorNewsWorker.schedule(model)
-        checkFinishes()
+        syncFinishes()
         refreshNews()
     }
 
@@ -151,24 +166,58 @@ class SavedController(private val model: AppModel) {
         model.scope.launch { lock.withLock { update(action, interactive = true, fields = fields) } }
     }
 
-    suspend fun checkFinishes() {
-        if (state == null || model.offline || !model.active) return
+    fun isFinished(item: LibraryItem) = finishKey(item.title, item.author) in finished
+
+    /** Finished and not started again since: a title that is being repeated belongs to "Continue" once more. */
+    fun isSetAside(item: LibraryItem): Boolean {
+        val entry = finished[finishKey(item.title, item.author)] ?: return false
+        val mark = model.positions[item.id] ?: return true
+        return mark.reset == true || mark.done >= .95 || mark.at < entry.at + 60_000
+    }
+
+    fun mark(item: LibraryItem, done: Boolean) {
+        val key = finishKey(item.title, item.author)
+        if (item.title.isBlank() || key.length > 2048 || isFinished(item) == done) return
+        queue(key, if (done) FinishedTitle(key, item.title, item.author, item.kind, System.currentTimeMillis()) else null)
+        if (done && model.removeFinishedDownloads && model.local(item.id) != null) model.removeDownload(item.id, keepCurrent = true)
+    }
+
+    fun unfinish(entry: FinishedTitle) = queue(entry.key, null)
+
+    private fun queue(key: String, entry: FinishedTitle?) {
+        persistPending(pending + (key to entry))
+        model.widget.update(model)
+        model.scope.launch { syncFinishes() }
+    }
+
+    private fun persistPending(next: Map<String, FinishedTitle?>) {
+        pending = next
+        model.app.storage.edit().putString(pendingKey, kitJson.encodeToString(next)).apply()
+    }
+
+    suspend fun syncFinishes() {
+        if (model.offline || !model.active || unsupported) return
         lock.withLock {
-            val known = state?.finished.orEmpty().mapTo(hashSetOf()) { identityPart(it.key) }
-            for (item in model.library) {
-                val position = model.positions[item.id] ?: continue
-                if (position.reset == true || position.done < .98) continue
-                val key = finishKey(item.title, item.author)
-                if (key in known || item.title.isBlank() || key.length > 2048) continue
-                if (!update("finish") {
-                        put("key", key)
-                        put("title", item.title)
-                        put("author", item.author)
-                        put("kind", item.kind.rawValue)
-                        put("at", position.at.takeIf { it > 0 } ?: System.currentTimeMillis())
-                    }) break
-                known.add(key)
+            for ((key, entry) in pending) {
+                val sent = update(if (entry == null) "unfinish" else "finish") {
+                    put("key", key)
+                    if (entry != null) {
+                        put("title", entry.title)
+                        put("author", entry.author)
+                        put("kind", entry.kind.rawValue)
+                        put("at", entry.at)
+                    }
+                }
+                if (!sent) break
+                if (pending[key] == entry) persistPending(pending - key)
             }
         }
+    }
+}
+
+fun AppModel.finishAction(item: LibraryItem): me.febsho.aiobooks.design.BookAction {
+    val finished = saved.isFinished(item)
+    return me.febsho.aiobooks.design.BookAction(if (finished) "Mark as not finished" else "Mark as finished") {
+        saved.mark(item, !finished)
     }
 }

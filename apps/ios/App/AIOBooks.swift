@@ -6,6 +6,7 @@ import SwiftUI
   @State private var session = Session()
   @State private var theme = Theme()
   var body: some Scene {
+    let _ = WidgetPlaybackRequest.shared.session = session
     WindowGroup { RootView().environment(session).environment(theme) }
       .backgroundTask(.appRefresh(SavedLibrary.refreshID)) {
         await session.restore()
@@ -51,6 +52,7 @@ struct RootView: View {
   var body: some View {
     let calm = reduce || theme.prefs.motion == "reduced"
     let canvas = theme.background(.dark)
+    let accent = theme.accent(session.model?.category ?? .audio)
     ZStack {
       canvas.ignoresSafeArea()
       if let model = session.model {
@@ -66,12 +68,28 @@ struct RootView: View {
     .preferredColorScheme(.dark)
     .environment(\.canvasColor, canvas)
     .environment(\.reducedMotion, calm)
-    .tint(theme.accent(session.model?.category ?? .audio))
-    .environment(\.accent, theme.accent(session.model?.category ?? .audio))
+    .tint(accent)
+    .environment(\.accent, accent)
+    .animation(calm ? nil : .spring(duration: 0.45), value: theme.artworkAccent?.color)
+    .task(id: [session.model?.accountID, session.model?.accentArtwork]) {
+      guard let model = session.model, let path = model.accentArtwork, !path.isEmpty else {
+        theme.artworkAccent = nil
+        return
+      }
+      let image = try? await CatalogArtwork.image(path, alternate: "", client: model.client, covers: model.covers, limit: 280)
+      let colors = if let image { await model.covers.palette(image: image) } else { [CatalogCoverColor]() }
+      if !Task.isCancelled {
+        theme.artworkAccent = colors.first?.readableOnDark
+      }
+    }
     .animation(calm ? nil : .smooth, value: session.model?.accountID)
     .onOpenURL { url in
       if url.isFileURL, url.pathExtension.lowercased() == "aioclub" {
         incomingClub = url
+        return
+      }
+      if url.scheme == "aiobooks", url.host == "library" {
+        session.model?.router.showLibrary()
         return
       }
       guard url.scheme == "aiobooks", url.host == "continue",
@@ -96,10 +114,21 @@ struct RootView: View {
       Task { await model.account.sync(model) }
       guard phase == .active else { return }
       Task {
+        if model.offline && !model.needsSignIn { await model.refreshLibrary() }
+        await model.settings.sync(model)
+        if !model.offline { _ = try? await model.client.validateSession() }
         await model.saved.load(model)
         await model.saved.authorNews(model)
         if model.saved.state?.authors.isEmpty == false { await SavedLibrary.scheduleRefresh() }
       }
+    }
+    .alert("Sign in again", isPresented: Bindable(session).showingReauthentication) {
+      SecureField("Password", text: Bindable(session).password)
+      Button("Sign in") { Task { await session.reauthenticate() } }
+      Button("Cancel", role: .cancel) { session.password = "" }
+    } message: { Text(session.reauthenticationError ?? session.model?.username ?? "") }
+    .onChange(of: session.reauthenticationError) { _, error in
+      if error != nil { session.showingReauthentication = true }
     }
     .task { await session.restore() }
     .modifier(UpdateOffer())
@@ -136,14 +165,22 @@ struct Shell: View {
     .miniPlayer(enabled: model.playback.accessory != nil)
     .environment(\.effectsPaused, router.media != nil || model.failure != nil)
     .sheet(item: presentation(audio: true), onDismiss: openPendingMedia) { media in
-      AudioPlayerView(item: media.item)
+      AudioPlayerView(item: media.item, initialBookmark: media.bookmark).bookZoom(media.source, in: zoom, reduce: reduce)
         .presentationDragIndicator(.visible)
         .presentationBackground(.clear)
     }
     .fullScreenCover(item: presentation(audio: false), onDismiss: openPendingMedia) { media in
-      ReaderView(item: media.item).bookZoom(media.source, in: zoom, reduce: reduce)
+      ReaderView(item: media.item, bookmark: media.bookmark).bookZoom(media.source, in: zoom, reduce: reduce)
     }
     .environment(\.coverNamespace, zoom)
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if model.needsSignIn && session.connected {
+        Button("Sign in again", systemImage: "person.crop.circle.badge.exclamationmark") {
+          session.reauthenticationError = nil
+          session.showingReauthentication = true
+        }.font(.caption).buttonStyle(.glass)
+      }
+    }
     .overlay(alignment: .top) {
       if let toast = model.toast {
         Text(toast).font(.bookCaption).padding().glassEffect().padding()
@@ -164,6 +201,7 @@ struct Shell: View {
     }
   }
   private func openPendingMedia() {
+    model.removeFinishedDownloadsIfIdle()
     model.openRequestedTitle()
     model.continueListeningIfReady()
   }
@@ -186,8 +224,10 @@ struct Shell: View {
         .pauseEffects(!(router.paths[tab] ?? []).isEmpty)
         .navigationTitle(tab == .overview ? "" : tab.rawValue)
         .toolbar {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button("Activity", systemImage: "arrow.down.circle") { router.push(.activity) }
+          if tab == .library {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("Activity", systemImage: "arrow.down.circle") { router.push(.activity) }
+            }
           }
           ToolbarItem(placement: .topBarTrailing) {
             Menu {
@@ -200,7 +240,6 @@ struct Shell: View {
                 Button("Profiles", systemImage: "person.2") { router.push(.profiles) }
               }
               Button("Settings", systemImage: "gearshape") { router.push(.settings) }
-              Button("Connections", systemImage: "network") { router.push(.connections) }
               Button(
                 "Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive
               ) { model.signOut() }
@@ -216,7 +255,10 @@ struct Shell: View {
             case .activity: ActivityView()
             case .settings: SettingsView()
             case .settingsTopic(let topic): SettingsTopicView(topic: topic)
-            case .connections: ConnectionsView()
+            case .author(let name): AuthorView(name: name)
+            case .finished: FinishedTitlesView()
+            case .collection(let id): CollectionView(id: id)
+            case .downloads: DownloadsManager()
             case .sync: SyncView()
             case .trackers: TrackersView()
             case .backup: BackupView()

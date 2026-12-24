@@ -21,8 +21,9 @@ import java.util.Date
 
 /** Several bookmarks for each title, each with its own note. */
 @Composable
-fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bookmark) -> Unit, onDismiss: () -> Unit) {
-    var editing by remember { mutableStateOf<Bookmark?>(null) }
+fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bookmark) -> Unit,
+                  allowAdd: Boolean = true, startEditing: Boolean = false, onDismiss: () -> Unit) {
+    var editing by remember { mutableStateOf(draft.takeIf { startEditing && allowAdd }) }
     val bookmarks = model.account.bookmarks.bookmarks(item.id)
     val dates = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     BookSheet(onDismiss) {
@@ -48,12 +49,13 @@ fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bo
                         }
                     }
                 }
-            } else FormSection {
-                FormRow("Add bookmark on this page", icon = Icons.Default.BookmarkAdd, chevron = false, divider = false,
+            } else if (allowAdd) FormSection {
+                FormRow(if (item.kind == BookKind.audio) "Add bookmark at this time" else "Add bookmark on this page", icon = Icons.Default.BookmarkAdd, chevron = false, divider = false,
                     onClick = { editing = draft })
             }
             if (bookmarks.isEmpty()) Box(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
-                Secondary("No bookmarks yet. Add as many as you like, each with its own note. They appear on all your devices.")
+                Secondary(if (allowAdd) "No bookmarks yet. Add a bookmark with a note to sync it across your devices."
+                    else "No bookmarks yet. Open the title to add one.")
             } else FormSection(footer = "Swipe a bookmark to edit or delete it.") {
                 bookmarks.forEach { mark ->
                     key(mark.id) {

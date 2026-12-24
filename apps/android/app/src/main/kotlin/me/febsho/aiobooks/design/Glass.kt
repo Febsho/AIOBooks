@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -26,15 +27,28 @@ import com.kyant.backdrop.shadow.Shadow
 
 private val LocalGlass = compositionLocalOf<Backdrop?> { null }
 
-// Keep the reader of a graphics layer outside its recording subtree.
+@Composable
+internal fun rememberGlassBackdrop(): Backdrop? {
+    if (android.os.Build.VERSION.SDK_INT < 33 || LocalReducedTransparency.current ||
+        !androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated) return null
+    return rememberLayerBackdrop()
+}
+
+internal fun Modifier.recordGlass(backdrop: Backdrop?) =
+    if (backdrop is LayerBackdrop) layerBackdrop(backdrop) else this
+
+@Composable
+internal fun GlassBackdrop(backdrop: Backdrop?, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalGlass provides backdrop, content = content)
+
+// Draw the sampling surfaces outside the recorded subtree so they never sample themselves.
 @Composable
 fun GlassHost(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit,
     overlay: @Composable BoxScope.() -> Unit) {
-    val layer = rememberLayerBackdrop()
-    val opaque = LocalReducedTransparency.current
+    val layer = rememberGlassBackdrop()
     Box(modifier) {
-        Box(if (opaque) Modifier else Modifier.layerBackdrop(layer), content = content)
-        CompositionLocalProvider(LocalGlass provides layer) { overlay() }
+        Box(Modifier.recordGlass(layer), content = content)
+        GlassBackdrop(layer) { overlay() }
     }
 }
 
@@ -42,29 +56,53 @@ val LocalInCapsule = compositionLocalOf { false }
 
 @Composable
 fun GlassSurface(modifier: Modifier = Modifier, shape: CornerBasedShape = CircleShape,
-    tint: Color = Color.Transparent, glow: Float = 0f, content: @Composable BoxScope.() -> Unit) {
-    val canvas = LocalCanvasColor.current
-    val backdrop = LocalGlass.current ?: rememberCanvasBackdrop { drawRect(canvas) }
-    val base = Color(0xff39393e)
+    tint: Color = Color.Transparent, glow: Float = 0f, refract: Boolean = true,
+    content: @Composable BoxScope.() -> Unit) {
+    val opaque = LocalReducedTransparency.current
+    val backdrop = LocalGlass.current?.takeIf { refract && !opaque }
+    val dark = Color(0xff24242b)
     val shine = glow.coerceIn(0f, 1f)
-    val surface = if (LocalReducedTransparency.current) {
-        Modifier.shadow(5.dp, shape).background(tint.compositeOver(base), shape)
-            .background(Color.White.copy(alpha = shine * .12f), shape)
-            .border(.5.dp, Color.White.copy(alpha = .24f), shape)
+    val staticRim = remember {
+        Brush.linearGradient(0f to Color.White.copy(alpha = .46f), .31f to Color.White.copy(alpha = .12f),
+            .67f to Color.White.copy(alpha = .09f), 1f to Color.White.copy(alpha = .34f))
+    }
+    val surface = if (backdrop == null) {
+        Modifier.shadow(if (refract) 5.dp else 0.dp, shape)
+            .background(tint.compositeOver(if (opaque) dark else Color(0xee27272e)), shape)
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = .09f + shine * .17f),
+                Color.Transparent, Color.Black.copy(alpha = .12f))), shape)
+            .border(.75.dp, staticRim, shape)
     } else Modifier.drawBackdrop(backdrop, shape = { shape }, effects = {
-        vibrancy()
-        blur(12.dp.toPx())
-        lens(10.dp.toPx(), (12 + 6 * shine).dp.toPx(), depthEffect = true, chromaticAberration = true)
-    }, highlight = { Highlight(width = (.35f + shine * .4f).dp) },
-        shadow = { Shadow(14.dp, color = Color.Black.copy(alpha = .26f)) },
+        // Backdrop builds a RenderEffect chain and uses its AGSL lens for the rim displacement.
+        blur(9.dp.toPx())
+        lens(8.dp.toPx(), 12.dp.toPx(), depthEffect = true, chromaticAberration = true)
+    }, highlight = { Highlight(width = .8.dp) },
+        shadow = { Shadow(9.dp, color = Color.Black.copy(alpha = .33f)) },
         onDrawSurface = {
-            drawRect(base.copy(alpha = .56f))
+            drawRect(dark.copy(alpha = .74f))
             drawRect(tint)
-            drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = .09f), Color.Transparent)))
-            if (shine > 0) drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = .32f * shine),
-                Color.Transparent), radius = size.maxDimension * .65f))
-        })
+            drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = .17f), .44f to Color.Transparent,
+                1f to Color.Black.copy(alpha = .20f)))
+            if (shine > 0) drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = .29f * shine),
+                Color.Transparent), center = Offset(size.width * .32f, 0f), radius = size.maxDimension * .65f))
+        }).border(.65.dp, staticRim, shape)
     Box(modifier.then(surface).clip(shape), contentAlignment = Alignment.Center, content = content)
+}
+
+@Composable
+internal fun GlassWindow() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val reduced = LocalReducedTransparency.current
+    val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+    DisposableEffect(window, reduced) {
+        if (window != null && !reduced) {
+            val attributes = window.attributes
+            attributes.blurBehindRadius = 20
+            window.attributes = attributes
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        }
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND) }
+    }
 }
 
 @Composable
@@ -74,10 +112,10 @@ fun GlassButton(onClick: () -> Unit, modifier: Modifier = Modifier, prominent: B
     content: @Composable RowScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val p = animated(if (pressed) 1f else 0f, Motion.spring(.28f, .22f))
+    val p = if (LocalReducedMotion.current) 0f else animated(if (pressed) 1f else 0f, Motion.spring(.28f, .22f))
     GlassSurface(modifier.graphicsLayer {
-        scaleX = 1 + .045f * p
-        scaleY = 1 - .085f * p
+        scaleX = 1 - .035f * p
+        scaleY = 1 - .065f * p
         alpha = if (enabled) 1f else .45f
     }.clip(CircleShape).clickable(interaction, null, enabled, role = Role.Button, onClick = onClick),
         tint = if (prominent) tint.copy(alpha = .91f) else Color.Transparent, glow = p) {

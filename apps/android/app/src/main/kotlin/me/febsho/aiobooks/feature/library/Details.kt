@@ -1,6 +1,7 @@
 package me.febsho.aiobooks.feature.library
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -12,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.feature.explore.ExploreLinks
+import me.febsho.aiobooks.feature.explore.ExploreMode
+import me.febsho.aiobooks.feature.explore.exploreRoute
 import me.febsho.aiobooks.kit.*
 import me.febsho.aiobooks.shell.*
 
@@ -29,10 +32,17 @@ fun BookDetails(model: AppModel, item: LibraryItem, onDismiss: () -> Unit) {
             model.Cover(item.cover, item.title, item.author, item.kind,
                 Modifier.width(200.dp).align(Alignment.CenterHorizontally))
             Heading(item.title)
-            if (item.author.isNotEmpty()) Secondary(item.author)
+            item.author.split(',').map(String::trim).filter(String::isNotBlank).forEach { author ->
+                Text(author, Modifier.clickable {
+                    onDismiss()
+                    model.router.push(exploreRoute(model, author, ExploreMode.Author))
+                }, color = LocalAccent.current)
+            }
             if (model.router.media == null) GlassButton({ onDismiss(); model.open(item) }, prominent = true) {
                 Text(if (item.kind == BookKind.audio) "Play" else "Read")
             }
+            val action = model.finishAction(item)
+            GlassButton(action.perform) { Text(action.title) }
             SwitchFormatButton(model, item)
             metadata["description"]?.let { Text(it) }
             (item.facets + metadata.filterKeys { it !in listOf("description", "title", "author") })

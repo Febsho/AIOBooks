@@ -1,4 +1,5 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="180dp" android:minHeight="110dp" android:targetCellWidth="4" android:targetCellHeight="2"
-    android:resizeMode="horizontal|vertical" android:initialLayout="@layout/glance_default_loading_layout"
-    android:updatePeriodMillis="0" />
+    android:description="@string/continue_reading_widget_description" android:minWidth="235dp" android:minHeight="110dp" android:minResizeWidth="110dp" android:minResizeHeight="60dp"
+    android:targetCellWidth="3" android:targetCellHeight="2" android:resizeMode="horizontal|vertical"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:previewLayout="@layout/reading_widget_preview" android:updatePeriodMillis="0" />

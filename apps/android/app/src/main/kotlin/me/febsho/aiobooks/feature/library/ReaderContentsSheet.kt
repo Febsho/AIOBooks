@@ -17,9 +17,11 @@ import me.febsho.aiobooks.shell.*
 
 /** Chapter starts of the open file, from the archive's own navigation or from page headings. */
 @Stable
-class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int) {
+class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int, private val layout: String? = null) {
     private val ext = item.files.getOrNull(file)?.ext.orEmpty().lowercase().trim('.')
     var starts by mutableStateOf<Map<Int, String>>(emptyMap())
+        private set
+    var levels by mutableStateOf<Map<Int, Int>>(emptyMap())
         private set
     var indexing by mutableStateOf(false)
         private set
@@ -29,17 +31,36 @@ class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int) {
         private set
     private var contents = ReaderContents()
     private var archived = false
+    private var serverContents = false
 
     val showFiles = item.files.size > 1 || item.files.firstOrNull()?.let { ReaderContents.fileChapter(it.name) } != null
     fun hasContents(count: Int) = showFiles || starts.isNotEmpty() || indexing || failed || (ext != "cbz" && scanned < count)
     fun fileTitle(i: Int) = item.files[i].name.substringBeforeLast('.').ifEmpty { "File ${i + 1}" }
 
     suspend fun archive(count: Int) {
-        if (archived || model.offline || ext !in listOf("cbz", "epub")) return
+        if (archived) return
         val path = item.files.getOrNull(file)?.url ?: return
         indexing = true
         failed = false
         try {
+            try {
+                val local = model.local(item.id)?.contents(file)
+                if (local == null && model.offline) return
+                val response = local ?: model.client.readerContents(item.id, file, layout)
+                if (local == null) try { model.local(item.id)?.cacheContents(file, response) }
+                catch (e: CancellationException) { throw e } catch (_: java.io.IOException) { }
+                val chapters = response.chapters
+                    .filter { it.page in 0 until count }.distinctBy { it.page }
+                starts = chapters.associate { it.page to it.title }
+                levels = chapters.associate { it.page to it.level.coerceIn(0, 3) }
+                serverContents = true
+                archived = true
+                scanned = count
+                return
+            } catch (e: ClientError.http) {
+                if (e.status != 404) throw e
+            }
+            if (ext !in listOf("cbz", "epub")) return
             contents = ReaderContents.archive(ext == "cbz", count) { model.client.resource(path, "bytes=$it").data }
             starts = contents.starts
             archived = true
@@ -48,14 +69,14 @@ class ReaderIndex(val model: AppModel, val item: LibraryItem, val file: Int) {
     }
 
     suspend fun scan(count: Int) {
-        if (ext == "cbz") return
+        if (ext == "cbz" || serverContents) return
         val local = model.local(item.id)
         failed = false
         try {
             while (scanned < count) {
                 currentCoroutineContext().ensureActive()
                 val n = scanned
-                val data = local?.page(file, n) ?: model.client.readerPage(item.id, file, n, ReaderOptions(inline = false))
+                val data = local?.page(file, n) ?: model.client.readerPage(item.id, file, n, ReaderOptions(inline = false, layout = layout))
                 val title = contents.heading(data.text)
                 if (title != null && starts[n - 1] != title) starts = starts + (n to title)
                 scanned++
@@ -77,7 +98,8 @@ fun ContentsSheet(index: ReaderIndex, page: Int, count: Int, jump: (file: Int, p
         LazyColumn(Modifier.fillMaxWidth()) {
             item { Box(Modifier.padding(20.dp, 8.dp)) { Heading("Chapters") } }
             @Composable fun row(title: String, file: Int, page: Int, selected: Boolean) =
-                FormRow(title, chevron = false, onClick = { jump(file, page); onDismiss() }) {
+                FormRow(title, modifier = Modifier.padding(start = (index.levels[page] ?: 0).times(9).dp),
+                    chevron = false, onClick = { jump(file, page); onDismiss() }) {
                     if (selected) Icon(Icons.Default.Check, "Selected")
                 }
             index.item.files.indices.forEach { i ->

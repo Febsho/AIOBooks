@@ -1,24 +1,35 @@
-# AIOBooks für iOS und Android
+# AIOBooks for iOS and Android
 
-Native Apps zum AIOBooks-Server. Downloads: [Releases](https://github.com/Febsho/AIOBooks-Server/releases) mit dem Tag `apps-v…`.
-Die Web-Version liegt im Stamm dieses Repos; dieser Ordner gehört nicht zum Docker-Image.
+Native apps for the AIOBooks server. Downloads are on the [Releases](https://github.com/Febsho/AIOBooks/releases) page under tags that start with `apps-v`. The server and the web app are in the root of this repository; this folder is not part of the Docker image.
 
-Beim ersten Start die Adresse des eigenen Servers eingeben.
+On first start, enter the address of your own server.
 
-## Android (13 oder neuer, arm64)
+## Android (13 or newer, arm64)
 
-`AIOBooks-Android.apk` installieren. Danach meldet die App neue Versionen selbst und installiert sie
-(Settings → App). Beim ersten Update muss AIOBooks das Installieren von Apps erlaubt werden.
+Install `AIOBooks-Android.apk`. The app reports new versions and installs them (**Settings → About**). Android asks once for permission to install apps.
 
-## iOS (26 oder neuer)
+```bash
+cd android && ./gradlew :kit:test :app:assembleDebug
+```
 
-Die IPA ist unsigniert für [SideStore](https://sidestore.io) oder AltStore gedacht. Quelle hinzufügen:
+## iOS (26 or newer)
 
-    https://raw.githubusercontent.com/Febsho/AIOBooks-Server/main/apps/altstore.json
+The IPA is unsigned and meant for [SideStore](https://sidestore.io) or AltStore. Add this source:
 
-Die App zeigt neue Versionen an und öffnet SideStore. Selbst installieren darf sie unter iOS nichts.
-Mit kostenloser Apple-ID muss SideStore alle 7 Tage neu signieren.
+```
+https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/altstore.json
+```
 
-## Neue Version veröffentlichen
+The app shows new versions and opens SideStore. With a free Apple ID, SideStore has to sign the app again every 7 days.
 
-    apps/release.sh 1.0.1 "Was neu ist"
+```bash
+cd ios && xcodegen generate && open AIOBooks.xcodeproj
+```
+
+## Publish a new version
+
+```bash
+apps/release.sh 1.2.3 "What is new"
+```
+
+This builds both apps, creates the release and updates the SideStore source. It needs Xcode, xcodegen, `gh`, JDK 21, the Android SDK and the release key.

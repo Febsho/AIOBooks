@@ -28,7 +28,7 @@ import okhttp3.Request
 
 /** Installs newer app releases published on GitHub. */
 object Updater {
-    private const val FEED = "https://api.github.com/repos/Febsho/AIOBooks-Server/releases?per_page=30"
+    private const val FEED = "https://api.github.com/repos/Febsho/AIOBooks/releases?per_page=30"
     private const val TAG = "apps-v"
     private const val ASSET = "AIOBooks-Android.apk"
 

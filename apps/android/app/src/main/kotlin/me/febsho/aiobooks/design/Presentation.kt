@@ -73,6 +73,7 @@ fun GlassMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<BookAction
         if (calm) progress.snapTo(1f) else progress.animateTo(1f, Motion.spring(.34f, .12f))
     }
     Dialog({ close() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        GlassWindow()
         val density = LocalDensity.current
         val insets = WindowInsets.safeDrawing
         val top = insets.getTop(density)
@@ -97,7 +98,7 @@ fun GlassMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<BookAction
                     translationX = (bounds.center.x - x - size.width / 2) * (1 - p)
                     translationY = (bounds.center.y - y - size.height / 2) * (1 - p)
                     alpha = (p * 3).coerceIn(0f, 1f)
-                }, RoundedCornerShape(24.dp), Color.Black.copy(alpha = .31f)) {
+                }, RoundedCornerShape(24.dp), Color.Black.copy(alpha = .31f), refract = false) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 6.dp)
                     .alpha(p.coerceIn(0f, 1f))) {
                     actions.forEachIndexed { index, item ->
@@ -124,15 +125,18 @@ fun GlassMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<BookAction
 @Composable
 fun BookSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, medium: Boolean = false,
     clear: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val color = if (clear && !LocalReducedTransparency.current) Color.Transparent else Color(0xff1c1c1e)
+    val opaque = LocalReducedTransparency.current
+    val color = if (clear && !opaque) Color.Transparent else if (opaque) Color(0xff1c1c1e) else Color(0xf21c1c22)
     val shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     val handle: @Composable () -> Unit = {
+        GlassWindow()
         Spacer(Modifier.padding(vertical = 7.dp).size(36.dp, 5.dp).background(Theme.secondary, CircleShape))
     }
     if (LocalReducedMotion.current) {
         val dismiss by rememberUpdatedState(onDismiss)
         var half by remember(medium) { mutableStateOf(medium) }
         Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            GlassWindow()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
                 Column(modifier.statusBarsPadding().fillMaxWidth().fillMaxHeight(if (half) .5f else 1f)

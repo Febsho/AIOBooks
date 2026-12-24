@@ -1,0 +1,16 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="horizontal" android:gravity="center_vertical" android:padding="14dp" android:background="@drawable/widget_surface"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:src="@drawable/app_icon" android:scaleType="centerCrop" android:layout_width="84dp" android:layout_height="84dp" />
+    <LinearLayout android:orientation="vertical" android:paddingStart="12dp"
+        android:layout_width="match_parent" android:layout_height="wrap_content">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Continue Reading"
+            android:textColor="#F7BD83" android:textStyle="bold" android:textSize="11sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Blue Hour"
+            android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp" />
+        <ProgressBar style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent"
+            android:layout_height="8dp" android:max="100" android:progress="42" android:progressTint="#F7BD83" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="42% · 86 pages left"
+            android:textColor="#CCC7CE" android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>

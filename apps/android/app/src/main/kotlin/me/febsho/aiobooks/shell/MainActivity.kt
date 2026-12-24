@@ -1,6 +1,7 @@
 package me.febsho.aiobooks.shell
 
 import me.febsho.aiobooks.BuildConfig
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.content.Intent
 import android.os.Bundle
@@ -14,13 +15,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.unit.dp
@@ -31,6 +30,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.CancellationException
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.feature.catalog.*
@@ -58,6 +65,17 @@ class MainActivity : ComponentActivity() {
         Updater.check(this, quiet = true)
         open(intent)
         setContent { Root(session) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        session.model?.let { model ->
+            model.scope.launch {
+                if (model.offline) model.refreshLibrary()
+                model.preferences.sync()
+                model.saved.syncFinishes()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -90,9 +108,29 @@ class MainActivity : ComponentActivity() {
 private fun Root(session: Session) {
     val model = session.model
     val prefs = session.theme.prefs
+    val artwork = model?.let { active ->
+        val recent = active.library.filter { !it.cover.isBlank() && active.positions[it.id]?.reset != true }
+            .maxByOrNull { active.positions[it.id]?.at ?: 0L }?.takeIf { active.positions[it.id] != null }
+        (active.playback.accessory ?: recent)?.cover
+    }
+    val automatic by produceState<Color?>(null, model?.accountID, artwork, prefs.accent) {
+        if (model == null || artwork.isNullOrBlank() || (prefs.accent.isNotBlank() && prefs.accent != "Automatic")) {
+            value = null
+        } else try {
+            val cover = model.covers.image(artwork, 160)
+            val color = cover?.let { artworkColors(it).firstOrNull() }
+            value = color?.let {
+                val hsv = FloatArray(3)
+                android.graphics.Color.colorToHSV(it.toArgb(), hsv)
+                Color.hsv(hsv[0], hsv[1].coerceIn(.30f, .65f), hsv[2].coerceIn(.84f, .96f))
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { value = null }
+    }
     CompositionLocalProvider(LocalHaptics provides prefs.haptics) {
         AIOBooksTheme(theme = prefs.theme, accent = prefs.accent,
-            kind = model?.category?.rawValue ?: "audio", motion = prefs.motion) {
+            kind = model?.category?.rawValue ?: "audio", motion = prefs.motion,
+            reducedTransparency = prefs.reduceTransparency, automatic = automatic) {
             Box(Modifier.fillMaxSize().background(Theme.background(prefs.theme))) {
                 when {
                     model != null -> key(model.accountID) { Shell(model) }
@@ -122,7 +160,30 @@ private fun Shell(model: AppModel) {
     val state = key(entry.key) { rememberBarState() }
     val playing = model.playback.accessory != null
     val calm = LocalReducedMotion.current
+    var signingIn by remember { mutableStateOf(false) }
     CoverTransitions {
+        val locations = LocalCoverLocations.current
+        var opened by remember { mutableStateOf<MediaPresentation?>(null) }
+        var origin by remember { mutableStateOf<Rect?>(null) }
+        val zoom = remember { Animatable(0f) }
+        LaunchedEffect(media, calm) {
+            if (media != null) {
+                val start = media.source?.let { locations?.get(it) }
+                if (!calm && start != null && !start.isEmpty) {
+                    opened = media
+                    origin = start
+                    zoom.snapTo(0f)
+                    zoom.animateTo(1f, Motion.spring(.37f, .04f))
+                } else {
+                    opened = null
+                    origin = null
+                }
+            } else if (opened != null) {
+                if (!calm) zoom.animateTo(0f, Motion.spring(.34f, .02f))
+                opened = null
+                origin = null
+            }
+        }
         PauseEffects(media != null) {
             BookScaffold(
                 title = entry.route?.title?.takeIf { entry.route !is Route.detail }
@@ -140,14 +201,16 @@ private fun Shell(model: AppModel) {
                         }
                 },
                 actions = {
-                    GlassIconButton(Icons.Default.ArrowCircleDown, "Activity", { router.push(Route.activity) })
+                    if (entry.route == null && entry.tab == AppTab.overview)
+                        GlassIconButton(Icons.Default.Tune, "Edit Overview", { model.editingOverview = true })
+                    if (entry.tab == AppTab.library && entry.route == null)
+                        GlassIconButton(Icons.Default.ArrowCircleDown, "Activity", { router.push(Route.activity) })
                     GlassMenuButton(Icons.Default.AccountCircle, "Account",
                         model.session.profiles.filter { it != model.session.current }.map { profile ->
                             BookAction("Switch to ${profile.username}", Icons.Default.Person) { model.session.switchTo(profile) }
                         } + listOf(
                             BookAction("Profiles", Icons.Default.Group) { router.push(Route.profiles) },
                             BookAction("Settings", Icons.Default.Settings) { router.push(Route.settings) },
-                            BookAction("Connections", Icons.Default.Lan) { router.push(Route.connections) },
                             BookAction("Sign out", Icons.Default.Logout, destructive = true) { model.signOut() }))
                     if (entry.route == null && entry.tab == AppTab.statistics)
                         GlassIconButton(Icons.Default.History, "History", { router.push(Route.history) })
@@ -155,7 +218,8 @@ private fun Shell(model: AppModel) {
             ) { insets ->
                 AnimatedContent(entry, contentKey = { it.key }, transitionSpec = {
                     val push = targetState.tab == initialState.tab && targetState.depth > initialState.depth
-                    if (calm) EnterTransition.None togetherWith ExitTransition.None
+                    if (calm || targetState.route is Route.detail || initialState.route is Route.detail)
+                        EnterTransition.None togetherWith ExitTransition.None
                     else (if (push) fadeIn(tween(240)) + slideInHorizontally(Motion.smooth()) { it / 4 }
                         else fadeIn(tween(240))) togetherWith fadeOut(tween(200))
                 }, label = "page") { shown ->
@@ -163,18 +227,37 @@ private fun Shell(model: AppModel) {
                 }
             }
         }
-        AnimatedVisibility(media != null,
-            enter = if (calm) EnterTransition.None else slideInVertically(Motion.smooth()) { it } + fadeIn(),
-            exit = if (calm) ExitTransition.None else slideOutVertically(Motion.smooth()) { it } + fadeOut()) {
-            var shown by remember { mutableStateOf(media) }
-            if (media != null) shown = media
-            shown?.let { presentation ->
-                key(presentation.item.id) {
-                    Box(Modifier.fillMaxSize().background(Theme.background(model.theme.prefs.theme))) {
-                        if (presentation.item.kind == BookKind.audio) AudioPlayerView(model, presentation.item)
-                        else ReaderView(model, presentation.item)
-                    }
+        media?.let { presentation ->
+            key(presentation.item.id) {
+                Box(Modifier.fillMaxSize().background(Theme.background(model.theme.prefs.theme))) {
+                    if (presentation.item.kind == BookKind.audio) AudioPlayerView(model, presentation.item,
+                        coverVisible = opened?.item?.id != presentation.item.id || zoom.value >= .96f)
+                    else ReaderView(model, presentation.item)
                 }
+            }
+        }
+        val zoomCover = opened
+        val start = origin
+        if (!calm && zoomCover != null && start != null &&
+            (media == null || zoom.value < .995f)) {
+            BoxWithConstraints(Modifier.fillMaxSize().zIndex(2f)) {
+                val density = LocalDensity.current
+                val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding().value
+                val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().value
+                val audio = zoomCover.item.kind == BookKind.audio
+                val width = if (audio) minOf(460f, maxWidth.value - 56f, maxOf(132f, maxHeight.value - top - bottom - 448f))
+                    else minOf(maxWidth.value * .86f, (maxHeight.value - top - bottom) * .6f)
+                val height = if (audio) width else width / .68f
+                val x = (maxWidth.value - width) / 2f
+                val y = if (audio) top + 70f else (maxHeight.value - height) / 2f
+                val end = with(density) { Rect(x.dp.toPx(), y.dp.toPx(), (x + width).dp.toPx(), (y + height).dp.toPx()) }
+                val box = lerp(start, end, zoom.value.coerceIn(0f, 1f))
+                val book = zoomCover.item
+                model.Cover(book.cover, book.title, book.author, book.kind,
+                    Modifier.offset { IntOffset(box.left.toInt(), box.top.toInt()) }
+                        .width(with(density) { box.width.toDp() })
+                        .graphicsLayer { alpha = if (audio) 1f else ((1f - zoom.value) * 5).coerceIn(0f, 1f) },
+                    ratio = box.width / maxOf(1f, box.height))
             }
         }
         LaunchedEffect(model.session.incomingClub, model.session.clubError) {
@@ -186,7 +269,38 @@ private fun Shell(model: AppModel) {
         }
         LaunchedEffect(media) { if (media == null) model.openRequestedTitle() }
         Box(Modifier.fillMaxSize()) {
+            if (model.needsSignIn && model.session.connected && media == null) GlassButton({ signingIn = true },
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 55.dp)) {
+                androidx.compose.material3.Text("Sign in again")
+            }
             BookToast(model.toast, { model.toast = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding())
+        }
+        if (signingIn && model.session.connected) BookSheet({ signingIn = false }) {
+            var password by remember { mutableStateOf("") }
+            var error by remember { mutableStateOf<String?>(null) }
+            var busy by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Heading("Sign in again")
+                Secondary(model.username)
+                Field("Password", password, secret = true) { password = it }
+                error?.let { Secondary(it) }
+                GlassButton({
+                    val secret = password
+                    password = ""
+                    busy = true
+                    scope.launch {
+                        try {
+                            model.session.reauthenticate(model, secret)
+                            signingIn = false
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { error = errorMessage(e) }
+                        finally { busy = false }
+                    }
+                }, enabled = password.isNotBlank() && !busy, prominent = true) {
+                    androidx.compose.material3.Text(if (busy) "Signing in…" else "Sign in")
+                }
+            }
         }
         model.failure?.let { BookAlert("Something went wrong", it, { model.failure = null }) }
     }
@@ -206,7 +320,6 @@ private fun Screen(model: AppModel, entry: Entry, insets: PaddingValues) {
         Route.activity -> ActivityView(model, insets)
         Route.settings -> SettingsView(model, insets)
         is Route.settingsTopic -> SettingsTopicView(model, route.topic, insets)
-        Route.connections -> ConnectionsView(model, insets)
         Route.sync -> SyncView(model, insets)
         Route.trackers -> TrackersView(model, insets)
         Route.backup -> BackupView(model, insets)

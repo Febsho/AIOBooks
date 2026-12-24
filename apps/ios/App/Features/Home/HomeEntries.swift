@@ -8,6 +8,7 @@ struct OverviewView: View {
     @Environment(\.reducedMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var width
     @State private var position = 0.0
+    @State private var editing = false
 
     var body: some View {
         MinuteClock { date in
@@ -20,27 +21,63 @@ struct OverviewView: View {
             HomePage {
                 greeting(at: date)
                 HomeLibraryStatus()
-                if !recent.isEmpty {
-                    hero(recent)
-                } else if !model.library.isEmpty || (!model.loadingLibrary && model.libraryError == nil) {
-                    emptyHero
-                }
-                if theme.prefs.homeStats { statistics(report) }
-                if theme.prefs.homeGoal, (model.saved.state?.yearGoal ?? 0) > 0 {
-                    YearGoalCard(date: date)
-                }
-                if theme.prefs.homeRecent { recentShelf(at: date) }
-                if theme.prefs.homeWishlist {
-                    SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [],
-                                   source: "overview/wishlist")
+                let prefs = home
+                ForEach(prefs.ordered.filter { !prefs.hidden.contains($0) }, id: \.self) { id in
+                    section(id, date: date, recent: recent, report: report)
                 }
             }
             // A new most-recent title turns back to the front.
             .onChange(of: recent.map(\.id)) { position = 0 }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Edit overview", systemImage: "slider.horizontal.3") { editing = true }
+        }
+        .sheet(isPresented: $editing) { HomeEditor(value: home) }
+        .onChange(of: model.router.editOverviewRequested, initial: true) {
+            if model.router.editOverviewRequested { model.router.editOverviewRequested = false; editing = true }
+        }
         .livingCanvas()
         .refreshable { await model.refreshLibrary() }
+    }
+
+    private var home: HomePreferences {
+        if let value: HomePreferences = model.settings.values.get("home") { return value }
+        let hidden = [(theme.prefs.homeStats, "stats"), (theme.prefs.homeGoal, "goal"),
+                      (theme.prefs.homeRecent, "recent"), (theme.prefs.homeWishlist, "wishlist")]
+        return HomePreferences(hidden: hidden.filter { !$0.0 }.map { $0.1 })
+    }
+
+    @ViewBuilder private func section(_ id: String, date: Date, recent: [LibraryItem],
+                                      report: ActivityHistory.Report) -> some View {
+        switch id {
+        case "continue":
+            if !recent.isEmpty { hero(recent) }
+            else if !model.loadingLibrary { emptyHero }
+        case "stats": statistics(report)
+        case "goal": YearGoalCard(date: date)
+        case "recent": recentShelf(at: date)
+        case "next":
+            let next = (recent + model.library.filter(model.saved.isFinished)).compactMap(model.nextInSeries)
+            var seen = Set<String>()
+            LibraryTitleRail(title: "Up next in series", items: next.filter { seen.insert($0.id).inserted }, source: "overview/next")
+        case "downloads":
+            LibraryTitleRail(title: "Downloads", items: model.downloads.titles.values.filter(\.complete)
+                .sorted { $0.created > $1.created }.map(\.item), source: "overview/downloads")
+        case "collections": CollectionsRail()
+        case "wishlist":
+            SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [], source: "overview/wishlist")
+        case "finished":
+            let count = model.saved.finishedThisYear(date).count
+            NavigationLink(value: Route.finished) {
+                HomeTile(name: "Finished this year", value: String(count), note: "View finished titles")
+            }.buttonStyle(.plain)
+        case "library":
+            Button(action: openLibrary) {
+                HomeTile(name: "Your library", value: String(model.library.count), note: "See all titles")
+            }.buttonStyle(.plain)
+        default: EmptyView()
+        }
     }
 
     private func greeting(at date: Date) -> some View {
@@ -233,7 +270,49 @@ struct OverviewView: View {
     }
 
     private func finished(_ item: LibraryItem) -> Bool {
-        fraction(item) >= ActivityHistory.finishedThreshold
+        model.saved.isSetAside(item, at: mark(item))
     }
 
+}
+
+
+private struct HomeEditor: View {
+    @State var value: HomePreferences
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    private let names = ["continue": "Continue", "stats": "Statistics and streak", "goal": "Yearly goal",
+                         "recent": "Recently added", "next": "Up next in series", "downloads": "Downloads",
+                         "collections": "Collections", "wishlist": "Wishlist", "finished": "Finished this year",
+                         "library": "Your library"]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(value.ordered, id: \.self) { section in
+                    Toggle(names[section] ?? section, isOn: Binding(
+                        get: { !value.hidden.contains(section) },
+                        set: { shown in
+                            value.hidden.removeAll { $0 == section }
+                            if !shown { value.hidden.append(section) }
+                        }
+                    ))
+                }.onMove { offsets, target in
+                    var order = value.ordered
+                    order.move(fromOffsets: offsets, toOffset: target)
+                    value.order = order
+                }
+            }.environment(\.editMode, .constant(.active))
+                .navigationTitle("Edit overview").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            value.order = value.ordered
+                            model.settings.set(value, for: "home", model: model)
+                            dismiss()
+                        }
+                    }
+                }
+        }
+    }
 }

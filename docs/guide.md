@@ -100,6 +100,14 @@ Comics, manga and PDFs sync by page, audiobooks by second. EPUB page numbers dif
 
 Book pages are rendered for the pixels of your screen, and EPUB, MOBI and FB2 text is laid out for its shape; choose the size under **Text size**. Zoom with two fingers or a double tap on a phone, and with Ctrl + wheel, the trackpad, a double click, the buttons or +/- on a computer.
 
+### Translation
+
+The reader can show a page in another language. The text is replaced on the page itself, at its original size. The server translates with small language models that it downloads the first time a language is used (about 100 MB each, stored in `/settings/translation`). Pages without text, such as comics, are read with Tesseract first. The text of your books never leaves the server. The apps can also translate without a connection, on the device.
+
+### Settings on every device
+
+Reader settings (for books, comics and manga separately), speed and text size per title, the daily goal, the layout of the Overview and your collections belong to the profile and follow it to every device. A sign-in lasts 400 days and is extended with every visit. It ends when you sign out or change the password.
+
 ### Overview, reader and activity
 
 **Overview** opens on sign-in. Use **Discovery** for the four catalogs. **History** groups activity by local day and title. **Statistics** includes a 52-week calendar, reading and listening time, streaks and page views. These estimates are stored per account on the server and add up across your devices. Listening time is also sent to a connected Audiobookshelf; BookOrbit has no documented interface for it, so only positions are exchanged there. Revisited pages count again. Reading time pauses after five idle minutes or when the tab is hidden, except during read-aloud.
