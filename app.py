@@ -1392,6 +1392,8 @@ import saved
 saved.install(app,remember_catalog)
 import bookmarks
 bookmarks.install(app)
+import together
+together.install(app)
 import preferences
 preferences.install(app)
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):

@@ -69,9 +69,16 @@ def clean(row, now):
     label, text = row.get('label', ''), row.get('text', '')
     if not isinstance(label, str) or not isinstance(text, str):
         abort(400)
-    return key, dict(id=key, item=item, file=whole(row, 'file', 100_000), page=whole(row, 'page', 1_000_000),
-                     count=whole(row, 'count', 1_000_000), place=float(place), label=label[:200],
-                     text=text[:4000], created=whole(row, 'created', 1 << 53), at=at)
+    result = dict(id=key, item=item, file=whole(row, 'file', 100_000), page=whole(row, 'page', 1_000_000),
+                  count=whole(row, 'count', 1_000_000), place=float(place), label=label[:200],
+                  text=text[:4000], created=whole(row, 'created', 1 << 53), at=at)
+    # A bookmark with a quote is a saved quote. Title and author stay readable after the book is gone.
+    for name, limit in (('quote', 2000), ('title', 300), ('author', 200)):
+        if name in row:
+            if not isinstance(row[name], str):
+                abort(400)
+            result[name] = row[name][:limit]
+    return key, result
 
 
 def merge(account, rows, now):
@@ -80,6 +87,9 @@ def merge(account, rows, now):
         old = account.get(key)
         if old and old['at'] >= row['at']:
             continue
+        if old and not row.get('deleted'):
+            # Older apps do not know quotes and must not erase them.
+            row = {**{k: old[k] for k in ('quote', 'title', 'author') if k in old}, **row}
         account[key] = row
         changed = True
     for key in [k for k, row in account.items() if row.get('deleted') and row['at'] < now - KEEP_DELETED]:
