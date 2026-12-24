@@ -16,6 +16,8 @@ data class Bookmark(
     val deleted: Boolean = false,
     /** Not on the server yet. Never sent. */
     val unsent: Boolean = false,
+    /** Set for a saved quote, with the title it is from. */
+    val quote: String = "", val title: String = "", val author: String = "",
 ) {
     /** The page this place has in a layout with [total] pages. */
     fun page(total: Int): Int =
@@ -28,6 +30,7 @@ data class Bookmark(
             if (deleted) { put("deleted", true); return@buildJsonObject }
             put("item", item); put("file", file); put("page", page); put("count", count); put("place", place)
             put("label", label.take(200)); put("text", text); put("created", created)
+            if (quote.isNotEmpty()) { put("quote", quote.take(2000)); put("title", title.take(300)); put("author", author.take(200)) }
         }
 }
 
@@ -36,6 +39,9 @@ data class Bookmark(
 data class BookmarkShelf(private val rows: Map<String, Bookmark> = emptyMap()) {
     fun bookmarks(item: String) = rows.values.filter { !it.deleted && it.item == item }
         .sortedWith(compareBy({ it.file }, { it.place }, { it.created }, { it.id }))
+
+    val quotes: List<Bookmark>
+        get() = rows.values.filter { !it.deleted && it.quote.isNotEmpty() }.sortedByDescending { it.created }
 
     /** Small enough for one request, whatever the notes hold. */
     val unsent: List<Bookmark>

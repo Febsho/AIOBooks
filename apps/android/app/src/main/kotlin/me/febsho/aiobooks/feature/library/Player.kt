@@ -1,6 +1,12 @@
 package me.febsho.aiobooks.feature.library
 
+import me.febsho.aiobooks.feature.extras.SoundWave
+import me.febsho.aiobooks.feature.extras.SleepRing
+import me.febsho.aiobooks.feature.extras.TogetherLine
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -68,11 +74,15 @@ fun MiniPlayer(model: AppModel, inline: Boolean) {
         })
     }
     val source = "mini-player/${item.id}"
-    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true }) {
-        if (audio) {
-            model.lastOpenedCover = item.cover
-            model.router.media = MediaPresentation(item, source)
-        } else model.open(item, source)
+    var pulled by remember { mutableFloatStateOf(0f) }
+    val open = {
+        model.lastOpenedCover = item.cover
+        model.router.media = MediaPresentation(item, source)
+    }
+    Row(Modifier.fillMaxWidth().draggable(rememberDraggableState { pulled += it }, Orientation.Vertical,
+        onDragStarted = { pulled = 0f }, onDragStopped = { if (audio && pulled < -60) open() })
+        .combinedClickable(onLongClick = { menu = true }) {
+        if (audio) open() else model.open(item, source)
     }.padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(30.dp), source)
@@ -211,6 +221,8 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                     }
                     GlassMenuButton(Icons.Default.MoreHoriz, "Player options", menu)
                 }
+                SoundWave(p.playing)
+                TogetherLine(model, item.id)
                 Column {
                     PlayerRail((elapsed / maxOf(.001, length)).toFloat(), if (timeline == null) "Track position" else "Book position",
                         { drag = it }, {
@@ -235,7 +247,9 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     Symbol(Icons.Default.Replay, "Back ${p.skip} seconds", 40) { p.seekBy(-p.skip.toDouble()) }
-                    Symbol(if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (p.playing) "Pause" else "Play", 64) { p.toggle() }
+                    SleepRing(p.timer.toDouble(), sleep != PlayerState.SleepTimer.off) {
+                        Symbol(if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (p.playing) "Pause" else "Play", 64) { p.toggle() }
+                    }
                     Symbol(ForwardArrow, "Forward ${p.skip} seconds", 40) { p.seekBy(p.skip.toDouble()) }
                 }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,

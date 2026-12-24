@@ -1,5 +1,6 @@
 package me.febsho.aiobooks.feature.reader
 
+import me.febsho.aiobooks.feature.extras.QuotesSheet
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,8 @@ import java.util.Date
 fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bookmark) -> Unit,
                   allowAdd: Boolean = true, startEditing: Boolean = false, onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf(draft.takeIf { startEditing && allowAdd }) }
+    var quoting by remember { mutableStateOf(false) }
+    if (quoting) QuotesSheet(model, draft.copy(title = item.title, author = item.author)) { quoting = false }
     val bookmarks = model.account.bookmarks.bookmarks(item.id)
     val dates = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     BookSheet(onDismiss) {
@@ -52,6 +55,7 @@ fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bo
             } else if (allowAdd) FormSection {
                 FormRow(if (item.kind == BookKind.audio) "Add bookmark at this time" else "Add bookmark on this page", icon = Icons.Default.BookmarkAdd, chevron = false, divider = false,
                     onClick = { editing = draft })
+                FormRow("Quotes", icon = Icons.Default.FormatQuote, divider = false, onClick = { quoting = true })
             }
             if (bookmarks.isEmpty()) Box(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Secondary(if (allowAdd) "No bookmarks yet. Add a bookmark with a note to sync it across your devices."
@@ -64,7 +68,7 @@ fun BookmarkSheet(model: AppModel, item: LibraryItem, draft: Bookmark, jump: (Bo
                             BookAction("Edit note") { editing = mark })) {
                             val place = if (item.files.size > 1) item.files.getOrNull(mark.file)?.name?.substringBeforeLast('.') else null
                             FormRow(mark.label.ifEmpty { "Page ${mark.page + 1}" }, icon = Icons.Default.Bookmark, chevron = false,
-                                subtitle = listOfNotNull(mark.text.ifEmpty { null }, place, dates.format(Date(mark.created))).joinToString("\n"),
+                                subtitle = listOfNotNull(mark.quote.ifEmpty { null }?.let { "“$it”" }, mark.text.ifEmpty { null }, place, dates.format(Date(mark.created))).joinToString("\n"),
                                 onClick = { onDismiss(); jump(mark) })
                         }
                     }

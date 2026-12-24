@@ -24,11 +24,12 @@ private fun AIOBooksClient.credential() = hash(resourceRequest("/").header("Cook
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val app = applicationContext as BooksApp
 
-    private fun foreground(title: String): ForegroundInfo {
+    private fun foreground(title: String, fraction: Double? = null): ForegroundInfo {
         val manager = app.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("offline", "Offline downloads", NotificationManager.IMPORTANCE_LOW))
         val notification = Notification.Builder(app, "offline").setContentTitle(title)
-            .setContentText("Offline download").setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentText(fraction?.let { "Offline download · ${(it * 100).toInt()} %" } ?: "Offline download")
+            .setProgress(100, ((fraction ?: 0.0) * 100).toInt(), fraction == null).setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true).setOnlyAlertOnce(true).build()
         return ForegroundInfo(id.hashCode(), notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
@@ -65,6 +66,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (step > last) {
                     last = step
                     setProgress(workDataOf("fraction" to fraction))
+                    app.getSystemService(NotificationManager::class.java)
+                        .notify(id.hashCode(), foreground(title.item.title, fraction).notification)
                 }
             }
             ensureActive()

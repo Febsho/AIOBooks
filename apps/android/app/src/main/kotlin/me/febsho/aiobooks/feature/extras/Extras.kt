@@ -1,0 +1,354 @@
+package me.febsho.aiobooks.feature.extras
+
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.*
+import me.febsho.aiobooks.core.AppModel
+import me.febsho.aiobooks.core.Cover
+import me.febsho.aiobooks.design.*
+import me.febsho.aiobooks.feature.settings.FieldShape
+import me.febsho.aiobooks.feature.settings.fieldColors
+import me.febsho.aiobooks.kit.*
+import me.febsho.aiobooks.shell.*
+import java.io.File
+import java.time.LocalDate
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.random.Random
+
+private val spark = Color(0xfff7bd83)
+
+/** Watches for a finished title, a new achievement and the daily goal, and lets confetti fall. */
+@Composable
+fun Celebrations(model: AppModel) {
+    var party by remember { mutableIntStateOf(0) }
+    val haptics = LocalHapticFeedback.current
+    val calm = LocalReducedMotion.current
+    fun celebrate(message: String) {
+        model.toast = message
+        party++
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+    LaunchedEffect(model.accountID, model.router.media == null) {
+        if (model.router.media != null) return@LaunchedEffect
+        delay(2000)
+        if (model.offline) return@LaunchedEffect
+        val result = try { model.client.achievements(model.profile.key) }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { return@LaunchedEffect }
+        val storage = model.app.storage
+        val earned = result.achievements.filter { it.earned }
+        // The first look only remembers what was already there.
+        storage.getStringSet("aio.achievements.${model.accountID}", null)?.let { seen ->
+            val fresh = earned.firstOrNull { it.id !in seen }
+            if (result.finished > storage.getInt("aio.finished.${model.accountID}", 0)) celebrate("Finished. Well done!")
+            else if (fresh != null) celebrate("New achievement: ${fresh.name}")
+        }
+        storage.edit().putStringSet("aio.achievements.${model.accountID}", earned.map { it.id }.toSet())
+            .putInt("aio.finished.${model.accountID}", result.finished).apply()
+    }
+    val today = model.activityReport(ActivityHistory.Range.week, emptySet()).days.lastOrNull()?.totals?.seconds ?: 0.0
+    val reached = model.goal > 0 && today >= model.goal * 60
+    LaunchedEffect(reached) {
+        val key = "aio.goalDay.${model.accountID}"
+        val day = LocalDate.now().toString()
+        if (reached && model.app.storage.getString(key, null) != day) {
+            model.app.storage.edit().putString(key, day).apply()
+            celebrate("Daily goal reached")
+        }
+    }
+    if (party > 0 && !calm) key(party) { Confetti() }
+}
+
+@Composable
+private fun Confetti() {
+    val time = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { time.animateTo(2.4f, tween(2400, easing = LinearEasing)) }
+    if (time.value >= 2.4f) return
+    val bits = remember {
+        List(130) { floatArrayOf(Random.nextFloat() * 2 - 1, .4f + Random.nextFloat() * 1.1f, Random.nextFloat() * 360, (it % 5).toFloat()) }
+    }
+    val colors = listOf(spark, Color(0xfff37c8f), Color(0xff8fd3c1), Color(0xff9db4ff), Color(0xffffe27a))
+    Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+        val t = time.value
+        bits.forEach { bit ->
+            val x = size.width / 2 + bit[0] * size.width * .55f * minOf(1f, t * 1.4f)
+            val y = size.height * .4f - bit[1] * size.height * .5f * t + size.height * .55f * t * t
+            rotate(bit[2] + t * 340, Offset(x, y)) {
+                drawRect(colors[bit[3].toInt()], Offset(x - 12, y - 7), Size(24f, 14f))
+            }
+        }
+    }
+}
+
+@Composable
+fun AchievementsCard(model: AppModel, streak: Int) {
+    var achievements by remember { mutableStateOf<List<Achievement>>(emptyList()) }
+    var sharing by remember { mutableStateOf(false) }
+    var quotes by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(model.accountID) {
+        try {
+            achievements = model.client.achievements(model.profile.key).achievements
+            sharing = model.client.together(account = model.profile.key).share
+        } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+    }
+    if (quotes) QuotesSheet(model, null) { quotes = false }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            GlassButton({ quotes = true }) { Text("Quotes (${model.account.bookmarks.quotes.size})") }
+            Spacer(Modifier.weight(1f))
+            Text("Reading together", Modifier.padding(end = 8.dp))
+            Switch(sharing, { value ->
+                sharing = value
+                scope.launch {
+                    try { sharing = model.client.together(share = value, account = model.profile.key).share }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { sharing = !value; model.failure = e.message }
+                }
+            })
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Achievements", Modifier.weight(1f), style = Theme.shelfHeading)
+            if (streak > 0) Flame(streak)
+        }
+        achievements.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { badge ->
+                    Column(Modifier.weight(1f).fillMaxHeight()
+                        .background(Color.White.copy(alpha = if (badge.earned) .14f else .05f), RoundedCornerShape(12.dp))
+                        .padding(10.dp).semantics(mergeDescendants = true) {},
+                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(badge.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Secondary(badge.about)
+                        LinearProgressIndicator({ badge.value.toFloat() / badge.goal }, Modifier.fillMaxWidth(), color = spark)
+                        Secondary(if (badge.earned) "Earned" else "${badge.value} / ${badge.goal}")
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        if (achievements.isEmpty()) Secondary("Achievements appear when the server is reachable.")
+    }
+}
+
+@Composable
+private fun Flame(streak: Int) {
+    val grow = if (LocalReducedMotion.current) 1f else rememberInfiniteTransition(label = "flame")
+        .animateFloat(.92f, 1.08f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "flame").value
+    Icon(Icons.Default.LocalFireDepartment, "$streak day streak",
+        Modifier.size((24 + minOf(streak, 24)).dp).graphicsLayer { scaleX = grow; scaleY = 2 - grow },
+        tint = Color(0xffff9f45))
+}
+
+/** Every saved quote, or those of one title with a field for a new one. */
+@Composable
+fun QuotesSheet(model: AppModel, draft: Bookmark?, onDismiss: () -> Unit) {
+    var words by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val quotes = model.account.bookmarks.quotes.filter { draft == null || it.item == draft.item }
+    BookSheet(onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Heading("Quotes")
+            if (draft != null) {
+                TextField(words, { words = it.take(2000) }, Modifier.fillMaxWidth(), label = { Text("Type or paste a quote") },
+                    minLines = 3, maxLines = 10, shape = FieldShape, colors = fieldColors())
+                GlassButton({
+                    val quote = words.trim()
+                    if (quote.isNotEmpty()) {
+                        model.account.change {
+                            it.add(Bookmark(item = draft.item, file = draft.file, page = draft.page, count = draft.count,
+                                label = draft.label, quote = quote, title = draft.title, author = draft.author))
+                        }
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        words = ""
+                    }
+                }, prominent = true) { Text("Save quote") }
+            }
+            if (quotes.isEmpty()) Secondary("No quotes yet.")
+            quotes.forEach { quote ->
+                key(quote.id) {
+                    Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .07f), RoundedCornerShape(12.dp)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(quote.quote, fontFamily = FontFamily.Serif, fontSize = 17.sp)
+                        Secondary(listOf(quote.title, quote.author).filter { it.isNotEmpty() }.joinToString(" · "))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GlassButton({
+                                scope.launch {
+                                    try {
+                                        val file = withContext(Dispatchers.IO) { picture(context.cacheDir, quote) }
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                                        val send = Intent(Intent.ACTION_SEND).setType("image/png")
+                                            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        send.clipData = ClipData.newRawUri(null, uri)
+                                        context.startActivity(Intent.createChooser(send, "Share quote"))
+                                    } catch (e: CancellationException) { throw e } catch (e: Exception) { model.failure = e.message }
+                                }
+                            }) { Text("Share") }
+                            GlassButton({ model.account.change { it.remove(quote.id) } }) { Text("Delete") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The quote as a picture. It goes into the cache folder the app already shares pictures from. */
+private fun picture(cache: File, quote: Bookmark): File {
+    val bitmap = Bitmap.createBitmap(1080, 1350, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    canvas.drawRect(0f, 0f, 1080f, 1350f, Paint().apply {
+        shader = LinearGradient(0f, 0f, 1080f, 1350f, 0xff2b1d33.toInt(), 0xff0e0e11.toInt(), Shader.TileMode.CLAMP)
+    })
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.SERIF; color = 0xfff7bd83.toInt(); textSize = 220f }
+    canvas.drawText("“", 90f, 260f, paint)
+    paint.color = 0xfff5f5f5.toInt()
+    var text: StaticLayout
+    paint.textSize = 64f
+    while (true) {
+        text = StaticLayout.Builder.obtain(quote.quote, 0, quote.quote.length, paint, 880)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setLineSpacing(0f, 1.3f).build()
+        if (text.height <= 820 || paint.textSize <= 22f) break
+        paint.textSize -= 4f
+    }
+    canvas.save()
+    canvas.translate(100f, 300f)
+    text.draw(canvas)
+    canvas.restore()
+    paint.typeface = Typeface.DEFAULT_BOLD
+    paint.textSize = 36f
+    canvas.drawText(quote.title.take(45), 100f, 1210f, paint)
+    paint.typeface = Typeface.DEFAULT
+    paint.textSize = 32f
+    paint.color = 0xffaaa9b2.toInt()
+    canvas.drawText(quote.author.take(50), 100f, 1260f, paint)
+    val file = File(File(cache, "share").apply { mkdirs() }, "quote.png")
+    file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    return file
+}
+
+/** Others in the same title, as initials on a line. Empty unless both sides share. */
+@Composable
+fun TogetherLine(model: AppModel, item: String) {
+    var readers by remember(item) { mutableStateOf<List<Fellow>>(emptyList()) }
+    LaunchedEffect(item) {
+        while (isActive) {
+            if (!model.offline) try { readers = model.client.together(item, account = model.profile.key).readers }
+            catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            delay(30_000)
+        }
+    }
+    if (readers.isEmpty()) return
+    BoxWithConstraints(Modifier.fillMaxWidth().height(24.dp)) {
+        readers.forEach { reader ->
+            val place by animateFloatAsState(reader.done.toFloat().coerceIn(0f, 1f), label = "reader")
+            Box(Modifier.offset(x = (maxWidth - 22.dp) * place).size(22.dp).background(spark, CircleShape)
+                .semantics { contentDescription = "${reader.name}, ${(reader.done * 100).toInt()} percent" },
+                contentAlignment = Alignment.Center) {
+                Text(reader.name.take(1).uppercase(), color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Bars that move while something plays. They do not measure the sound. */
+@Composable
+fun SoundWave(playing: Boolean) {
+    val moving = playing && !LocalReducedMotion.current
+    var time by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(moving) { while (moving) withFrameNanos { time = it / 1e9f % 3600f } }
+    Canvas(Modifier.width(216.dp).height(28.dp).clearAndSetSemantics {}) {
+        val step = size.width / 36
+        repeat(36) { index ->
+            val seed = (index * 37 % 17).toFloat()
+            val height = if (moving) 4.dp.toPx() + (size.height - 4.dp.toPx()) * abs(sin(time * (2.2f + seed * .13f) + seed))
+                else 4.dp.toPx()
+            val x = step * index + step / 2
+            drawLine(Color.White.copy(alpha = .45f), Offset(x, (size.height - height) / 2), Offset(x, (size.height + height) / 2),
+                3.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+/** The time left of the sleep timer, as a ring around the play button. */
+@Composable
+fun SleepRing(remaining: Double, running: Boolean, content: @Composable () -> Unit) {
+    var full by remember { mutableStateOf(0.0) }
+    var before by remember { mutableStateOf(0.0) }
+    LaunchedEffect(remaining, running) {
+        if (!running) full = 0.0 else if (remaining > full || remaining > before + 2) full = remaining
+        before = remaining
+    }
+    Box(Modifier.drawWithContent {
+        drawContent()
+        if (running && full > 0) drawArc(spark, -90f, (360 * (remaining / full).coerceIn(0.0, 1.0)).toFloat(), false,
+            style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+    }) { content() }
+}
+
+/** The cover swings open like the front of a book while the reader appears. */
+@Composable
+fun BookOpening(model: AppModel, item: LibraryItem, content: @Composable () -> Unit) {
+    val calm = LocalReducedMotion.current
+    val turn = remember(item.id) { Animatable(0f) }
+    LaunchedEffect(item.id) {
+        delay(450) // the cover first finishes flying in from the shelf
+        turn.animateTo(1f, tween(550, easing = FastOutSlowInEasing))
+    }
+    Box(Modifier.fillMaxSize()) {
+        content()
+        if (!calm && turn.value < 1f) Box(Modifier.align(Alignment.Center).width(260.dp).graphicsLayer {
+            transformOrigin = TransformOrigin(0f, .5f)
+            rotationY = -105f * turn.value
+            cameraDistance = 16 * density
+            alpha = if (turn.value == 0f) 0f else 1f - turn.value * turn.value
+        }.clearAndSetSemantics {}) {
+            model.Cover(item.cover, item.title, item.author, item.kind, Modifier.fillMaxWidth())
+        }
+    }
+}

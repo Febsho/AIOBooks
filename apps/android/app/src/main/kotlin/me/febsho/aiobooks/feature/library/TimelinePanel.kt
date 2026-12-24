@@ -1,5 +1,6 @@
 package me.febsho.aiobooks.feature.library
 
+import me.febsho.aiobooks.feature.extras.TogetherLine
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -55,6 +56,7 @@ internal fun MediaTimeline(
     GlassSurface(modifier.widthIn(max = 620.dp).fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             note?.let { Text(it, Modifier.padding(top = 8.dp), style = Theme.caption, maxLines = 3) }
+            TogetherLine(model, item.id)
             Row(Modifier.fillMaxWidth().height(36.dp).pointerInput(Unit) {
                 var drag = 0f
                 detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragEnd = {

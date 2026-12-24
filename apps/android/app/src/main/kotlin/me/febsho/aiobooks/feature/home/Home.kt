@@ -1,5 +1,6 @@
 package me.febsho.aiobooks.feature.home
 
+import me.febsho.aiobooks.feature.extras.AchievementsCard
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -447,6 +448,7 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
     val total = report.totals
     Page(insets, maxWidth = DetailWidth) {
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
+        item("achievements") { AchievementsCard(model, report.streak.current) }
         item("kinds") {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassButton({ choose(emptySet()) }, prominent = kinds.isEmpty()) { Text("All") }

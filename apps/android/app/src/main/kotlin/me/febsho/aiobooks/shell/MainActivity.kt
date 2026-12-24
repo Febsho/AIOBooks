@@ -1,5 +1,7 @@
 package me.febsho.aiobooks.shell
 
+import me.febsho.aiobooks.feature.extras.Celebrations
+import me.febsho.aiobooks.feature.extras.BookOpening
 import me.febsho.aiobooks.feature.club.readUpTo
 import me.febsho.aiobooks.BuildConfig
 import kotlinx.coroutines.launch
@@ -245,7 +247,7 @@ private fun Shell(model: AppModel) {
                 Box(Modifier.fillMaxSize().background(Theme.background(model.theme.prefs.theme))) {
                     if (presentation.item.kind == BookKind.audio) AudioPlayerView(model, presentation.item,
                         coverVisible = window.wide || opened?.item?.id != presentation.item.id || zoom.value >= .96f)
-                    else ReaderView(model, presentation.item)
+                    else BookOpening(model, presentation.item) { ReaderView(model, presentation.item) }
                 }
             }
         }
@@ -287,6 +289,7 @@ private fun Shell(model: AppModel) {
                 androidx.compose.material3.Text("Sign in again")
             }
             BookToast(model.toast, { model.toast = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding())
+            Celebrations(model)
         }
         if (signingIn && model.session.connected) BookSheet({ signingIn = false }) {
             var username by remember { mutableStateOf(model.username) }
