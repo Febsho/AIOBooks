@@ -127,7 +127,10 @@ def enabled(src,protocol='usenet'):
 
 def download_link(src,link):
     url=urljoin(src['url']+'/',link)
-    if trusted(url) and urlsplit(url)[:2]!=urlsplit(src['url'])[:2]:raise ValueError()
+    u=urlsplit(url);same=u[:2]==urlsplit(src['url'])[:2]
+    if u.scheme not in ('http','https') or not u.hostname or u.username is not None or u.password is not None or u.fragment or '\\' in url:raise ValueError()
+    if not same and (u.scheme!='https' or not public(u.hostname,u.port or 443)):raise ValueError()
+    if same and u.scheme=='http' and not trusted(url):raise ValueError()
     return url
 
 def query(src,q,cat):
