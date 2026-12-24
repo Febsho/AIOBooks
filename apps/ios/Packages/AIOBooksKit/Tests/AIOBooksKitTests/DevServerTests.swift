@@ -12,8 +12,10 @@ func devServerIntegration() async throws {
     let client = try AIOBooksClient(server: address, store: store)
     let login = try await client.login(username: username, password: password)
     #expect(login.username == username)
-    let originalSession = try #require(store.load(origin: address.url.absoluteString))
-    let restored = try AIOBooksClient(server: address, store: store)
+    // Login saves by profile, including when started without a profile.
+    let key = address.url.absoluteString + "\n" + username
+    let originalSession = try #require(store.load(origin: key))
+    let restored = try AIOBooksClient(server: address, store: store, profile: username)
     #expect(try await restored.validateSession().username == username)
 
     let catalog = try await restored.catalog(kind: .audio)
@@ -76,8 +78,8 @@ func devServerIntegration() async throws {
     #expect(await sync.snapshot.positions[audio.id]?.reset == true)
     try await restored.logout()
 
-    store.save(originalSession, origin: address.url.absoluteString)
-    let expired = try AIOBooksClient(server: address, store: store)
+    store.save(originalSession, origin: key)
+    let expired = try AIOBooksClient(server: address, store: store, profile: username)
     await #expect(throws: ClientError.unauthorized(nil)) { try await expired.media(itemID: audio.id, file: 0) }
     #expect(await expired.username == nil)
     try await expired.login(username: username, password: password)

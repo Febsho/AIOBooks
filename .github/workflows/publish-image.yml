@@ -21,7 +21,8 @@ jobs:
       - name: Set image name
         id: image
         shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        # Fixed, so that servers keep getting updates when the repository is renamed.
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/aiobooks-server" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Log in to GHCR

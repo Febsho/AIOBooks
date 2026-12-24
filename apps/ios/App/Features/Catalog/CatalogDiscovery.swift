@@ -45,10 +45,6 @@ struct DiscoveryView: View {
           HStack(spacing: 8) {
             CatalogCategoryChips(kind: $kind, hover: preload)
             DiscoveryLanguageMenu(selection: $theme.prefs.discoveryLanguage)
-            if !pool.isEmpty {
-              Button("Random", systemImage: "die.face.5") { random = true }
-                .labelStyle(.iconOnly).buttonStyle(.glassProminent).foregroundStyle(.black)
-            }
           }.padding(.horizontal, 16)
           if !groups.isEmpty {
             CatalogHero(groups: groups, height: viewport.size.height * 0.5,
@@ -101,6 +97,13 @@ struct DiscoveryView: View {
       }
     }
     .livingCanvas(paused: collection != nil || random)
+    .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        Button { random = true } label: {
+          Label("Random", systemImage: "die.face.5").labelStyle(.titleAndIcon).foregroundStyle(.black)
+        }.buttonStyle(.glassProminent).disabled(pool.isEmpty)
+      }
+    }
     .sheet(isPresented: $random) {
       CatalogRandomPicker(pool: pool, loading: loadedKind != kind || isLoading, recent: Binding(
         get: { recent[kind, default: []] },

@@ -171,7 +171,6 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chips(catalogKinds.map { it.singular() }, index, { model.discoveryCategory = catalogKinds[it] }, Modifier.weight(1f))
                 MenuPicker("", model.saved.language, discoveryLanguages, globe = true, select = model.saved::selectLanguage)
-                if (pool.isNotEmpty()) GlassIconButton(Icons.Default.Casino, "Random", { picker = true }, prominent = true)
             }
         }
         if (!groups.isNullOrEmpty()) item("hero/${kind.rawValue}") {

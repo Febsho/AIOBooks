@@ -23,6 +23,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -132,6 +133,11 @@ private fun Shell(model: AppModel) {
                 accessory = if (playing) ({ inline -> MiniPlayer(model, inline) }) else null,
                 leading = {
                     if (entry.depth > 0) GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", { router.pop() })
+                    else if (entry.tab == AppTab.discovery)
+                        GlassButton({ model.randomRequested = true }, prominent = true) {
+                            androidx.compose.material3.Icon(Icons.Default.Casino, null, Modifier.size(18.dp))
+                            androidx.compose.material3.Text("Random")
+                        }
                 },
                 actions = {
                     GlassIconButton(Icons.Default.ArrowCircleDown, "Activity", { router.push(Route.activity) })
