@@ -1375,10 +1375,10 @@ def seed_api():
             return jsonify(ok=True)
         if not profiles.is_host():return jsonify(error='Only server admins can manage seeding.'),403
         if action=='list':
-            torrents=qbt.request('list');now=time.time()
+            torrents=qbt.request('list')
             for torrent in torrents:
                 completed=torrent.get('completion_on',0)
-                torrent['minimumSeedRemaining']=max(0,int(completed)+72*3600-now) if completed else 0
+                torrent['minimumSeedRemaining']=max(0,72*3600-int(torrent.get('seeding_time',0))) if completed else 0
             return jsonify(torrents=torrents)
         if action=='add-magnet':
             link=string_field(d,'url')
@@ -1389,7 +1389,7 @@ def seed_api():
             if action in ('pause','delete'):
                 torrent=next((x for x in qbt.request('list') if x['hash']==torrent_hash),None)
                 if torrent and torrent.get('completion_on',0):
-                    remaining=int(torrent['completion_on'])+72*3600-time.time()
+                    remaining=72*3600-int(torrent.get('seeding_time',0))
                     if remaining>0:
                         hours=int(remaining//3600);minutes=int((remaining%3600)//60)
                         return jsonify(error=f'This torrent must seed for at least 72 hours after completion. {hours}h {minutes}m remain.'),409
