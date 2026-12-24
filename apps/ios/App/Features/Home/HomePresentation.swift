@@ -73,13 +73,14 @@ struct HomePage<Content: View>: View {
     @Environment(\.reducedMotion) private var reduceMotion
     @State private var tooltip: HomeTooltip?
     var resetTooltipOn: Int? = nil
+    var maxWidth: CGFloat = 1120
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24, content: content)
                 .padding(16)
-                .frame(maxWidth: 1120)
+                .frame(maxWidth: maxWidth)
                 .frame(maxWidth: .infinity)
         }
         .onScrollGeometryChange(for: CGPoint.self, of: { $0.contentOffset }) { _, _ in if tooltip != nil { tooltip = nil } }

@@ -47,7 +47,7 @@ fun CoverRing(model: AppModel, items: List<LibraryItem>, position: Animatable<Fl
     val count = items.size
     val scope = rememberCoroutineScope()
     val still = LocalReducedMotion.current
-    val side = 230.dp
+    val side = LocalBookWindow.current.coverSize(230.dp)
     val spacing = with(LocalDensity.current) { (side * .7f).toPx() }
     val front by remember(count) { derivedStateOf { ringFront(position.value, count) } }
     val feedback = rememberHaptic()

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.febsho.aiobooks.core.*
@@ -32,9 +33,10 @@ fun merge(insets: PaddingValues, horizontal: Int = 0) = PaddingValues(
 
 /** A scrolling page under the glass bars, over the living canvas. */
 @Composable
-fun Page(insets: PaddingValues, horizontal: Int = 16, content: LazyListScope.() -> Unit) {
+fun Page(insets: PaddingValues, horizontal: Int = 16, maxWidth: Dp = FormWidth,
+    content: LazyListScope.() -> Unit) {
     LivingCanvas {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = merge(insets, horizontal),
+        LazyColumn(Modifier.align(Alignment.TopCenter).adaptiveWidth(maxWidth).fillMaxSize(), contentPadding = merge(insets, horizontal),
             verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }

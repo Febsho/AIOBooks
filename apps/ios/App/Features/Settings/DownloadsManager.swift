@@ -63,7 +63,7 @@ struct DownloadsManager: View {
       if !titles.isEmpty {
         Button("Delete all downloads", role: .destructive) { confirm = Set(model.downloads.titles.keys) }
       }
-    }
+    }.readableContent()
     .navigationTitle("Downloads")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {

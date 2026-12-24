@@ -4,7 +4,6 @@ import android.graphics.BitmapFactory
 import java.io.File
 import android.content.Intent
 import androidx.core.content.FileProvider
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
@@ -148,7 +147,7 @@ private fun styled(bitmap: ImageBitmap, tone: String, visual: Boolean): ImageBit
 data class ReaderPaper(
     val layout: String = "Single", val size: String = "Fit page", val tone: String = "Original", val font: Int = 17,
     val turn: String? = null, val rtl: Boolean = false, val edges: Boolean = true, val preload: Boolean = true,
-    val translateTo: String = "",
+    val translateTo: String = "", val automaticLayout: Boolean = false,
 ) {
     companion object {
         fun key(account: String, kind: BookKind) = "aio.media.$account.${kind.rawValue}"
@@ -159,10 +158,11 @@ data class ReaderPaper(
                     "small" -> 14
                     "large" -> 20
                     else -> 17
-                })
+                }, automaticLayout = true)
     }
     fun shared(defaultTurn: String) = buildJsonObject {
         put("layout", layout)
+        if (automaticLayout) put("automaticLayout", true)
         put("size", size)
         put("tone", tone)
         put("turn", turn ?: defaultTurn)
@@ -208,12 +208,16 @@ internal suspend fun AppModel.decodePage(value: ReaderPage, item: String, file: 
 }
 
 @Composable
-fun ReaderView(model: AppModel, item: LibraryItem) = BoxWithConstraints(Modifier.fillMaxSize()) {
-    ReaderContent(model, item, maxWidth.value.toDouble(), maxHeight.value.toDouble())
+fun ReaderView(model: AppModel, item: LibraryItem) {
+    val safe = if (LocalBookWindow.current.wide)
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier
+    BoxWithConstraints(Modifier.fillMaxSize().then(safe)) {
+        ReaderContent(model, item, BookWindow(maxWidth, maxHeight))
+    }
 }
 
 @Composable
-private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, height: Double) {
+private fun ReaderContent(model: AppModel, item: LibraryItem, window: BookWindow) {
     val mark = remember(item.id) { model.positions[item.id] }
     val initialBookmark = remember(item.id) { model.router.media?.bookmark?.takeIf { it.file in item.files.indices } }
     var file by remember(item.id) { mutableIntStateOf(initialBookmark?.file ?: mark?.let { ReaderProgress.resumeFile(it, item.files.size) } ?: 0) }
@@ -249,13 +253,29 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
     var bookmarks by remember { mutableStateOf(false) }
     val visual = item.kind == BookKind.comic || item.kind == BookKind.manga
     val density = LocalDensity.current.density.toDouble()
-    val layout = if (guided) "Single" else paper.layout
+    val suggestedLayout = when {
+        visual && window.wide && window.landscape && paper.size == "Fit page" -> "Cover + pairs"
+        !visual && window.expanded && window.landscape -> "Double"
+        else -> "Single"
+    }
+    val layout = when {
+        guided -> "Single"
+        paper.automaticLayout && paper.layout == "Single" -> suggestedLayout
+        else -> paper.layout
+    }
     val ext = item.files.getOrNull(file)?.let { it.ext.ifBlank { it.name.substringAfterLast('.', "") } }.orEmpty()
-    val networkOptions = readerOptions(width, height, density, layout != "Single",
-        readerUsesTextLayout(ext), paper.font, paper.size)
+    val reflow = readerUsesTextLayout(ext)
+    val pagesAcross = if (layout == "Single") 1 else 2
+    val width = if (window.wide && reflow) minOf(window.width, ReadingWidth * pagesAcross) else window.width
+    val networkOptions = readerOptions(width.value.toDouble(), window.height.value.toDouble(),
+        density, pagesAcross == 2, reflow, paper.font, paper.size)
     val request = model.local(item.id)?.options ?: networkOptions
+    var countLayout by remember(item.id, file) { mutableStateOf<String?>(null) }
+    var renderedWindow by remember(item.id, file) { mutableStateOf<BookWindow?>(null) }
     val index = remember(item.id, file, request.layout) { ReaderIndex(model, item, file, request.layout) }
-    LaunchedEffect(index, count) { if (count > 0) index.archive(count) }
+    LaunchedEffect(index, count, countLayout) {
+        if (count > 0 && countLayout == request.layout) index.archive(count)
+    }
     var shown by remember { mutableStateOf<List<Pair<Int, Loaded>>>(emptyList()) }
     var shownPanel by remember { mutableIntStateOf(-1) }
     var naturalFile by remember { mutableStateOf<Int?>(null) }
@@ -266,7 +286,7 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
     val backdrop = rememberGlassBackdrop()
     val activityClock = remember(item.id) { ActivityClock() }
     val life = LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val ready by rememberUpdatedState(shown.isNotEmpty() && failure == null)
+    val ready by rememberUpdatedState(shown.isNotEmpty() && failure == null && countLayout == request.layout)
     val visible by rememberUpdatedState(life.value == Lifecycle.State.RESUMED && model.router.media?.item?.id == item.id)
     var lastReadPages by remember(file, request.layout) { mutableStateOf<List<Int>>(emptyList()) }
     LaunchedEffect(item.id) {
@@ -301,6 +321,8 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
     LaunchedEffect(item.id, file, attempt, request, model.offline) {
         failure = null
         try {
+            val resizing = renderedWindow?.let { it != window && (it.wide || window.wide) } == true
+            if (resizing && countLayout != request.layout) delay(150)
             val first = withTimeoutOrNull(60_000) { model.page(item, file, 0, request) }
                 ?: error("The file took too long to open.")
             require(first.count > 0) { "This file has no readable pages." }
@@ -309,6 +331,7 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                 ?.let { ReaderProgress.resumePage(it, file, item.files.size, first.count) } ?: 0
             jumpTo?.let { current = it.coerceIn(0, maxOf(0, first.count - 1)); jumpTo = null }
             jumpMark?.let { current = it.page(first.count); jumpMark = null }
+            countLayout = request.layout
             count = first.count
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             model.expired(e); failure = errorMessage(e)
@@ -322,11 +345,17 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                 ErrorView(failure!!) { attempt++ }
                 FileFallback(model, item, file)
             }
-            count == 0 -> LoadingView(modifier = Modifier.align(Alignment.Center))
+            count == 0 || countLayout != request.layout -> LoadingView(modifier = Modifier.align(Alignment.Center))
             else -> {
                 key(file, count, layout, paper.rtl, request.layout) {
                     val starts = remember { readerSpreads(count, layout) }
-                    val pager = rememberPagerState(starts.indexOfLast { it <= current }.coerceAtLeast(0)) { starts.size }
+                    val initialSpread = remember { starts.indexOfLast { it <= current }.coerceAtLeast(0) }
+                    val pager = rememberPagerState(initialSpread) { starts.size }
+                    // A change in the viewport can expose a second page without a page turn.
+                    var awaitingTurn by remember {
+                        mutableStateOf(renderedWindow?.let { it != window && (it.wide || window.wide) } == true)
+                    }
+                    SideEffect { renderedWindow = window }
                     val scope = rememberCoroutineScope()
                     fun last(spread: Int) = (starts.getOrElse(spread + 1) { count }) - 1
                     var jumped by remember { mutableStateOf(false) }
@@ -345,6 +374,8 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                     }
                     LaunchedEffect(pager.settledPage) {
                         val spread = pager.settledPage
+                        if (awaitingTurn && spread == initialSpread) return@LaunchedEffect
+                        awaitingTurn = false
                         current = starts[spread]
                         model.playback.readPage = current
                         delay(400)
@@ -434,7 +465,7 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                             shownPanel = if (guided) panel else -1
                         }
                         LaunchedEffect(settled, loaded) {
-                            if (!settled || loaded == null) return@LaunchedEffect
+                            if (!settled || loaded == null || (awaitingTurn && index == initialSpread)) return@LaunchedEffect
                             val end = last(index)
                             val viewed = pages.count { it !in lastReadPages }
                             if (viewed > 0) model.record { activityClock.viewedPages(viewed, item, it) }
@@ -521,7 +552,8 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                                     val moveX by animateFloatAsState(if (focus == null) 0f else w * (.5f - (focus.x + focus.width / 2).toFloat()), Motion.smooth(.32f), label = "x")
                                     val moveY by animateFloatAsState(if (focus == null) 0f else h * (.5f - (focus.y + focus.height / 2).toFloat()), Motion.smooth(.32f), label = "y")
                                     val whole = guided || paper.size == "Fit page"
-                                    val gestures = Modifier.fillMaxSize().onSizeChanged { box = it }
+                                    val frame = if (!visual) Modifier.adaptiveWidth(ReadingWidth * pictures.size) else Modifier
+                                    val gestures = frame.fillMaxSize().onSizeChanged { box = it }
                                         .transformable(transform, canPan = { zoom > 1f })
                                         .graphicsLayer(scaleX = zoom * scale, scaleY = zoom * scale,
                                             translationX = (if (zoom == 1f) 0f else dx) + moveX * scale,
@@ -545,16 +577,20 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                                     }
                                 }
                                 else -> SelectionContainer {
-                                    Row(Modifier.fillMaxSize().background(when (paper.tone) {
+                                    Box(Modifier.fillMaxSize().background(when (paper.tone) {
                                         "Night" -> Color(0xff181818)
                                         "Warm" -> Color(0xfffaedd1)
                                         else -> Color.White
-                                    }).statusBarsPadding(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                        spread.forEach { page ->
-                                            Text(page.text, Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
-                                                .padding(horizontal = if (spread.size > 1) 12.dp else 24.dp, vertical = 72.dp),
-                                                fontFamily = FontFamily.Serif, fontSize = paper.font.sp, lineHeight = (paper.font * 1.55f).sp,
-                                                color = if (paper.tone == "Night") Color(0xffdddddd) else Color(0xff171717))
+                                    }).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+                                        Row(Modifier.adaptiveWidth(ReadingWidth * spread.size).fillMaxSize(),
+                                            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                            val leaves = if (window.wide && paper.rtl) spread.reversed() else spread
+                                            leaves.forEach { page ->
+                                                Text(page.text, Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
+                                                    .padding(horizontal = if (spread.size > 1) 12.dp else 24.dp, vertical = 72.dp),
+                                                    fontFamily = FontFamily.Serif, fontSize = paper.font.sp, lineHeight = (paper.font * 1.55f).sp,
+                                                    color = if (paper.tone == "Night") Color(0xffdddddd) else Color(0xff171717))
+                                            }
                                         }
                                     }
                                 }
@@ -562,7 +598,7 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                         }
                     }
                     GlassBackdrop(backdrop) {
-                    if (chrome && zoomable && LocalConfiguration.current.screenWidthDp > 600) {
+                    if (chrome && zoomable && window.wide) {
                         Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 70.dp, end = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassIconButton(Icons.Default.ZoomOut, "Zoom out", { zoomStep = (zoomStep / 1.4f).coerceAtLeast(1f) })
@@ -709,7 +745,9 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, width: Double, hei
                 Box(Modifier.padding(horizontal = 20.dp)) { Secondary("Downloaded pages keep their original text size. Remove the download to reflow the text.") }
             if (visual) FormRow("Panel by panel", chevron = false) { IOSSwitch(guided, { guided = it }) }
             if (guided) Box(Modifier.padding(horizontal = 20.dp)) { Secondary("Tap either side or swipe to move. Pages without clear gutters appear in full.") }
-            if (!guided) pick("Layout", same("Single", "Double", "Cover + pairs"), paper.layout) { change(paper.copy(layout = it)) }
+            if (!guided) pick("Layout", same("Single", "Double", "Cover + pairs"), layout) {
+                change(paper.copy(layout = it, automaticLayout = false))
+            }
             if (!visual && (readerUsesTextLayout(ext) || ext.trim('.').equals("txt", true))) pick("Text size", listOf("14" to "S", "17" to "M", "20" to "L", "24" to "XL"), paper.font.toString()) { change(paper.copy(font = it.toInt())) }
             if (!guided && visual) pick("Page size", same("Fit page", "Fit width", "Enlarge"), paper.size) { change(paper.copy(size = it)) }
             pick("Paper", same("Original", "Warm", "Night"), paper.tone) { change(paper.copy(tone = it)) }

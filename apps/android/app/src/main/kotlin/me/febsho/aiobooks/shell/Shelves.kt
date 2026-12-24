@@ -106,7 +106,7 @@ internal fun AppModel.BookRailTiles(rows: List<ShelfBook>, source: String, horiz
                                      beforeOpen: () -> Unit = {}) {
     LazyRow(contentPadding = PaddingValues(horizontal = horizontal.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(rows.distinctBy { it.id }, key = { it.id }) { row ->
-            ShelfTile(row, "$source/${row.id}", Modifier.width(116.dp), beforeOpen)
+            ShelfTile(row, "$source/${row.id}", Modifier.width(LocalBookWindow.current.coverSize(116.dp)), beforeOpen)
         }
     }
 }
@@ -157,7 +157,8 @@ internal fun ShelfGrid(
         }
     }
     LivingCanvas {
-        LazyVerticalGrid(GridCells.Adaptive(126.dp), Modifier.fillMaxSize(), contentPadding = merge(insets, 16),
+        LazyVerticalGrid(GridCells.Adaptive(126.dp),
+            Modifier.align(Alignment.TopCenter).adaptiveWidth(GalleryWidth).fillMaxSize(), contentPadding = merge(insets, 16),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

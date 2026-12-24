@@ -29,29 +29,21 @@ struct SignInView: View {
             Text("Sign in").font(.title2.bold())
           }
           if !session.profiles.isEmpty {
-            ScrollView(.horizontal) {
-              HStack(spacing: 18) {
-                ForEach(session.profiles) { profile in
-                  Button {
-                    password = ""
-                    user = profile.username
-                    Task { await session.switchTo(profile) }
-                  } label: {
-                    VStack(spacing: 6) {
-                      ProfileBadge(name: profile.username, size: 56)
-                      Text(profile.username).font(.caption).lineLimit(1)
-                    }.frame(width: 76)
-                  }
-                  .buttonStyle(HomePressStyle())
-                  .contextMenu {
-                    Button("Remove from this device", systemImage: "trash", role: .destructive) {
-                      session.forget(profile)
-                    }
-                  }
-                }
-              }.padding(.horizontal, 4)
-            }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-              .disabled(session.busy)
+            if AdaptiveLayout(size: geometry.size).isWide {
+              if session.profiles.count <= 4 {
+                HStack(spacing: 18) { profileButtons }
+                  .disabled(session.busy)
+              } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 18)], spacing: 12) {
+                  profileButtons
+                }.disabled(session.busy)
+              }
+            } else {
+              ScrollView(.horizontal) {
+                HStack(spacing: 18) { profileButtons }.padding(.horizontal, 4)
+              }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .disabled(session.busy)
+            }
           }
           VStack(spacing: 0) {
             row("server.rack") {
@@ -100,6 +92,26 @@ struct SignInView: View {
     }
     .onAppear { user = session.suggestedUser }
     .oscillate($lifted, running: phase == .active && !reduce && markVisible, seconds: 4)
+  }
+  private var profileButtons: some View {
+    ForEach(session.profiles) { profile in
+      Button {
+        password = ""
+        user = profile.username
+        Task { await session.switchTo(profile) }
+      } label: {
+        VStack(spacing: 6) {
+          ProfileBadge(name: profile.username, size: 56)
+          Text(profile.username).font(.caption).lineLimit(1)
+        }.frame(width: 76)
+      }
+      .buttonStyle(HomePressStyle())
+      .contextMenu {
+        Button("Remove from this device", systemImage: "trash", role: .destructive) {
+          session.forget(profile)
+        }
+      }
+    }
   }
   var mark: some View {
     HStack(alignment: .center, spacing: 4) {

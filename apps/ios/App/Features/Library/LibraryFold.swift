@@ -36,7 +36,9 @@ struct LibrarySpread: View {
           ScrollView {
             Text(leaf.text).font(.system(paper.size == "Enlarge" ? .title2 : .body, design: .serif))
               .lineSpacing(6).textSelection(.enabled).padding().frame(
-                maxWidth: .infinity, alignment: .topLeading)
+                maxWidth: AdaptiveLayout(size: size).isWide ? AdaptiveLayout.pageWidth : .infinity,
+                alignment: .topLeading)
+              .frame(maxWidth: .infinity)
           }.foregroundStyle(paper.tone == "Night" ? Color.white : .black)
             .frame(width: width, height: size.height).background(paper.color)
         }

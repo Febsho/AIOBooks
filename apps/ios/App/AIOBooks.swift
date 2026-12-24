@@ -57,8 +57,11 @@ struct RootView: View {
     ZStack {
       canvas.ignoresSafeArea()
       if let model = session.model {
-        Shell(router: model.router).environment(model)
-          .modifier(ClubScope(model: model, incoming: $incomingClub)).id(model.accountID)
+        GeometryReader { viewport in
+          Shell(router: model.router).environment(model)
+            .environment(\.adaptiveLayout, AdaptiveLayout(size: viewport.size))
+            .modifier(ClubScope(model: model, incoming: $incomingClub)).id(model.accountID)
+        }
       } else if session.restoring {
         ProgressView("AIOBooks")
       } else {
@@ -142,6 +145,7 @@ struct Shell: View {
   @Environment(Session.self) private var session
   @Namespace private var zoom
   @Environment(\.reducedMotion) private var reduce
+  @Environment(\.adaptiveLayout) private var layout
   var body: some View {
     @Bindable var model = model
     TabView(selection: $router.tab) {
@@ -162,11 +166,13 @@ struct Shell: View {
       }
     }
     .tabViewStyle(.sidebarAdaptable)
+    .defaultAdaptableTabBarPlacement(layout.showsSidebar ? .sidebar : .automatic)
     .tabBarMinimizeBehavior(.onScrollDown)
     .miniPlayer(enabled: model.playback.accessory != nil)
     .environment(\.effectsPaused, router.media != nil || model.failure != nil)
     .sheet(item: presentation(audio: true), onDismiss: openPendingMedia) { media in
       AudioPlayerView(item: media.item, initialBookmark: media.bookmark).bookZoom(media.source, in: zoom, reduce: reduce)
+        .presentationSizing(AdaptiveSheetSizing(wide: layout.isWide))
         .presentationDragIndicator(.visible)
         .presentationBackground(.clear)
     }
@@ -221,6 +227,7 @@ struct Shell: View {
       path: Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })
     ) {
       content()
+        .tracksViewport()
         .topFade()
         .pauseEffects(!(router.paths[tab] ?? []).isEmpty)
         .navigationTitle(tab == .overview ? "" : tab.rawValue)
@@ -273,7 +280,7 @@ struct Shell: View {
             case .detail(let selection):
               DetailView(book: selection.book).bookZoom(selection.source, in: zoom, reduce: reduce)
             }
-          }.topFade().pauseEffects(router.paths[tab]?.last != route)
+          }.tracksViewport().topFade().pauseEffects(router.paths[tab]?.last != route)
         }
     }
     .pauseEffects(router.tab != tab)

@@ -111,15 +111,18 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         if (previousFilter != "$kindCode/$downloaded") gridState.scrollToItem(0)
         previousFilter = "$kindCode/$downloaded"
     }
+    val window = LocalBookWindow.current
     LivingCanvas {
         val service = tracker
-        if (service != null) TrackerList(model, service, query, insets) {
+        if (service != null) TrackerList(model, service, query, insets,
+            Modifier.align(Alignment.TopCenter).adaptiveWidth(FormWidth)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SearchField(query, { query = it }, "Find a title or author")
                 filterChips()
             }
         }
-        else PullToRefreshBox(model.loadingLibrary, { model.scope.launch { model.refreshLibrary() } }, Modifier.fillMaxSize()) {
+        else PullToRefreshBox(model.loadingLibrary, { model.scope.launch { model.refreshLibrary() } },
+            Modifier.align(Alignment.TopCenter).adaptiveWidth(if (view == "list") FormWidth else GalleryWidth).fillMaxSize()) {
         LazyVerticalGrid(if (view != "grid") GridCells.Fixed(1) else GridCells.Adaptive(when (model.theme.prefs.covers) {
             "small" -> 110.dp
             "large" -> 170.dp
@@ -191,7 +194,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                                 items(books, key = { it.id }) { item ->
                                     val source = "library/shelf/${item.id}"
                                     LibraryCard(model, item, source, actions(item, source), position(item),
-                                        Modifier.width(122.dp))
+                                        Modifier.width(window.coverSize(122.dp)))
                                 }
                             }
                         }

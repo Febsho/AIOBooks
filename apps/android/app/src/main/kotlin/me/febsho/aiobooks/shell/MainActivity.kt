@@ -136,18 +136,21 @@ private fun Root(session: Session) {
         AIOBooksTheme(theme = prefs.theme, accent = prefs.accent,
             kind = model?.category?.rawValue ?: "audio", motion = prefs.motion,
             reducedTransparency = prefs.reduceTransparency, automatic = automatic) {
-            Box(Modifier.fillMaxSize().background(Theme.background(prefs.theme))) {
-                when {
-                    model != null -> key(model.accountID) { Shell(model) }
-                    session.restoring -> LoadingView("AIOBooks", Modifier.align(Alignment.Center))
-                    else -> SignInView(session)
-                }
-                val release = Updater.available
-                if (Updater.offered && release != null) {
-                    val context = androidx.compose.ui.platform.LocalContext.current
-                    ConfirmationDialog("Version ${release.version} is available",
-                        release.notes.take(400).ifBlank { "Update AIOBooks now?" },
-                        listOf(BookAction("Update") { Updater.install(context) }), { Updater.offered = false })
+            BoxWithConstraints(Modifier.fillMaxSize().background(Theme.background(prefs.theme))) {
+                val window = BookWindow(maxWidth, maxHeight)
+                CompositionLocalProvider(LocalBookWindow provides window) {
+                    when {
+                        model != null -> key(model.accountID) { Shell(model) }
+                        session.restoring -> LoadingView("AIOBooks", Modifier.align(Alignment.Center))
+                        else -> SignInView(session)
+                    }
+                    val release = Updater.available
+                    if (Updater.offered && release != null) {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        ConfirmationDialog("Version ${release.version} is available",
+                            release.notes.take(400).ifBlank { "Update AIOBooks now?" },
+                            listOf(BookAction("Update") { Updater.install(context) }), { Updater.offered = false })
+                    }
                 }
             }
         }
@@ -173,6 +176,7 @@ private fun Shell(model: AppModel) {
     val state = bars.getOrPut(entry.key) { BarState(density) }
     val playing = model.playback.accessory != null
     val calm = LocalReducedMotion.current
+    val window = LocalBookWindow.current
     var signingIn by remember { mutableStateOf(false) }
     CoverTransitions {
         val locations = LocalCoverLocations.current
@@ -182,7 +186,7 @@ private fun Shell(model: AppModel) {
         LaunchedEffect(media, calm) {
             if (media != null) {
                 val start = media.source?.let { locations?.get(it) }
-                if (!calm && start != null && !start.isEmpty) {
+                if (!calm && !window.wide && start != null && !start.isEmpty) {
                     opened = media
                     origin = start
                     zoom.snapTo(0f)
@@ -241,14 +245,14 @@ private fun Shell(model: AppModel) {
             key(presentation.item.id) {
                 Box(Modifier.fillMaxSize().background(Theme.background(model.theme.prefs.theme))) {
                     if (presentation.item.kind == BookKind.audio) AudioPlayerView(model, presentation.item,
-                        coverVisible = opened?.item?.id != presentation.item.id || zoom.value >= .96f)
+                        coverVisible = window.wide || opened?.item?.id != presentation.item.id || zoom.value >= .96f)
                     else ReaderView(model, presentation.item)
                 }
             }
         }
         val zoomCover = opened
         val start = origin
-        if (!calm && zoomCover != null && start != null &&
+        if (!calm && !window.wide && zoomCover != null && start != null &&
             (media == null || zoom.value < .995f)) {
             BoxWithConstraints(Modifier.fillMaxSize().zIndex(2f)) {
                 val density = LocalDensity.current

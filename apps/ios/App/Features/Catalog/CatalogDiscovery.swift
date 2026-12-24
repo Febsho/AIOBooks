@@ -47,7 +47,7 @@ struct DiscoveryView: View {
           }.padding(.horizontal, 16)
           if !groups.isEmpty {
             CatalogHero(groups: groups, height: viewport.size.height,
-                        wide: viewport.size.width >= 700, paused: random)
+                        wide: AdaptiveLayout(size: viewport.size).isWide, paused: random)
               .clipShape(.rect(cornerRadius: 28))
               .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.12)) }
               .shadow(color: .black.opacity(0.35), radius: 18, y: 10)

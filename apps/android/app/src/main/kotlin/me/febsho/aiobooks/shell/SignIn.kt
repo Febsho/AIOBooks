@@ -74,8 +74,11 @@ fun SignInView(session: Session) {
     var password by remember { mutableStateOf("") }
     val ready = session.connected && user.isNotBlank() && password.isNotEmpty() && session.server.isNotBlank() && !session.busy
     LivingCanvas(listOf(Color(0xffff9500), Color(0xffff2d55), Color(0xff1a1a20))) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val wide = LocalBookWindow.current.wide
+        Column(Modifier.align(Alignment.TopCenter).adaptiveWidth(480.dp).fillMaxSize()
+            .verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, if (wide) Alignment.CenterVertically else Alignment.Top)) {
             Spacer(Modifier.height(8.dp))
             Mark()
             Text("AIOBooks", style = Theme.bookHeading)

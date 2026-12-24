@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -189,6 +190,32 @@ private fun TabLens(tabs: List<GlassTab>, selected: Int, select: (Int) -> Unit) 
 }
 
 @Composable
+private fun BookSidebar(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val window = LocalBookWindow.current
+    val feedback = rememberHaptic()
+    Column(modifier.width(window.sidebarWidth).fillMaxHeight().selectableGroup().background(LocalCanvasColor.current)
+        .statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BookTabs.forEachIndexed { index, tab ->
+            val active = index == selected
+            val color = if (active) LocalAccent.current else Color.White
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(CircleShape)
+                .background(if (active) color.copy(alpha = .16f) else Color.Transparent)
+                .selectable(active, role = Role.Tab) {
+                    if (!active) feedback(Haptic.Selection)
+                    onSelect(index)
+                }.padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = if (window.expanded) Arrangement.spacedBy(10.dp) else Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(tab.icon, if (window.expanded) null else tab.title, Modifier.size(24.dp), tint = color)
+                if (window.expanded) Text(tab.title, color = color, style = Theme.caption,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
 fun BookScaffold(title: String, selected: Int, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, state: BarState = rememberBarState(),
     accessory: (@Composable (Boolean) -> Unit)? = null,
@@ -197,13 +224,28 @@ fun BookScaffold(title: String, selected: Int, onSelect: (Int) -> Unit,
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val titleHeight = with(LocalDensity.current) { Theme.bookHeading.lineHeight.toDp() }
-    GlassHost(modifier.fillMaxSize(), content = {
-        Box(Modifier.fillMaxSize().nestedScroll(state)) {
+    val window = LocalBookWindow.current
+    val safe = if (window.wide) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+        else Modifier
+    val pane = Modifier.padding(start = window.sidebarWidth)
+    val accessoryInset = when {
+        window.wide -> if (accessory == null) 0.dp else 72.dp
+        accessory == null -> 80.dp
+        else -> 144.dp
+    }
+    GlassHost(modifier.fillMaxSize().then(safe), content = {
+        Box(pane.fillMaxSize().nestedScroll(state)) {
             content(PaddingValues(top = top + (if (title.isEmpty()) 52.dp else 60.dp + titleHeight),
-                bottom = bottom + (if (accessory == null) 80.dp else 144.dp)))
+                bottom = bottom + accessoryInset))
         }
     }) {
-        LargeTitleBar(title, state, leading = leading, actions = actions)
-        GlassTabBar(selected, onSelect, state, Modifier.align(Alignment.BottomCenter), accessory = accessory)
+        LargeTitleBar(title, state, pane, leading = leading, actions = actions)
+        if (window.wide) {
+            BookSidebar(selected, onSelect, Modifier.align(Alignment.CenterStart))
+            if (accessory != null) Box(pane.fillMaxWidth().align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(8.dp), contentAlignment = Alignment.Center) {
+                GlassSurface(Modifier.widthIn(max = 438.dp).fillMaxWidth().height(56.dp)) { accessory(false) }
+            }
+        } else GlassTabBar(selected, onSelect, state, Modifier.align(Alignment.BottomCenter), accessory = accessory)
     }
 }

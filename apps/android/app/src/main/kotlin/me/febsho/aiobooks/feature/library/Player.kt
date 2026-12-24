@@ -191,28 +191,19 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
             Modifier.fillMaxSize().scale(2.6f).blur(65.dp), pixelLimit = 200)
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .52f)))
     }) {
-        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            val width = minOf(460.dp, maxWidth - 56.dp, maxOf(132.dp, maxHeight - 448.dp))
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.width(48.dp).height(48.dp).clip(CircleShape).clickable { model.router.media = null }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.KeyboardArrowDown, "Minimize", tint = Color.White)
-                }
-                p.recovery?.let { offer ->
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = .09f)).padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("☾  I fell asleep", style = Theme.bookCaption)
-                        GlassButton({ p.recover() }, prominent = true) {
-                            Text(if (offer.automatic == true) "Back to your last action" else "Back to where you set the timer")
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(5, 10, 15).forEach { minutes -> GlassButton({ p.recover(minutes) }) { Text("−$minutes min") } }
-                        }
-                        Text("Keep current position", Modifier.clickable { p.dismissRecovery() }.padding(10.dp))
-                    }
-                }
+        val window = LocalBookWindow.current
+        val safe = if (window.wide) Modifier.safeDrawingPadding() else Modifier.statusBarsPadding().navigationBarsPadding()
+        BoxWithConstraints(Modifier.fillMaxSize().then(safe), contentAlignment = Alignment.TopCenter) {
+            val split = window.wide && maxWidth > maxHeight && maxWidth >= 600.dp
+            val playerWidth = if (split) DetailWidth else 540.dp
+            val available = if (window.wide) minOf(maxWidth, playerWidth) else maxWidth
+            val width = if (split) minOf(460.dp, (available - 56.dp) * .43f, (maxHeight - 80.dp).coerceAtLeast(1.dp))
+                else minOf(460.dp, available - 56.dp, maxOf(132.dp, maxHeight - 448.dp))
+            val artwork: @Composable () -> Unit = {
                 model.Cover(item.cover, item.title, item.author, item.kind,
                     Modifier.width(width).scale(art).then(if (coverVisible) Modifier else Modifier.graphicsLayer { alpha = 0f }), illuminate = true, pixelLimit = 1200)
+            }
+            val controls: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(item.title, style = Theme.shelfHeading, maxLines = 2)
@@ -270,6 +261,34 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                 SwitchFormatButton(model, item)
                 if (p.status.isNotEmpty()) Secondary(p.status)
                 model.downloadErrors[item.id]?.let { Secondary(it) }
+            }
+            Column(Modifier.adaptiveWidth(playerWidth).fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.width(48.dp).height(48.dp).clip(CircleShape).clickable { model.router.media = null }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.KeyboardArrowDown, "Minimize", tint = Color.White)
+                }
+                p.recovery?.let { offer ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = .09f)).padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("☾  I fell asleep", style = Theme.bookCaption)
+                        GlassButton({ p.recover() }, prominent = true) {
+                            Text(if (offer.automatic == true) "Back to your last action" else "Back to where you set the timer")
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(5, 10, 15).forEach { minutes -> GlassButton({ p.recover(minutes) }) { Text("−$minutes min") } }
+                        }
+                        Text("Keep current position", Modifier.clickable { p.dismissRecovery() }.padding(10.dp))
+                    }
+                }
+                if (split) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    artwork()
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) { controls() }
+                } else {
+                    artwork()
+                    controls()
+                }
             }
         }
     }

@@ -170,7 +170,7 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
             error = errorMessage(e)
         }
     }
-    Page(insets, horizontal = 0) {
+    Page(insets, horizontal = 0, maxWidth = GalleryWidth) {
         item {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -418,16 +418,16 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     }
     val owned = model.owned(book)
     val related = relatedShelves(model, book)
-    Page(insets) {
+    Page(insets, maxWidth = DetailWidth) {
         item("hero") {
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
-            Column(Modifier.fillMaxWidth().clip(shape)
+            DetailColumns(Modifier.clip(shape)
                 .background(Brush.linearGradient(listOf(LocalAccent.current.copy(alpha = .3f), Color.White.copy(alpha = .035f))))
-                .border(.5.dp, Color.White.copy(alpha = .14f), shape).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                model.Cover(book.cover, book.title, book.author, book.kind,
-                    Modifier.width(226.dp).align(Alignment.CenterHorizontally), source,
-                    illuminate = true, pixelLimit = 1200)
+                .border(.5.dp, Color.White.copy(alpha = .14f), shape).padding(16.dp), spacing = 14.dp,
+                cover = { modifier ->
+                    model.Cover(book.cover, book.title, book.author, book.kind, modifier.width(226.dp), source,
+                        illuminate = true, pixelLimit = 1200)
+                }) {
                 Secondary(book.kind.label() + (catalogText(book.year)?.let { " · $it" } ?: ""))
                 Text(model.catalogTitle(book), style = Theme.bookHeading)
                 if (owned != null) GlassButton({ model.open(owned, source) }, prominent = true) {

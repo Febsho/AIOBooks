@@ -48,7 +48,7 @@ private fun localCopy(model: AppModel, entry: TrackerEntry): LibraryItem? {
 /** The reading list of a connected tracker, matched against the titles on the server. */
 @Composable
 fun TrackerList(model: AppModel, service: TrackerService, query: String, insets: PaddingValues,
-    header: @Composable () -> Unit) {
+    modifier: Modifier = Modifier, header: @Composable () -> Unit) {
     var entries by remember(service) { mutableStateOf<List<TrackerEntry>?>(null) }
     var error by remember(service) { mutableStateOf<String?>(null) }
     var attempt by remember(service) { mutableIntStateOf(0) }
@@ -82,7 +82,7 @@ fun TrackerList(model: AppModel, service: TrackerService, query: String, insets:
     val matches = entries.orEmpty().filter {
         search.isEmpty() || (listOf(it.title) + it.names + it.authors).joinToString(" ").lowercase().contains(search)
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = merge(insets, 16), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = merge(insets, 16), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { header() }
         lookup?.let { item { LoadingView("Looking up “$it” …") } }
         val failure = error

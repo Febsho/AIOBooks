@@ -231,6 +231,7 @@ struct CatalogShelf: View {
   var eager = false
   let open: () -> Void
   @Environment(AppModel.self) private var model
+  @Environment(\.adaptiveLayout) private var layout
   @State private var limit = 12
   @ScaledMetric(relativeTo: .body) private var width = 126.0
 
@@ -243,7 +244,7 @@ struct CatalogShelf: View {
       CatalogTile(book: entry.book, source: source + "/" + entry.id,
                   rank: group.title.hasPrefix("Top 10") ? entry.index + 1 : nil,
                   shortTitle: true, showsOwnership: true)
-        .frame(width: min(width, 230))
+        .frame(width: layout.coverWidth(width, maximum: 230))
     }
     .task {
       guard eager else { return }
@@ -270,10 +271,11 @@ struct CatalogGrid<Content: View>: View {
   var usesCoverSize = true
   @ViewBuilder let content: (CatalogBookEntry) -> Content
   @Environment(Theme.self) private var theme
+  @Environment(\.adaptiveLayout) private var layout
   @ScaledMetric(relativeTo: .body) private var minWidth = 128.0
 
   var body: some View {
-    LazyVGrid(columns: [GridItem(.adaptive(minimum: min(minWidth * (usesCoverSize ? theme.prefs.coverScale : 1), 260)), spacing: 16, alignment: .top)],
+    LazyVGrid(columns: layout.coverColumns(minWidth * (usesCoverSize ? theme.prefs.coverScale : 1)),
               alignment: .leading, spacing: 22) {
       ForEach(entries) { entry in content(entry).rise(entry.index, lazyCell: true) }
     }

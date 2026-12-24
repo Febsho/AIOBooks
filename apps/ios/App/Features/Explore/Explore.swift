@@ -5,6 +5,8 @@ import SwiftUI
 struct OwnedDetail: View {
   let id: String
   @Environment(AppModel.self) private var model
+  @Environment(\.adaptiveLayout) private var viewport
+  @Environment(\.dynamicTypeSize) private var type
   @State private var metadata: Metadata = [:]
   @State private var actions = LibraryActionState()
 
@@ -24,24 +26,31 @@ struct OwnedDetail: View {
   }
 
   private func page(_ item: LibraryItem) -> some View {
-    ScrollView {
+    let wide = viewport.isWide && !type.isAccessibilitySize
+    let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+    return ScrollView {
       VStack(alignment: .leading, spacing: 18) {
-        LibraryCover(item: item, source: "owned/" + item.id, pixelLimit: 800)
-          .frame(maxWidth: 210).frame(maxWidth: .infinity)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(item.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
-          AuthorLink(name: item.author, kind: item.kind)
+        layout {
+          LibraryCover(item: item, source: "owned/" + item.id, pixelLimit: 800)
+            .frame(maxWidth: wide ? 250 : 210).frame(maxWidth: wide ? 250 : .infinity)
+          VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(item.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
+              AuthorLink(name: item.author, kind: item.kind)
+            }
+            LibraryPrimaryActions(item: item)
+            SwitchFormatButton(item: item)
+            if let description = metadata["description"], !description.isEmpty { CatalogDescription(text: description) }
+          }
         }
-        LibraryPrimaryActions(item: item)
-        SwitchFormatButton(item: item)
-        if let description = metadata["description"], !description.isEmpty { CatalogDescription(text: description) }
         VersionsSection(item: item, actions: actions)
         Button("Find another version", systemImage: "plus.magnifyingglass") { model.router.search(item.title) }
           .buttonStyle(.glass).disabled(model.offline)
         ExploreLinks(title: item.title, author: item.author, kind: item.kind,
                      series: metadata["series"] ?? item.facets["series"],
                      subjects: names(metadata["genres"] ?? item.facets["genres"]))
-      }.padding(16).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
+      }.padding(16).frame(maxWidth: wide ? 1000 : 720, alignment: .leading).frame(maxWidth: .infinity)
     }.livingCanvas().navigationTitle(item.medium).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         Menu("More", systemImage: "ellipsis.circle") { LibraryMenu(item: item, state: actions, details: false) }

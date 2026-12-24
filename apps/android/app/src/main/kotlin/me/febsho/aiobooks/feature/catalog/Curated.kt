@@ -173,7 +173,7 @@ internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>) {
                 } finally { touching = false }
             }
         }, contentAlignment = Alignment.BottomCenter) {
-        val wide = maxWidth >= 700.dp
+        val wide = LocalBookWindow.current.wide && maxWidth >= 600.dp
         val current = pager.currentPage.coerceIn(picks.indices)
         val fraction = pager.currentPageOffsetFraction
         val neighbor = (current + if (fraction < 0f) -1 else 1).coerceIn(picks.indices)
@@ -560,7 +560,7 @@ private fun Rail(model: AppModel, title: String, decks: List<Deck>, open: (Deck)
         }, Modifier.padding(horizontal = 16.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(decks, key = { it.title }) { deck ->
-                Column(Modifier.width(196.dp).clip(RoundedCornerShape(16.dp))
+                Column(Modifier.width(LocalBookWindow.current.coverSize(196.dp)).clip(RoundedCornerShape(16.dp))
                     .background(deck.color?.copy(alpha = .13f) ?: Color.White.copy(alpha = .06f))
                     .clickable { open(deck) }.padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     if (deck.icon != null) Icon(deck.icon, null, tint = deck.color ?: Color.White)

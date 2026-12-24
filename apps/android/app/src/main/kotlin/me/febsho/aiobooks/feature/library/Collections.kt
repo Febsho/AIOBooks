@@ -92,7 +92,7 @@ internal fun CollectionsShelf(model: AppModel, modifier: Modifier = Modifier) {
         }
         if (collections.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(collections, key = { it.first }) { (key, collection) ->
-                CollectionCard(model, collection, model.collectionBooks(collection), Modifier.width(150.dp)) {
+                CollectionCard(model, collection, model.collectionBooks(collection), Modifier.width(LocalBookWindow.current.coverSize(150.dp))) {
                     model.openCollection(key, collection)
                 }
             }
@@ -147,7 +147,8 @@ private fun CollectionsPage(model: AppModel, insets: PaddingValues) {
             }
         }
     LivingCanvas {
-        LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.fillMaxSize(), contentPadding = merge(insets, 16),
+        LazyVerticalGrid(GridCells.Adaptive(140.dp),
+            Modifier.align(Alignment.TopCenter).adaptiveWidth(GalleryWidth).fillMaxSize(), contentPadding = merge(insets, 16),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

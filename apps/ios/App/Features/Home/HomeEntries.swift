@@ -6,7 +6,7 @@ struct OverviewView: View {
     @Environment(Theme.self) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.reducedMotion) private var reduceMotion
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.adaptiveLayout) private var viewport
     @State private var position = 0.0
     @State private var editing = false
 
@@ -92,42 +92,51 @@ struct OverviewView: View {
         let audio = item.kind == .audio
         let percent = "\(HomeText.rounded(fraction(item) * 100))% complete"
         let author = item.author.isEmpty ? "Unknown author" : item.author
+        let wide = viewport.isWide && !typeSize.isAccessibilitySize
+        let ringWidth = min(540, viewport.size.width * 0.53)
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 14))
         return VStack(spacing: 14) {
             ShelfHeading("Continue") {
                 model.router.push(.titles(TitleList(title: "Continue", source: .continuing)))
             }
-            CoverRing(items: items, side: width == .regular ? 300 : 230, position: $position) {
-                model.open($0, source: $1)
-            }
-            if items.count > 1 {
-                HStack(spacing: 6) {
-                    ForEach(items.indices, id: \.self) { index in
-                        Capsule().fill(.primary.opacity(index == front ? 0.95 : 0.25))
-                            .frame(width: index == front ? 22 : 7, height: 7)
+            layout {
+                VStack(spacing: 14) {
+                    CoverRing(items: items, side: wide ? min(300, ringWidth / 1.65) : 230, position: $position) {
+                        model.open($0, source: $1)
                     }
+                    if items.count > 1 {
+                        HStack(spacing: 6) {
+                            ForEach(items.indices, id: \.self) { index in
+                                Capsule().fill(.primary.opacity(index == front ? 0.95 : 0.25))
+                                    .frame(width: index == front ? 22 : 7, height: 7)
+                            }
+                        }
+                        .animation(reduceMotion ? nil : .snappy, value: front)
+                        .accessibilityHidden(true)
+                    }
+                }.frame(width: wide ? ringWidth : nil)
+                VStack(spacing: 14) {
+                    VStack(spacing: 4) {
+                        Text(item.title).font(.title2.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        Text("\(author)  •  \(percent)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    .id(item.id)
+                    .transition(.opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: item.id)
+                    Button {
+                        model.open(item, source: "home/overview/hero/" + item.id)
+                    } label: {
+                        Label(audio ? "Continue listening" : "Continue reading",
+                              systemImage: audio ? "play.fill" : "book.fill")
+                            .font(.headline).frame(maxWidth: 520, minHeight: 54)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(accent.opacity(0.45)).interactive(), in: .capsule)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: accent)
                 }
-                .animation(reduceMotion ? nil : .snappy, value: front)
-                .accessibilityHidden(true)
             }
-            VStack(spacing: 4) {
-                Text(item.title).font(.title2.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                Text("\(author)  •  \(percent)").font(.subheadline).foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.center)
-            .id(item.id)
-            .transition(.opacity)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: item.id)
-            Button {
-                model.open(item, source: "home/overview/hero/" + item.id)
-            } label: {
-                Label(audio ? "Continue listening" : "Continue reading",
-                      systemImage: audio ? "play.fill" : "book.fill")
-                    .font(.headline).frame(maxWidth: 520, minHeight: 54)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.tint(accent.opacity(0.45)).interactive(), in: .capsule)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: accent)
         }
         // The page takes the color of the cover in front.
         .onChange(of: item.cover, initial: true) { _, cover in model.overviewArtwork = cover }
@@ -264,7 +273,7 @@ private struct HomeEditor: View {
                     order.move(fromOffsets: offsets, toOffset: target)
                     value.order = order
                 }
-            }.environment(\.editMode, .constant(.active))
+            }.readableContent().environment(\.editMode, .constant(.active))
                 .navigationTitle("Edit overview").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

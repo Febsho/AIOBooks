@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.febsho.aiobooks.R
+import me.febsho.aiobooks.design.BookWindow
 import me.febsho.aiobooks.core.BooksApp
 import me.febsho.aiobooks.core.ContinueSnapshot
 import me.febsho.aiobooks.core.ContinueWriter
@@ -57,6 +58,7 @@ class ContinueWidget(private val listening: Boolean = false) : GlanceAppWidget()
             val data by feed.collectAsState(initial)
             val (books, art) = data
             val size = LocalSize.current
+            val wide = BookWindow(size.width, size.height).wide
             val small = size.width < 220.dp
             val low = size.height < 120.dp
             val large = size.height >= 210.dp && size.width >= 220.dp
@@ -87,7 +89,7 @@ class ContinueWidget(private val listening: Boolean = false) : GlanceAppWidget()
                 } else {
                     val others = if (large) books.drop(1).take(3) else emptyList()
                     val room = size.height.value - pad * 2 - if (others.isEmpty()) 0 else 92
-                    val cover = room.toInt().coerceIn(44, if (size.width >= 330.dp) 132 else 104)
+                    val cover = room.toInt().coerceIn(44, if (wide) 160 else if (size.width >= 330.dp) 132 else 104)
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Jacket(first, art[first.token], cover, GlanceModifier.clickable(actionStartActivity(open(context, first))))
                         Column(GlanceModifier.defaultWeight().padding(start = 12.dp)) {
@@ -110,10 +112,11 @@ class ContinueWidget(private val listening: Boolean = false) : GlanceAppWidget()
                         if (listening && cover < 84) Control(first, "toggle", 40)
                     }
                     if (others.isNotEmpty()) Row(GlanceModifier.fillMaxWidth().padding(top = 12.dp)) {
+                        val tileCover = if (wide) 76 else 60
                         others.forEach { book ->
                             Row(GlanceModifier.defaultWeight().padding(end = 8.dp)
                                 .clickable(actionStartActivity(open(context, book))), verticalAlignment = Alignment.CenterVertically) {
-                                Jacket(book, art[book.token], 60)
+                                Jacket(book, art[book.token], tileCover)
                                 Column(GlanceModifier.defaultWeight().padding(start = 8.dp)) {
                                     Text(book.title, maxLines = 2, style = label(Color.White, 11, FontWeight.Medium))
                                     Text("${book.percent}%", maxLines = 1, style = label(secondary, 11))

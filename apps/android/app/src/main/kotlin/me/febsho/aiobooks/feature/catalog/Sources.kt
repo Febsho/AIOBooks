@@ -530,13 +530,14 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
         }
 
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xff0e0e10)).systemBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        Column(Modifier.fillMaxSize().background(Color(0xff0e0e10)).systemBarsPadding(),
+            horizontalAlignment = if (LocalBookWindow.current.wide) Alignment.CenterHorizontally else Alignment.Start) {
+            Row(Modifier.adaptiveWidth(FormWidth).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassIconButton(Icons.Default.ArrowBack, "Back", dismiss)
                 Text("Before downloading", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
             }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
+            Column(Modifier.weight(1f).adaptiveWidth(FormWidth).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Is this the right edition?", style = Theme.bookHeading)
                 Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -618,7 +619,7 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
                     }
                 }
             }
-            GlassSurface(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(), RoundedCornerShape(20.dp)) {
+            GlassSurface(Modifier.adaptiveWidth(FormWidth).padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(), RoundedCornerShape(20.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (allowsFallback) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("If this fails, try up to two other matching Usenet releases", Modifier.weight(1f), fontSize = 14.sp)

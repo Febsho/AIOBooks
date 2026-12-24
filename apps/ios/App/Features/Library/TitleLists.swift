@@ -241,12 +241,13 @@ struct EntryRail: View {
   let source: String
   @Environment(AppModel.self) private var model
   @State private var actions = LibraryActionState()
+  @Environment(\.adaptiveLayout) private var layout
   @ScaledMetric(relativeTo: .body) private var width = 126.0
 
   var body: some View {
     CatalogRail(items: entries.prefix(60), title: title, total: entries.count, start: entries.first(where: \.current)?.id,
                 viewAll: { model.router.push(.titles(TitleList(title: title, source: .entries(entries)))) }) { entry in
-      EntryTile(entry: model.present(entry), source: source + "/" + entry.id, state: actions).frame(width: min(width, 230))
+      EntryTile(entry: model.present(entry), source: source + "/" + entry.id, state: actions).frame(width: layout.coverWidth(width, maximum: 230))
     }.libraryActions(actions)
   }
 }
@@ -262,6 +263,7 @@ struct TitleListView: View {
   @State private var status: CollectionRule.Status?
   @State private var sort = Sort.standard
   @State private var actions = LibraryActionState()
+  @Environment(\.adaptiveLayout) private var layout
   @ScaledMetric(relativeTo: .body) private var width = 128.0
 
   private enum Sort: String, CaseIterable {
@@ -298,8 +300,7 @@ struct TitleListView: View {
             if !all.isEmpty { Button("Clear filters") { query = ""; kind = nil; status = nil }.buttonStyle(.glass) }
           }
         } else {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: min(width * theme.prefs.coverScale, 260)),
-                                       spacing: 16, alignment: .top)], alignment: .leading, spacing: 22) {
+          LazyVGrid(columns: layout.coverColumns(width * theme.prefs.coverScale), alignment: .leading, spacing: 22) {
             ForEach(rows) { entry in tile(entry, all: all, portrait: portrait) }
           }
         }

@@ -146,7 +146,7 @@ struct ReaderSearchView: View {
           }.buttonStyle(.plain)
         }
         if more { Text("More matches exist. Try a more specific search.").font(.footnote) }
-      }.searchable(text: $query, prompt: "Text on the page")
+      }.readableContent().searchable(text: $query, prompt: "Text on the page")
         .navigationTitle("Search in book").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Close", systemImage: "xmark") { dismiss() } }
         .task(id: query) {

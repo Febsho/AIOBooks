@@ -83,6 +83,7 @@ private suspend fun restore(model: AppModel, text: String) {
         val old = ReaderPaper.load(model, kind)
         val paper = old.copy(
             layout = native("spread") ?: old.layout, size = native("readZoom") ?: old.size,
+            automaticLayout = old.automaticLayout && native("spread") == null,
             tone = native("paperTone") ?: old.tone, turn = native("turn") ?: old.turn,
             font = values[prefix + "textSize"]?.toIntOrNull()?.takeIf { it in listOf(14, 17, 20, 24) } ?: old.font,
             rtl = values[prefix + "readDirection"]?.let { it == "rtl" } ?: old.rtl,

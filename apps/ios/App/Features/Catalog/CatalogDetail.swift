@@ -6,6 +6,8 @@ struct DetailView: View {
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
   @Environment(\.reducedMotion) private var reduce
+  @Environment(\.adaptiveLayout) private var viewport
+  @Environment(\.dynamicTypeSize) private var type
   @State private var club: ClubTitle?
   @State private var enriched: Book?
   @State private var lookedUp = false
@@ -62,25 +64,26 @@ struct DetailView: View {
   private func hero(_ details: Book) -> some View {
     let colors = palette.isEmpty ? [theme.accent(book.kind)] : palette.map(\.color)
     return VStack(alignment: .leading, spacing: 18) {
-      ViewThatFits(in: .horizontal) {
-        HStack(alignment: .center, spacing: 28) {
-          cover(details).frame(width: 206)
-          heading(details).frame(minWidth: 230, alignment: .leading)
+      if viewport.isWide && !type.isAccessibilitySize {
+        HStack(alignment: .top, spacing: 28) {
+          cover(details).frame(width: min(250, viewport.size.width * 0.28))
+          VStack(alignment: .leading, spacing: 18) {
+            heading(details)
+            summary(details)
+          }.frame(maxWidth: .infinity, alignment: .leading)
         }
-        VStack(alignment: .leading, spacing: 17) {
-          cover(details).frame(maxWidth: 226).frame(maxWidth: .infinity)
-          heading(details)
+      } else {
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .center, spacing: 28) {
+            cover(details).frame(width: 206)
+            heading(details).frame(minWidth: 230, alignment: .leading)
+          }
+          VStack(alignment: .leading, spacing: 17) {
+            cover(details).frame(maxWidth: 226).frame(maxWidth: .infinity)
+            heading(details)
+          }
         }
-      }
-      // The same title in another format has its own button below.
-      if let item = model.ownedBook(details), item.kind == details.kind { LibraryPrimaryActions(item: item) }
-      metadata(details).rise(2)
-      Button("Book club", systemImage: "person.2") {
-        club = ClubTitle(details.title, details.author, details.kind)
-      }.buttonStyle(.glass)
-      if let item = FormatHandoff.uniqueItem(title: details.title, author: details.author,
-                                             kind: details.kind, in: model.titles) {
-        SwitchFormatButton(item: item)
+        summary(details)
       }
     }
     .padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -90,6 +93,19 @@ struct DetailView: View {
     }
     .clipShape(.rect(cornerRadius: 22))
     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.14)) }
+  }
+
+  @ViewBuilder private func summary(_ details: Book) -> some View {
+    // The same title in another format has its own button below.
+    if let item = model.ownedBook(details), item.kind == details.kind { LibraryPrimaryActions(item: item) }
+    metadata(details).rise(2)
+    Button("Book club", systemImage: "person.2") {
+      club = ClubTitle(details.title, details.author, details.kind)
+    }.buttonStyle(.glass)
+    if let item = FormatHandoff.uniqueItem(title: details.title, author: details.author,
+                                           kind: details.kind, in: model.titles) {
+      SwitchFormatButton(item: item)
+    }
   }
 
   private func cover(_ details: Book) -> some View {

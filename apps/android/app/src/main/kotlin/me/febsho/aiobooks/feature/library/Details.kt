@@ -28,7 +28,7 @@ internal fun LibraryDetailsPage(model: AppModel, original: LibraryItem, insets: 
         item?.cover?.takeIf(String::isNotBlank)?.let { model.lastOpenedCover = it }
     }
     val related = relatedShelves(model, library = item)
-    Page(insets) {
+    Page(insets, maxWidth = DetailWidth) {
         item {
             if (item == null) Secondary("This title is no longer in your library.")
             else DetailsContent(model, item)
@@ -62,9 +62,9 @@ private fun DetailsContent(model: AppModel, item: LibraryItem, beforeNavigate: (
         if (!model.offline) try { metadata = model.client.readMetadata(item.id).values }
         catch (e: CancellationException) { throw e } catch (e: Exception) { model.expired(e) }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        model.Cover(item.cover, item.title, item.author, item.kind,
-            Modifier.width(200.dp).align(Alignment.CenterHorizontally))
+    DetailColumns(spacing = 12.dp, cover = { modifier ->
+        model.Cover(item.cover, item.title, item.author, item.kind, modifier.width(200.dp))
+    }) {
         Heading(item.title)
         item.author.split(',').map(String::trim).filter(String::isNotBlank).forEach { author ->
             Text(author, Modifier.clickable {

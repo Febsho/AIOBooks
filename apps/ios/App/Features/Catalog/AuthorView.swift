@@ -2,6 +2,7 @@ import AIOBooksKit
 import SwiftUI
 
 struct AuthorView: View {
+  @Environment(\.adaptiveLayout) private var layout
   let page: AuthorPage
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
@@ -59,7 +60,7 @@ struct AuthorView: View {
               if !model.offline { Text("Try another format above.") }
             }
           } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 16, alignment: .top)], spacing: 20) {
+            LazyVGrid(columns: layout.coverColumns(135), spacing: 20) {
               ForEach(entries) { entry in
                 tile(entry.book, released: entry.released, series: entry.series, number: entry.number)
               }

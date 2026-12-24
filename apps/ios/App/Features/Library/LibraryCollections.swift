@@ -28,6 +28,7 @@ struct LibraryTitleRail: View {
   var note = ""
   @Environment(AppModel.self) private var model
   @State private var actions = LibraryActionState()
+  @Environment(\.adaptiveLayout) private var layout
   @ScaledMetric(relativeTo: .body) private var width = 118.0
 
   var body: some View {
@@ -37,7 +38,7 @@ struct LibraryTitleRail: View {
         ScrollView(.horizontal) {
           LazyHStack(alignment: .top, spacing: 14) {
             ForEach(items.prefix(24), id: \.id) { item in
-              LibraryTile(item: item, source: source + "/" + item.id, state: actions).frame(width: min(width, 200))
+              LibraryTile(item: item, source: source + "/" + item.id, state: actions).frame(width: layout.coverWidth(width, maximum: 200))
             }
           }
         }.scrollIndicators(.hidden).scrollClipDisabled()
@@ -158,6 +159,7 @@ struct CollectionCard: View {
 struct CollectionsRail: View {
   @Environment(AppModel.self) private var model
   @State private var creating = false
+  @Environment(\.adaptiveLayout) private var layout
   @ScaledMetric(relativeTo: .body) private var width = 176.0
 
   var body: some View {
@@ -175,7 +177,7 @@ struct CollectionsRail: View {
       } else {
         ScrollView(.horizontal) {
           LazyHStack(alignment: .top, spacing: 12) {
-            ForEach(collections) { CollectionCard(collection: $0).frame(width: min(width, 250)) }
+            ForEach(collections) { CollectionCard(collection: $0).frame(width: layout.coverWidth(width, maximum: 250)) }
           }
         }.scrollIndicators(.hidden).scrollClipDisabled()
       }
@@ -186,6 +188,7 @@ struct CollectionsRail: View {
 
 /// All collections.
 struct CollectionsView: View {
+  @Environment(\.adaptiveLayout) private var layout
   @Environment(AppModel.self) private var model
   @State private var creating = false
   @State private var query = ""
@@ -195,7 +198,7 @@ struct CollectionsView: View {
       .filter { query.isEmpty || $0.name.localizedStandardContains(query) }
     ScrollView {
       if collections.isEmpty { ContentUnavailableView("No collections", systemImage: "rectangle.stack") }
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12, alignment: .top)], spacing: 12) {
+      LazyVGrid(columns: layout.coverColumns(160, spacing: 12), spacing: 12) {
         ForEach(collections) { CollectionCard(collection: $0) }
       }.padding(16).frame(maxWidth: 1120).frame(maxWidth: .infinity)
     }
@@ -298,7 +301,7 @@ private struct CollectionTitlesEditor: View {
             }.buttonStyle(.plain).accessibilityAddTraits(added ? .isSelected : [])
           }
         }
-      }
+      }.readableContent()
       .searchable(text: $query, prompt: "Find a title or author")
       .navigationTitle("Titles").navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -473,7 +476,7 @@ struct CollectionRuleEditor: View {
           }.scrollIndicators(.hidden)
         }
       }
-    }
+    }.readableContent()
     .scrollDismissesKeyboard(.interactively)
     .navigationTitle("Rule").navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -596,7 +599,7 @@ struct TitleBookmarksView: View {
           }, edit: { draft = $0 }, delete: { mark in
             model.account.change(model) { $0.remove(mark.id) }
           })
-      }.navigationTitle("Bookmarks").navigationBarTitleDisplayMode(.inline)
+      }.readableContent().navigationTitle("Bookmarks").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Done") { dismiss() } }
         .sheet(item: $draft) { mark in
           BookmarkEditor(bookmark: mark, adding: false) { note in

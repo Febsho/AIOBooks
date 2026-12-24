@@ -4,7 +4,7 @@ import SwiftUI
 struct StatisticsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.adaptiveLayout) private var viewport
     @Environment(\.reducedMotion) private var reduceMotion
     @State private var range: ActivityHistory.Range = .month
     @State private var showTable = false
@@ -72,7 +72,7 @@ struct StatisticsView: View {
     }
 
     private func paired<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let layout = width == .regular && !typeSize.isAccessibilitySize
+        let layout = viewport.isWide && !typeSize.isAccessibilitySize
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
         return layout(content)
@@ -109,7 +109,7 @@ struct StatisticsView: View {
         let axisPattern = unit == "month" ? "MMM" : "MMM d"
         let detailPattern = unit == "month" ? "MMM yyyy" : "MMM d"
         let periods = report.periods
-        let labelCount = typeSize.isAccessibilitySize ? 3 : width == .regular ? 8 : 4
+        let labelCount = typeSize.isAccessibilitySize ? 3 : viewport.isWide ? 8 : 4
         let step = max(1, (periods.count + labelCount - 1) / labelCount)
         return HomeCard("Time per " + unit) {
             HomeChartLegend()

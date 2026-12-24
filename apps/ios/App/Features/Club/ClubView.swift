@@ -95,7 +95,7 @@ struct ClubView: View {
             }
           }
         }
-      }
+      }.readableContent()
       .navigationTitle("Book club").navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
       .onAppear {

@@ -45,6 +45,7 @@ struct SavedBookShelf: View {
   var showsOwnership = false
   var tileWidth: CGFloat = 118
   @Environment(AppModel.self) private var model
+  @Environment(\.adaptiveLayout) private var layout
 
   var body: some View {
     if !books.isEmpty {
@@ -52,7 +53,8 @@ struct SavedBookShelf: View {
       CatalogRail(items: entries, title: title, total: entries.count,
                   viewAll: { model.router.push(.titles(TitleList(title: title, source: list))) }) { entry in
         CatalogTile(book: entry.book, source: source + "/" + entry.id,
-                    shortTitle: true, showsOwnership: showsOwnership, portrait: true).frame(width: tileWidth)
+                    shortTitle: true, showsOwnership: showsOwnership, portrait: true)
+          .frame(width: layout.coverWidth(tileWidth, maximum: .infinity))
       }
     }
   }
@@ -84,7 +86,7 @@ struct YearGoalButton<Caption: View>: View {
             if state.yearGoal > 0 {
               Button("Clear yearly goal", role: .destructive) { save(0) }
             }
-          }
+          }.readableContent()
           .navigationTitle("Yearly goal")
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {

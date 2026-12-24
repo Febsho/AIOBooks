@@ -47,7 +47,7 @@ struct ReaderBookmarks: View {
             }
           } footer: { Text("Swipe a bookmark to edit or delete it.") }
         }
-      }
+      }.readableContent()
       .navigationTitle("Bookmarks").navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Close", systemImage: "xmark") { dismiss() } }
       .sheet(item: $editing) { mark in
@@ -95,7 +95,7 @@ struct BookmarkEditor: View {
         Section(bookmark.label) {
           TextField("Add a note (optional)", text: $text, axis: .vertical).lineLimit(4...12).focused($focused)
         }
-      }
+      }.readableContent()
       .navigationTitle(adding ? "New bookmark" : "Edit note").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -125,6 +125,9 @@ fun GlassMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<BookAction
 @Composable
 fun BookSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, medium: Boolean = false,
     clear: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val window = LocalBookWindow.current
+    val wide = window.wide
+    val sheetWidth = if (wide) minOf(FormWidth, window.width - 48.dp) else BottomSheetDefaults.SheetMaxWidth
     val opaque = LocalReducedTransparency.current
     val color = if (clear && !opaque) Color.Transparent else if (opaque) Color(0xff1c1c1e) else Color(0xf21c1c22)
     val shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
@@ -139,7 +142,8 @@ fun BookSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, medium: Bool
             GlassWindow()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
-                Column(modifier.statusBarsPadding().fillMaxWidth().fillMaxHeight(if (half) .5f else 1f)
+                Column(modifier.statusBarsPadding().adaptiveWidth(sheetWidth).fillMaxWidth()
+                    .fillMaxHeight(if (half) .5f else if (wide) .92f else 1f)
                     .clip(shape).background(color).navigationBarsPadding().imePadding()
                     .pointerInput(medium, half) {
                         var distance = 0f
@@ -157,6 +161,7 @@ fun BookSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, medium: Bool
     } else {
         val state = rememberModalBottomSheetState(skipPartiallyExpanded = !medium)
         ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier, sheetState = state,
+            sheetMaxWidth = sheetWidth,
             containerColor = color, contentColor = Color.White, shape = shape, dragHandle = handle, content = content)
     }
 }
@@ -191,7 +196,8 @@ fun BookAlert(title: String, message: String?, onDismiss: () -> Unit,
 fun ConfirmationDialog(title: String, message: String?, actions: List<BookAction>, onDismiss: () -> Unit) {
     val dismiss by rememberUpdatedState(onDismiss)
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize(),
+            contentAlignment = if (LocalBookWindow.current.wide) Alignment.Center else Alignment.BottomCenter) {
             Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
             Column(Modifier.safeDrawingPadding().padding(12.dp).widthIn(max = 480.dp)
                 .verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {

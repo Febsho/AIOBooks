@@ -22,7 +22,12 @@ struct AudioPlayerView: View {
   private var p: PlaybackController { model.playback }
   var body: some View {
     GeometryReader { geo in
-      let width = min(460, geo.size.width - 56, max(132, geo.size.height - 448))
+      let viewport = AdaptiveLayout(size: geo.size)
+      let wide = viewport.isWide && viewport.isLandscape && !type.isAccessibilitySize
+      let width = wide
+        ? max(1, min(420, geo.size.width * 0.4, geo.size.height - 48))
+        : max(1, min(460, geo.size.width - 56, max(132, geo.size.height - 448)))
+      let layout = wide ? AnyLayout(HStackLayout(spacing: 28)) : AnyLayout(VStackLayout(spacing: 14))
       ScrollView {
         VStack(spacing: 14) {
           if p.recovery != nil {
@@ -40,46 +45,50 @@ struct AudioPlayerView: View {
             .font(.subheadline).padding().frame(maxWidth: .infinity)
             .background(.white.opacity(0.09), in: .rect(cornerRadius: 18))
           }
-          item.artwork().frame(width: width)
-            .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
-            .padding(.bottom, 8)
-          metadata
-          ChapterPosition(p: p, chapters: $chapters)
-          HStack {
-            Spacer()
-            Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward.\(Int(p.skip))") { p.seek(-p.skip) }
-              .frame(minWidth: 44, minHeight: 44)
-            Spacer()
-            PlayPause(p: p).font(.system(size: 48)).frame(width: 68, height: 66)
-            Spacer()
-            ForwardButton(p: p)
-            Spacer()
-          }.font(.system(size: 32, weight: .medium)).labelStyle(.iconOnly)
-          HStack {
-            Image(systemName: "speaker.fill")
-            PlayerRail(value: $volume, label: "Volume", description: volume.formatted(.percent))
-              .onChange(of: volume) { p.volume(volume) }
-            Image(systemName: "speaker.wave.3.fill")
-          }.font(.footnote).foregroundStyle(.secondary)
-          options
-          // The recovery and download controls inside use system button styles.
-          SwitchFormatButton(item: item)
-          if !p.status.isEmpty { Text(p.status).font(.caption).accessibilityAddTraits(.updatesFrequently) }
-          if p.status == "Finished" || p.status == "Sleep timer ended" {
-            if let next = p.nextTitle {
-              Button("Up next: \(next.title)", systemImage: "arrow.right.circle") {
-                model.requestTitle(ContinueWriter.token(account: model.accountID, id: next.id))
-              }.buttonStyle(.glass)
-            } else if let next = p.nextCatalogBook {
-              Button("Up next: \(next.title)", systemImage: "arrow.right.circle") {
-                model.requestCatalogBook(next)
-              }.buttonStyle(.glass)
-            }
+          layout {
+            item.artwork().frame(width: width)
+              .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
+              .padding(.bottom, wide ? 0 : 8)
+            VStack(spacing: 14) {
+              metadata
+              ChapterPosition(p: p, chapters: $chapters)
+              HStack {
+                Spacer()
+                Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward.\(Int(p.skip))") { p.seek(-p.skip) }
+                  .frame(minWidth: 44, minHeight: 44)
+                Spacer()
+                PlayPause(p: p).font(.system(size: 48)).frame(width: 68, height: 66)
+                Spacer()
+                ForwardButton(p: p)
+                Spacer()
+              }.font(.system(size: 32, weight: .medium)).labelStyle(.iconOnly)
+              HStack {
+                Image(systemName: "speaker.fill")
+                PlayerRail(value: $volume, label: "Volume", description: volume.formatted(.percent))
+                  .onChange(of: volume) { p.volume(volume) }
+                Image(systemName: "speaker.wave.3.fill")
+              }.font(.footnote).foregroundStyle(.secondary)
+              options
+              // The recovery and download controls inside use system button styles.
+              SwitchFormatButton(item: item)
+              if !p.status.isEmpty { Text(p.status).font(.caption).accessibilityAddTraits(.updatesFrequently) }
+              if p.status == "Finished" || p.status == "Sleep timer ended" {
+                if let next = p.nextTitle {
+                  Button("Up next: \(next.title)", systemImage: "arrow.right.circle") {
+                    model.requestTitle(ContinueWriter.token(account: model.accountID, id: next.id))
+                  }.buttonStyle(.glass)
+                } else if let next = p.nextCatalogBook {
+                  Button("Up next: \(next.title)", systemImage: "arrow.right.circle") {
+                    model.requestCatalogBook(next)
+                  }.buttonStyle(.glass)
+                }
+              }
+              if let error = model.downloadErrors[item.id] { Text(error).font(.caption) }
+            }.frame(maxWidth: wide ? 460 : .infinity)
           }
-          if let error = model.downloadErrors[item.id] { Text(error).font(.caption) }
         }
         .padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 12)
-        .frame(maxWidth: 540, minHeight: geo.size.height).frame(maxWidth: .infinity)
+        .frame(maxWidth: wide ? 960 : 540, minHeight: geo.size.height).frame(maxWidth: .infinity)
       }.scrollBounceBehavior(.basedOnSize)
         .overlay(alignment: .bottom) {
           if let note { BookmarkNote(note: note).padding(.bottom, 12).padding(.horizontal, 24) }
@@ -125,7 +134,7 @@ struct AudioPlayerView: View {
           Section("Files") {
             ForEach(item.files.indices, id: \.self) { Text(item.files[$0].name) }
           }
-        }.navigationTitle("Book details").navigationBarTitleDisplayMode(.inline)
+        }.readableContent().navigationTitle("Book details").navigationBarTitleDisplayMode(.inline)
           .toolbar { Button("Done") { details = false } }
       }
     }
@@ -261,7 +270,7 @@ private struct ChapterList: View {
           }.buttonStyle(.plain).id(i)
             .listRowBackground(i == p.index ? Color.white.opacity(0.1) : Color.clear)
             .accessibilityAddTraits(i == p.index ? .isSelected : [])
-        }.listStyle(.plain).onAppear { proxy.scrollTo(p.index, anchor: .center) }
+        }.readableContent().listStyle(.plain).onAppear { proxy.scrollTo(p.index, anchor: .center) }
       }.navigationTitle("Chapters").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Close chapters", systemImage: "xmark") { dismiss() } }
     }.presentationDragIndicator(.visible)
@@ -289,7 +298,7 @@ private struct PlayerBookmarks: View {
               })
           }
         }
-      }
+      }.readableContent()
       .listStyle(.plain)
       .overlay {
         if let item = p.current, model.account.bookmarks.bookmarks(of: item.id).isEmpty {
@@ -354,7 +363,7 @@ private struct EditionPicker: View {
             Button { selection = edition } label: { row(edition) }.buttonStyle(.plain)
           }
         }
-      }
+      }.readableContent()
       .disabled(selection != nil)
       .navigationTitle("Choose edition").navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Cancel") { dismiss() } }

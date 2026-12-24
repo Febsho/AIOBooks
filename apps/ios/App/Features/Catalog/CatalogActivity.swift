@@ -95,7 +95,7 @@ struct ActivityView: View {
           }
         }
       }
-      .padding(16).frame(maxWidth: 950).frame(maxWidth: .infinity)
+      .padding(16).frame(maxWidth: AdaptiveLayout.readableWidth).frame(maxWidth: .infinity)
     }
     .background { canvas }
     .navigationTitle("Activity")

@@ -112,6 +112,7 @@ private struct Bar: View {
 private struct Feature: View {
   @Environment(\.widgetFamily) private var family
   let volume: Volume
+  var artworkWidth: CGFloat? = nil
   var body: some View {
     let book = volume.book
     let lock = family == .accessoryRectangular
@@ -131,7 +132,7 @@ private struct Feature: View {
           }.widgetAccentable()
         }
       } else {
-        Jacket(volume: volume).frame(maxWidth: lock ? 44 : large ? 170 : 124)
+        Jacket(volume: volume).frame(maxWidth: artworkWidth ?? (lock ? 44 : large ? 170 : 124))
       }
       VStack(alignment: .leading, spacing: lock || small ? 3 : 6) {
         if !small {
@@ -157,6 +158,7 @@ private struct Feature: View {
           }
         }.font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
       }.fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: family == .systemExtraLarge ? 360 : nil, alignment: .leading)
     }
   }
 }
@@ -177,6 +179,13 @@ private struct WidgetView: View {
           Label("\(first.book.title) · \(first.book.percent)%", systemImage: first.book.format.icon)
         case .accessoryCircular:
           Ring(volume: first).accessibilityLabel(first.label)
+        case .systemExtraLarge:
+          GeometryReader { geometry in
+            let ratio = first.book.format == .audio ? 1.0 : 0.69
+            let width = min(220, geometry.size.width * 0.34, geometry.size.height * ratio)
+            Feature(volume: first, artworkWidth: width)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
         default:
           Feature(volume: first)
         }

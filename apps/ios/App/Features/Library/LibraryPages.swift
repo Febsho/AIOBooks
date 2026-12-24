@@ -8,6 +8,7 @@ struct LibraryPaper: Codable, Equatable {
   var panelMode: Bool?
   var translate: Bool?
   var language: String?
+  var automaticLayout: Bool?
   var translating: Bool { translate == true }
   var targetLanguage: String {
     let target = language ?? Locale.current.language.languageCode?.identifier ?? "de"
@@ -25,7 +26,7 @@ struct LibraryPaper: Codable, Equatable {
     let defaults = UserDefaults.standard
     var paper = defaults.data(forKey: key).flatMap {
       try? JSONDecoder().decode(Self.self, from: $0)
-    } ?? Self(rtl: kind == .manga)
+    } ?? Self(rtl: kind == .manga, automaticLayout: true)
     if kind == .ebook, let itemID {
       paper.font = defaults.object(forKey: fontKey(account: account, itemID: itemID)) as? Int
         ?? Preferences.load().readerFont
@@ -55,14 +56,16 @@ struct LibraryPaper: Codable, Equatable {
     let w = bounds.width / (paired ? 2 : 1)
     let h = bounds.height
     let column = max(280, min(w, max(340, h * 0.7))).rounded()
+    let limit = AdaptiveLayout(size: bounds).isWide ? AdaptiveLayout.pageWidth : 900
+    let textWidth = min(limit, column)
     let shown =
       textLayout
-      ? column
+      ? textWidth
       : size == "Fit page" ? min(w, h * 0.8) : w * (size == "Enlarge" ? 1.65 : 1)
     return ReaderOptions(
       width: Int(min(2800, max(800, shown * min(3, scale))).rounded()),
       layout: textLayout
-        ? "\(Int(min(900,column)))x\(Int(max(400,min(1400,h)).rounded()))x\(font)" : nil)
+        ? "\(Int(textWidth))x\(Int(max(400,min(1400,h)).rounded()))x\(font)" : nil)
   }
   var color: Color {
     switch tone {
@@ -131,6 +134,7 @@ struct LibraryLeaf: Identifiable, Sendable {
   var message: String?
   private weak var model: AppModel?
   private var bounds = CGSize.zero
+  private var viewport = AdaptiveLayout()
   private var scale = 1.0
   private var generation = UUID()
   private var work: Task<Void, Never>?
@@ -159,19 +163,27 @@ struct LibraryLeaf: Identifiable, Sendable {
   var panels: [ComicPanel] = []
   var panelIndex = 0
   var canZoom: Bool { !paper.guided && paper.size == "Fit page" && visible.first?.image != nil }
-  var next: Int { page + paper.width(page) }
-  var previous: Int { paper.start(max(0, page - 1)) }
+  // The format preference stays the same when the window changes size.
+  var displayPaper: LibraryPaper {
+    guard paper.automaticLayout == true, !paper.guided, paper.size == "Fit page",
+          viewport.isWide, viewport.isLandscape, viewport.size.height >= 440 else { return paper }
+    var display = paper
+    display.layout = book.kind == .ebook ? "Double" : "Cover + pairs"
+    return display
+  }
+  var next: Int { page + displayPaper.width(page) }
+  var previous: Int { displayPaper.start(max(0, page - 1)) }
   var mark: Position {
     ReaderProgress.position(
       file: file, files: book.files.count, page: page, count: count, viewed: visible.count)
   }
   func label(_ n: Int) -> String {
     guard count > 0 else { return "—" }
-    let last = min(count, n + paper.width(n))
+    let last = min(count, n + displayPaper.width(n))
     return "\(n+1)" + (last > n + 1 ? "–\(last)" : "") + " / \(count)"
   }
   var options: ReaderOptions {
-    model?.local(book.id)?.options ?? paper.options(bounds: bounds, scale: scale, textLayout: textLayout)
+    model?.local(book.id)?.options ?? displayPaper.options(bounds: bounds, scale: scale, textLayout: textLayout)
   }
 
   private var readerKey: String { "reader." + book.kind.rawValue }
@@ -181,6 +193,7 @@ struct LibraryLeaf: Identifiable, Sendable {
     let shared: ReaderPreferences? = model.settings.values.get(readerKey)
     let title: TitlePreferences? = model.settings.values.get(titleKey)
     if let shared {
+      if shared.layout != paper.layout { paper.automaticLayout = false }
       paper.layout = ["Single", "Double", "Cover + pairs"].contains(shared.layout) ? shared.layout : "Single"
       paper.size = ["Fit page", "Fit width", "Enlarge"].contains(shared.size) ? shared.size : "Fit page"
       paper.tone = ["Original", "Warm", "Night"].contains(shared.tone) ? shared.tone : "Original"
@@ -204,9 +217,10 @@ struct LibraryLeaf: Identifiable, Sendable {
       turn: paper.turn ?? Preferences.load().turn, rtl: paper.rtl, edges: paper.edges,
       preload: paper.preload, translateTo: paper.targetLanguage)
   }
-  func open(_ model: AppModel, size: CGSize, scale: Double, bookmark: Bookmark? = nil) async {
+  func open(_ model: AppModel, size: CGSize, viewport: AdaptiveLayout, scale: Double, bookmark: Bookmark? = nil) async {
     self.model = model
     bounds = size
+    self.viewport = viewport
     self.scale = scale
     prefsKey = "aio.media." + model.accountID + "." + book.kind.rawValue
     paper = .saved(for: book.kind, account: model.accountID, itemID: book.id)
@@ -223,9 +237,14 @@ struct LibraryLeaf: Identifiable, Sendable {
     if let bookmark { open(bookmark) }
     else { load(0, resume: position, save: position == nil || position?.reset == true) }
   }
-  func resize(_ size: CGSize) {
+  func resize(_ size: CGSize, viewport: AdaptiveLayout) {
     bounds = size
+    self.viewport = viewport
     if opened { relayout() }
+  }
+  func setLayout(_ value: String) {
+    paper.layout = value
+    paper.automaticLayout = false
   }
   func setFont(_ value: Int) {
     guard let model else { return }
@@ -240,14 +259,16 @@ struct LibraryLeaf: Identifiable, Sendable {
     let fromSync = importedPaper == paper
     importedPaper = nil
     if let model, !fromSync, [BookKind.ebook, .comic, .manga].contains(book.kind),
-       old.layout != paper.layout || old.size != paper.size || old.tone != paper.tone
+       old.layout != paper.layout || old.automaticLayout != paper.automaticLayout
+       || old.size != paper.size || old.tone != paper.tone
        || old.turn != paper.turn || old.rtl != paper.rtl || old.edges != paper.edges
        || old.preload != paper.preload || old.targetLanguage != paper.targetLanguage {
       model.settings.set(sharedPaper, for: readerKey, model: model)
     }
     if old.rtl != paper.rtl { recognized.removeAll() }
     if old.guided != paper.guided || (paper.guided && old.rtl != paper.rtl)
-      || old.layout != paper.layout || old.font != paper.font || old.size != paper.size {
+      || old.layout != paper.layout || old.automaticLayout != paper.automaticLayout
+      || old.font != paper.font || old.size != paper.size {
       relayout()
     } else if old.preload != paper.preload {
       warm()
@@ -360,7 +381,7 @@ struct LibraryLeaf: Identifiable, Sendable {
   }
 
   func chapter(at n: Int) -> Int? {
-    let end = n + paper.width(n)
+    let end = n + displayPaper.width(n)
     return contents.starts.keys.filter { $0 < end }.max()
   }
 
@@ -597,14 +618,14 @@ struct LibraryLeaf: Identifiable, Sendable {
     try Task.checkCancellation()
     if let found = decoded[n] { return found }
     let data = try await fetch(n)
-    let image = try await LibraryLeaf.decode(data, n, limit: paper.paired ? 2048 : 2800)
+    let image = try await LibraryLeaf.decode(data, n, limit: displayPaper.paired ? 2048 : 2800)
     try Task.checkCancellation()
     decoded[n] = image
     return image
   }
   func cached(_ n: Int) -> [LibraryLeaf] {
     guard n >= 0, n < count else { return [] }
-    let range = n..<min(count, n + paper.width(n))
+    let range = n..<min(count, n + displayPaper.width(n))
     let result = range.compactMap { decoded[$0] }
     return result.count == range.count ? result : []
   }
@@ -622,7 +643,7 @@ struct LibraryLeaf: Identifiable, Sendable {
         if !Task.isCancelled && !loading { status = "" }
       }
       do {
-        for i in n..<min(count, n + paper.width(n)) { _ = try await leaf(i) }
+        for i in n..<min(count, n + displayPaper.width(n)) { _ = try await leaf(i) }
         try Task.checkCancellation()
         completion(true)
       } catch {
@@ -638,7 +659,7 @@ struct LibraryLeaf: Identifiable, Sendable {
     guard let position, opened else { return }
     let newFile = ReaderProgress.resumeFile(position, files: book.files.count)
     if newFile == file, !loading, !visible.isEmpty {
-      let destination = paper.start(
+      let destination = displayPaper.start(
         ReaderProgress.resumePage(position, file: file, files: book.files.count, count: count))
       if destination == page { return }
     }
@@ -679,7 +700,7 @@ struct LibraryLeaf: Identifiable, Sendable {
     let shown = visible
     // A page that is already decoded replaces the old one in the same frame. Otherwise the old
     // page would flash back after the turn animation until the task below has run.
-    let ready = paper.start(max(0, target))
+    let ready = displayPaper.start(max(0, target))
     let leaves = cached(ready)
     if !paper.guided, resume == nil, bookmark == nil, !delay, !fade, !leaves.isEmpty {
       zoom = 1
@@ -702,9 +723,9 @@ struct LibraryLeaf: Identifiable, Sendable {
           n = ReaderProgress.resumePage(resume, file: file, files: book.files.count, count: total)
         }
         if let bookmark { n = bookmark.page(of: total) }
-        n = paper.start(min(total - 1, max(0, n)))
+        n = displayPaper.start(min(total - 1, max(0, n)))
         var result = [try await leaf(n)]
-        if paper.width(n) > 1, n + 1 < total { result.append(try await leaf(n + 1)) }
+        if displayPaper.width(n) > 1, n + 1 < total { result.append(try await leaf(n + 1)) }
         var detected: [ComicPanel] = []
         if paper.guided, let image = result.first?.image {
           detected = await PanelPage.detect(image, rtl: paper.rtl)

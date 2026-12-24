@@ -26,6 +26,7 @@ struct LibraryView: View {
   @State private var filter = "All"
   @State private var actions = LibraryActionState()
   @State private var facet = ""
+  private var layout: AdaptiveLayout { AdaptiveLayout(size: viewport) }
   @ScaledMetric private var width = 145.0
   init(kind: BookKind? = nil) {
     _filter = State(initialValue: kind.map(CatalogKinds.plural) ?? "All")
@@ -245,7 +246,7 @@ struct LibraryView: View {
             LazyHStack(alignment: .top, spacing: 14) {
               ForEach(shelf, id: \.id) { book in
                 card(book, source: "library/shelf/" + name + "/" + book.id, stacked: shelf.count > 1 && shelf.first?.id == book.id)
-                  .frame(width: 132).fixedSize(horizontal: false, vertical: true)
+                  .frame(width: layout.coverWidth(132)).fixedSize(horizontal: false, vertical: true)
               }
             }
           }.scrollIndicators(.hidden).scrollClipDisabled()
@@ -254,10 +255,9 @@ struct LibraryView: View {
     } else if settings.view == "list" {
       LazyVStack(alignment: .leading) {
         ForEach(books, id: \.id) { card($0, source: "library/list/" + $0.id, list: true) }
-      }
+      }.frame(maxWidth: AdaptiveLayout.readableWidth).frame(maxWidth: .infinity)
     } else {
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: min(width * theme.prefs.coverScale, 260)),
-                                         spacing: 16, alignment: .top)], spacing: 22) {
+      LazyVGrid(columns: layout.coverColumns(width * theme.prefs.coverScale), spacing: 22) {
         ForEach(books, id: \.id) { card($0, source: "library/grid/" + $0.id) }
       }
     }

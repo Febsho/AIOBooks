@@ -114,7 +114,7 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
     }
     val report = model.activityReport(ActivityHistory.Range.week)
     val today = report.days.lastOrNull()?.totals?.seconds ?: 0.0
-    Page(insets, horizontal = 0) {
+    Page(insets, horizontal = 0, maxWidth = GalleryWidth) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("$greeting, ${model.username}", Modifier.weight(1f), fontSize = 22.sp,
@@ -146,7 +146,7 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                     val done = (model.positions[item.id]?.done ?: 0.0).coerceIn(0.0, 1.0)
                     Secondary("${item.author.ifEmpty { "Unknown author" }}  •  ${rounded(done * 100)}% complete")
                 }
-                GlassButton({ model.open(item, source) }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                GlassButton({ model.open(item, source) }, Modifier.adaptiveWidth(320.dp).padding(horizontal = 16.dp).fillMaxWidth(),
                     prominent = true) {
                     Icon(if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook, null)
                     Text(if (item.kind == BookKind.audio) "Continue listening" else "Continue reading")
@@ -424,7 +424,7 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
     val ranges = ActivityHistory.Range.entries
     val report = model.activityReport(ranges[range])
     val total = report.totals
-    Page(insets) {
+    Page(insets, maxWidth = DetailWidth) {
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
         item("year-goal") { YearGoal(model, showProgress = true) }
         item("year-in-review") { FormRow("Year in review", icon = Icons.Default.AutoAwesome, onClick = { yearly = true }) }

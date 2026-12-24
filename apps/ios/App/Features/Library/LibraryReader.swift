@@ -48,12 +48,13 @@ struct ReaderView: View {
     }
   }
 
-  private var paper: LibraryPaper { r.paper }
+  private var paper: LibraryPaper { r.displayPaper }
   private var style: String { reduce ? "none" : paper.turn ?? theme.prefs.turn }
   private var art: Bool { r.book.kind != .ebook }
   private var sign: Int { paper.rtl ? -1 : 1 }
   var body: some View {
     GeometryReader { geo in
+      let viewport = AdaptiveLayout(size: geo.size)
       let space = CGSize(width: geo.size.width, height: max(100, geo.size.height - 112))
       ZStack {
         (art ? Color.black : paper.color).ignoresSafeArea()
@@ -81,7 +82,7 @@ struct ReaderView: View {
       .modifier(ReaderTranslation(reader: r))
       .task {
         keys = true
-        await r.open(model, size: space, scale: scale, bookmark: bookmark)
+        await r.open(model, size: space, viewport: viewport, scale: scale, bookmark: bookmark)
         if let bookmark { note = bookmark.text; noteID = UUID() }
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(5)) } catch { return }
@@ -92,7 +93,7 @@ struct ReaderView: View {
       }
       .onChange(of: geo.size) {
         cancel()
-        r.resize(space)
+        r.resize(space, viewport: viewport)
       }
       .onChange(of: model.positions[r.book.id]) { old, new in
         if let new, new.at > (old?.at ?? 0),
@@ -372,7 +373,8 @@ struct ReaderView: View {
                 .font(.footnote).foregroundStyle(.secondary)
             }
           }
-          picker("Layout", $pages.paper.layout, ["Single", "Double", "Cover + pairs"]).disabled(paper.guided)
+          picker("Layout", Binding(get: { paper.layout }, set: r.setLayout), ["Single", "Double", "Cover + pairs"])
+            .disabled(paper.guided)
           if r.textLayout {
             Picker("Text size", selection: Binding(get: { paper.font }, set: r.setFont)) {
               Text("S").tag(14)
@@ -429,7 +431,7 @@ struct ReaderView: View {
             }
           }
         }
-      }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+      }.readableContent().navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           Button("Close settings", systemImage: "xmark") { settings = false }.keyboardShortcut(
             .cancelAction)
@@ -708,7 +710,7 @@ struct ReaderChapters: View {
             } else if !reader.hasContents { Text("No chapters found.") }
           }
         }
-      }
+      }.readableContent()
       .navigationTitle("Chapters")
       .toolbar { Button("Close", systemImage: "xmark") { dismiss() } }
       .task(id: reader.loading) { await reader.scanHeadings() }

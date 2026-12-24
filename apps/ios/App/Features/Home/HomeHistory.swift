@@ -11,7 +11,7 @@ struct HistoryView: View {
             let r = date(right.key, entries: right.value)
             return l == r ? left.key > right.key : l > r
         }.filter { !$0.value.isEmpty }
-        HomePage {
+        HomePage(maxWidth: AdaptiveLayout.readableWidth) {
             Text("All devices").font(.bookCaption).foregroundStyle(.secondary)
             HomeLibraryStatus()
             if groups.isEmpty {

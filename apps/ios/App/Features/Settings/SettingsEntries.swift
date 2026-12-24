@@ -396,7 +396,7 @@ private struct SettingsPageStyle: ViewModifier {
   @Environment(\.canvasColor) private var canvas
   let title: String
   func body(content: Content) -> some View {
-    content.scrollContentBackground(.hidden).background(canvas).navigationTitle(title)
+    content.readableContent().scrollContentBackground(.hidden).background(canvas).navigationTitle(title)
   }
 }
 
