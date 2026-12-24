@@ -134,7 +134,7 @@ function showBookmarks(adding=false){
    },'bookmarkOpen');
    open.append(text('strong',row.label||pageLabel(row.page)),text('small',
      [item.files.length>1?item.files[row.file]?.name.replace(/\.[^.]+$/,''):'',new Date(row.created).toLocaleDateString()].filter(Boolean).join(' · ')));
-   card.append(open);if(row.text)card.append(text('p',row.text,'bookmarkText'));
+   card.append(open);if(row.quote)card.append(text('p','“'+row.quote+'”','bookmarkText'));if(row.text)card.append(text('p',row.text,'bookmarkText'));
    const actions=text('div','','toolActions');
    actions.append(button(row.text?'Edit note':'Add note',()=>actions.replaceWith(editor(row.text,value=>{bookmarks.edit(row.id,value);showBookmarks()},()=>showBookmarks()))),
      button('Delete',async()=>{if(!row.text||await ask('Delete this bookmark?','The note is deleted on all your devices.','Delete')){bookmarks.remove(row.id);showBookmarks()}},'toolButton danger'));
@@ -393,6 +393,7 @@ function more(){
  row(readerExtras.translated?'Show original':'Translate page','In place',()=>{quick();readerExtras.translated?readerExtras.stop():readerExtras.start()});
  row('Previously on','A recap of the recent pages',recap);
  row('Book club','Exchange notes with friends',club);
+ row('Quotes','Keep and share favourite lines',()=>{quick();extras.showQuotes(extras.readerMark())});
  if(counterpart(v.item))row('Switch to the audiobook','At about the same place',()=>{quick();switchFormat(v.item)});
  body.append(list)
 }

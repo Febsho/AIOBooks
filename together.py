@@ -84,7 +84,8 @@ def install(app):
         user = profiles.request_key()
         with stats.lock:
             account = stats.read().get(user, {})
-        return jsonify(achievements=badges(account, sync.account(user)))
+        progress = sync.account(user)
+        return jsonify(achievements=badges(account, progress), finished=measures(account, progress)['finished'])
 
     @app.post('/together')
     def together():

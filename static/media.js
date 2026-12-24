@@ -691,7 +691,7 @@ function openItem(item,cover){
    if(active?.id!==item.id){startTrack(item,part,mark.value||0);catchUp()}
    else{catchUp();play()}
  }else{
-   audio.pause();activateAccent(item);openReader(item,origin)
+   audio.pause();activateAccent(item);openReader(item);window.extras?.openBook(cover)
  }
 }
 async function catchUp(){
@@ -742,6 +742,8 @@ function rates(el){for(const n of speeds)el.add(new Option(n+'×',n));el.value='
 rates(by('listenRate'));rates(by('miniRate'));
 by('miniSleep').replaceChildren(...[...by('sleepTimer').options].map(o=>o.cloneNode(true)));
 let active=null,track=0,sleep=0,lastSaved=0,defaultSleepHandled=false,sleepEndedTrack=false;
+window.playingItem=()=>active;
+window.sleepLeft=()=>[by('sleepTimer').value,deadline?Math.max(0,deadline-Date.now()):0];
 let heard=null,lastCoverage=0,deadline=0,sleepFade=0,sleepPosition=0,endedSleep=0,previousChapter=-1;
 function applyRate(item){
  const rate=profilePrefs.title(item).speed||Number(window.prefs?.speed)||1;
@@ -1943,7 +1945,8 @@ function record(item,seconds=0,pages=0){
  const entry=day[item.id]??={seconds:0,pages:0,kind:item.kind,title:item.title};
  entry.seconds+=seconds;entry.pages+=pages;entry.at=Date.now();
  if(seconds){const hour=new Date().getHours(),hours=entry.hours??={};hours[hour]=(hours[hour]||0)+seconds}
- dirty.add(dayKey(new Date()));saveOwn();merge()
+ dirty.add(dayKey(new Date()));saveOwn();merge();
+ window.extras?.goal(dayData(new Date()).seconds,profilePrefs.get('goal',{minutes:30}).minutes)
 }
 // `own` is what this device recorded, `remote` the sum of the others; `stats` shows both.
 let own={},remote={},dirty=new Set(),syncingStats=false;
@@ -2417,6 +2420,7 @@ function drawStatistics(root,chosen){
    tile(run.current,'Current streak',run.current===1?'day':'days'),
    tile(run.best,'Best streak',run.best===1?'day':'days'));
  root.append(tiles);
+ window.extras?.statistics(root,run.current);
  // Time over the period, grouped so that bars stay readable
  const unit=length<=31?'day':length<=92?'week':'month',groups=new Map();
  for(const d of days){

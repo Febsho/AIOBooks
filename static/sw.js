@@ -1,8 +1,8 @@
-const CACHE='aiobooks-shell-v9';
+const CACHE='aiobooks-shell-v10';
 const ASSETS=new Set([
  '/static/glass.css','/static/ui.css','/static/menu.js','/static/lists.js','/static/preferences.js','/static/library-features.js','/static/downloads.js','/static/reading-features.js','/static/audio-editions.js',
  '/static/app.css','/static/media.css','/static/media.js','/static/settings.js','/static/saved.js',
- '/static/pageturn.js','/static/ring.js','/static/bookmarks.js','/static/readertools.js','/static/icon-192.png','/static/icon-512.png','/static/apple-touch-icon.png'
+ '/static/pageturn.js','/static/ring.js','/static/bookmarks.js','/static/readertools.js','/static/extras.js','/static/extras.css','/static/icon-192.png','/static/icon-512.png','/static/apple-touch-icon.png'
 ]);
 
 self.addEventListener('install',event=>{

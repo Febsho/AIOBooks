@@ -46,6 +46,7 @@ window.bookmarks=(()=>{
  return {
    sync,
    of(item){load();return Object.values(rows).filter(r=>!r.deleted&&r.item===item).sort((a,b)=>a.file-b.file||a.place-b.place||a.created-b.created)},
+   quotes(){load();return Object.values(rows).filter(r=>!r.deleted&&r.quote).sort((a,b)=>b.created-a.created)},
    add(mark){
      const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
      put({id,created:Date.now(),label:'',text:'',...mark});return id
