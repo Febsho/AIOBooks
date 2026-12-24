@@ -1394,13 +1394,6 @@ def seed_api():
             qbt.request('add-url',url=link);return jsonify(ok=True)
         if action in ('pause','resume','delete'):
             torrent_hash=string_field(d,'hash')
-            if action in ('pause','delete'):
-                torrent=next((x for x in qbt.request('list') if x['hash']==torrent_hash),None)
-                if torrent and torrent.get('completion_on',0):
-                    remaining=72*3600-int(torrent.get('seeding_time',0))
-                    if remaining>0:
-                        hours=int(remaining//3600);minutes=int((remaining%3600)//60)
-                        return jsonify(error=f'This torrent must seed for at least 72 hours after completion. {hours}h {minutes}m remain.'),409
             qbt.request(action,hash=torrent_hash);return jsonify(ok=True)
         return jsonify(error='Unknown seeding action.'),400
     except Exception as e:
