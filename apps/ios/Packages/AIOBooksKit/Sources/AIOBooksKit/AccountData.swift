@@ -12,6 +12,10 @@ public struct Bookmark: Codable, Identifiable, Equatable, Sendable {
     public var place = 0.0
     public var label = ""
     public var text = ""
+    /// Set for a saved quote, with the title it is from.
+    public var quote = ""
+    public var title = ""
+    public var author = ""
     public var created: Int64 = 0
     public var at: Int64 = 0
     public var deleted = false
@@ -19,7 +23,7 @@ public struct Bookmark: Codable, Identifiable, Equatable, Sendable {
     public var unsent = false
 
     private enum CodingKeys: String, CodingKey {
-        case id, item, file, page, count, place, label, text, created, at, deleted, unsent
+        case id, item, file, page, count, place, label, text, quote, title, author, created, at, deleted, unsent
     }
 
     public init(id: String = UUID().uuidString.lowercased(), item: String, file: Int, page: Int, count: Int,
@@ -45,6 +49,9 @@ public struct Bookmark: Codable, Identifiable, Equatable, Sendable {
         place = try values.decodeIfPresent(Double.self, forKey: .place) ?? 0
         label = try values.decodeIfPresent(String.self, forKey: .label) ?? ""
         text = try values.decodeIfPresent(String.self, forKey: .text) ?? ""
+        quote = try values.decodeIfPresent(String.self, forKey: .quote) ?? ""
+        title = try values.decodeIfPresent(String.self, forKey: .title) ?? ""
+        author = try values.decodeIfPresent(String.self, forKey: .author) ?? ""
         created = try values.decodeIfPresent(Int64.self, forKey: .created) ?? 0
         deleted = try values.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
         unsent = try values.decodeIfPresent(Bool.self, forKey: .unsent) ?? false
@@ -58,10 +65,16 @@ public struct Bookmark: Codable, Identifiable, Equatable, Sendable {
 
     var body: JSONObject {
         if deleted { return ["id": .string(id), "at": .integer(at), "deleted": .bool(true)] }
-        return ["id": .string(id), "item": .string(item), "file": .integer(Int64(file)),
+        var result: JSONObject = ["id": .string(id), "item": .string(item), "file": .integer(Int64(file)),
                 "page": .integer(Int64(page)), "count": .integer(Int64(count)), "place": .number(place),
                 "label": .string(String(label.prefix(200))), "text": .string(text),
                 "created": .integer(created), "at": .integer(at)]
+        if !quote.isEmpty {
+            result["quote"] = .string(String(quote.prefix(2000)))
+            result["title"] = .string(String(title.prefix(300)))
+            result["author"] = .string(String(author.prefix(200)))
+        }
+        return result
     }
 }
 
@@ -74,6 +87,10 @@ public struct BookmarkShelf: Codable, Equatable, Sendable {
     public func bookmarks(of item: String) -> [Bookmark] {
         rows.values.filter { !$0.deleted && $0.item == item }
             .sorted { ($0.file, $0.place, $0.created, $0.id) < ($1.file, $1.place, $1.created, $1.id) }
+    }
+
+    public var quotes: [Bookmark] {
+        rows.values.filter { !$0.deleted && !$0.quote.isEmpty }.sorted { ($0.created, $0.id) > ($1.created, $1.id) }
     }
 
     /// Small enough for one request, whatever the notes hold.

@@ -30,6 +30,7 @@ struct StatisticsView: View {
                 Button("Year in review", systemImage: "sparkles.rectangle.stack") { yearReview = true }.buttonStyle(.glass)
                 HomeLibraryStatus()
                 summary(report)
+                AchievementsCard(streak: report.streak.current)
                 timeChart(report)
                 paired {
                     formats(report)

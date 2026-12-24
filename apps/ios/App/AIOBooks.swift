@@ -191,9 +191,11 @@ struct Shell: View {
         .presentationBackground(.clear)
     }
     .fullScreenCover(item: presentation(audio: false), onDismiss: openPendingMedia) { media in
-      ReaderView(item: media.item, bookmark: media.bookmark).bookZoom(media.source, in: zoom, reduce: reduce)
+      ReaderView(item: media.item, bookmark: media.bookmark).modifier(BookOpening(item: media.item)).bookZoom(media.source, in: zoom, reduce: reduce)
     }
     .environment(\.coverNamespace, zoom)
+    .modifier(Celebrations())
+    .modifier(DownloadStatus())
     .safeAreaInset(edge: .top, spacing: 0) {
       if model.needsSignIn && session.connected {
         Button("Sign in again", systemImage: "person.crop.circle.badge.exclamationmark") {

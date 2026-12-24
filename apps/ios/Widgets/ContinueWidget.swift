@@ -246,5 +246,6 @@ private struct ReadingWidget: LibraryWidget { let selection = Selection.reading 
   var body: some Widget {
     ReadingWidget()
     ListeningWidget()
+    DownloadLiveActivity()
   }
 }

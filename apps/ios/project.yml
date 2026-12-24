@@ -18,6 +18,7 @@ targets:
         excludes: [CONTRACTS.md]
       - Shared/ContinueSnapshot.swift
       - Shared/ContinuePlaybackIntent.swift
+      - Shared/DownloadActivity.swift
     dependencies:
       - target: ContinueWidget
         embed: true
@@ -51,6 +52,7 @@ targets:
           - CFBundleURLName: me.febsho.aiobooks.continue
             CFBundleURLSchemes: [aiobooks]
         UILaunchScreen: {}
+        NSSupportsLiveActivities: true
         LSSupportsOpeningDocumentsInPlace: false
         NSPhotoLibraryAddUsageDescription: Save comic and manga panels to your photo library.
         AppIdentifierPrefix: $(AppIdentifierPrefix)
@@ -73,6 +75,7 @@ targets:
       - Widgets
       - Shared/ContinueSnapshot.swift
       - Shared/ContinuePlaybackIntent.swift
+      - Shared/DownloadActivity.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.febsho.aiobooks.continue

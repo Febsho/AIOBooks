@@ -314,6 +314,7 @@ struct ReaderView: View {
       } else if r.showFiles, r.book.files.indices.contains(r.file) {
         Text(r.fileTitle(r.file)).font(.caption).lineLimit(1)
       }
+      TogetherLine(item: r.book.id)
       HStack {
         arrow(-sign, "chevron.left")
         Slider(

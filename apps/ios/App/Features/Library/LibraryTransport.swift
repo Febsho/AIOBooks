@@ -50,14 +50,19 @@ struct AudioPlayerView: View {
               .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
               .padding(.bottom, wide ? 0 : 8)
             VStack(spacing: 14) {
+              SoundWave(playing: p.playing)
               metadata
               ChapterPosition(p: p, chapters: $chapters)
+              TogetherLine(item: item.id)
               HStack {
                 Spacer()
                 Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward.\(Int(p.skip))") { p.seek(-p.skip) }
                   .frame(minWidth: 44, minHeight: 44)
                 Spacer()
                 PlayPause(p: p).font(.system(size: 48)).frame(width: 68, height: 66)
+                  .contentTransition(.symbolEffect(.replace))
+                  .overlay { SleepRing(remaining: p.sleepRemaining, running: p.timer != 0).frame(width: 78, height: 78) }
+                  .sensoryFeedback(.impact, trigger: p.playing)
                 Spacer()
                 ForwardButton(p: p)
                 Spacer()
@@ -525,6 +530,7 @@ private struct ForwardButton: View {
 struct MiniPlayerView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+  @Environment(\.coverNamespace) private var zoom
   private var p: PlaybackController { model.playback }
   var body: some View {
     if let item = p.accessory {
@@ -532,11 +538,12 @@ struct MiniPlayerView: View {
       let audio = item.kind == .audio
       HStack(spacing: 0) {
         Button {
-          if audio { model.router.media = .init(item: item, source: nil) }
+          if audio { model.router.media = .init(item: item, source: "mini") }
           else { model.open(item) }
         } label: {
           HStack(spacing: 9) {
             item.artwork(pixelLimit: 160).frame(width: audio ? (inline ? 30 : 36) : (inline ? 20 : 24))
+              .modifier(MiniSource(namespace: zoom))
             VStack(alignment: .leading, spacing: 1) {
               Text(item.title).font(.subheadline.weight(.semibold))
               if !inline {
@@ -556,6 +563,13 @@ struct MiniPlayerView: View {
           else { Button("Close book", systemImage: "xmark") { p.reading = nil } }
         }
     }
+  }
+}
+
+private struct MiniSource: ViewModifier {
+  let namespace: Namespace.ID?
+  func body(content: Content) -> some View {
+    if let namespace { content.matchedTransitionSource(id: "mini", in: namespace) } else { content }
   }
 }
 

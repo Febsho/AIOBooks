@@ -8,6 +8,7 @@ struct ReaderBookmarks: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @State private var editing: Bookmark?
+  @State private var quoting = false
 
   private var draft: Bookmark {
     let chapter = reader.chapter(at: reader.page).flatMap { reader.contents.starts[$0] }
@@ -24,6 +25,7 @@ struct ReaderBookmarks: View {
           Button("Add bookmark on this page", systemImage: "bookmark") {
             editing = draft
           }.disabled(reader.loading || reader.visible.isEmpty)
+          Button("Quotes", systemImage: "quote.opening") { quoting = true }
         }
         if bookmarks.isEmpty {
           Text("No bookmarks yet. Add as many as you like, each with its own note. They appear on all your devices.")
@@ -62,7 +64,14 @@ struct ReaderBookmarks: View {
           }
         }
       }
+      .sheet(isPresented: $quoting) {
+        var next = draft
+        next.title = reader.book.title
+        next.author = reader.book.author
+        return QuotesView(draft: next).readerDark()
+      }
     }.presentationDetents([.medium, .large]).readerDark()
+    .sensoryFeedback(.impact, trigger: bookmarks.count)
   }
 
   private func remove(_ mark: Bookmark) { model.account.change(model) { $0.remove(mark.id) } }
@@ -70,6 +79,7 @@ struct ReaderBookmarks: View {
   private func row(_ mark: Bookmark) -> some View {
     VStack(alignment: .leading, spacing: 5) {
       Label(mark.label.isEmpty ? "Page \(mark.page + 1)" : mark.label, systemImage: "bookmark.fill").font(.headline)
+      if !mark.quote.isEmpty { Text("“\(mark.quote)”").font(.system(.callout, design: .serif)) }
       if !mark.text.isEmpty { Text(mark.text).font(.callout) }
       HStack(spacing: 6) {
         if reader.book.files.count > 1, reader.book.files.indices.contains(mark.file) {
