@@ -152,6 +152,25 @@ public struct HomePreferences: Codable, Equatable, Sendable {
     }
 }
 
+/// The parts of the library page; the web client keeps the same key "libraryParts".
+public struct LibraryParts: Codable, Equatable, Sendable {
+    public static let sections = ["wishlist", "collections", "resume", "titles"]
+    public var order: [String]?
+    public var hidden: [String]?
+
+    public init(order: [String]? = nil, hidden: [String]? = nil) {
+        self.order = order
+        self.hidden = hidden
+    }
+
+    public var ordered: [String] {
+        var seen = Set<String>()
+        return ((order ?? []) + Self.sections).filter { Self.sections.contains($0) && seen.insert($0).inserted }
+    }
+
+    public func shows(_ section: String) -> Bool { hidden?.contains(section) != true }
+}
+
 public struct LibraryPreferences: Codable, Equatable, Sendable {
     public var view: String
     public var sort: String

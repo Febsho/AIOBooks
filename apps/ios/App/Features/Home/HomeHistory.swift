@@ -28,7 +28,7 @@ struct HistoryView: View {
                     ForEach(group.value.sorted {
                         $0.value.at == $1.value.at ? $0.key < $1.key : $0.value.at > $1.value.at
                     }, id: \.key) { row in
-                        historyRow(row.value, item: library[row.key], day: group.key)
+                        historyRow(row.value, id: row.key, item: library[row.key], day: group.key)
                     }
                 }
             }
@@ -38,7 +38,7 @@ struct HistoryView: View {
         .refreshable { await model.refreshLibrary() }
     }
 
-    @ViewBuilder private func historyRow(_ entry: ActivityHistory.Entry, item: LibraryItem?, day: String) -> some View {
+    @ViewBuilder private func historyRow(_ entry: ActivityHistory.Entry, id: String, item: LibraryItem?, day: String) -> some View {
         let timestamp = Date(timeIntervalSince1970: Double(entry.at) / 1000)
         let detail = HomeText.date(timestamp, "h:mm a") + " · " + HomeText.duration(entry.seconds)
             + (entry.pages == 0 ? "" : " · \(entry.pages) " + (entry.pages == 1 ? "page" : "pages"))
@@ -48,8 +48,13 @@ struct HistoryView: View {
                 HomeTitleRow(item: item, detail: detail, source: source)
             }.buttonStyle(HomePressStyle())
         } else {
-            Text(entry.title + " · " + detail).font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            // The title left the library: the server keeps its cover.
+            HStack(spacing: 10) {
+                CoverView(path: "/stats/cover/" + id, title: entry.title, author: model.account.statTitles[id]?.author ?? "",
+                          kind: entry.kind, pixelLimit: 120, fixedRatio: 2 / 3)
+                    .frame(width: 38, height: 57).clipShape(.rect(cornerRadius: 6)).accessibilityHidden(true)
+                Text(entry.title + " · " + detail).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(10)
         }
     }
 

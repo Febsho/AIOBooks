@@ -202,6 +202,13 @@ public struct Release: Codable, Sendable, Equatable {
     public let label: String?
     public let group: String?
     public let pages: Int?
+    /// The release in plain words, written by the server.
+    public let display: Display?
+
+    public struct Display: Codable, Sendable, Equatable {
+        public let name: String
+        public let description: String
+    }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -225,6 +232,7 @@ public struct Release: Codable, Sendable, Equatable {
         label = try values.decodeIfPresent(String.self, forKey: .label)
         group = try values.decodeIfPresent(String.self, forKey: .group)
         pages = try values.decodeIfPresent(Int.self, forKey: .pages)
+        display = try values.decodeIfPresent(Display.self, forKey: .display)
     }
 }
 

@@ -322,7 +322,7 @@ struct CatalogSourcePanel: View {
       if book.kind == .manga {
         CatalogChaptersView(state: state, selected: selectedChapter,
                             accessibleRelease: $accessibleRelease, keyboardRelease: $keyboardRelease) { chapter in
-          selectedChapter = selectedChapter == chapter ? "" : chapter
+          selectedChapter = chapter
           if !selectedChapter.isEmpty { scrollToSources() }
         } reviewSpecial: { row in
           openReview(row, origin: "chapter/" + row.id)
@@ -440,8 +440,12 @@ struct CatalogSourcePanel: View {
   private func releaseCard(_ row: CatalogReleaseRow) -> some View {
     VStack(alignment: .leading, spacing: 9) {
       Text(row.displayTitle).font(.headline)
-      Text(row.summary).font(.caption).foregroundStyle(.secondary)
-      Text(row.evidence).font(.caption.weight(.medium))
+      if let description = row.release?.display?.description {
+        Text(description).font(.caption).foregroundStyle(.secondary)
+      } else {
+        Text(row.summary).font(.caption).foregroundStyle(.secondary)
+        Text(row.evidence).font(.caption.weight(.medium))
+      }
       if let years = row.match?.sourceYears, !years.isEmpty {
         Text("Source year " + years.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
       }
@@ -497,38 +501,20 @@ private struct CatalogChaptersView: View {
   let reviewSpecial: (CatalogReleaseRow) -> Void
 
   @Environment(AppModel.self) private var model
-  @Environment(Theme.self) private var theme
   @State private var newest = false
-  @State private var index = 0
-  @ScaledMetric(relativeTo: .body) private var chapterWidth = 72.0
 
   var body: some View {
     let numbers = state.chapterNumbers(newest: newest)
-    let pages = stride(from: 0, to: numbers.count, by: 100).enumerated().map { index, offset in
-      CatalogChapterPage(index: index, numbers: numbers[offset..<min(offset + 100, numbers.count)])
-    }
-    let page = pages.isEmpty ? nil : pages[min(index, pages.count - 1)]
     VStack(alignment: .leading, spacing: 11) {
       ViewThatFits(in: .horizontal) {
         HStack { heading; Spacer(); order }
         VStack(alignment: .leading) { heading; order }
       }
-      if pages.count > 1 {
-        ScrollView(.horizontal) {
-          HStack(spacing: 8) {
-            ForEach(pages) { tab in
-              Button(tab.label) { index = tab.index }
-                .buttonStyle(.glass)
-                .tint(page?.index == tab.index ? accent : Color.primary)
-                .accessibilityAddTraits(page?.index == tab.index ? .isSelected : [])
-            }
-          }.padding(.vertical, 4)
-        }.scrollIndicators(.hidden)
-      }
-      if let page {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: min(chapterWidth, 150)), spacing: 8)], spacing: 8) {
-          ForEach(page.numbers, id: \.self) { number in chapter(number) }
-        }
+      if !numbers.isEmpty {
+        SearchPicker(title: "Choose a chapter", options: numbers, selected: selected,
+                     label: { "Chapter \($0)" },
+                     note: { state.chapterMissing($0) ? "Not on your sources yet · searches the indexers" : "" },
+                     pick: pick)
       }
       ForEach(state.specials) { row in
         if let release = row.release {
@@ -557,7 +543,6 @@ private struct CatalogChaptersView: View {
           .font(.footnote).foregroundStyle(.secondary)
       }
     }
-    .onChange(of: theme.language) { index = 0 }
   }
 
   private var heading: some View {
@@ -567,31 +552,6 @@ private struct CatalogChaptersView: View {
   private var order: some View {
     Button(newest ? "Newest first" : "Oldest first", systemImage: "arrow.up.arrow.down") {
       newest.toggle()
-      index = 0
     }.buttonStyle(.glass)
-  }
-
-  private func chapter(_ number: String) -> some View {
-    let missing = state.chapterMissing(number)
-    let active = selected == number
-    return Button {
-      pick(number)
-    } label: {
-      Text(number).font(.subheadline.monospacedDigit().weight(active ? .bold : .medium))
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .background(active ? accent.opacity(0.26) : Color.primary.opacity(0.065),
-                    in: .rect(cornerRadius: 10))
-        .overlay {
-          if missing {
-            RoundedRectangle(cornerRadius: 10)
-              .strokeBorder(.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-          }
-        }
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel("Chapter \(number)")
-    .accessibilityHint(missing ? "Not found on your sources yet. Click to search the indexers." : "")
-    .accessibilityAddTraits(active ? .isSelected : [])
-    .help(missing ? "Not found on your sources yet. Click to search the indexers." : "")
   }
 }

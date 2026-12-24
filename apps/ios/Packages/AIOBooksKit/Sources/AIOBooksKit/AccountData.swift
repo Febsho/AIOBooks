@@ -125,6 +125,15 @@ public struct ActivityReply: Decodable, Sendable {
     public let others: ActivityHistory
     /// History up to this moment was cleared for all devices.
     public let cleared: Int64
+    /// Titles taken out of the statistics, with the moment.
+    public let removed: [String: Int64]?
+    /// Titles of the history, also those that left the library.
+    public let titles: [String: StatTitle]?
+}
+
+public struct StatTitle: Codable, Equatable, Sendable {
+    public let title: String
+    public let author: String
 }
 
 extension AIOBooksClient {
@@ -141,5 +150,10 @@ extension AIOBooksClient {
         body["days"] = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(days))
         if clear { body["action"] = .string("clear") }
         return try await post("/stats", body, account: account)
+    }
+
+    public func removeActivity(item: String, device: String, account: String) async throws -> ActivityReply {
+        try await post("/stats", ["action": .string("remove"), "item": .string(item), "device": .string(device),
+                                  "days": .object([:])], account: account)
     }
 }

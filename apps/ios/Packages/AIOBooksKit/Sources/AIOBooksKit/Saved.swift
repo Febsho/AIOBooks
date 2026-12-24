@@ -36,6 +36,17 @@ public struct SavedState: Codable, Sendable {
     public let hidden: [Hidden]
     public let yearGoal: Int
     public let finished: [Finished]
+    public let ratings: [Rating]?
+
+    public struct Rating: Codable, Equatable, Sendable, Identifiable {
+        public let key: String
+        public let title: String
+        public let author: String
+        public let kind: BookKind
+        public let stars: Int
+        public let at: Int64
+        public var id: String { key }
+    }
 
     public func finishedThisYear(at date: Date, calendar: Calendar = .current) -> Int {
         guard let year = calendar.dateInterval(of: .year, for: date) else { return 0 }
@@ -49,6 +60,7 @@ public struct SavedState: Codable, Sendable {
 public enum SavedAction: Sendable {
     case get, wish(Book), unwish(String), follow(String), unfollow(String)
     case hide(Book), unhide(String), goal(Int), finish(SavedState.Finished), unfinish(String)
+    case rate(key: String, stars: Int, title: String, author: String, kind: BookKind), unrate(String)
 
     fileprivate var body: JSONObject {
         switch self {
@@ -61,6 +73,10 @@ public enum SavedAction: Sendable {
         case .unhide(let id): ["action": .string("unhide"), "id": .string(id)]
         case .goal(let books): ["action": .string("goal"), "books": .integer(Int64(books))]
         case .unfinish(let key): ["action": .string("unfinish"), "key": .string(key)]
+        case .unrate(let key): ["action": .string("unrate"), "key": .string(key)]
+        case .rate(let key, let stars, let title, let author, let kind):
+            ["action": .string("rate"), "key": .string(key), "stars": .integer(Int64(stars)), "title": .string(title),
+             "author": .string(author), "kind": .string(kind.rawValue)]
         case .finish(let book):
             ["action": .string("finish"), "key": .string(book.key), "title": .string(book.title),
              "author": .string(book.author), "kind": .string(book.kind.rawValue), "at": .integer(book.at)]

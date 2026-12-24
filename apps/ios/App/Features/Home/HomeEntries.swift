@@ -54,7 +54,7 @@ struct OverviewView: View {
         case "goal": YearGoalCard(date: date)
         case "recent": recentShelf(at: date)
         case "next":
-            LibraryTitleRail(title: "Up next in series", items: model.upNext, source: "overview/next", list: .upNext)
+            LibraryTitleRail(title: "Next up", items: model.upNext, source: "overview/next", list: .upNext)
         case "downloads":
             LibraryTitleRail(title: "Downloads", items: model.downloadedTitles, source: "overview/downloads", list: .downloads)
         case "collections": CollectionsRail()
@@ -253,7 +253,7 @@ private struct HomeEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     private let names = ["continue": "Continue", "stats": "Statistics and streak", "goal": "Yearly goal",
-                         "recent": "Recently added", "next": "Up next in series", "downloads": "Downloads",
+                         "recent": "Recently added", "next": "Next up", "downloads": "Downloads",
                          "collections": "Collections", "wishlist": "Wishlist", "finished": "Finished this year",
                          "library": "Your library"]
 

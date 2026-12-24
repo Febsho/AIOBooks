@@ -6,6 +6,8 @@ import SwiftUI
   private(set) var bookmarks = BookmarkShelf()
   /// What the other devices of this profile recorded. Kept, so statistics are complete offline.
   private(set) var others = ActivityHistory()
+  /// Names of titles that are no longer in the library.
+  var statTitles: [String: StatTitle] = [:]
   private let folder: URL
   private let accountID: String
   private var syncing = false
@@ -99,10 +101,28 @@ import SwiftUI
     if model.history.days.values.contains(where: { $0.values.contains { $0.at <= reply.cleared } }) {
       model.history.remove(through: reply.cleared)
     }
+    if let titles = reply.titles, !titles.isEmpty { statTitles.merge(titles) { _, new in new } }
+    for (title, moment) in reply.removed ?? [:] {
+      if model.history.days.values.contains(where: { ($0[title]?.at ?? .max) <= moment }) {
+        model.history.remove(title: title, through: moment)
+      }
+    }
     if reply.others.days != others.days {
       others = reply.others
       write(others, "activity-others.json")
     }
+  }
+
+  /// Takes one title out of the statistics on every device of this profile.
+  func removeActivity(_ title: String, _ model: AppModel) async {
+    do {
+      let reply = try await model.client.removeActivity(item: title, device: Self.device, account: model.profileKey)
+      guard model.active else { return }
+      model.history.remove(title: title, through: .now)
+      others.remove(title: title, through: .now)
+      write(others, "activity-others.json")
+      accept(reply, model)
+    } catch { model.report(error) }
   }
 
   /// Clears statistics and history on every device of this profile.

@@ -46,7 +46,7 @@ struct MangaSeriesView: View {
           header(folder, chapters: available, wide: wide)
             .frame(width: wide ? 225 : nil)
           VStack(alignment: .leading, spacing: 16) {
-            Text("Chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
+            Text(folder.isOwnFolder ? "Titles" : "Chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
             if available.isEmpty { Text("No chapters downloaded to this device.").foregroundStyle(.secondary) }
             LazyVGrid(columns: wide ? [GridItem(.adaptive(minimum: 210, maximum: 310), alignment: .leading)]
                       : [GridItem(.flexible(), alignment: .leading)], spacing: 16) {
@@ -55,16 +55,12 @@ struct MangaSeriesView: View {
                   .contextMenu { chapterMenu(chapter) }
               }
             }
-            if !gaps.isEmpty {
+            if !gaps.isEmpty && !folder.isOwnFolder {
               Text("Missing chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
-              LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], spacing: 10) {
-                ForEach(gaps, id: \.self) { number in
-                  Button("Chapter \(number)", systemImage: "arrow.down.circle") {
-                    missing = MissingChapter(id: number)
-                  }.buttonStyle(.glass).disabled(model.offline)
-                    .accessibilityHint("Find a download for this chapter")
-                }
-              }
+              SearchPicker(title: "Get a missing chapter · \(gaps.count)", options: gaps,
+                           label: { "Chapter \($0)" }) { number in
+                missing = MissingChapter(id: number)
+              }.disabled(model.offline).frame(maxWidth: 440)
               if model.offline { Text("Connect to download missing chapters.").font(.footnote).foregroundStyle(.secondary) }
             }
           }.frame(maxWidth: .infinity, alignment: .leading)
@@ -73,10 +69,18 @@ struct MangaSeriesView: View {
       .navigationTitle(folder.title).navigationBarTitleDisplayMode(.inline)
       .navigationSubtitle(model.offline ? "Offline" : "")
       .refreshable { await model.refreshLibrary(); await loadGaps() }
-      .task(id: GapRequest(offline: model.offline, chapters: folder.chapters)) { await loadGaps() }
+      .task(id: GapRequest(offline: model.offline, chapters: folder.chapters)) {
+        if !folder.isOwnFolder { await loadGaps() }
+      }
       .toolbar {
         Menu("More", systemImage: "ellipsis.circle") {
-          if !model.offline {
+          if folder.isOwnFolder && !model.offline {
+            Button("Rename folder", systemImage: "pencil") { actions.renaming = folder }
+            Button("Remove folder", systemImage: "folder.badge.minus") {
+              Task { await model.place(folder.chapters, inFolder: "") }
+            }
+          } else if !model.offline {
+            Button("Series details", systemImage: "info.circle") { model.showSeriesDetails(folder) }
             Button("Choose series cover", systemImage: "photo") { choosingCover = true }
             if model.tracking.accounts["anilist"] != nil {
               Button("AniList match", systemImage: "link") { matching = true }
@@ -130,6 +134,8 @@ struct MangaSeriesView: View {
     Button(read ? "Mark unread" : "Mark read", systemImage: read ? "circle" : "checkmark.circle") {
       Task { await mark(chapter, read: !read) }
     }
+    RatingMenu(item: chapter)
+    FolderMenu(item: chapter, state: actions)
     if !model.offline {
       DownloadActions(item: chapter)
       Button("Reset chapter cover", systemImage: "arrow.counterclockwise") {

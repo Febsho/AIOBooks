@@ -26,6 +26,7 @@ struct LibraryView: View {
   @State private var filter = "All"
   @State private var actions = LibraryActionState()
   @State private var facet = ""
+  @State private var arranging = false
   private var layout: AdaptiveLayout { AdaptiveLayout(size: viewport) }
   @ScaledMetric private var width = 145.0
   init(kind: BookKind? = nil) {
@@ -72,8 +73,9 @@ struct LibraryView: View {
   var body: some View {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let folderTiles = model.mangaSeries.compactMap { folder -> LibraryItem? in
-      guard filter == "All" || filter == "Downloaded" || filter == CatalogKinds.plural(.manga) else { return nil }
       let chapters = model.seriesChapters(folder)
+      guard filter == "All" || filter == "Downloaded"
+        || chapters.contains(where: { CatalogKinds.plural($0.kind) == filter }) else { return nil }
       let available = chapters.filter { model.local($0.id) != nil }
       if (model.offline || filter == "Downloaded") && available.isEmpty { return nil }
       let text = [folder.title, folder.author] + chapters.map(\.title)
@@ -132,6 +134,7 @@ struct LibraryView: View {
         }
       }
       .libraryActions(actions)
+      .sheet(isPresented: $arranging) { LibraryPartsEditor(value: libraryParts) }
       .navigationTitle("My Library").navigationSubtitle(model.offline ? "Offline" : "")
       .onAppear { model.category = booksKind(filter) ?? .audio }
   }
@@ -166,6 +169,7 @@ struct LibraryView: View {
                   }.pickerStyle(.menu)
                 }
               }
+              Button("Arrange sections", systemImage: "rectangle.3.group") { arranging = true }
             } label: {
               Label("Sort and group", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
                 .frame(width: 24, height: 24)
@@ -186,39 +190,33 @@ struct LibraryView: View {
             return book
           }.first(where: { position($0) != nil && !model.saved.isSetAside($0, at: position($0)) }) : nil
           let wide = layout.isWide && !type.isAccessibilitySize
-          if wide, filter == "All", let resume {
-            HStack(alignment: .top, spacing: 20) {
-              ribbon(resume).frame(maxWidth: 350)
-              CollectionsRail()
+          let parts = libraryParts
+          let everything = filter == "All" && q.isEmpty
+          ForEach(parts.ordered.filter(parts.shows), id: \.self) { part in
+            switch part {
+            case "resume":
+              if let resume { ribbon(resume).frame(maxWidth: wide ? 420 : .infinity, alignment: .leading) }
+            case "collections":
+              if everything { CollectionsRail() }
+            case "wishlist":
+              if everything {
+                SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [],
+                               source: "library/wishlist", list: .wishlist, showsOwnership: true)
+              }
+            default:
+              if books.isEmpty {
+                ContentUnavailableView {
+                  Label(model.offline ? "No matching downloads" : model.library.isEmpty ? "Your library is empty" : "No matching titles",
+                        systemImage: "books.vertical")
+                } actions: {
+                  Button(model.library.isEmpty && !model.offline ? "Browse Discovery" : "Clear filters") {
+                    if model.library.isEmpty && !model.offline { model.router.tab = .discovery }
+                    else { query = ""; filter = "All"; facet = "" }
+                  }.buttonStyle(.glass)
+                }
+              }
+              libraryResults(books)
             }
-          } else {
-            if let resume, !wide { ribbon(resume) }
-            if filter == "All", q.isEmpty { CollectionsRail() }
-          }
-          if filter == "All", q.isEmpty {
-            SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [],
-                           source: "library/wishlist", list: .wishlist, showsOwnership: true)
-          }
-          if books.isEmpty {
-            ContentUnavailableView {
-              Label(model.offline ? "No matching downloads" : model.library.isEmpty ? "Your library is empty" : "No matching titles",
-                    systemImage: "books.vertical")
-            } actions: {
-              Button(model.library.isEmpty && !model.offline ? "Browse Discovery" : "Clear filters") {
-                if model.library.isEmpty && !model.offline { model.router.tab = .discovery }
-                else { query = ""; filter = "All"; facet = "" }
-              }.buttonStyle(.glass)
-            }
-          }
-          if wide, filter != "All", let resume {
-            HStack(alignment: .top, spacing: 20) {
-              ribbon(resume).frame(width: min(300, viewport.width * 0.34))
-              VStack(alignment: .leading, spacing: 16) {
-                libraryResults(books)
-              }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-          } else {
-            libraryResults(books)
           }
         }
       }.padding().frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
@@ -227,6 +225,10 @@ struct LibraryView: View {
     .onChange(of: filter) { positionInList.scrollTo(edge: .top) }
     .refreshable { await model.refreshLibrary() }
   }
+  private var libraryParts: LibraryParts {
+    model.settings.values.get("libraryParts") ?? LibraryParts()
+  }
+
   private func ribbon(_ b: LibraryItem) -> some View {
     Button {
       model.open(b, source: "resume/" + b.id)
@@ -308,5 +310,45 @@ struct LibraryView: View {
       ["epub", "mobi", "fb2"].contains(file.ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
     }
     return paper.options(bounds: viewport, scale: scale, textLayout: reflows)
+  }
+}
+
+private struct LibraryPartsEditor: View {
+  @State var value: LibraryParts
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+  private let names = ["wishlist": "Wishlist", "collections": "Collections", "resume": "Continue reading",
+                       "titles": "Your titles"]
+
+  var body: some View {
+    NavigationStack {
+      List {
+        ForEach(value.ordered, id: \.self) { section in
+          Toggle(names[section] ?? section, isOn: Binding(
+            get: { value.shows(section) },
+            set: { shown in
+              var hidden = (value.hidden ?? []).filter { $0 != section }
+              if !shown { hidden.append(section) }
+              value.hidden = hidden
+            }
+          )).disabled(section == "titles")
+        }.onMove { offsets, target in
+          var order = value.ordered
+          order.move(fromOffsets: offsets, toOffset: target)
+          value.order = order
+        }
+      }.environment(\.editMode, .constant(.active))
+        .navigationTitle("Arrange library").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Done") {
+              value.order = value.ordered
+              model.settings.set(value, for: "libraryParts", model: model)
+              dismiss()
+            }
+          }
+        }
+    }.presentationDetents([.medium])
   }
 }

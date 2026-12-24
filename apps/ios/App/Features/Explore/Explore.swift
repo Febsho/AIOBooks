@@ -39,6 +39,7 @@ struct OwnedDetail: View {
             AuthorLink(name: item.author, kind: item.kind)
           }
           LibraryPrimaryActions(item: item)
+          StarRow(item: item)
           SwitchFormatButton(item: item)
           if let description = metadata["description"], !description.isEmpty { CatalogDescription(text: description) }
           VersionsSection(item: item, actions: actions)

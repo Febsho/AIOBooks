@@ -6,6 +6,8 @@ import SwiftUI
   var bookmarks: LibraryItem?
   var collecting: LibraryItem?
   var deleting: LibraryItem?
+  var foldering: LibraryItem?
+  var renaming: MangaSeries?
   private(set) var busy = false
 
   func change(_ item: LibraryItem, delete: Bool = false, model: AppModel) {
@@ -65,6 +67,8 @@ struct LibraryMenu: View {
     DownloadActions(item: item, options: options)
     Button("Edit metadata", systemImage: "pencil") { model.router.push(.editor(item.id)) }
     FinishTitleButton(item: item)
+    RatingMenu(item: item)
+    FolderMenu(item: item, state: state)
     Button("Bookmarks", systemImage: "bookmark") { state.bookmarks = item }
     Menu("Collections", systemImage: "rectangle.stack") {
       let ids = Set(versions.map(\.id))
@@ -91,6 +95,7 @@ private struct LibraryActionPresentation: ViewModifier {
 
   func body(content: Content) -> some View {
     content
+      .folderPrompts(state)
       .sheet(item: $state.bookmarks) { TitleBookmarksView(item: $0) }
       .sheet(item: $state.collecting) { NewCollectionView(items: [$0.id]) }
       .alert(
@@ -202,7 +207,7 @@ struct LibraryTile: View {
           Text(item.title).font(.headline).lineLimit(2, reservesSpace: !list)
           Text(item.author.isEmpty ? "Unknown author" : item.author).foregroundStyle(.secondary)
             .lineLimit(1).truncationMode(.tail)
-          Text(folder.map { "\($0.chapters.count) chapters" } ?? [item.medium, detail].filter { !$0.isEmpty }.joined(separator: " · "))
+          Text(folder.map { "\($0.chapters.count) \($0.isOwnFolder ? "titles" : "chapters")" } ?? [item.medium, detail].filter { !$0.isEmpty }.joined(separator: " · "))
             .foregroundStyle(.tint).lineLimit(1)
           if let fraction = model.fractions[item.id] {
             ProgressView(value: fraction).accessibilityLabel("Downloading")
@@ -211,6 +216,8 @@ struct LibraryTile: View {
       }.font(.caption).multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }.buttonStyle(.plain)
-    if let state, folder == nil { tile.contextMenu { LibraryMenu(item: item, state: state, options: options) } } else { tile }
+    if let state, let folder { tile.contextMenu { SeriesMenu(folder: folder, state: state) } }
+    else if let state { tile.contextMenu { LibraryMenu(item: item, state: state, options: options) } }
+    else { tile }
   }
 }

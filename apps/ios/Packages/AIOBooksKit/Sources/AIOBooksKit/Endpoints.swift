@@ -367,6 +367,22 @@ public struct ServerAccounts: Decodable, Sendable, Equatable {
         public let name: String
         public let host: Bool
         public let shared: Bool
+        public let admin: Bool?
+    }
+
+    public struct Status: Decodable, Sendable, Equatable {
+        public struct Space: Decodable, Sendable, Equatable {
+            public let name: String?
+            public let total: Int64
+            public let used: Int64
+            public let free: Int64
+        }
+
+        public let disks: [Space]
+        public let memory: Space?
+        public let load: Double?
+        public let cpus: Int
+        public let uptime: Int64?
     }
 
     public struct Request: Decodable, Sendable, Equatable {
@@ -378,6 +394,7 @@ public struct ServerAccounts: Decodable, Sendable, Equatable {
     public let host: Bool?
     public let profiles: [Profile]?
     public let pending: [Request]?
+    public let status: Status?
 }
 
 public extension AIOBooksClient {
@@ -405,6 +422,10 @@ public extension AIOBooksClient {
 
     func decideRegistration(username: String, approve: Bool) async throws -> ServerAccounts {
         try await post("/server", fields(["action": approve ? "approve" : "reject", "username": username]))
+    }
+
+    func setAdmin(username: String, admin: Bool) async throws -> ServerAccounts {
+        try await post("/server", ["action": .string("admin"), "username": .string(username), "admin": .bool(admin)])
     }
 
     func shareHostConnections(username: String, share: Bool) async throws -> ServerAccounts {

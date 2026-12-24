@@ -106,13 +106,19 @@ struct ServerUsersView: View {
             }
           }
         }
-        Section("Allow host connections") {
-          ForEach((accounts.profiles ?? []).filter { !$0.host }, id: \.name) { profile in
-            Toggle(profile.name, isOn: Binding(get: { profile.shared }, set: { share in
-              Task { await change { try await model.client.shareHostConnections(username: profile.name, share: share) } }
+        ForEach((accounts.profiles ?? []).filter { !$0.host }, id: \.name) { profile in
+          Section(profile.name) {
+            Toggle("Admin", isOn: Binding(get: { profile.admin == true }, set: { admin in
+              Task { await change { try await model.client.setAdmin(username: profile.name, admin: admin) } }
             }))
+            if profile.admin != true {
+              Toggle("Uses the host's connections", isOn: Binding(get: { profile.shared }, set: { share in
+                Task { await change { try await model.client.shareHostConnections(username: profile.name, share: share) } }
+              }))
+            }
           }
         }
+        if let status = accounts.status { ServerStatusSection(status: status) }
       }
       if let message { SettingsStatus(message: message, isError: true) }
     }
@@ -138,4 +144,34 @@ struct ServerUsersView: View {
       if !model.expired(error) { message = errorMessage(error) }
     }
   }
+}
+
+private struct ServerStatusSection: View {
+  let status: ServerAccounts.Status
+
+  var body: some View {
+    Section("Server") {
+      ForEach(Array(status.disks.enumerated()), id: \.offset) { _, disk in
+        meter(disk.name ?? "Storage", disk, note: "\(size(disk.free)) free of \(size(disk.total))")
+      }
+      if let memory = status.memory {
+        meter("Memory", memory, note: "\(size(memory.used)) used of \(size(memory.total))")
+      }
+      if let load = status.load {
+        LabeledContent("Processor load", value: "\(load.formatted(.number.precision(.fractionLength(2)))) on \(status.cpus) cores")
+      }
+      if let uptime = status.uptime {
+        LabeledContent("Running for", value: Duration.seconds(uptime).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)))
+      }
+    }
+  }
+
+  private func meter(_ name: String, _ space: ServerAccounts.Status.Space, note: String) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      LabeledContent(name, value: note)
+      ProgressView(value: space.total > 0 ? min(1, Double(space.used) / Double(space.total)) : 0)
+    }
+  }
+
+  private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 }

@@ -9,15 +9,23 @@ struct StatisticsView: View {
     @State private var range: ActivityHistory.Range = .month
     @State private var showTable = false
     @State private var yearReview = false
+    /// The formats the numbers count, empty for all.
+    @AppStorage("aio.statsKinds") private var statsKinds = ""
+    @State private var removing: ActivityHistory.TitleTotal?
+    @State private var ratingsShown = 10
     private let ranges: [ActivityHistory.Range] = [.week, .month, .year, .all]
 
     var body: some View {
         MinuteClock { date in
-            let report = model.activity.report(range: range, library: model.library,
-                                              positions: model.positions, at: date)
+            let kinds = selectedKinds
+            let titlesKept = model.account.statTitles
+            let report = model.activity.only(kinds).report(
+                range: range, library: model.library.filter { kinds.isEmpty || kinds.contains($0.kind) },
+                positions: model.positions, at: date, knownAuthors: titlesKept.mapValues(\.author))
             let library = Dictionary(model.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             HomePage(resetTooltipOn: range.rawValue) {
                 rangePicker
+                kindPicker
                 YearGoalCard(date: date)
                 Button("Year in review", systemImage: "sparkles.rectangle.stack") { yearReview = true }.buttonStyle(.glass)
                 HomeLibraryStatus()
@@ -35,6 +43,7 @@ struct StatisticsView: View {
                     }
                 }
                 HomeHeatmap(days: report.heatmap)
+                ratings
                 Text("Activity on all devices of this profile. Reading pauses after five idle minutes. Pages include repeat views.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -47,6 +56,63 @@ struct StatisticsView: View {
             }
         }
         .refreshable { await model.refreshLibrary() }
+        .alert("Remove from statistics?", isPresented: Binding(get: { removing != nil },
+                                                              set: { if !$0 { removing = nil } }),
+               presenting: removing) { title in
+            Button("Remove", role: .destructive) {
+                Task { await model.account.removeActivity(title.id, model) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { title in
+            Text("“\(title.title)” disappears from statistics and history on all your devices.")
+        }
+    }
+
+    private var selectedKinds: Set<BookKind> {
+        Set(statsKinds.split(separator: ",").map { BookKind(rawValue: String($0)) })
+    }
+
+    private var kindPicker: some View {
+        let selected = selectedKinds
+        return ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ChipButton(title: "All", selected: selected.isEmpty) { statsKinds = "" }
+                ForEach(HomeFormat.all) { format in
+                    ChipButton(title: format.plural, selected: selected.contains(format.kind)) {
+                        var next = selected
+                        if next.remove(format.kind) == nil { next.insert(format.kind) }
+                        statsKinds = next.count == HomeFormat.all.count ? "" : next.map(\.rawValue).sorted().joined(separator: ",")
+                    }
+                }
+            }.padding(.vertical, 4)
+        }.scrollIndicators(.hidden).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var ratings: some View {
+        let kinds = selectedKinds
+        let entries = (model.saved.state?.ratings ?? []).filter { kinds.isEmpty || kinds.contains($0.kind) }
+            .sorted { $0.at > $1.at }
+        if !entries.isEmpty {
+            let average = Double(entries.map(\.stars).reduce(0, +)) / Double(entries.count)
+            HomeCard("Your ratings") {
+                Text("\(entries.count) rated · \(average.formatted(.number.precision(.fractionLength(1)))) stars on average")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                ForEach(entries.prefix(ratingsShown)) { entry in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.title).font(.subheadline.bold()).lineLimit(2)
+                            if !entry.author.isEmpty { Text(entry.author).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        Spacer(minLength: 8)
+                        Text(String(repeating: "★", count: entry.stars) + String(repeating: "☆", count: 5 - entry.stars))
+                            .foregroundStyle(.yellow).accessibilityLabel("\(entry.stars) of 5")
+                    }
+                }
+                if entries.count > ratingsShown {
+                    Button("Show more") { ratingsShown += 20 }.buttonStyle(.glass)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var rangePicker: some View {
@@ -86,7 +152,7 @@ struct StatisticsView: View {
         let pagesPerDay = total.activeDays > 0
             ? HomeText.rounded(Double(total.pages) / Double(total.activeDays)) + " per active day" : nil
         return LazyVGrid(columns: HomePage<EmptyView>.tileColumns(typeSize), spacing: 10) {
-            HomeTile(name: "Total time", value: HomeText.duration(total.seconds), note: previous)
+            HomeTile(name: "Total time", value: HomeText.duration(total.seconds), note: previous ?? "Since the beginning")
             HomeTile(name: "Reading", value: HomeText.duration(total.reading), note: share(total.reading, total.seconds))
             HomeTile(name: "Listening", value: HomeText.duration(total.listening), note: share(total.listening, total.seconds))
             HomeTile(name: "Pages viewed", value: String(total.pages), note: pagesPerDay)
@@ -188,16 +254,28 @@ struct StatisticsView: View {
             ForEach(report.topTitles, id: \.id) { title in
                 let note = HomeText.duration(title.seconds) + (title.pages == 0 ? "" : " · \(title.pages) pages")
                 let meter = HomeMeter(title: title.title, value: title.seconds, maximum: maximum, note: note)
-                if let item = library[title.id] {
-                    let source = "home/statistics/top/" + item.id
-                    Button { model.open(item, source: source) } label: {
-                        HStack(spacing: 10) {
-                            HomeCover(item: item, source: source).frame(width: 38)
-                            meter
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(HomePressStyle())
-                } else {
-                    meter
+                HStack(spacing: 10) {
+                    if let item = library[title.id] {
+                        let source = "home/statistics/top/" + item.id
+                        Button { model.open(item, source: source) } label: {
+                            HStack(spacing: 10) {
+                                HomeCover(item: item, source: source).frame(width: 38)
+                                meter
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(HomePressStyle())
+                    } else {
+                        // The title left the library: the server keeps its cover for the statistics.
+                        let kept = model.account.statTitles[title.id]
+                        CoverView(path: "/stats/cover/" + title.id, title: title.title, author: kept?.author ?? "",
+                                  kind: title.kind, pixelLimit: 120, fixedRatio: 2 / 3)
+                            .frame(width: 38, height: 57).clipShape(.rect(cornerRadius: 6))
+                            .accessibilityHidden(true)
+                        meter
+                    }
+                    Button("Remove from statistics", systemImage: "xmark") { removing = title }
+                        .labelStyle(.iconOnly).font(.caption).foregroundStyle(.secondary)
+                        .frame(width: 32, height: 44).contentShape(Rectangle())
+                        .buttonStyle(.plain).disabled(model.offline)
                 }
             }
         }

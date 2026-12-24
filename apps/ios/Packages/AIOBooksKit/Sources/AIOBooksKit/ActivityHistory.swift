@@ -48,6 +48,23 @@ public struct ActivityHistory: Codable, Sendable {
         }
     }
 
+    /// Only what was read or heard in these formats; no format means all of them.
+    public func only(_ kinds: Set<BookKind>) -> ActivityHistory {
+        guard !kinds.isEmpty else { return self }
+        return ActivityHistory(days: days.compactMapValues { rows in
+            let kept = rows.filter { kinds.contains($0.value.kind) }
+            return kept.isEmpty ? nil : kept
+        })
+    }
+
+    public mutating func remove(title id: String, through moment: Int64) {
+        days = days.compactMapValues { rows in
+            var kept = rows
+            if let row = kept[id], row.at <= moment { kept[id] = nil }
+            return kept.isEmpty ? nil : kept
+        }
+    }
+
     /// Adds what other devices recorded.
     public func adding(_ other: ActivityHistory) -> ActivityHistory {
         var result = self
@@ -180,7 +197,7 @@ public struct ActivityHistory: Codable, Sendable {
 
     public func report(range: Range = .month, library: [LibraryItem] = [],
                        positions: [String: Position] = [:], at now: Date = Date(),
-                       calendar: Calendar = .current) -> Report {
+                       calendar: Calendar = .current, knownAuthors: [String: String] = [:]) -> Report {
         let oldest = days.values.flatMap { $0.values }.map(\.at).min()
         let age = oldest.map { now.timeIntervalSince1970 - Double($0) / 1000 } ?? 0
         let length = range == .all ? Int(max(7, min(3650, ceil(age / 86_400) + 1))) : range.rawValue
@@ -210,7 +227,7 @@ public struct ActivityHistory: Codable, Sendable {
         }
         var authors: [String: Double] = [:]
         for (id, title) in perTitle {
-            if let author = byID[id]?.author, !author.isEmpty { authors[author, default: 0] += title.seconds }
+            if let author = byID[id]?.author ?? knownAuthors[id], !author.isEmpty { authors[author, default: 0] += title.seconds }
         }
         let ranked = perTitle.values.sorted { $0.seconds == $1.seconds ? $0.id < $1.id : $0.seconds > $1.seconds }
         let people = authors.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }

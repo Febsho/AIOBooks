@@ -22,7 +22,9 @@ struct CatalogReleaseRow: Identifiable {
 
   var id: String { release.map { "release/" + $0.id } ?? "orbit/\(orbit?.orbit ?? 0)" }
   var title: String { release?.title ?? orbit?.title ?? "" }
-  var displayTitle: String { [title, release?.label ?? ""].filter { !$0.isEmpty }.joined(separator: " · ") }
+  var displayTitle: String {
+    release?.display?.name ?? [title, release?.label ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+  }
   var source: String { release?.source ?? orbit?.source ?? "" }
   var language: String? { release?.lang ?? orbit?.lang }
   var number: String? { release?.chapterNumber ?? orbit?.chapterNumber }
@@ -75,13 +77,6 @@ struct CatalogReviewRequest: Identifiable {
   /// The server said that the title is in the library already.
   var another = false
   let id = UUID()
-}
-
-struct CatalogChapterPage: Identifiable {
-  let index: Int
-  let numbers: ArraySlice<String>
-  var id: Int { index }
-  var label: String { (numbers.first ?? "") + "–" + (numbers.last ?? "") }
 }
 
 @MainActor @Observable final class CatalogSourceState {

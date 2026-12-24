@@ -7,6 +7,8 @@ public struct MangaChapter: Codable, Equatable, Sendable {
     public let number: String?
     public let volume: String?
     public let label: String?
+    /// A folder the reader made, not a series of a catalog.
+    public var custom: Bool?
 }
 
 public struct MangaSeries: Codable, Equatable, Identifiable, Sendable {
@@ -15,6 +17,9 @@ public struct MangaSeries: Codable, Equatable, Identifiable, Sendable {
     public let author: String
     public let cover: String
     public let chapters: [String]
+    public var custom: Bool?
+
+    public var isOwnFolder: Bool { custom == true }
 
     public static func folders(in items: [LibraryItem], summaries: [Self] = []) -> [Self] {
         let series = Dictionary(summaries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -36,7 +41,7 @@ public struct MangaSeries: Codable, Equatable, Identifiable, Sendable {
             return Self(id: id, title: summary?.title ?? chapter?.title ?? "",
                         author: summary?.author ?? chapter?.author ?? "",
                         cover: summary?.cover ?? endpoint(["library", "series", id, "cover"]),
-                        chapters: ordered.map(\.id))
+                        chapters: ordered.map(\.id), custom: summary?.custom ?? chapter?.custom)
         }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }
 
