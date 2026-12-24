@@ -1,6 +1,10 @@
 """Private qBittorrent Web API client for AIOBooks seeding."""
+import hashlib
 import os
+import threading
 import requests
+
+_add_lock=threading.Lock()
 
 def _session():
     base=os.getenv('QBITTORRENT_URL','http://aiobooks-qbt:8080').rstrip('/')
@@ -16,6 +20,12 @@ def request(action,**data):
     if action=='list':
         r=s.get(base+'/api/v2/torrents/info',timeout=15);r.raise_for_status()
         return [dict(hash=x['hash'],name=x['name'],state=x['state'],progress=x['progress'],size=x['size'],dlspeed=x['dlspeed'],upspeed=x['upspeed'],category=x.get('category',''),completion_on=x.get('completion_on',0),seeding_time=x.get('seeding_time',0)) for x in r.json()]
+    if action=='info':
+        r=s.get(base+'/api/v2/torrents/info',params={'hashes':data['hash']},timeout=15);r.raise_for_status()
+        return r.json()[0] if r.json() else None
+    if action=='files':
+        r=s.get(base+'/api/v2/torrents/files',params={'hash':data['hash']},timeout=15);r.raise_for_status()
+        return r.json()
     if action=='add-url':
         r=s.post(base+'/api/v2/torrents/add',data={'urls':data['url'],'category':'aiobooks','savepath':'/seed'},timeout=20)
     elif action in ('pause','resume','delete'):
@@ -28,3 +38,49 @@ def request(action,**data):
     if r.text.strip() not in ('','Ok.'):
         raise RuntimeError('qBittorrent did not accept the torrent.')
     return {'ok':True}
+
+def _read_string(raw,pos):
+    colon=raw.find(b':',pos)
+    if colon<0:raise ValueError('Invalid torrent file.')
+    size=int(raw[pos:colon]);start=colon+1;end=start+size
+    if size<0 or end>len(raw):raise ValueError('Invalid torrent file.')
+    return raw[start:end],end
+
+def _skip(raw,pos,depth=0):
+    if depth>64 or pos>=len(raw):raise ValueError('Invalid torrent file.')
+    marker=raw[pos:pos+1]
+    if marker==b'i':
+        end=raw.find(b'e',pos+1)
+        if end<0:raise ValueError('Invalid torrent file.')
+        return end+1
+    if marker in (b'l',b'd'):
+        pos+=1
+        while pos<len(raw) and raw[pos:pos+1]!=b'e':
+            if marker==b'd':_,pos=_read_string(raw,pos)
+            pos=_skip(raw,pos,depth+1)
+        if pos>=len(raw):raise ValueError('Invalid torrent file.')
+        return pos+1
+    if marker.isdigit():return _read_string(raw,pos)[1]
+    raise ValueError('Invalid torrent file.')
+
+def info_hash(raw):
+    if len(raw)>32<<20 or not raw.startswith(b'd'):raise ValueError('Invalid torrent file.')
+    pos=1
+    while pos<len(raw) and raw[pos:pos+1]!=b'e':
+        key,pos=_read_string(raw,pos);start=pos;end=_skip(raw,pos)
+        if key==b'info' and raw[start:start+1]==b'd':return hashlib.sha1(raw[start:end]).hexdigest()
+        pos=end
+    raise ValueError('Torrent file has no info dictionary.')
+
+def add_file(raw,name='release.torrent'):
+    digest=info_hash(raw)
+    s,base=_session()
+    with _add_lock:
+        r=s.post(base+'/api/v2/torrents/add',data={'category':'aiobooks','savepath':'/seed'},
+                 files={'torrents':(name,raw,'application/x-bittorrent')},timeout=30)
+    if not r.ok:raise RuntimeError('qBittorrent returned HTTP '+str(r.status_code))
+    if r.text.strip()=='Fails.':
+        if request('info',hash=digest):return digest
+        raise RuntimeError('qBittorrent rejected the torrent file.')
+    if r.text.strip() not in ('','Ok.'):raise RuntimeError('qBittorrent did not accept the torrent file.')
+    return digest

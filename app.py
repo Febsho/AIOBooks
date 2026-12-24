@@ -1371,7 +1371,8 @@ def seed_api():
             result=request.user.get('results',{}).get(ident)
             if not result or not result.get('source','').startswith('Torrent ·'):
                 return jsonify(error='Search for a torrent result again.'),400
-            qbt.request('add-url',url=p.torrent_link(ident))
+            raw=p.torrent_payload(ident)
+            qbt.add_file(raw,'mam-'+qbt.info_hash(raw)[:12]+'.torrent')
             return jsonify(ok=True)
         if not profiles.is_host():return jsonify(error='Only server admins can manage seeding.'),403
         if action=='list':

@@ -1468,16 +1468,14 @@ async function reviewDownload(btn,r,another=false){
    if(stream)window.primeAudio?.();
    leaveReview();
    try{
-     if(r.source?.startsWith('Torrent ·')){
-       await api('/seed',{action:'add',id:r.id});
-       transfers.delete(r.id);paintDownload(btn);notify('Added to qBittorrent for seeding');return
-     }
      const result=await api('/download',payload);
      if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
+     else if(r.source?.startsWith('Torrent ·'))notify('qBittorrent is downloading the book. It will be ready in My Library when complete, and seeding will continue for at least 72 hours.','Download started');
+     else notify('Download started.','Download started');
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()
    }catch(e){
-     transfers.delete(r.id);paintDownload(btn);notify(e.message);
+     transfers.delete(r.id);paintDownload(btn);notify(e.message,'Download failed');
      // The copy was not known here yet: review the release again, now as a further version.
      if(e.exists&&!payload.another){
        window.refreshLibraryFromJobs?.();

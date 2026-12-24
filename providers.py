@@ -218,6 +218,8 @@ def _stage(kind, ident, folder, ext, update):
             if not any(e.get('id')==source for e in conn.read().get('aidoku',[])):
                 raise RuntimeError('This source is no longer available.')
         return chapters.download(ref,folder,update)
+    if kind=='torrent':
+        return torrent_download(ident,folder,ext,update)
     if kind=='pg':
         import zipfile
         r=requests.get('https://www.gutenberg.org/cache/epub/'+ident+'/pg'+ident+'-images.epub',timeout=40)
@@ -267,6 +269,56 @@ def _stage(kind, ident, folder, ext, update):
                     done+=len(block);update(int(90*done/max(total,1)),str(done//1048576)+" MiB downloaded")
                 if file.get('size') and out.tell() != int(file['size']):
                     raise RuntimeError('File size mismatch.')
+
+def torrent_download(id,folder,ext,update):
+    import qbt
+    update(None,'Fetching authenticated torrent from Prowlarr')
+    raw=torrent_payload(id)
+    digest=qbt.add_file(raw,'mam-'+qbt.info_hash(raw)[:12]+'.torrent')
+    update(4,'Torrent added to qBittorrent · waiting for the book files')
+    deadline=time.monotonic()+7*24*3600
+    found_deadline=time.monotonic()+30
+    while True:
+        update.check()
+        info=qbt.request('info',hash=digest)
+        if not info:
+            if time.monotonic()<found_deadline:
+                time.sleep(1)
+                continue
+            raise RuntimeError('qBittorrent did not show the newly added torrent.')
+        if info.get('error'):raise RuntimeError('qBittorrent: '+str(info['error'])[:160])
+        progress=float(info.get('progress') or 0)
+        if progress>=1 and info.get('completion_on'):break
+        if time.monotonic()>=deadline:raise RuntimeError('qBittorrent download timed out.')
+        left=max(0,int(info.get('size',0)*(1-progress)))
+        update(min(89,4+int(progress*85)),f'qBittorrent downloading · {progress:.0%} · {left//1048576} MiB left')
+        time.sleep(2)
+    update(90,'Copying completed files while qBittorrent keeps seeding')
+    content=Path(info.get('content_path') or '')
+    seedroot=Path('/seed').resolve()
+    if not content.is_absolute() or not content.resolve().is_relative_to(seedroot):
+        raise RuntimeError('qBittorrent returned an unsafe content path.')
+    copied=0
+    for row in qbt.request('files',hash=digest):
+        name=row.get('name') or ''
+        relative=Path(name)
+        candidates=[content] if content.is_file() else [content/relative,content.parent/relative]
+        source=next((path.resolve() for path in candidates if path.is_file() and not path.is_symlink()
+                     and path.resolve().is_relative_to(seedroot)),None)
+        if not source or source.suffix.lower() not in ext:continue
+        target=folder/(f'{copied:05d} '+source.name)
+        shutil.copyfile(source,target);copied+=1
+    if not copied:raise UsenetFailed('Torrent finished, but it contains no supported book files.')
+    update(91,'Book files copied · seeding continues in qBittorrent')
+
+def torrent_payload(id):
+    with _lock:
+        expiry,ref=_refs.get(id,(0,None))
+    if expiry<=time.monotonic() or not ref or ref[0]!='torrent':
+        raise RuntimeError('Torrent result expired. Search again.')
+    raw=conn.fetch(ref[1],32<<20,shared=True)
+    if not raw.startswith(b'd'):raise RuntimeError('Prowlarr did not return a torrent file.')
+    return raw
 
 
 def nzb(id):
