@@ -123,7 +123,12 @@ data class Release(
     val label: String? = null,
     val group: String? = null,
     val pages: Int? = null,
+    /** The release in plain words, written by the server. */
+    val display: ReleaseDisplay? = null,
 )
+
+@Serializable
+data class ReleaseDisplay(val name: String = "", val description: String = "")
 
 @Serializable
 data class Orbit(

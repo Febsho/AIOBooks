@@ -10,6 +10,8 @@ data class MangaChapter(
     val number: String? = null,
     val volume: String? = null,
     val label: String = "",
+    /** A folder the reader made, not a series of a catalog. */
+    val custom: Boolean = false,
 )
 
 @Serializable
@@ -19,6 +21,7 @@ data class MangaSeries(
     val author: String = "",
     val cover: String = "",
     val chapters: List<String> = emptyList(),
+    val custom: Boolean = false,
 )
 
 @Serializable
@@ -51,7 +54,7 @@ fun mangaFolders(items: List<LibraryItem>, folders: List<MangaSeries> = emptyLis
         if (summary != null) summary.copy(chapters = visible)
         else {
             val chapter = grouped.getValue(id).first().chapter!!
-            MangaSeries(id, chapter.title, chapter.author, endpoint("library", "series", id, "cover"), visible)
+            MangaSeries(id, chapter.title, chapter.author, endpoint("library", "series", id, "cover"), visible, chapter.custom)
         }
     }
 }
@@ -99,3 +102,20 @@ suspend fun AIOBooksClient.setChapterCover(id: String, file: Int? = null, page: 
 
 suspend fun AIOBooksClient.seriesMatch(id: String): SeriesTrackerMatch =
     post("/tracking", fields("action" to "match", "service" to "anilist", "item" to id))
+
+@Serializable
+data class OwnFolders(val folders: List<String> = emptyList(), val items: Map<String, String> = emptyMap())
+
+@Serializable
+private class SeriesBook(val book: Book)
+
+/** An empty [name] takes the titles out of their folder. */
+suspend fun AIOBooksClient.place(items: List<String>, name: String): OwnFolders =
+    post("/folders", kotlinx.serialization.json.buildJsonObject {
+        put("action", kotlinx.serialization.json.JsonPrimitive("place"))
+        put("items", kotlinx.serialization.json.JsonArray(items.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        put("name", kotlinx.serialization.json.JsonPrimitive(name))
+    })
+
+suspend fun AIOBooksClient.seriesDetails(id: String): Book =
+    post<SeriesBook>(endpoint("library", "series", id), fields("action" to "details")).book

@@ -13,6 +13,9 @@ class AccountSync(private val model: AppModel) {
     var bookmarks by mutableStateOf(read(bookmarkFile, BookmarkShelf.serializer()) ?: BookmarkShelf())
         private set
     /** What the other devices of this profile recorded. Kept, so statistics are complete offline. */
+    /** Names of titles that are no longer in the library. */
+    var statTitles by mutableStateOf<Map<String, StatTitle>>(emptyMap())
+        private set
     var others by mutableStateOf(read(othersFile, ActivityHistory.serializer()) ?: ActivityHistory())
         private set
     private var syncing = false
@@ -94,7 +97,25 @@ class AccountSync(private val model: AppModel) {
     private fun accept(reply: ActivityReply) {
         if (model.history.days.values.any { rows -> rows.values.any { it.at <= reply.cleared } })
             model.history = model.history.after(reply.cleared)
+        if (reply.titles.isNotEmpty()) statTitles = statTitles + reply.titles
+        for ((title, moment) in reply.removed) {
+            if (model.history.days.values.any { rows -> (rows[title]?.at ?: Long.MAX_VALUE) <= moment })
+                model.history = model.history.without(title, moment)
+        }
         if (reply.others.days != others.days) keep(reply.others)
+    }
+
+    /** Takes one title out of the statistics on every device of this profile. */
+    suspend fun removeActivity(title: String) {
+        try {
+            val reply = model.client.removeActivity(title, device, model.profile.key)
+            if (!model.active) return
+            val now = System.currentTimeMillis()
+            model.history = model.history.without(title, now)
+            keep(others.without(title, now))
+            accept(reply)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { model.report(e) }
     }
 
     private fun keep(history: ActivityHistory) {

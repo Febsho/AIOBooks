@@ -15,12 +15,16 @@ data class HiddenTitle(val id: String, val title: String, val author: String)
 data class FinishedTitle(val key: String, val title: String, val author: String, val kind: BookKind, val at: Long)
 
 @Serializable
+data class UserRating(val key: String, val title: String, val author: String = "", val kind: BookKind, val stars: Int, val at: Long)
+
+@Serializable
 data class SavedState(
     val wishlist: List<Book> = emptyList(),
     val authors: List<SavedAuthor> = emptyList(),
     val hidden: List<HiddenTitle> = emptyList(),
     val yearGoal: Int = 0,
     val finished: List<FinishedTitle> = emptyList(),
+    val ratings: List<UserRating> = emptyList(),
 )
 
 @Serializable

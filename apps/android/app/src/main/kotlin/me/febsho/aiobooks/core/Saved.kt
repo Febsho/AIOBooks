@@ -184,6 +184,21 @@ class SavedController(private val model: AppModel) {
 
     fun unfinish(entry: FinishedTitle) = queue(entry.key, null)
 
+    fun rating(item: LibraryItem): Int {
+        val key = finishKey(item.title, item.author)
+        return state?.ratings?.firstOrNull { it.key == key }?.stars ?: 0
+    }
+
+    /** No stars takes the rating away. */
+    fun rate(item: LibraryItem, stars: Int) {
+        val key = finishKey(item.title, item.author)
+        if (stars == 0) mutate("unrate") { put("key", key) }
+        else mutate("rate") {
+            put("key", key); put("stars", stars); put("title", item.title); put("author", item.author)
+            put("kind", item.kind.rawValue)
+        }
+    }
+
     private fun queue(key: String, entry: FinishedTitle?) {
         persistPending(pending + (key to entry))
         model.widget.update(model)

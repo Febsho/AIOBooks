@@ -48,6 +48,9 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
     var cover by remember { mutableStateOf(false) }
     var matching by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var rating by remember { mutableStateOf<LibraryItem?>(null) }
+    var foldering by remember { mutableStateOf<LibraryItem?>(null) }
     val remotePositions = detail?.series?.chapters.orEmpty().associate { it.id to it.progress }
     fun position(item: LibraryItem): Position? {
         val local = model.positions[item.id]
@@ -58,7 +61,7 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
     val read = chapters.filter { position(it).chapterRead() }
     val gaps = mangaGaps(owned, knownGaps + detail?.gaps.orEmpty())
     LaunchedEffect(series.id, series.chapters, online) {
-        if (online && owned.isNotEmpty()) {
+        if (online && owned.isNotEmpty() && !series.custom) {
             try {
                 detail = model.client.mangaSeries(series.id)
                 saveGaps((knownGaps + detail?.gaps.orEmpty()).distinct())
@@ -89,13 +92,17 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                 }) {
                     Heading(series.title)
                     if (series.author.isNotBlank()) Secondary(series.author)
-                    Secondary("${chapters.size} chapters · ${read.size} read")
+                    Secondary("${chapters.size} ${if (series.custom) "titles" else "chapters"} · ${read.size} read")
                     if (!online) Secondary("Offline chapters are available on this device.")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         resume?.let { next ->
                             GlassButton({ model.open(next) }, prominent = true) { Text("Continue") }
                         }
-                        if (online && owned.isNotEmpty()) {
+                        if (online && series.custom) {
+                            GlassButton({ renaming = true }) { Text("Rename folder") }
+                            GlassButton({ model.placeInFolder(series.chapters, "") }) { Text("Remove folder") }
+                        } else if (online && owned.isNotEmpty()) {
+                            GlassButton({ model.showSeriesDetails(series) }) { Text("Series details") }
                             GlassButton({ cover = true }) { Text("Series cover") }
                             GlassButton({ matching = true }) { Text("AniList match") }
                         }
@@ -126,13 +133,15 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                     },
                     BookAction("Pick cover page", Icons.Default.Image, enabled = online || model.local(chapter.id) != null) { pageCover = chapter },
                     BookAction("Details", Icons.Default.Info) { model.router.push(Route.libraryDetail(chapter.id, chapter)) },
+                    BookAction("Rate", Icons.Default.Star) { rating = chapter },
+                    BookAction("Move to folder", Icons.Default.Folder, enabled = online) { foldering = chapter },
                 ) + model.downloadActions(chapter)
                 Row(Modifier.fillMaxWidth().clickable(onClick = open), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     model.Cover(chapter.cover, chapter.title, chapter.author, chapter.kind, Modifier.width(64.dp),
                         pixelLimit = 280, fallback = series.cover, chapter = chapter)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val title = chapter.chapter?.number?.let { "Chapter $it" } ?: chapter.title
+                        val title = chapter.chapter?.number?.takeIf { !series.custom }?.let { "Chapter $it" } ?: chapter.title
                         Text(title, style = Theme.bookCaption)
                         chapter.chapter?.label?.takeIf { it.isNotBlank() && it != title }?.let { Secondary(it) }
                         Secondary(if (isRead) "Read" else "Unread")
@@ -141,23 +150,23 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                     GlassMenuButton(Icons.Default.MoreHoriz, "Chapter actions", actions)
                 }
             }
-            if (owned.isNotEmpty()) item("missing", span = { GridItemSpan(maxLineSpan) }) {
+            if (owned.isNotEmpty() && !series.custom) item("missing", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Heading("Missing chapters")
                     if (gaps.isEmpty()) Secondary("No gaps found.")
+                    else SearchPicker("Get a missing chapter · ${gaps.size}", gaps, label = { "Chapter $it" },
+                        enabled = online) { gap = it }
                     if (online) GlassButton({
                         runAction { saveGaps(model.client.seriesGaps(series.id).gaps) }
                     }, enabled = !busy) { Text("Check catalog for gaps") }
                     else if (gaps.isNotEmpty()) Secondary("Connect to download missing chapters.")
                 }
             }
-            items(gaps, key = { "gap/$it" }) { number ->
-                FormRow("Chapter $number", subtitle = "Missing", chevron = false) {
-                    GlassButton({ gap = number }, enabled = online) { Text("Download") }
-                }
-            }
         }
     }
+    if (renaming) RenameFolderDialog(model, series) { renaming = false }
+    rating?.let { RatingSheet(model, it) { rating = null } }
+    foldering?.let { FolderSheet(model, it) { foldering = null } }
     if (deleting) ConfirmationDialog(
         if (online) "Delete read chapters?" else "Remove read downloads?",
         if (online) "Read chapters will be deleted from your library and this device." else "This frees space on this device.",
@@ -214,7 +223,8 @@ private fun GapDownloads(model: AppModel, series: String, number: String, close:
                 if (releases == null && message == null) LoadingView()
             }
             items(releases.orEmpty(), key = { it.id }) { release ->
-                FormRow(release.title, subtitle = listOfNotNull(release.source, release.group).filter { it.isNotBlank() }.joinToString(" · "),
+                FormRow(release.display?.name ?: release.title, subtitle = release.display?.description
+                    ?: listOfNotNull(release.source, release.group).filter { it.isNotBlank() }.joinToString(" · "),
                     onClick = { review = release })
             }
         }

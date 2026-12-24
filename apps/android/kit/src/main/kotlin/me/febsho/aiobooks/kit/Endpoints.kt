@@ -49,10 +49,19 @@ data class ServerAccounts(
     val host: Boolean = false,
     val profiles: List<ServerProfile> = emptyList(),
     val pending: List<PendingRegistration> = emptyList(),
+    val status: ServerStatus? = null,
 )
 
 @Serializable
-data class ServerProfile(val name: String, val host: Boolean = false, val shared: Boolean = false)
+data class ServerSpace(val name: String = "", val total: Long = 0, val used: Long = 0, val free: Long = 0)
+
+@Serializable
+data class ServerStatus(val disks: List<ServerSpace> = emptyList(), val memory: ServerSpace? = null,
+                        val load: Double? = null, val cpus: Int = 0, val uptime: Long? = null)
+
+@Serializable
+data class ServerProfile(val name: String, val host: Boolean = false, val shared: Boolean = false,
+                         val admin: Boolean = false)
 
 @Serializable
 data class PendingRegistration(val name: String)
@@ -308,6 +317,9 @@ suspend fun AIOBooksClient.changePassword(current: String, password: String): Se
 
 suspend fun AIOBooksClient.reviewRegistration(username: String, approve: Boolean): ServerAccounts =
     post("/server", fields("action" to if (approve) "approve" else "reject", "username" to username))
+
+suspend fun AIOBooksClient.setAdmin(username: String, admin: Boolean): ServerAccounts =
+    post("/server", fields("action" to "admin", "username" to username, "admin" to admin))
 
 suspend fun AIOBooksClient.shareConnections(username: String, shared: Boolean): ServerAccounts =
     post("/server", fields("action" to "share", "username" to username, "share" to shared))

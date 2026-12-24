@@ -128,14 +128,38 @@ fun ProfilesView(model: AppModel, insets: PaddingValues, management: Boolean = f
                 }
             }
             item {
-                FormSection(header = "Host connections") {
+                FormSection(header = "Accounts") {
                     val guests = snapshot.profiles.filterNot { it.host }
                     if (guests.isEmpty()) FormRow("No guest accounts", chevron = false)
                     guests.forEach { profile ->
-                        FormRow(profile.name, chevron = false) {
+                        FormRow(profile.name, subtitle = "Admin", chevron = false) {
+                            Switch(profile.admin, { admin ->
+                                update { model.client.setAdmin(profile.name, admin) }
+                            }, enabled = !busy)
+                        }
+                        if (!profile.admin) FormRow(profile.name, subtitle = "Uses the host's connections", chevron = false) {
                             Switch(profile.shared, { shared ->
                                 update { model.client.shareConnections(profile.name, shared) }
                             }, enabled = !busy)
+                        }
+                    }
+                }
+            }
+            snapshot.status?.let { status ->
+                item {
+                    fun size(bytes: Long) = android.text.format.Formatter.formatFileSize(model.app, bytes)
+                    FormSection(header = "Server") {
+                        status.disks.forEach {
+                            FormRow(it.name.ifEmpty { "Storage" }, subtitle = "${size(it.free)} free of ${size(it.total)}", chevron = false)
+                        }
+                        status.memory?.let {
+                            FormRow("Memory", subtitle = "${size(it.used)} used of ${size(it.total)}", chevron = false)
+                        }
+                        status.load?.let {
+                            FormRow("Processor load", subtitle = "%.2f on %d cores".format(it, status.cpus), chevron = false)
+                        }
+                        status.uptime?.let {
+                            FormRow("Running for", subtitle = "${it / 86400} days ${it % 86400 / 3600} h", chevron = false)
                         }
                     }
                 }

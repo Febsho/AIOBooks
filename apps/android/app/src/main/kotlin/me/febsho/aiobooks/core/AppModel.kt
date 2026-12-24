@@ -260,8 +260,10 @@ class AppModel internal constructor(
     /** This device and the other devices of the profile together. */
     val activity: ActivityHistory get() = history.adding(account.others)
 
-    fun activityReport(range: ActivityHistory.Range) = activity.report(
-        range, workLibrary, positions, representativeIDs = library.associate { it.id to works.preferred(it).id },
+    fun activityReport(range: ActivityHistory.Range, kinds: Set<BookKind> = emptySet()) = activity.only(kinds).report(
+        range, workLibrary.filter { kinds.isEmpty() || it.kind in kinds }, positions,
+        representativeIDs = library.associate { it.id to works.preferred(it).id },
+        knownAuthors = account.statTitles.mapValues { it.value.author },
     )
 
     fun signOut() {

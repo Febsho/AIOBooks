@@ -52,6 +52,15 @@ class ActivityHistory(days: Days = emptyMap()) {
     fun after(moment: Long) = ActivityHistory(days.mapValues { (_, rows) -> rows.filterValues { it.at > moment } }
         .filterValues { it.isNotEmpty() })
 
+    /** Only what was read or heard in these formats; no format means all of them. */
+    fun only(kinds: Set<BookKind>) = if (kinds.isEmpty()) this else ActivityHistory(days.mapValues { (_, rows) ->
+        rows.filterValues { it.kind in kinds }
+    }.filterValues { it.isNotEmpty() })
+
+    fun without(title: String, moment: Long) = ActivityHistory(days.mapValues { (_, rows) ->
+        rows.filterNot { (id, row) -> id == title && row.at <= moment }
+    }.filterValues { it.isNotEmpty() })
+
     /** Adds what other devices recorded. */
     fun adding(other: ActivityHistory): ActivityHistory {
         val result = days.toMutableMap()
@@ -146,7 +155,8 @@ class ActivityHistory(days: Days = emptyMap()) {
 
     fun report(range: Range = Range.month, library: List<LibraryItem> = emptyList(),
                positions: Map<String, Position> = emptyMap(), at: Instant = Instant.now(),
-               calendar: ZoneId = ZoneId.systemDefault(), representativeIDs: Map<String, String> = emptyMap()): Report {
+               calendar: ZoneId = ZoneId.systemDefault(), representativeIDs: Map<String, String> = emptyMap(),
+               knownAuthors: Map<String, String> = emptyMap()): Report {
         val today = at.atZone(calendar).toLocalDate()
         val oldest = days.values.minOfOrNull { rows -> rows.values.minOfOrNull { it.at } ?: Long.MAX_VALUE }
         val age = oldest?.let { (at.toEpochMilli().toDouble() - it) / 86400000 } ?: 0.0
@@ -174,7 +184,7 @@ class ActivityHistory(days: Days = emptyMap()) {
         }
         val authors = mutableMapOf<String, Double>()
         for ((id, title) in perTitle) {
-            val author = byID[id]?.author?.takeIf { it.isNotEmpty() } ?: continue
+            val author = (byID[id]?.author ?: knownAuthors[id])?.takeIf { it.isNotEmpty() } ?: continue
             authors[author] = (authors[author] ?: 0.0) + title.seconds
         }
         val ranked = perTitle.values.sortedWith(compareByDescending<TitleTotal> { it.seconds }.thenBy { it.id })

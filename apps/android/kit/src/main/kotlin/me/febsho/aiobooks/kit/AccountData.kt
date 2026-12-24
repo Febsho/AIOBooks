@@ -64,7 +64,14 @@ data class BookmarkShelf(private val rows: Map<String, Bookmark> = emptyMap()) {
 
 /** What the other devices of this profile recorded, and when history was last cleared for all of them. */
 @Serializable
-class ActivityReply(val others: ActivityHistory = ActivityHistory(), val cleared: Long = 0)
+class ActivityReply(val others: ActivityHistory = ActivityHistory(), val cleared: Long = 0,
+                    /** Titles taken out of the statistics, with the moment. */
+                    val removed: Map<String, Long> = emptyMap(),
+                    /** Titles of the history, also those that left the library. */
+                    val titles: Map<String, StatTitle> = emptyMap())
+
+@Serializable
+data class StatTitle(val title: String = "", val author: String = "")
 
 @Serializable
 private class BookmarkReply(val bookmarks: List<Bookmark>)
@@ -78,4 +85,12 @@ suspend fun AIOBooksClient.syncActivity(days: ActivityHistory = ActivityHistory(
         put("device", device)
         put("days", kitJson.encodeToJsonElement(ActivityHistory.serializer(), days))
         if (clear) put("action", "clear")
+    }, account)
+
+suspend fun AIOBooksClient.removeActivity(item: String, device: String, account: String): ActivityReply =
+    post("/stats", buildJsonObject {
+        put("action", "remove")
+        put("item", item)
+        put("device", device)
+        put("days", buildJsonObject {})
     }, account)

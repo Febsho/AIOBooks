@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.feature.catalog.WishlistShelf
 import me.febsho.aiobooks.feature.catalog.YearGoal
@@ -216,10 +218,18 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
         }
         "wishlist" -> if (!model.saved.state?.wishlist.isNullOrEmpty()) item("wishlist") { WishlistShelf(model) }
         "next" -> {
+            val own = model.mangaFolders.filter { it.custom }
             val candidates = model.works.collapse(model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) })
-            val next = (continuing + model.workLibrary.filter(model.saved::isFinished)).mapNotNull { nextInSeries(it, candidates) }
+            val byID = model.library.associateBy { it.id }
+            val next = (continuing + model.workLibrary.filter(model.saved::isFinished)).mapNotNull { item ->
+                // In a folder of the reader's own the order of the folder counts.
+                val folder = own.firstOrNull { item.id in it.chapters }
+                if (folder == null) nextInSeries(item, candidates)
+                else folder.chapters.drop(folder.chapters.indexOf(item.id) + 1).mapNotNull(byID::get)
+                    .firstOrNull { !model.saved.isFinished(it) }
+            }
                 .filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }.distinctBy { it.id }
-            if (next.isNotEmpty()) item("next") { OverviewShelf(model, "Up next in series", next) }
+            if (next.isNotEmpty()) item("next") { OverviewShelf(model, "Next up", next) }
         }
         "downloads" -> item("downloads") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -257,7 +267,7 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
 }
 
 private val homeLabels = mapOf("continue" to "Continue", "stats" to "Statistics", "goal" to "Yearly goal",
-    "recent" to "Recently added", "next" to "Up next in series", "downloads" to "Downloads", "collections" to "Collections",
+    "recent" to "Recently added", "next" to "Next up", "downloads" to "Downloads", "collections" to "Collections",
     "wishlist" to "Wishlist", "finished" to "Finished this year", "library" to "My Library")
 
 private fun overviewLayout(model: AppModel): HomeLayout {
@@ -422,10 +432,31 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
     var table by remember { mutableStateOf(false) }
     var yearly by remember { mutableStateOf(false) }
     val ranges = ActivityHistory.Range.entries
-    val report = model.activityReport(ranges[range])
+    /** The formats the numbers count, empty for all. */
+    var kindCodes by remember { mutableStateOf(model.app.storage.getString("aio.statsKinds", "").orEmpty()) }
+    val formatNames = listOf(BookKind.audio to "Audiobooks", BookKind.ebook to "Books", BookKind.comic to "Comics",
+        BookKind.manga to "Manga")
+    val kinds = kindCodes.split(',').filter { it.isNotEmpty() }.map(::BookKind).toSet()
+    fun choose(next: Set<BookKind>) {
+        kindCodes = if (next.size == formatNames.size) "" else next.joinToString(",") { it.rawValue }
+        model.app.storage.edit().putString("aio.statsKinds", kindCodes).apply()
+    }
+    var removing by remember { mutableStateOf<ActivityHistory.TitleTotal?>(null) }
+    var ratingsShown by remember { mutableIntStateOf(10) }
+    val report = model.activityReport(ranges[range], kinds)
     val total = report.totals
     Page(insets, maxWidth = DetailWidth) {
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
+        item("kinds") {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassButton({ choose(emptySet()) }, prominent = kinds.isEmpty()) { Text("All") }
+                formatNames.forEach { (kind, name) ->
+                    GlassButton({ choose(if (kind in kinds) kinds - kind else kinds + kind) }, prominent = kind in kinds) {
+                        Text(name)
+                    }
+                }
+            }
+        }
         item("year-goal") { YearGoal(model, showProgress = true) }
         item("year-in-review") { FormRow("Year in review", icon = Icons.Default.AutoAwesome, onClick = { yearly = true }) }
         item("tiles") {
@@ -433,7 +464,7 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
             val longestTime = longest?.totals?.seconds ?: 0.0
             fun share(value: Double) = if (total.seconds > 0) "${rounded(value / total.seconds * 100)}% of total" else null
             val tiles = listOf(
-                Triple("Total time", time(total.seconds), report.previous?.let { change(total.seconds, it.seconds) }),
+                Triple("Total time", time(total.seconds), report.previous?.let { change(total.seconds, it.seconds) } ?: "Since the beginning"),
                 Triple("Reading", time(total.reading), share(total.reading)),
                 Triple("Listening", time(total.listening), share(total.listening)),
                 Triple("Pages viewed", "${total.pages}", if (total.activeDays > 0)
@@ -518,15 +549,22 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
                     report.topTitles.forEach { title ->
                         val note = time(title.seconds) + if (title.pages == 0) "" else " · ${title.pages} pages"
                         val item = model.library.find { it.id == title.id }
-                        if (item == null) Meter(title.title, title.seconds, most, note)
-                        else {
-                            val source = "statistics/top/${item.id}"
-                            Row(Modifier.clickable { model.open(item, source) },
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val source = "statistics/top/${title.id}"
+                            if (item == null) {
+                                // The title left the library: the server keeps its cover for the statistics.
+                                model.Cover("/stats/cover/${title.id}", title.title,
+                                    model.account.statTitles[title.id]?.author.orEmpty(), title.kind, Modifier.width(38.dp),
+                                    source, ratio = .70f)
+                                Meter(title.title, title.seconds, most, note, Modifier.weight(1f))
+                            } else Row(Modifier.weight(1f).clickable { model.open(item, source) },
                                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(38.dp), source, ratio = .70f)
                                 val count = model.works.versions(item).size
                                 Meter(title.title, title.seconds, most, if (count > 1) "$note · $count versions" else note, Modifier.weight(1f))
                             }
+                            GlassIconButton(Icons.Default.Close, "Remove ${title.title} from statistics",
+                                { removing = title }, Modifier.scale(.7f), enabled = !model.offline)
                         }
                     }
                 }
@@ -541,11 +579,37 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
             }
         }
         item("heatmap") { Heatmap(report.heatmap) }
+        val ratings = model.saved.state?.ratings.orEmpty().filter { kinds.isEmpty() || it.kind in kinds }.sortedByDescending { it.at }
+        if (ratings.isNotEmpty()) item("ratings") {
+            Card("Your ratings") {
+                val average = String.format(Locale.US, "%.1f", ratings.map { it.stars }.average())
+                Secondary("${ratings.size} rated · $average stars on average")
+                ratings.take(ratingsShown).forEach { entry ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2)
+                            if (entry.author.isNotEmpty()) Secondary(entry.author)
+                        }
+                        Text("★".repeat(entry.stars.coerceIn(0, 5)) + "☆".repeat(5 - entry.stars.coerceIn(0, 5)),
+                            color = Color(0xffffcc00))
+                    }
+                }
+                if (ratings.size > ratingsShown) GlassButton({ ratingsShown += 20 }) { Text("Show more") }
+            }
+        }
         item {
             Secondary("Activity on all devices of this profile. Reading pauses after five idle minutes. Pages include repeat views.")
         }
     }
     if (yearly) YearReviewSheet(model) { yearly = false }
+    removing?.let { title ->
+        me.febsho.aiobooks.design.ConfirmationDialog("Remove from statistics?",
+            "“${title.title}” disappears from statistics and history on all your devices.",
+            listOf(me.febsho.aiobooks.design.BookAction("Remove", destructive = true) {
+                removing = null
+                model.scope.launch { model.account.removeActivity(title.id) }
+            }), { removing = null })
+    }
 }
 
 @Composable
@@ -563,7 +627,12 @@ fun HistoryView(model: AppModel, insets: PaddingValues) {
                     val clock = java.time.Instant.ofEpochMilli(entry.at.toLong()).atZone(java.time.ZoneId.systemDefault())
                         .format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
                     val detail = "$clock · ${time(entry.seconds)}" + if (entry.pages == 0) "" else " · ${entry.pages} pages"
-                    if (item == null) Text("${entry.title} · $detail", Modifier.padding(10.dp), fontSize = 14.sp)
+                    if (item == null) Row(Modifier.fillMaxWidth().padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        model.Cover("/stats/cover/${row.id}", entry.title, model.account.statTitles[row.id]?.author.orEmpty(),
+                            entry.kind, Modifier.width(46.dp), "history/${day.date}/${row.id}")
+                        Text("${entry.title} · $detail", fontSize = 14.sp)
+                    }
                     else {
                         val source = "history/${day.date}/${item.id}"
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .045f))

@@ -86,6 +86,7 @@ private fun DetailsContent(model: AppModel, item: LibraryItem, beforeNavigate: (
                 Text(if (item.kind == BookKind.audio) "Listen" else "Read")
             }
             VersionsButton(model, item)
+            StarRow(model, item)
             val action = model.finishAction(item)
             GlassButton(action.perform) { Text(action.title) }
             if (!model.offline) GlassButton({ coverChoices = true }) { Text("Choose cover") }

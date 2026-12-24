@@ -37,6 +37,7 @@ import kotlinx.serialization.json.contentOrNull
 import me.febsho.aiobooks.core.*
 import me.febsho.aiobooks.design.*
 import me.febsho.aiobooks.kit.*
+import me.febsho.aiobooks.feature.library.SearchPicker
 import me.febsho.aiobooks.shell.*
 import java.util.Locale
 
@@ -80,7 +81,8 @@ fun MenuPicker(title: String, value: String, options: List<Pair<String, String>>
 data class ReleaseRow(val release: Release?, val orbit: Orbit?, val isChapter: Boolean) {
     val id get() = release?.let { "release/" + it.id } ?: "orbit/${orbit?.orbit ?: 0}"
     val title get() = release?.title ?: orbit?.title.orEmpty()
-    val displayTitle get() = listOf(title, release?.label.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
+    val displayTitle get() = release?.display?.name?.takeIf { it.isNotEmpty() }
+        ?: listOf(title, release?.label.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
     val source get() = release?.source ?: orbit?.source.orEmpty()
     val language get() = release?.lang ?: orbit?.lang
     val number get() = release?.chapterNumber ?: orbit?.chapterNumber
@@ -405,8 +407,12 @@ fun LazyListScope.sourcePanel(
 private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -> Unit, another: Boolean) {
     Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(row.displayTitle, fontWeight = FontWeight.SemiBold)
-        Text(row.summary, style = Theme.caption, color = Theme.secondary)
-        Text(row.evidence, style = Theme.caption, fontWeight = FontWeight.Medium)
+        val description = row.release?.display?.description.orEmpty()
+        if (description.isNotEmpty()) Text(description, style = Theme.caption, color = Theme.secondary)
+        else {
+            Text(row.summary, style = Theme.caption, color = Theme.secondary)
+            Text(row.evidence, style = Theme.caption, fontWeight = FontWeight.Medium)
+        }
         row.match?.sourceYears?.takeIf { it.isNotEmpty() }?.let {
             Text("Source year " + it.joinToString(", "), style = Theme.caption, color = Theme.secondary)
         }
@@ -431,34 +437,18 @@ private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -
 private fun ChapterMenuGrid(model: AppModel, state: SourceState, selected: String, pick: (String) -> Unit,
     review: (ReleaseRow) -> Unit, another: Boolean) {
     var newest by remember { mutableStateOf(false) }
-    var index by remember(model.theme.language) { mutableIntStateOf(0) }
     val numbers = state.chapterNumbers(newest)
-    val pages = numbers.chunked(100)
-    val page = pages.getOrNull(index.coerceAtMost(pages.lastIndex.coerceAtLeast(0)))
     Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Heading("Chapters", Modifier.weight(1f))
-            GlassButton({ newest = !newest; index = 0 }) {
+            GlassButton({ newest = !newest }) {
                 Icon(Icons.Default.SwapVert, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (newest) "Newest first" else "Oldest first")
             }
         }
-        if (pages.size > 1) Chips(pages.map { "${it.first()}–${it.last()}" }, index, { index = it })
-        if (page != null) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val shape = RoundedCornerShape(10.dp)
-            page.forEach { number ->
-                val active = selected == number
-                Box(Modifier.width(72.dp).heightIn(min = 44.dp).clip(shape)
-                    .background(if (active) LocalAccent.current.copy(alpha = .26f) else Color.White.copy(alpha = .065f))
-                    .then(if (state.missing(number)) Modifier.border(BorderStroke(1.dp, Theme.secondary.copy(alpha = .4f)), shape)
-                        else Modifier)
-                    .clickable { pick(number) }, contentAlignment = Alignment.Center) {
-                    Text(number, fontSize = 15.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
-                }
-            }
-        }
+        if (numbers.isNotEmpty()) SearchPicker("Choose a chapter", numbers, selected, label = { "Chapter $it" },
+            note = { if (state.missing(it)) "Not on your sources yet · searches the indexers" else "" }, pick = pick)
         state.specials.forEach { row ->
             val release = row.release ?: return@forEach
             Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
