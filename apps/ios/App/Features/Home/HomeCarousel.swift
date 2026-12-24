@@ -108,6 +108,39 @@ private struct Ring: View, @MainActor Animatable {
     }
 }
 
+/// The same turning circle for any covers, for example those of the random picker.
+struct TurningRing<Cover: View>: View, @MainActor Animatable {
+    let count: Int
+    let side: CGFloat
+    var position: Double
+    @ViewBuilder let cover: (Int) -> Cover
+
+    var animatableData: Double {
+        get { position }
+        set { position = newValue }
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<count, id: \.self) { index in
+                let turn = (Double(index) - position).remainder(dividingBy: Double(count))
+                let angle = turn / Double(count) * 2 * .pi
+                let depth = (cos(angle) + 1) / 2
+                let shift = count == 2 ? (1 - cos(angle)) * 0.25 : 0
+                cover(index)
+                    .frame(width: side, height: side)
+                    .shadow(color: .black.opacity(0.45), radius: 12, y: 8)
+                    .brightness((depth - 1) * 0.35)
+                    .scaleEffect(0.5 + 0.5 * depth)
+                    .rotation3DEffect(.degrees(-sin(angle) * 28), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+                    .rotationEffect(.degrees(sin(angle) * 7))
+                    .offset(x: (sin(angle) + shift) * side * 0.62, y: (1 - depth) * -6)
+                    .zIndex(depth)
+            }
+        }
+    }
+}
+
 // Only horizontal pans are recognized, so the page keeps scrolling vertically.
 private struct RingPan: UIGestureRecognizerRepresentable {
     let enabled: Bool

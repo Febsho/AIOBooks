@@ -78,39 +78,40 @@ function appearance(){
  }
  custom.value=prefs.accent||'#f7bd83';custom.oninput=()=>{set('accent',custom.value);paintAccent()};
  accents.append(custom);paintAccent();
- return group('Appearance',text('p','Background','prefLabel'),themes,text('p','Accent colour','prefLabel'),accents,
-   pref('Animations','motion',[['full','Full'],['reduced','Reduced']]),pref('Cover size','covers',sizes),flag('Short titles','shortTitles'))
+ return [group('Background',themes),group('Accent colour',accents),
+   group('Display',pref('Cover size','covers',sizes),flag('Short titles','shortTitles'),
+     pref('Animations','motion',[['full','Full'],['reduced','Reduced']]))]
 }
 function overview(){
- return group('Overview',flag('Statistics','homeStats'),flag('Yearly goal','homeGoal'),
-   flag('Recently added','homeRecent'),flag('Wishlist','homeWishlist'),
-   pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']]))
+ return [group('Start',pref('Start page','start',[['Overview','Overview'],['My Library','My Library'],['Discovery','Discovery'],['Statistics','Statistics']])),
+   group('Shown on Overview',flag('Statistics','homeStats'),flag('Yearly goal','homeGoal'),
+     flag('Recently added','homeRecent'),flag('Wishlist','homeWishlist'))]
 }
-function discoveryPreferences(saved){
+function discoveryPreferences(){
  const language=by('discoveryLanguage');
  return group('Discovery',pref('Start category','discoveryKind',Object.entries(singular)),
    row('Language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,value=>{
      language.value=value;language.onchange()
-   })),flag('Hide titles in my library','hideOwned'),saved)
+   })),flag('Hide titles in my library','hideOwned'))
 }
 function goals(saved){
  const key='aio.goal.'+by('user').textContent;
  const goal=choose([15,30,45,60,90,120].map(n=>[String(n),n+' min']),localStorage.getItem(key)||'30',
    value=>{localStorage.setItem(key,value);window.refreshDashboard?.()});
- return group('Goals',row('Daily goal',goal),saved)
+ return [group('Daily goal',row('Reading and listening time',goal)),saved]
 }
 window.setSkipSilence=value=>set('skipSilence',value);
-const listening=()=>group('Listening',
- ...(window.AudioContext||window.webkitAudioContext?[flag('Skip silence','skipSilence')]:[]),
+const listening=()=>[group('Playback',
  pref('Skip buttons','skip',[['10','10 sec'],['15','15 sec'],['30','30 sec'],['45','45 sec']]),
  pref('Playback speed','speed',[.8,1,1.15,1.25,1.5,1.75,2].map(n=>[String(n),n+'×'])),
  pref('Rewind after a pause','rewind',[['0','Off'],['5','5 sec'],['10','10 sec'],['30','30 sec']],'When you resume after 30 seconds or more'),
- pref('Default sleep timer','sleep',[['0','Off'],...[15,30,45,60].map(n=>[String(n),n+' min'])],'Starts with playback between 22:00 and 05:00'));
-const reading=()=>group('Reading',pref('Page turn','turn',[['flip','Curl'],['fade','Fade'],['none','Instant']]),
+ ...(window.AudioContext||window.webkitAudioContext?[flag('Skip silence','skipSilence')]:[])),
+ group('Night',pref('Default sleep timer','sleep',[['0','Off'],...[15,30,45,60].map(n=>[String(n),n+' min'])],'Starts with playback between 22:00 and 05:00'))];
+const reading=()=>group('Reader',pref('Page turn','turn',[['flip','Curl'],['fade','Fade'],['none','Instant']]),
  ...('wakeLock' in navigator?[flag('Keep screen on while reading','awake')]:[]),pref('Default text size','textSize',sizes));
 function storage(){
  const usage=text('p',quantity(previews.size,'cover preview')+' in memory','prefLabel');
- return group('Storage',usage,row('Clear cover cache',button('Clear',async()=>{
+ return group('Cover cache',usage,row('Clear cover cache',button('Clear',async()=>{
    if(!await ask('Clear cover cache?','Cached cover previews will be fetched again when needed.','Clear'))return;
    previews.clear();window.clearCoverPalettes?.();usage.textContent='Cover preview cache cleared.'
  })))
@@ -144,7 +145,7 @@ function backup(){
    if(!await ask('Clear history?','Statistics and history are deleted on all your devices. Your reading positions stay.','Clear'))return;
    try{await window.clearHistory();location.reload()}catch(e){notify(e.message)}
  },'danger');
- return group('Backup',row('Backup',save,'Progress, history and settings'),row('Restore',button('Import',()=>file.click())),file,row('History and statistics',clear))
+ return {save,restore:button('Import',()=>file.click()),file,clear}
 }
 
 // Trackers
@@ -434,29 +435,61 @@ count(language(streams,'de')) > 0 ? language(streams,'de') : streams`;
  }).catch(e=>message.textContent=e.message);
  return {box,load}
 }
+// One page for each topic. Wide windows show the topics beside the page, phones open them from a list.
+const PAGES=[
+ ['appearance','Appearance','Background, colour and covers','M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3s0-3 2-3h2a4 4 0 0 0 4-4c0-4-4-8-9-8ZM7.5 11h.1M10 7.5h.1M15 7.5h.1'],
+ ['home','Overview and Discovery','Start page, sections and catalog','m3 10 9-7 9 7v10H3zM9 20v-6h6v6'],
+ ['reading','Reading','Page turn, text and screen','M12 6v15M3 4c4 0 6 0 9 2 3-2 5-2 9-2v14c-4 0-6 0-9 3-3-3-5-3-9-3z'],
+ ['listening','Listening','Speed, skipping and sleep timer','M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'],
+ ['goals','Goals and saved','Daily and yearly goal, authors','M12 3a9 9 0 1 0 9 9M12 8a4 4 0 1 0 4 4M12 12l8-8M16 4v4h4'],
+ ['sync','Sync and tracking','Other servers, AniList, Hardcover','M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5'],
+ ['downloads','Sources and downloads','Connections and release list','M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
+ ['data','Storage and backup','Backup, history and reset','M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0'],
+ ['account','Account and server','Profiles, password and server','M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 5 0 0 1 16 0v2'],
+ ['about','About','Version and updates','M12 11v6M12 7h.1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z']
+];
+let chosenPage='appearance',listed=false;
 function draw(){
- const top=dialog.scrollTop,head=text('div','','prefHead'),track=trackers(),sync=servers(),host=serverSettings();
+ const top=dialog.querySelector('.prefPages')?.scrollTop||0,track=trackers(),sync=servers(),host=serverSettings();
  // Kept across redraws, so unsaved rules survive a change of appearance.
  if(!rules||rulesUser!==by('user').textContent){rules=releases();rulesUser=by('user').textContent;rules.load()}
- const close=button('×',()=>dialog.close());close.setAttribute('data-close','');close.setAttribute('aria-label','Close');
- head.append(text('h2','Settings'),close);
- const saved=text('div'),year=text('div');saved.id='savedSettings';year.id='savedGoals';
- savedBooks.settings(saved,year);
- const language=by('sourceLang');
- const data=group('Account and data',sync.box,track.box,
-   row('Connections',button('Manage',()=>{dialog.close();by('settings').click()})),
-   row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage)),
-   backup(),row('Reset settings to defaults',reset()),host.box,rules.box);
- const about=group('About',text('p','AIOBooks 1.1.0','prefLabel'),link('Release notes and updates','https://github.com/Febsho/AIOBooks-Server/releases'));
- dialog.replaceChildren(head,appearance(),overview(),discoveryPreferences(saved),listening(),reading(),goals(year),storage(),data,about);
- dialog.scrollTop=top;
- // Redrawn after a change of appearance, so both lists load again.
+ const saved=text('div'),year=text('div');saved.id='savedSettings';year.id='savedGoals';year.className='prefGroup';
+ savedBooks.settings(saved,year);if(!year.childElementCount)year.hidden=true;
+ const language=by('sourceLang'),data=backup();
+ const content={
+   appearance:appearance(),home:[...overview(),discoveryPreferences()],reading:[reading()],listening:listening(),goals:[...goals(year),saved],
+   sync:[sync.box,track.box],
+   downloads:[group('Sources',row('Connections',button('Manage',()=>{dialog.close();by('settings').click()}),'Usenet, indexers, debrid and sources'),
+     row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage))),rules.box],
+   data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
+     group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
+   account:[host.box],
+   about:[group('AIOBooks',text('p','Version 1.1.0','prefLabel'),link('Release notes and updates','https://github.com/Febsho/AIOBooks-Server/releases'))]
+ };
+ const nav=text('nav','','prefNav'),pages=text('div','','prefPages'),pageHead=text('div','','prefHead'),title=text('h2');
+ nav.setAttribute('aria-label','Settings topics');nav.append(text('h2','Settings'));
+ const back=button('‹',()=>{listed=true;place();nav.querySelector('[aria-current=page]')?.focus()},'prefBack');back.setAttribute('aria-label','All settings');
+ const shut=()=>{const b=button('×',()=>dialog.close(),'prefClose');b.setAttribute('aria-label','Close');return b};
+ pageHead.append(back,title,shut());pages.append(pageHead);nav.append(shut());
+ const sections={};
+ for(const [key,name,hint,path] of PAGES){
+   const b=button('',()=>{chosenPage=key;listed=false;place();pages.scrollTop=0},'prefTopic'),mark=glyph('link'),label=text('span');
+   mark.firstChild.setAttribute('d',path);label.append(text('strong',name),text('small',hint));b.append(mark,label);b.dataset.page=key;nav.append(b);
+   const section=text('div','','prefPage');section.append(...content[key]);sections[key]=section;pages.append(section)
+ }
+ function place(){
+   dialog.classList.toggle('listed',listed);
+   title.textContent=PAGES.find(([key])=>key===chosenPage)[1];
+   for(const [key,section] of Object.entries(sections))section.hidden=key!==chosenPage;
+   for(const b of nav.querySelectorAll('.prefTopic'))b.setAttribute('aria-current',b.dataset.page===chosenPage?'page':'false')
+ }
+ dialog.replaceChildren(nav,pages);place();pages.scrollTop=top;
  sync.load();host.load();return track
 }
 document.addEventListener('savedBooksChanged',()=>{
  const root=by('savedSettings');if(dialog.open&&root)savedBooks.settings(root,by('savedGoals'))
 });
-by('prefsBtn').onclick=()=>{const track=draw();dialog.showModal();dialog.scrollTop=0;track.load()};
+by('prefsBtn').onclick=()=>{listed=innerWidth<=700;const track=draw();dialog.showModal();dialog.querySelector('.prefPages').scrollTop=0;track.load()};
 
 // Send progress a few seconds after it changes; a title is not sent again until it moves on.
 const sent=new Map(),timers=new Map();

@@ -76,10 +76,14 @@ struct BackupView: View {
           Button("Clear", role: .destructive) { confirmClear = true }
         }
         .confirmationDialog("Clear history?", isPresented: $confirmClear, titleVisibility: .visible) {
-          Button("Clear", role: .destructive) { model.history = ActivityHistory() }
+          Button("Clear", role: .destructive) {
+            Task {
+              do { try await model.account.clearActivity(model) } catch { self.error = errorMessage(error) }
+            }
+          }
           Button("Cancel", role: .cancel) {}
         } message: {
-          Text("Statistics and history on this device are deleted. Your reading positions stay.")
+          Text("Statistics and history are deleted on all your devices. Your reading positions stay.")
         }
       }
       .disabled(busy)
@@ -195,14 +199,15 @@ struct BackupView: View {
           if let prefs = Preferences.parse(value) { theme.prefs = prefs }
         case let fontKey where fontKey.hasPrefix("aio.textSize." + model.accountID + "."):
           if let points = Int(value), [14, 17, 20, 24].contains(points) { defaults.set(points, forKey: fontKey) }
-        case "aio.discoveryLanguage", "aio.searchLanguage":
+        // The identity of another device would mix up both statistics.
+        case "aio.discoveryLanguage", "aio.searchLanguage", "aio.device":
           break
         case "sourceLanguage":
-          theme.language = SettingsView.languages.contains { $0.0 == value } ? value : ""
+          theme.language = SettingsTopicView.languages.contains { $0.0 == value } ? value : ""
         case goalKey:
           if let goal = Int(value), [15, 30, 45, 60, 90, 120].contains(goal) { model.goal = goal }
         case historyKey:
-          if let history = try? decodeHistory(value) { model.history = history }
+          if let history = try? decodeHistory(value) { model.history = model.account.withoutKnown(history) }
         case "aio.volume":
           if let volume = Double(value), (0...1).contains(volume) { defaults.set(volume, forKey: key) }
         case let media where restoredPositionKeys.contains(media):

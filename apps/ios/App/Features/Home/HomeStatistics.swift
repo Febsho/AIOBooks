@@ -12,7 +12,7 @@ struct StatisticsView: View {
 
     var body: some View {
         MinuteClock { date in
-            let report = model.history.report(range: range, library: model.library,
+            let report = model.activity.report(range: range, library: model.library,
                                               positions: model.positions, at: date)
             let library = Dictionary(model.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             HomePage(resetTooltipOn: range.rawValue) {
@@ -33,7 +33,7 @@ struct StatisticsView: View {
                     }
                 }
                 HomeHeatmap(days: report.heatmap)
-                Text("Activity on this device. Reading pauses after five idle minutes. Pages include repeat views.")
+                Text("Activity on all devices of this profile. Reading pauses after five idle minutes. Pages include repeat views.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

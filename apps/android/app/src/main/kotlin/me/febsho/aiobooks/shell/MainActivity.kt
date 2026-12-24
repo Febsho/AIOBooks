@@ -199,6 +199,7 @@ private fun Screen(model: AppModel, entry: Entry, insets: PaddingValues) {
         Route.history -> HistoryView(model, insets)
         Route.activity -> ActivityView(model, insets)
         Route.settings -> SettingsView(model, insets)
+        is Route.settingsTopic -> SettingsTopicView(model, route.topic, insets)
         Route.connections -> ConnectionsView(model, insets)
         Route.sync -> SyncView(model, insets)
         Route.trackers -> TrackersView(model, insets)

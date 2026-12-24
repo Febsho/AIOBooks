@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -118,7 +119,7 @@ internal fun randomPool(kind: BookKind, groups: List<CatalogGroup>): List<Book> 
         .distinctBy { it.id }
 
 @Composable
-internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>, random: (() -> Unit)?) {
+internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>) {
     val picks = remember(groups) { popular(groups).distinctBy { it.id }.take(8) }
     if (picks.isEmpty()) return
     var selected by remember(picks.map { it.id }) { mutableIntStateOf(0) }
@@ -132,7 +133,9 @@ internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>, random: 
             selected = (selected + 1) % picks.size
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()
+    val shape = RoundedCornerShape(28.dp)
+    BoxWithConstraints(Modifier.padding(horizontal = 16.dp).widthIn(max = 1200.dp).fillMaxWidth()
+        .shadow(18.dp, shape).clip(shape).border(1.dp, Color.White.copy(alpha = .12f), shape)
         .onGloballyPositioned { visible = it.boundsInWindow().height >= it.size.height * .2f }
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -156,8 +159,7 @@ internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>, random: 
         val wide = maxWidth >= 700.dp
         Crossfade(selected, animationSpec = tween(if (calm) 0 else 260), label = "Discovery hero") { index ->
             val book = picks[index.coerceIn(picks.indices)]
-            HeroSlide(model, book, index + 1, wide, playing && index == selected,
-                random)
+            HeroSlide(model, book, index + 1, wide, playing && index == selected)
         }
         if (picks.size > 1) {
             Row {
@@ -178,7 +180,7 @@ internal fun DiscoveryHero(model: AppModel, groups: List<CatalogGroup>, random: 
 
 @Composable
 private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
-                      playing: Boolean, random: (() -> Unit)?) {
+                      playing: Boolean) {
     val source = "discovery/hero/${book.id}"
     val background by produceState<ImageBitmap?>(null, book.cover) {
         value = model.catalog.artwork(book.cover, book.title, model, 320)
@@ -203,7 +205,6 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
             }
         }
     }
-    val canvas = LocalCanvasColor.current
     val accent = LocalAccent.current
     Box(Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.BottomCenter) {
         Box(Modifier.matchParentSize().background(accent.copy(alpha = .40f))) {
@@ -216,7 +217,7 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
                 }.blur(32.dp), contentScale = ContentScale.Crop)
             }
             Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = .34f), .7f to Color.Black.copy(alpha = .75f), 1f to canvas)))
+                0f to Color.Black.copy(alpha = .2f), .6f to Color.Black.copy(alpha = .55f), 1f to Color.Black.copy(alpha = .82f))))
         }
         val cover: @Composable () -> Unit = {
             val width = if (wide) {
@@ -243,21 +244,19 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean,
                     GlassButton({ if (owned != null) model.open(owned, source) else model.router.detail(book, source) },
                         prominent = true) { Text(if (owned != null) "In your library" else "Details") }
                     WishlistButton(model, book, iconOnly = true)
-                    if (random != null) GlassButton(random, tint = Color.White) {
-                        Icon(Icons.Default.Casino, null, Modifier.size(17.dp))
-                        Text("Random")
-                    }
                 }
             }
         }
-        val padding = Modifier.widthIn(max = 1200.dp).fillMaxWidth()
-            .padding(start = if (wide) 44.dp else 20.dp, end = if (wide) 44.dp else 20.dp, top = 16.dp, bottom = 42.dp)
-        if (wide) Row(padding, horizontalArrangement = Arrangement.spacedBy(34.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Every title gets the same height and its text ends at the bottom, so the buttons stay in place.
+        val padding = Modifier.fillMaxWidth().heightIn(min = if (wide) 380.dp else 480.dp)
+            .padding(start = if (wide) 44.dp else 20.dp, end = if (wide) 44.dp else 20.dp, top = 24.dp, bottom = 46.dp)
+        if (wide) Row(padding, horizontalArrangement = Arrangement.spacedBy(34.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f)) { copy() }
-            Box(Modifier.weight(.8f), contentAlignment = Alignment.Center) { cover() }
+            Box(Modifier.weight(.8f).align(Alignment.CenterVertically), contentAlignment = Alignment.Center) { cover() }
         } else Column(padding, horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            verticalArrangement = Arrangement.SpaceBetween) {
             cover()
+            Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth()) { copy() }
         }
     }
@@ -274,31 +273,31 @@ internal fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
     val haptics = LocalHapticFeedback.current
     var attempt by remember { mutableIntStateOf(0) }
     var winner by remember { mutableStateOf<Book?>(null) }
-    var reel by remember { mutableStateOf<List<Book>>(emptyList()) }
+    var ring by remember { mutableStateOf<List<Book>>(emptyList()) }
     var images by remember { mutableStateOf<Map<String, ImageBitmap?>>(emptyMap()) }
     val position = remember { Animatable(0f) }
     LaunchedEffect(attempt, filtered) {
         winner = null
         if (filtered.isEmpty()) {
-            reel = emptyList()
+            ring = emptyList()
             return@LaunchedEffect
         }
         val eligible = filtered.filter { it.id !in recent }.ifEmpty { filtered.filter { it.id != recent.firstOrNull() } }
         val chosen = eligible.ifEmpty { filtered }.random()
         val others = filtered.filter { it.id != chosen.id }.shuffled()
-        position.snapTo(0f)
         if (!calm && others.isNotEmpty()) {
-            val previews = if (others.size == 1) listOf(chosen) + others else others
-            val sequence = List(24) { previews[it % previews.size] } + chosen + List(3) { previews[(24 + it) % previews.size] }
+            val sequence = listOf(chosen) + others.take(8)
             images = coroutineScope {
-                sequence.distinctBy { it.id }.map { book ->
-                    async { book.id to model.catalog.artwork(book.cover, book.title, model, 240) }
+                sequence.map { book ->
+                    async { book.id to model.catalog.artwork(book.cover, book.title, model, 360) }
                 }.awaitAll().toMap()
             }
-            reel = sequence
+            // Another cover starts in front, then the ring makes two full turns and stops at the chosen one.
+            position.snapTo((sequence.size / 2).toFloat())
+            ring = sequence
             var lastIndex = 0
             var lastTick = 0L
-            position.animateTo(24f, tween(2500, easing = CubicBezierEasing(.12f, .72f, .24f, 1f))) {
+            position.animateTo(sequence.size * 3f, tween(2000, easing = CubicBezierEasing(.15f, .6f, .25f, 1f))) {
                 val index = value.roundToInt()
                 val now = SystemClock.uptimeMillis()
                 if (index != lastIndex && now - lastTick >= 55) {
@@ -308,8 +307,9 @@ internal fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
                 lastIndex = index
             }
         } else {
+            position.snapTo(0f)
             images = emptyMap()
-            reel = listOf(chosen)
+            ring = listOf(chosen)
         }
         onWinner((listOf(chosen.id) + recent).take(10))
         winner = chosen
@@ -324,24 +324,14 @@ internal fun RandomReel(model: AppModel, pool: List<Book>, recent: List<String>,
             return@Column
         }
         val accent = LocalAccent.current
-        val scale by animateFloatAsState(if (winner != null && !calm) 1.12f else 1f, spring(), label = "Winner")
-        BoxWithConstraints(Modifier.fillMaxWidth().height(170.dp).clipToBounds().clearAndSetSemantics { },
-            contentAlignment = Alignment.CenterStart) {
-            val center = maxWidth / 2 - 46.dp
-            Row(Modifier.offset { IntOffset((center - 102.dp * position.value).roundToPx(), 0) }
-                .wrapContentWidth(Alignment.Start, unbounded = true),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                reel.forEachIndexed { index, book ->
-                    val landed = index == (if (reel.size == 1) 0 else 24) && winner != null && !calm
-                    val frame = Modifier.width(92.dp).graphicsLayer {
-                        scaleX = if (landed) scale else 1f
-                        scaleY = scaleX
-                    }.shadow(if (landed) 18.dp else 0.dp, RoundedCornerShape(10.dp),
-                        ambientColor = accent, spotColor = accent)
-                    if (reel.size == 1) model.Cover(book.cover, book.title, book.author, book.kind, frame, pixelLimit = 240)
-                    else CoverView(book.title, book.author, book.kind.rawValue, images[book.id], frame)
-                }
-            }
+        me.febsho.aiobooks.feature.home.TurningRing(ring.size, 176.dp, position, Modifier.clearAndSetSemantics { }) { index ->
+            val book = ring[index]
+            val landed = index == 0 && winner != null && !calm
+            val frame = Modifier.width(if (book.kind == BookKind.audio) 176.dp else 118.dp)
+                .shadow(if (landed) 18.dp else 8.dp, RoundedCornerShape(10.dp),
+                    ambientColor = if (landed) accent else Color.Black, spotColor = if (landed) accent else Color.Black)
+            if (ring.size == 1) model.Cover(book.cover, book.title, book.author, book.kind, frame, pixelLimit = 360)
+            else CoverView(book.title, book.author, book.kind.rawValue, images[book.id], frame)
         }
         val selected = winner
         if (selected == null) Secondary("Shuffling …")

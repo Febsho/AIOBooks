@@ -24,6 +24,49 @@ public struct ActivityHistory: Codable, Sendable {
         try container.encode(days)
     }
 
+    /// The newest entry, or 0. Everything recorded later has a higher value.
+    public var latest: Int64 { days.values.flatMap(\.values).map(\.at).max() ?? 0 }
+
+    /// What was recorded after `moment`, split so that each part fits in one request.
+    public func changes(since moment: Int64, limit: Int = 100) -> [ActivityHistory] {
+        var parts: [ActivityHistory] = []
+        for day in days.keys.sorted() {
+            let rows = (days[day] ?? [:]).filter { $0.value.at > moment }.sorted { $0.key < $1.key }
+            for start in stride(from: 0, to: rows.count, by: limit) {
+                let part = rows[start..<min(rows.count, start + limit)]
+                parts.append(.init(days: [day: Dictionary(uniqueKeysWithValues: part.map { ($0.key, $0.value) })]))
+            }
+        }
+        return parts
+    }
+
+    public mutating func remove(through moment: Int64) {
+        guard moment > 0 else { return }
+        days = days.compactMapValues { rows in
+            let kept = rows.filter { $0.value.at > moment }
+            return kept.isEmpty ? nil : kept
+        }
+    }
+
+    /// Adds what other devices recorded.
+    public func adding(_ other: ActivityHistory) -> ActivityHistory {
+        var result = self
+        for (day, rows) in other.days {
+            for (id, row) in rows {
+                guard var sum = result.days[day]?[id] else {
+                    result.days[day, default: [:]][id] = row
+                    continue
+                }
+                sum.seconds += row.seconds
+                sum.pages += row.pages
+                sum.at = max(sum.at, row.at)
+                sum.hours = (sum.hours ?? [:]).merging(row.hours ?? [:], uniquingKeysWith: +)
+                result.days[day]?[id] = sum
+            }
+        }
+        return result
+    }
+
     public mutating func record(_ item: LibraryItem, seconds: Double = 0, pages: Int = 0,
                                 at date: Date = Date(), calendar: Calendar = .current) {
         let day = Self.dayKey(date, calendar: calendar)

@@ -9,6 +9,7 @@ const icons={
  prev:'M5 5v14M19 5L8 12l11 7z',next:'M19 5v14M5 5l11 7-11 7z',
  refresh:'M20 5v5h-5M20 10a8 8 0 1 0-1 7',
  settings:'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+ list:'M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1',bookmark:'M6 4h12v17l-6-4-6 4z',more:'M5 12h.1M12 12h.1M19 12h.1',
  voice:'M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
  rewind:'M8 3H3v5M3 3l3.2 3.2A8.8 8.8 0 1 1 3.5 15',
  forward:'M16 3h5v5m0-5-3.2 3.2A8.8 8.8 0 1 0 20.5 15'
@@ -369,6 +370,7 @@ function startTrack(item,n,offset=0,autoplay=true){
  paint(player,item);paint(mini,item);tintFrom(player,item.cover);tintFrom(mini,item.cover);
  by('albumArt').replaceChildren(art(item));by('miniArt').replaceChildren(art(item));
  by('miniLabel').textContent=item.title;by('playerTitle').textContent=item.title;by('playerAuthor').textContent=item.author;
+ by('playerSwitch').hidden=!window.hasOtherFormat?.(item);by('playerSwitch').onclick=()=>switchFormat(item);
  if(!timeline)by('trackSelect').value=String(n);
  by('previousTrack').disabled=n===0;by('nextTrack').disabled=n===item.files.length-1;
  by('playerStatus').textContent='Loading …';if(!timeline)by('chapterName').textContent='Part '+(n+1);by('bookLeft').textContent='';by('trackTime').textContent=clock(offset);by('trackLeft').textContent='';
@@ -876,6 +878,7 @@ async function loadPage(n,turned=false){
    total=count;page=n;data={spread,file:part};controls();// Showing where one left off is not progress; only moving on from there is.
    if(!fresh||!saved(reading).at)save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length,fileDone:page+spread.length>=total*FINISHED,count:total});
    lastRead=Date.now();record(reading,0,viewed.length);
+   setTimeout(()=>document.dispatchEvent(new Event('readerPage')));
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
    for(const node of nodes)node.style.visibility='';
@@ -902,6 +905,30 @@ async function loadPage(n,turned=false){
    const link=text('a','Download file');link.href=reading.files[part].url;link.download=reading.files[part].name;status.append(link)
  }finally{clearTimeout(loading)}
 }
+// What the reader tools need to know and do.
+window.readerView={
+ get item(){return reading},get file(){return part},get page(){return page},get total(){return data?total:0},
+ get shown(){return data?.spread.length||1},get layout(){return screenFit.layout},get rtl(){return rtl()},
+ images:()=>[...paper.children].filter(n=>n.tagName==='IMG'),
+ canTurn:delta=>!!canTurn(delta),turn:delta=>loadPage(target(delta)),
+ library:()=>collection,done:item=>Math.max(0,Math.min(1,saved(item).done||0)),
+ // `to` is a page, or a function that finds it once the number of pages is known.
+ async go(file,to){
+   const item=reading;
+   if(!item.files[file])return;
+   if(file!==part){cancelTurn();part=file;by('readFiles').value=String(file);paper.replaceChildren();data=null;controls();by('textSizeRow').hidden=!reflowable();measure()}
+   try{
+     const n=typeof to==='function'?to(data?total:(await prepare(0)).result.count):to;
+     if(reading===item&&part===file)await loadPage(n)
+   }catch{status.textContent='Page unavailable.'}
+ },
+ async openAt(item,done){
+   if(reader.open)reader.close();
+   if(player.open)player.close();
+   if(active)stop();
+   const record={done,at:Date.now()};store(item,record);send(item.id,record);openItem(item)
+ }
+};
 by('spread').onchange=()=>{const old=screenFit.w+screenFit.layout;measure();if(old===screenFit.w+screenFit.layout)loadPage(page);else{screenFit={w:0,layout:''};relayout()}};
 by('readDirection').onchange=()=>loadPage(page);
 by('textSize').addEventListener('change',relayout);
@@ -940,15 +967,15 @@ function syncSettings(){
    }
  }
 }
-by('readOptions').onclick=()=>setSettings(settings.hidden);
+by('readOptions').onclick=()=>{window.closeReadTools();setSettings(settings.hidden)};
 by('readSettingsClose').onclick=()=>setSettings(false);
-paper.parentElement.addEventListener('pointerdown',e=>{if(!settings.hidden){setSettings(false);e.stopImmediatePropagation()}},true);
-reader.oncancel=e=>{e.preventDefault();if(!settings.hidden)setSettings(false);else dismiss(reader)};
+paper.parentElement.addEventListener('pointerdown',e=>{if(window.closeReadTools()){e.stopImmediatePropagation();return}if(!settings.hidden){setSettings(false);e.stopImmediatePropagation()}},true);
+reader.oncancel=e=>{e.preventDefault();if(!settings.hidden)setSettings(false);else if(!window.closeReadTools()&&!window.stopPanels())dismiss(reader)};
 by('readFiles').onchange=e=>{cancelTurn();part=Number(e.target.value);paper.replaceChildren();data=null;controls();by('textSizeRow').hidden=!reflowable();measure();loadPage(0)};
 position.oninput=()=>{slider(position,position.value,total);position.style.setProperty('--played',(total>1?100*(position.value-1)/(total-1):0)+'%');by('pageCount').textContent=position.value+' / '+total};
 position.onchange=()=>loadPage(Number(position.value)-1);
 reader.onkeydown=e=>{
- if(e.target.matches('select,input'))return;
+ if(e.target.matches('select,input,textarea'))return;
  if(!e.ctrlKey&&!e.metaKey&&['+','=','-','0'].includes(e.key)){e.preventDefault();e.key==='0'?resetZoom():zoomBy(e.key==='-'?1/1.4:1.4);return}
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();by('page'+e.key.slice(5)).click()}
 };
@@ -1109,6 +1136,7 @@ window.addEventListener('resize',()=>{
 });
 let measuredWidth=innerWidth;
 reader.onclose=()=>{
+ document.dispatchEvent(new Event('readerClosed'));
  keepReaderAwake();tick();flush();clearTimeout(tapTimer);fingers.clear();resetZoom();
  revision++;++prerendering;cancelTurn();cache.clear();clearPageCache();paper.replaceChildren();reader.classList.remove('focusMode');
  if(reading&&collection.length){
@@ -1557,47 +1585,34 @@ function itemsInProgress(){
  return startedItems().filter(i=>!(saved(i).done>=FINISHED))
 }
 let resumeId='';
+let resumeRing=null;
 function continueCarousel(items){
  const panel=text('section','','continueCarousel'),reel=text('div','','continueCovers');
  const dots=text('div','','continueDots'),copy=text('div','','continueCopy');
- let selected=Math.max(0,items.findIndex(book=>book.id===resumeId)),drag=null;
- function choose(index){
-   selected=(index+items.length)%items.length;
-   const item=items[selected],mark=saved(item);
+ const nodes=items.map(book=>{
+   const button=text('button','','continueCover');button.type='button';button.append(art(book));return button
+ });
+ function chosen(index){
+   const item=items[index],mark=saved(item);
    resumeId=item.id;
-   reel.replaceChildren();
-   const add=(offset,cls)=>{
-     const target=(selected+offset+items.length)%items.length,book=items[target];
-     const button=text('button','','continueCover '+cls);
-     button.setAttribute('aria-label',offset?'Select '+book.title:'Open '+book.title);
-     button.append(art(book));button.onclick=()=>offset?choose(target):flyOpen(book,button.firstChild);
-     reel.append(button)
-   };
-   if(items.length>1)add(-1,'previous');
-   add(0,'selected');
-   if(items.length>2)add(1,'next');
-   else if(items.length===2)reel.firstChild.classList.add('onlyNeighbor');
-   for(const [i,dot] of [...dots.children].entries())dot.setAttribute('aria-current',String(i===selected));
+   nodes.forEach((node,i)=>node.setAttribute('aria-label',(i===index?'Open ':'Select ')+items[i].title));
+   for(const [i,dot] of [...dots.children].entries())dot.setAttribute('aria-current',String(i===index));
    const resume=text('button',item.kind==='audio'?'Continue listening':'Continue reading','continueButton');
    resume.prepend(glyph(item.kind==='audio'?'play':'book'));
-   resume.onclick=()=>flyOpen(item,reel.querySelector('.selected .libArt'));
+   resume.onclick=()=>flyOpen(item,nodes[index].firstChild);
    copy.replaceChildren(text('h2',item.title),text('p',
      [item.author,Math.round((mark.done||0)*100)+'% complete'].filter(Boolean).join(' · ')),resume)
  }
  for(const [i,item] of items.entries()){
    const dot=text('button');
    dot.setAttribute('aria-label','Select '+item.title);
-   dot.onclick=()=>choose(i);dots.append(dot)
+   dot.onclick=()=>resumeRing.select(i);dots.append(dot)
  }
  dots.hidden=items.length<2;
- reel.onpointerdown=e=>drag={x:e.clientX,y:e.clientY,id:e.pointerId};
- reel.onpointercancel=()=>drag=null;
- reel.onpointerup=e=>{
-   if(drag?.id!==e.pointerId)return;
-   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag=null;
-   if(items.length>1&&Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy))choose(selected-Math.sign(dx))
- };
- panel.append(reel,dots,copy);choose(selected);
+ panel.append(reel,dots,copy);
+ resumeRing?.stop();
+ resumeRing=coverRing(reel,nodes,{index:Math.max(0,items.findIndex(book=>book.id===resumeId)),change:chosen,
+   open:(i,node)=>flyOpen(items[i],node.firstChild)});
  return panel
 }
 function overviewView(root){

@@ -204,7 +204,7 @@ header .nav{grid-template-columns:1fr auto}
 /* Reader bars and settings sidebar */
 .srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .readHead{display:flex;flex:none;align-items:center;gap:10px;padding:max(10px,env(safe-area-inset-top)) 14px 8px}
-#readTitle{flex:1;min-width:0;font-size:15px;font-weight:600;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+#readTitle{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
 .readerDock{flex:none;padding:8px 12px max(12px,env(safe-area-inset-bottom))}
 #readerStatus{font-size:12px;color:#fffc;text-align:center;overflow-wrap:anywhere}
 #readerStatus:not(:empty){padding-bottom:6px}
@@ -617,3 +617,91 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
 #prefsDialog .ruleForm{gap:14px}
 #prefsDialog .prefGroup>div>button{margin-top:14px}
 @media(max-width:520px){#prefsDialog{padding:0 12px 18px}#prefsDialog .prefHead{margin:0 -12px;padding-inline:14px}#prefsDialog .prefGroup{padding:16px 14px}}
+
+/* Reader tools: contents, bookmarks and the rest */
+.readName{flex:1;min-width:0;text-align:center}
+#readChapter{font-size:12px;opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#readBookmark[aria-pressed=true] svg{fill:currentColor;color:var(--accent,#f7bd83)}
+.pageTrack{position:relative;flex:1;min-width:0;display:flex}
+#pageMarks{position:absolute;inset:0 8px;pointer-events:none}
+#pageMarks i{position:absolute;top:50%;width:2px;height:6px;margin:-3px 0 0 -1px;background:#0008}
+#pageMarks i.saved{top:0;width:7px;height:9px;margin:0 0 0 -3px;background:var(--accent,#f7bd83);clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%)}
+#readTools{position:absolute;top:0;right:0;bottom:0;z-index:7;width:min(400px,94vw);display:flex;flex-direction:column;color:#fff;background:#17171df5;border-left:1px solid #ffffff1c;box-shadow:-24px 0 60px #0007;backdrop-filter:blur(34px);animation:sideIn .28s cubic-bezier(.2,.8,.2,1)}
+#readTools[hidden],#panelStage[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){#readTools{animation:none}}
+#readTools .sideBody{display:flex;flex-direction:column;gap:12px}
+#readTools .sideBody>*{flex:none}
+.toolList{display:grid;border-radius:16px;overflow:hidden;background:#ffffff0c}
+.toolRow{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:11px 14px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.toolRow+.toolRow{border-top:1px solid #ffffff12}
+.toolRow strong{font-size:14px;font-weight:550;min-width:0;overflow-wrap:anywhere}
+.toolRow small,.toolCard small{flex:none;font-size:12px;color:#ffffff94}
+.toolRow:hover,.toolRow[aria-current]{background:#ffffff14}
+.toolRow[aria-current] strong{color:var(--accent,#f7bd83)}
+#readTools .toolButton{min-height:40px;padding:8px 15px;border:0;border-radius:20px;background:#ffffff17;color:#fff;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+#readTools .toolButton.primary{background:var(--accent,#f7bd83);color:#17130f}
+#readTools .toolButton.danger{background:#e5484d2e;color:#ff9a9d}
+.toolButton.wide{width:100%}
+.toolButton:disabled{opacity:.5}
+.toolCard{display:grid;gap:8px;padding:14px;border-radius:16px;background:#ffffff0c}
+.bookmarkOpen{display:grid;gap:3px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.bookmarkText,.pageText{margin:0;font-size:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.toolActions{display:flex;flex-wrap:wrap;gap:8px}
+.toolNote{margin:4px 6px;font-size:13px;line-height:1.5;color:#ffffffa8}
+.noteForm{display:grid;gap:10px}
+#readTools :is(textarea,.sideBody>input:not([type=file]),select){width:100%;padding:11px 13px;border:1px solid #ffffff1f;border-radius:14px;background:#0004;color:#fff;font:inherit;font-size:16px;resize:vertical}
+#readTools .toolActions select{flex:1;width:auto}
+#readTools summary{cursor:pointer;padding:6px;font-size:13px;color:#ffffffa8}
+#panelStage{position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:#08080b;cursor:pointer;touch-action:pan-y}
+#panelStage canvas{width:96%;height:90%;object-fit:contain;grid-area:1/1}
+#panelStage span{position:absolute;bottom:max(16px,env(safe-area-inset-bottom));padding:5px 12px;border-radius:20px;background:#000a;font-size:12px}
+#panelStage button{position:absolute;top:max(14px,env(safe-area-inset-top));right:16px;width:44px;height:44px;border:0;border-radius:50%;background:#26262ecc;color:#fff;font-size:22px;cursor:pointer}
+@media(max-width:560px){#readSheet .zoomBtn{display:none}#readSheet .readHead{gap:5px}}
+
+/* Settings with a page for each topic */
+#prefsDialog{width:min(940px,calc(100% - 32px));height:min(760px,90dvh);max-height:none;padding:0;overflow:hidden;background:var(--sheet)}
+#prefsDialog[open]{display:grid;grid-template-columns:292px minmax(0,1fr)}
+.prefNav{display:flex;flex-direction:column;gap:3px;padding:24px 14px;overflow:auto;border-right:1px solid #ffffff12;background:#0000001f}
+.prefNav h2{margin:0 10px 16px;font-size:26px;letter-spacing:-.03em}
+.prefNav .prefClose{display:none}
+#prefsDialog .prefTopic{display:flex;align-items:center;gap:13px;width:100%;min-height:52px;padding:8px 12px;border-radius:14px;background:none;text-align:left}
+#prefsDialog .prefTopic:hover{background:#ffffff0f}
+#prefsDialog .prefTopic[aria-current=page]{background:color-mix(in srgb,var(--accent) 17%,transparent)}
+.prefTopic[aria-current=page] :is(.glyph,strong){color:var(--accent)}
+.prefTopic>span{display:grid;min-width:0}
+.prefTopic strong{font-size:14px;font-weight:600}
+.prefTopic small{font-size:11.5px;font-weight:400;color:#ffffff85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prefPages{min-width:0;overflow:auto;overscroll-behavior:contain;padding:0 28px 32px}
+#prefsDialog .prefHead{margin:0 -28px;padding:22px 24px 14px 28px;background:color-mix(in srgb,var(--sheet) 90%,transparent)}
+#prefsDialog .prefHead h2{flex:1;font-size:22px}
+#prefsDialog .prefBack{display:none}
+#prefsDialog .prefClose{width:40px;height:40px;padding:0;font-size:20px}
+#prefsDialog .prefGroup{margin-top:14px;padding:18px 20px}
+#prefsDialog .prefGroup h3{margin:0 0 6px;font-size:13px;letter-spacing:0;text-transform:none;font-weight:650;color:#ffffffa8}
+#prefsDialog .prefGroup h3+.prefRow{border-top:0}
+#prefsDialog .prefRow{min-height:56px;padding:10px 0}
+#prefsDialog .swatches{margin:10px 0 4px}
+#prefsDialog .swatches .theme{flex:1 1 86px;max-width:120px}
+#savedSettings{display:contents}
+@media(max-width:700px){
+ #prefsDialog{height:92dvh;padding:0!important}
+ #prefsDialog[open]{grid-template-columns:minmax(0,1fr)}
+ .prefNav{display:none;position:relative;padding:20px 14px max(20px,env(safe-area-inset-bottom));border:0;background:none}
+ #prefsDialog.listed .prefNav{display:flex}
+ #prefsDialog.listed .prefPages{display:none}
+ .prefNav .prefClose{display:block;position:absolute;top:16px;right:16px}
+ #prefsDialog .prefTopic{min-height:60px}
+ #prefsDialog.listed .prefTopic[aria-current=page]{background:none}
+ #prefsDialog.listed .prefTopic[aria-current=page] :is(.glyph,strong){color:inherit}
+ #prefsDialog .prefBack{display:block;width:40px;height:40px;padding:0;font-size:24px;line-height:1}
+ #prefsDialog .prefHead{gap:12px;margin:0 -16px;padding:16px}
+ .prefPages{padding:0 16px max(24px,env(safe-area-inset-bottom))}
+ #prefsDialog .prefGroup{padding:15px 16px}
+}
+/* More titles below the details */
+.exploreRow{margin:20px 0 4px}
+.exploreRow .rail .tile{flex-basis:104px}
+.exploreRow h3{margin:0;font-size:17px}
+#prefsDialog .swatches input[type=color]{margin:0;align-self:center;flex:none;width:34px;height:34px}
+#readMore svg{stroke-width:3.4}
+#readToolsBody,#readToolsBody .toolList{position:relative}

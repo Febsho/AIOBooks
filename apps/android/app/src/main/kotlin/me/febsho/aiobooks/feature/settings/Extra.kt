@@ -160,7 +160,7 @@ private suspend fun restore(model: AppModel, text: String) {
         }
         key == "sourceLanguage" -> model.theme.language = value
         key == "aio.goal.$user" -> value.toIntOrNull()?.takeIf { it in 5..600 }?.let { model.goal = it }
-        key == "aio.history.$user" -> model.history = kitJson.decodeFromString<ActivityHistory>(value)
+        key == "aio.history.$user" -> model.history = model.account.withoutKnown(kitJson.decodeFromString<ActivityHistory>(value))
         key.startsWith("aio.media.$user.") -> {
             val id = key.removePrefix("aio.media.$user.")
             if (!id.matches(Regex("[0-9a-f]{32}"))) continue
@@ -230,6 +230,11 @@ fun BackupView(model: AppModel, insets: PaddingValues) {
             open.launch(arrayOf("application/json", "application/octet-stream"))
         })) { confirmImport = false }
     if (confirmClear) ConfirmationDialog("Clear history?",
-        "Statistics and history on this device are deleted. Your reading positions stay.",
-        listOf(BookAction("Clear", destructive = true) { model.history = ActivityHistory() })) { confirmClear = false }
+        "Statistics and history are deleted on all your devices. Your reading positions stay.",
+        listOf(BookAction("Clear", destructive = true) {
+            model.scope.launch {
+                message = try { model.account.clearActivity(); "History cleared." }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { if (model.expired(e)) null else errorMessage(e) }
+            }
+        })) { confirmClear = false }
 }

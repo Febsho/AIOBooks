@@ -40,6 +40,35 @@ class ActivityHistory(days: Days = emptyMap()) {
             pages = entry.pages + maxOf(0, pages), at = at.toEpochMilli(), hours = hours))))
     }
 
+    /** The newest entry, or 0. Everything recorded later has a higher value. */
+    val latest: Long get() = days.values.flatMap { it.values }.maxOfOrNull { it.at } ?: 0
+
+    /** What was recorded after [moment], split so that each part fits in one request. */
+    fun changes(moment: Long, limit: Int = 100): List<ActivityHistory> = days.toSortedMap().flatMap { (day, rows) ->
+        rows.filterValues { it.at > moment }.toSortedMap().toList().chunked(limit)
+            .map { ActivityHistory(mapOf(day to it.toMap())) }
+    }
+
+    fun after(moment: Long) = ActivityHistory(days.mapValues { (_, rows) -> rows.filterValues { it.at > moment } }
+        .filterValues { it.isNotEmpty() })
+
+    /** Adds what other devices recorded. */
+    fun adding(other: ActivityHistory): ActivityHistory {
+        val result = days.toMutableMap()
+        for ((day, rows) in other.days) {
+            val sum = result[day].orEmpty().toMutableMap()
+            for ((id, row) in rows) {
+                val own = sum[id]
+                sum[id] = if (own == null) row else own.copy(seconds = own.seconds + row.seconds, pages = own.pages + row.pages,
+                    at = maxOf(own.at, row.at), hours = (own.hours.orEmpty().keys + row.hours.orEmpty().keys).associateWith {
+                        (own.hours?.get(it) ?: 0.0) + (row.hours?.get(it) ?: 0.0)
+                    })
+            }
+            result[day] = sum
+        }
+        return ActivityHistory(result)
+    }
+
     data class Row(val id: String, val entry: Entry)
     data class Day(val date: LocalDate, val rows: List<Row>) {
         val totals = Totals(

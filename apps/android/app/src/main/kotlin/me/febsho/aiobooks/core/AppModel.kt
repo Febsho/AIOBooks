@@ -23,10 +23,11 @@ sealed class Route(val title: String, val source: String? = null) {
     data object history : Route("History")
     data object activity : Route("Activity")
     data object settings : Route("Settings")
+    class settingsTopic(val topic: me.febsho.aiobooks.feature.settings.SettingsTopic) : Route(topic.title)
     data object connections : Route("Connections")
     data object sync : Route("Sync")
     data object trackers : Route("Tracking")
-    data object backup : Route("Data on this device")
+    data object backup : Route("Backup and history")
     data object profiles : Route("Profiles")
     class editor(val itemID: String) : Route("Edit metadata")
     class detail(val book: Book, source: String? = null) : Route(book.title, source)
@@ -147,6 +148,10 @@ class AppModel internal constructor(
             }
         }
     fun record(block: (ActivityHistory) -> Unit) { history = ActivityHistory(history.days).also(block) }
+
+    val account = AccountSync(this)
+    /** This device and the other devices of the profile together. */
+    val activity: ActivityHistory get() = history.adding(account.others)
 
     fun signOut() = finish(logout = true)
     fun leave() = finish()

@@ -259,7 +259,10 @@ struct LibraryLeaf: Identifiable, Sendable {
       model.playback.readPage = page
     }
     visible = []
-    Task { await model.playback.flush() }
+    Task {
+      await model.playback.flush()
+      await model.account.sync(model)
+    }
   }
   private func fetch(_ n: Int) async throws -> ReaderPage {
     try Task.checkCancellation()
@@ -490,8 +493,20 @@ struct LibraryLeaf: Identifiable, Sendable {
     file = newFile
     load(0, resume: position, save: false)
   }
+  func open(_ bookmark: Bookmark) {
+    guard opened, book.files.indices.contains(bookmark.file) else { return }
+    if bookmark.file != file {
+      file = bookmark.file
+      clear()
+      visible = []
+      page = 0
+      count = 0
+      clearDownload()
+    }
+    load(0, bookmark: bookmark)
+  }
   func load(
-    _ target: Int, resume: Position? = nil, save: Bool = true, delay: Bool = false,
+    _ target: Int, resume: Position? = nil, bookmark: Bookmark? = nil, save: Bool = true, delay: Bool = false,
     fade: Bool = false, backward: Bool = false
   ) {
     guard let model, opened, model.active else { return }
@@ -509,7 +524,7 @@ struct LibraryLeaf: Identifiable, Sendable {
     // page would flash back after the turn animation until the task below has run.
     let ready = paper.start(max(0, target))
     let leaves = cached(ready)
-    if !paper.guided, resume == nil, !delay, !fade, !leaves.isEmpty {
+    if !paper.guided, resume == nil, bookmark == nil, !delay, !fade, !leaves.isEmpty {
       zoom = 1
       offset = .zero
       visible = leaves
@@ -529,6 +544,7 @@ struct LibraryLeaf: Identifiable, Sendable {
         if let resume {
           n = ReaderProgress.resumePage(resume, file: file, files: book.files.count, count: total)
         }
+        if let bookmark { n = bookmark.page(of: total) }
         n = paper.start(min(total - 1, max(0, n)))
         var result = [try await leaf(n)]
         if paper.width(n) > 1, n + 1 < total { result.append(try await leaf(n + 1)) }

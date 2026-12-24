@@ -1053,7 +1053,7 @@ def forget_profile(name):
     profiles.forget(name,Path('/local'))
     for module,store_lock,path in ((sync,sync.lock,sync.store),(stats,stats.lock,stats.store),
                                    (trackers,trackers.lock,trackers.store),(releasefmt,releasefmt._lock,releasefmt.PATH),
-                                   (saved,saved.lock,saved.store)):
+                                   (saved,saved.lock,saved.store),(bookmarks,bookmarks.lock,bookmarks.store)):
         with store_lock:
             data=server._load(path)
             if data.pop(name,None) is not None:server._store(path,data)
@@ -1070,5 +1070,7 @@ import trackers
 trackers.install(app)
 import saved
 saved.install(app,remember_catalog)
+import bookmarks
+bookmarks.install(app)
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
     threading.Thread(target=catalog.daily_refresh,daemon=True).start()

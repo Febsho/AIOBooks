@@ -45,11 +45,18 @@ struct DiscoveryView: View {
           HStack(spacing: 8) {
             CatalogCategoryChips(kind: $kind, hover: preload)
             DiscoveryLanguageMenu(selection: $theme.prefs.discoveryLanguage)
+            if !pool.isEmpty {
+              Button("Random", systemImage: "die.face.5") { random = true }
+                .labelStyle(.iconOnly).buttonStyle(.glassProminent).foregroundStyle(.black)
+            }
           }.padding(.horizontal, 16)
           if !groups.isEmpty {
             CatalogHero(groups: groups, height: viewport.size.height * 0.5,
-                        wide: viewport.size.width >= 700, paused: collection != nil || random,
-                        random: pool.isEmpty ? nil : { random = true })
+                        wide: viewport.size.width >= 700, paused: collection != nil || random)
+              .clipShape(.rect(cornerRadius: 28))
+              .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.12)) }
+              .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+              .padding(.horizontal, 16).frame(maxWidth: 1232).frame(maxWidth: .infinity)
               .id(kind)
               .transition(.opacity)
           }
@@ -348,7 +355,6 @@ private struct CatalogHero: View {
   let height: CGFloat
   let wide: Bool
   let paused: Bool
-  let random: (() -> Void)?
   @Environment(\.reducedMotion) private var reduce
   @Environment(\.effectsPaused) private var effectsPaused
   @Environment(\.scenePhase) private var phase
@@ -366,7 +372,7 @@ private struct CatalogHero: View {
       let index = min(selection, picks.count - 1)
       ZStack(alignment: .bottom) {
         CatalogHeroSlide(book: picks[index], rank: index + 1, wide: wide, height: height, playing: playing,
-                         paged: picks.count > 1, random: random)
+                         paged: picks.count > 1)
           .id(picks[index].id).transition(.opacity)
         if picks.count > 1 {
           HStack(spacing: 0) {
@@ -414,10 +420,8 @@ private struct CatalogHeroSlide: View {
   let height: CGFloat
   let playing: Bool
   let paged: Bool
-  let random: (() -> Void)?
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
-  @Environment(\.canvasColor) private var canvas
   @Environment(\.reducedMotion) private var reduce
   @Environment(\.dynamicTypeSize) private var type
   @State private var backdrop: UIImage?
@@ -434,8 +438,10 @@ private struct CatalogHeroSlide: View {
       copy
       if horizontal { cover }
     }
-    .padding(.horizontal, horizontal ? 44 : 16).padding(.top, 16).padding(.bottom, paged ? 44 : 16)
-    .frame(maxWidth: 1200).frame(maxWidth: .infinity, alignment: .top)
+    .padding(.horizontal, horizontal ? 44 : 20).padding(.top, horizontal ? 24 : 22).padding(.bottom, paged ? 44 : 20)
+    // Every title gets the same height, so the buttons stay in place.
+    .frame(minHeight: type.isAccessibilitySize ? nil : horizontal ? max(360, height) : max(430, height * 1.15))
+    .frame(maxWidth: .infinity)
     .background {
       GeometryReader { geometry in
         ZStack {
@@ -451,7 +457,7 @@ private struct CatalogHeroSlide: View {
                 .blur(radius: 32)
             }
           }
-          LinearGradient(colors: [.black.opacity(0.34), .black.opacity(0.75), canvas],
+          LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.55), .black.opacity(0.82)],
                          startPoint: .top, endPoint: .bottom)
         }
       }
@@ -503,8 +509,8 @@ private struct CatalogHeroSlide: View {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 8) { actions }
         VStack(alignment: .leading, spacing: 8) { actions }
-      }
-    }.frame(maxWidth: .infinity, alignment: .leading)
+      }.padding(.top, 5)
+    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
   }
 
   @ViewBuilder private var actions: some View {
@@ -514,9 +520,6 @@ private struct CatalogHeroSlide: View {
       Button { model.router.detail(book, source: source) } label: { Text("Details").foregroundStyle(.black) }.buttonStyle(.glassProminent)
     }
     WishlistButton(book: book)
-    if let random {
-      Button(action: random) { Label("Random", systemImage: "die.face.5") }.buttonStyle(.glass)
-    }
   }
 }
 
@@ -531,9 +534,9 @@ private struct CatalogRandomPicker: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.reducedMotion) private var reduce
   @State private var attempt = 0
-  @State private var reel: [Book] = []
+  @State private var ring: [Book] = []
   @State private var images: [String: UIImage] = [:]
-  @State private var offset: CGFloat = 0
+  @State private var turn = 0.0
   @State private var winner: Book?
   @State private var genre = ""
   private var available: [Book] {
@@ -548,7 +551,6 @@ private struct CatalogRandomPicker: View {
     guard let winner, eligible.contains(where: { $0.id == winner.id }) else { return nil }
     return winner
   }
-  private let step: CGFloat = 102
 
   var body: some View {
     ScrollView {
@@ -566,22 +568,11 @@ private struct CatalogRandomPicker: View {
             }
           }.scrollIndicators(.hidden).accessibilityLabel("Genres")
         }
-        GeometryReader { viewport in
-          Color.clear.overlay(alignment: .leading) {
-            HStack(spacing: 10) {
-              ForEach(reel.indices, id: \.self) { index in
-                let book = reel[index]
-                let landed = index == (reel.count == 1 ? 0 : 24) && winner != nil && !reduce
-                reelCover(book)
-                  .frame(width: 92).scaleEffect(landed ? 1.12 : 1)
-                  .shadow(color: landed ? accent : .clear, radius: 12)
-              }
-            }.fixedSize().offset(x: viewport.size.width / 2 - 46 - offset)
-          }
-          .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.19),
-                                       .init(color: .black, location: 0.81), .init(color: .clear, location: 1)],
-                               startPoint: .leading, endPoint: .trailing))
-        }.frame(height: 168).accessibilityHidden(true)
+        TurningRing(count: ring.count, side: 176, position: turn) { index in
+          ringCover(ring[index])
+            .shadow(color: index == 0 && winner != nil && !reduce ? accent : .clear, radius: 12)
+        }
+        .frame(height: 200).frame(maxWidth: .infinity).accessibilityHidden(true)
         if let winner = result {
           VStack(spacing: 4) {
             Text(theme.prefs.shortTitles ? winner.shortTitle : winner.title).font(.headline)
@@ -633,7 +624,7 @@ private struct CatalogRandomPicker: View {
     }
   }
 
-  private func reelCover(_ book: Book) -> some View {
+  private func ringCover(_ book: Book) -> some View {
     CatalogCover(book: book, pixelLimit: 240)
       .overlay {
         if let image = images[book.id] {
@@ -646,9 +637,9 @@ private struct CatalogRandomPicker: View {
 
   private func spin() async {
     winner = nil
-    reel = []
+    ring = []
     images = [:]
-    offset = 0
+    turn = 0
     let pool = eligible
     let fresh = pool.filter { !recent.contains($0.id) }
     let different = pool.filter { $0.id != recent.first }
@@ -656,21 +647,17 @@ private struct CatalogRandomPicker: View {
     else { return }
     let others = pool.filter { $0.id != chosen.id }.shuffled()
     guard !reduce, !others.isEmpty else {
-      reel = [chosen]
-      images = [:]
-      offset = 0
+      ring = [chosen]
       land(chosen)
       return
     }
-    let previews = others.count == 1 ? [chosen] + others : others
-    let sequence = (0..<24).map { previews[$0 % previews.count] } + [chosen]
-      + (24..<27).map { previews[$0 % previews.count] }
+    let sequence = [chosen] + others.prefix(8)
     let client = model.client
     let covers = model.covers
     let loaded = await withTaskGroup(of: (String, UIImage?).self) { group in
-      for book in catalogUnique(sequence) {
+      for book in sequence {
         group.addTask {
-          let image = try? await CatalogArtwork.image(book.cover, alternate: "", client: client, covers: covers, limit: 240)
+          let image = try? await CatalogArtwork.image(book.cover, alternate: "", client: client, covers: covers, limit: 360)
           return (book.id, image)
         }
       }
@@ -680,14 +667,13 @@ private struct CatalogRandomPicker: View {
     }
     guard !Task.isCancelled else { return }
     images = loaded
-    reel = sequence
-    offset = 0
+    ring = Array(sequence)
+    // Another cover starts in front, then the ring makes two full turns and stops at the chosen one.
+    turn = Double(ring.count / 2)
     do {
       try await Task.sleep(for: .milliseconds(30))
-      withAnimation(.timingCurve(0.12, 0.72, 0.24, 1, duration: 0.32)) {
-        offset = step * 24
-      }
-      try await Task.sleep(for: .milliseconds(320))
+      withAnimation(.timingCurve(0.15, 0.6, 0.25, 1, duration: 2)) { turn = Double(ring.count * 3) }
+      try await Task.sleep(for: .seconds(2))
       if theme.prefs.haptics { UISelectionFeedbackGenerator().selectionChanged() }
     } catch { return }
     land(chosen)

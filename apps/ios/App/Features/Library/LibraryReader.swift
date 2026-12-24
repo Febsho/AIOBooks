@@ -11,6 +11,7 @@ struct ReaderView: View {
   @Environment(\.scenePhase) private var scene
   @State private var idleTimerBeforeReading: Bool?
   @State private var club = false
+  @State private var bookmarks = false
   @State private var r: LibraryPages
   @State private var chapters = false
   @State private var exporting = false
@@ -110,7 +111,7 @@ struct ReaderView: View {
       }
       .focusable().focused($keys).focusEffectDisabled()
       .onKeyPress { key in
-        guard !club, !settings, !recap, !chapters, !exporting else { return .ignored }
+        guard !club, !bookmarks, !settings, !recap, !chapters, !exporting else { return .ignored }
         r.clock.readerInteracted()
         switch key.key {
         case .leftArrow: turn(-sign)
@@ -149,6 +150,12 @@ struct ReaderView: View {
       ClubView(book: ClubTitle(r.book), position: ClubPosition(
         progress: r.mark.done, label: "Page \(r.label(r.page))"))
     }
+    .sheet(isPresented: $bookmarks, onDismiss: { keys = true }) {
+      ReaderBookmarks(reader: r) { mark in
+        cancel()
+        r.open(mark)
+      }
+    }
     .sheet(isPresented: $settings, onDismiss: { keys = true }) { options }
     .sheet(isPresented: $chapters, onDismiss: { keys = true }) {
       ReaderChapters(reader: r) { file, page in
@@ -170,6 +177,12 @@ struct ReaderView: View {
     } message: {
       Text(r.message ?? "")
     }
+  }
+  private var marks: [Int] {
+    model.account.bookmarks.bookmarks(of: r.book.id).filter { $0.file == r.file }.map { $0.page(of: r.count) }
+  }
+  private var marked: Bool {
+    r.count > 0 && marks.contains { $0 >= r.page && $0 < r.page + max(1, r.visible.count) }
   }
   private var header: some View {
     HStack {
@@ -193,6 +206,9 @@ struct ReaderView: View {
              systemImage: paper.translating ? "character.bubble.fill" : "character.bubble") {
         r.paper.translate = !paper.translating
       }.tint(paper.translating ? accent : nil)
+      Button("Bookmarks", systemImage: marked ? "bookmark.fill" : "bookmark") { bookmarks = true }
+        .tint(marked ? accent : nil).disabled(r.loading || r.visible.isEmpty || direction != 0)
+        .accessibilityValue(marked ? "This page has a bookmark" : "")
       Menu("More", systemImage: "ellipsis") {
         Button("Previously on", systemImage: "text.book.closed") { recap = true }
         Button("Book club", systemImage: "person.2") { club = true }
@@ -226,6 +242,18 @@ struct ReaderView: View {
                 let x = 14 + (size.width - 28) * CGFloat(page) / CGFloat(r.count - 1)
                 context.fill(Path(CGRect(x: x, y: size.height/2 - 4, width: 1, height: 8)),
                   with: .color(.primary.opacity(0.65)))
+              }
+            }.allowsHitTesting(false)
+          }
+        }
+        .overlay {
+          if r.count > 1 {
+            let marks = marks, color = accent
+            Canvas { context, size in
+              for page in marks {
+                let x = 14 + (size.width - 28) * CGFloat(page) / CGFloat(r.count - 1)
+                context.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: size.height / 2 - 14, width: 5, height: 5)),
+                             with: .color(color))
               }
             }.allowsHitTesting(false)
           }

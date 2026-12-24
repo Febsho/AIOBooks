@@ -115,3 +115,36 @@ fun CoverRing(model: AppModel, items: List<LibraryItem>, position: Animatable<Fl
         }
     }
 }
+
+/** The same turning circle for any covers, for example those of the random picker. */
+@Composable
+fun TurningRing(count: Int, side: androidx.compose.ui.unit.Dp, position: Animatable<Float, *>, modifier: Modifier = Modifier,
+    cover: @Composable (Int) -> Unit) {
+    Box(modifier.fillMaxWidth().height(side + 24.dp), contentAlignment = Alignment.Center) {
+        repeat(count) { index ->
+            fun angle() = (index - position.value.toDouble()).IEEErem(count.toDouble()) / count * 2 * PI
+            fun depth() = ((cos(angle()) + 1) / 2).toFloat()
+            Box(Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    val angle = angle()
+                    val depth = depth()
+                    val shift = if (count == 2) (1 - cos(angle)) * .25 else 0.0
+                    placeable.placeWithLayer(0, 0, zIndex = depth) {
+                        scaleX = .5f + .5f * depth
+                        scaleY = scaleX
+                        translationX = ((sin(angle) + shift) * placeable.width * .62).toFloat()
+                        translationY = (1 - depth) * -6 * density
+                        rotationY = (sin(angle) * 28).toFloat()
+                        rotationZ = (sin(angle) * 7).toFloat()
+                        cameraDistance = 14f
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                }
+            }.drawWithContent {
+                drawContent()
+                drawRect(Color.Black.copy(alpha = ((1 - depth()) * .45f).coerceIn(0f, 1f)), blendMode = BlendMode.SrcAtop)
+            }.size(side), contentAlignment = Alignment.Center) { cover(index) }
+        }
+    }
+}

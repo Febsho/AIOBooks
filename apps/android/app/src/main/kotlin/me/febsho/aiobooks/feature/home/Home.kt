@@ -94,7 +94,7 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
     }
     val recent = model.library.filter { model.positions[it.id]?.let { p -> p.reset != true && p.done < .995 } == true }
         .sortedByDescending { model.positions[it.id]?.at ?: 0 }.take(8)
-    val report = model.history.report(ActivityHistory.Range.week, model.library, model.positions)
+    val report = model.activity.report(ActivityHistory.Range.week, model.library, model.positions)
     val today = report.days.lastOrNull()?.totals?.seconds ?: 0.0
     Page(insets, horizontal = 0) {
         item { Text("$greeting, ${model.username}", Modifier.padding(horizontal = 16.dp), fontSize = 22.sp,
@@ -333,7 +333,7 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
     var range by remember { mutableIntStateOf(1) }
     var table by remember { mutableStateOf(false) }
     val ranges = ActivityHistory.Range.entries
-    val report = model.history.report(ranges[range], model.library, model.positions)
+    val report = model.activity.report(ranges[range], model.library, model.positions)
     val total = report.totals
     Page(insets) {
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
@@ -451,16 +451,16 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
         }
         item("heatmap") { Heatmap(report.heatmap) }
         item {
-            Secondary("Activity on this device. Reading pauses after five idle minutes. Pages include repeat views.")
+            Secondary("Activity on all devices of this profile. Reading pauses after five idle minutes. Pages include repeat views.")
         }
     }
 }
 
 @Composable
 fun HistoryView(model: AppModel, insets: PaddingValues) {
-    val days = model.history.history().filter { it.rows.isNotEmpty() }.sortedByDescending { it.date }
+    val days = model.activity.history().filter { it.rows.isNotEmpty() }.sortedByDescending { it.date }
     Page(insets) {
-        item { Text("On this device", style = Theme.bookCaption, color = Theme.secondary) }
+        item { Text("All devices", style = Theme.bookCaption, color = Theme.secondary) }
         if (days.isEmpty()) item { EmptyView("Your reading and listening history will appear here.", Icons.Default.Schedule) }
         items(days, key = { it.date.toString() }) { day ->
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {

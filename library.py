@@ -9,6 +9,7 @@ import library_tools
 import profiles
 import streaming
 import hashlib
+import html
 import json
 import mimetypes
 import os
@@ -382,6 +383,50 @@ def _read_page(path, suffix, page_number, render, width, layout):
         abort(415, description='This file cannot be opened in the reader.')
 
 
+def _comic_contents(path):
+    """Chapters of a comic archive: ComicInfo bookmarks first, else folders and file names."""
+    with zipfile.ZipFile(path) as archive:
+        names = sorted((n for n in archive.namelist()
+                        if n.rsplit('.', 1)[-1].lower() in ('jpg', 'jpeg', 'png', 'webp')
+                        and not n.startswith('__MACOSX/') and not Path(n).name.startswith('.')),
+                       key=natural_key)
+        starts, previous = {}, None
+        for index, name in enumerate(names):
+            page = Path(name)
+            match = re.search(r'(?i)(?:^|[ _.-])((?:c|ch|chapter|kapitel|vol)\.?[ _-]*\d+(?:\.\d+)?)', page.name)
+            label = match[1] if match else page.parent.name
+            key = (str(page.parent), label)
+            if label and key != previous:
+                starts[index] = label
+            previous = key
+        info = next((n for n in archive.namelist() if Path(n).name.lower() == 'comicinfo.xml'), None)
+        if info and archive.getinfo(info).file_size < 2_000_000:
+            text = archive.read(info).decode('utf-8', 'replace')
+            for tag in re.findall(r'<Page\b[^>]*>', text):
+                values = dict(re.findall(r'(\w+)="([^"]*)"', tag))
+                if values.get('Bookmark') and values.get('Image', '').isdigit() and int(values['Image']) < len(names):
+                    starts[int(values['Image'])] = html.unescape(values['Bookmark'])
+    return [dict(page=page, title=starts[page][:200], level=1) for page in sorted(starts)]
+
+
+def _contents(path, suffix, layout):
+    if suffix == 'cbz':
+        try:
+            return _comic_contents(path)
+        except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, NotImplementedError):
+            return []
+    if suffix == 'txt':
+        return []
+    with _LOCK:
+        document = _open(path, path.stat(), layout)
+        try:
+            entries, count = document.get_toc(), len(document)
+        except (ValueError, RuntimeError):
+            return []
+    return [dict(page=page-1, title=' '.join(title.split())[:200], level=level)
+            for level, title, page in entries[:2000] if 0 < page <= count and title.strip()]
+
+
 def _ocr(image, language):
     lang = str(language or 'eng').lower().split('-', 1)[0].split('_', 1)[0]
     lang = {'en':'eng', 'de':'deu', 'ja':'jpn','es':'spa','fr':'fra','it':'ita'}.get(lang, lang)
@@ -476,6 +521,17 @@ def install(app, sessions):
         if image and inline:
             image_url='data:'+_mime(image)+';base64,'+base64.b64encode(image).decode()
         response = jsonify(count=count, image=image_url, text=text)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/reader/<item_id>/<int:file_index>/contents')
+    def aio_library_contents(item_id, file_index):
+        _authenticated(sessions)
+        directory, files, _ = _locate(item_id)
+        path, suffix = _file(directory, files, file_index)
+        if suffix not in _READER:
+            abort(415)
+        response = jsonify(chapters=_contents(path, suffix, _view(request.args, suffix)[1]))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 

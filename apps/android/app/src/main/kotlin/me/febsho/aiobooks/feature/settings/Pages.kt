@@ -103,8 +103,60 @@ private fun ColourSheet(model: AppModel, start: Color, dismiss: () -> Unit) {
     }
 }
 
+enum class SettingsTopic(val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Color) {
+    appearance("Appearance", "Background, colour and covers", Icons.Default.Palette, Color(0xffaf52de)),
+    home("Overview and Discovery", "Start page, sections and catalog", Icons.Default.Home, Color(0xffff9500)),
+    reading("Reading", "Page turn, text and screen", Icons.Default.Book, Color(0xffa2845e)),
+    listening("Listening", "Speed, skipping and sleep timer", Icons.Default.Headphones, Color(0xffff2d55)),
+    goals("Goals and saved", "Daily and yearly goal, authors", Icons.Default.TrackChanges, Color(0xffff3b30)),
+    sync("Sync and tracking", "Other servers, AniList, Hardcover", Icons.Default.Sync, Color(0xff34c759)),
+    downloads("Sources and downloads", "Connections, language and Wi-Fi", Icons.Default.Download, Color(0xff007aff)),
+    data("Storage and backup", "Storage, backup, history and reset", Icons.Default.Storage, Color(0xff8e8e93)),
+    about("About", "Version and updates", Icons.Default.Info, Color(0xff5856d6)),
+}
+
+private val topicGroups = listOf(
+    listOf(SettingsTopic.appearance, SettingsTopic.home),
+    listOf(SettingsTopic.reading, SettingsTopic.listening, SettingsTopic.goals),
+    listOf(SettingsTopic.sync, SettingsTopic.downloads, SettingsTopic.data),
+    listOf(SettingsTopic.about))
+
+/** The list of topics. Each one opens its own page. */
 @Composable
 fun SettingsView(model: AppModel, insets: PaddingValues) {
+    Page(insets, horizontal = 0) {
+        item {
+            FormSection {
+                FormRow(model.username, icon = Icons.Default.AccountCircle, subtitle = "Profiles", divider = false,
+                    onClick = { model.router.push(Route.profiles) })
+            }
+        }
+        topicGroups.forEach { topics ->
+            item {
+                FormSection {
+                    topics.forEach { topic -> TopicRow(topic) { model.router.push(Route.settingsTopic(topic)) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopicRow(topic: SettingsTopic, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = open)
+        .padding(horizontal = 16.dp, vertical = 11.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        Box(Modifier.size(32.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp)).background(topic.color),
+            contentAlignment = Alignment.Center) { Icon(topic.icon, null, Modifier.size(19.dp), tint = Color.White) }
+        Column(Modifier.weight(1f)) {
+            Text(topic.title, fontSize = 17.sp)
+            Text(topic.hint, color = Theme.secondary, style = Theme.caption)
+        }
+        Icon(Icons.Default.ChevronRight, null, tint = Theme.secondary)
+    }
+}
+
+@Composable
+fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValues) {
     val theme = model.theme
     val p = theme.prefs
     var picking by remember { mutableStateOf(false) }
@@ -114,148 +166,200 @@ fun SettingsView(model: AppModel, insets: PaddingValues) {
     val chapters = p.onlineChapters ?: model.app.storage.getBoolean("aio.onlineChapters", true)
     val accent = LocalAccent.current
     Page(insets, horizontal = 0) {
-        item {
-            FormSection(header = "Appearance") {
-                Swatches("Background", Theme.backgrounds.entries.map {
-                    Triple(it.key, it.key.replaceFirstChar(Char::uppercase), Theme.rgb(it.value))
-                }, p.theme) { theme.prefs = p.copy(theme = it) }
-                Swatches("Accent colour", listOf("Automatic", "Peach", "Gold", "Mint", "Blue", "Lilac", "Rose", "Coral", "Lime")
-                    .map { name ->
-                        val code = Theme.accents[name].orEmpty()
-                        Triple(code, name, if (code.isEmpty()) accent else Theme.rgb(code))
-                    }, p.accent) { theme.prefs = p.copy(accent = it) }
-                FormRow("Own colour", chevron = false, onClick = { picking = true }) {
-                    Box(Modifier.size(26.dp).clip(CircleShape).background(accent))
+        when (topic) {
+        SettingsTopic.appearance -> {
+            item {
+                FormSection(header = "Background") {
+                    Swatches("Theme", Theme.backgrounds.entries.map {
+                        Triple(it.key, it.key.replaceFirstChar(Char::uppercase), Theme.rgb(it.value))
+                    }, p.theme) { theme.prefs = p.copy(theme = it) }
                 }
-                PickerRow("Animations", p.motion, listOf("full" to "Full", "reduced" to "Reduced")) {
-                    theme.prefs = p.copy(motion = it)
+            }
+            item {
+                FormSection(header = "Accent colour") {
+                    Swatches("Colour", listOf("Automatic", "Peach", "Gold", "Mint", "Blue", "Lilac", "Rose", "Coral", "Lime")
+                        .map { name ->
+                            val code = Theme.accents[name].orEmpty()
+                            Triple(code, name, if (code.isEmpty()) accent else Theme.rgb(code))
+                        }, p.accent) { theme.prefs = p.copy(accent = it) }
+                    FormRow("Own colour", chevron = false, onClick = { picking = true }) {
+                        Box(Modifier.size(26.dp).clip(CircleShape).background(accent))
+                    }
                 }
-                PickerRow("Cover size", p.covers, sizeOptions) { theme.prefs = p.copy(covers = it) }
-                PreferenceSwitch("Short titles", p.shortTitles) { theme.prefs = p.copy(shortTitles = it) }
-                PreferenceSwitch("Haptics", p.haptics) { theme.prefs = p.copy(haptics = it) }
+            }
+            item {
+                FormSection(header = "Display") {
+                    PickerRow("Animations", p.motion, listOf("full" to "Full", "reduced" to "Reduced")) {
+                        theme.prefs = p.copy(motion = it)
+                    }
+                    PickerRow("Cover size", p.covers, sizeOptions) { theme.prefs = p.copy(covers = it) }
+                    PreferenceSwitch("Short titles", p.shortTitles) { theme.prefs = p.copy(shortTitles = it) }
+                    PreferenceSwitch("Haptics", p.haptics) { theme.prefs = p.copy(haptics = it) }
+                }
             }
         }
-        item {
-            FormSection(header = "Overview") {
-                PickerRow("Start page", p.start, AppTab.entries.filter { it != AppTab.search }.map { it.title to it.title }) {
-                    theme.prefs = p.copy(start = it)
+        SettingsTopic.home -> {
+            item {
+                FormSection(header = "Start") {
+                    PickerRow("Start page", p.start, AppTab.entries.filter { it != AppTab.search }.map { it.title to it.title }) {
+                        theme.prefs = p.copy(start = it)
+                    }
                 }
-                PreferenceSwitch("Statistics", p.homeStats) { theme.prefs = p.copy(homeStats = it) }
-                PreferenceSwitch("Yearly goal", p.homeGoal) { theme.prefs = p.copy(homeGoal = it) }
-                PreferenceSwitch("Recently added", p.homeRecent) { theme.prefs = p.copy(homeRecent = it) }
-                PreferenceSwitch("Wishlist", p.homeWishlist) { theme.prefs = p.copy(homeWishlist = it) }
+            }
+            item {
+                FormSection(header = "Shown on Overview") {
+                    PreferenceSwitch("Statistics", p.homeStats) { theme.prefs = p.copy(homeStats = it) }
+                    PreferenceSwitch("Yearly goal", p.homeGoal) { theme.prefs = p.copy(homeGoal = it) }
+                    PreferenceSwitch("Recently added", p.homeRecent) { theme.prefs = p.copy(homeRecent = it) }
+                    PreferenceSwitch("Wishlist", p.homeWishlist) { theme.prefs = p.copy(homeWishlist = it) }
+                }
+            }
+            item {
+                FormSection(header = "Discovery") {
+                    PickerRow("Start category", p.discoveryKind, catalogKinds.map { it.rawValue to it.singular() }) { value ->
+                        theme.prefs = p.copy(discoveryKind = value)
+                        model.discoveryCategory = catalogKinds.first { it.rawValue == value }
+                    }
+                    PickerRow("Language", model.saved.language, discoveryLanguages, select = model.saved::selectLanguage)
+                    PreferenceSwitch("Hide titles in my library", p.hideOwned) { theme.prefs = p.copy(hideOwned = it) }
+                }
             }
         }
-        item {
-            FormSection(header = "Discovery") {
-                PickerRow("Start category", p.discoveryKind, catalogKinds.map { it.rawValue to it.singular() }) { value ->
-                    theme.prefs = p.copy(discoveryKind = value)
-                    model.discoveryCategory = catalogKinds.first { it.rawValue == value }
+        SettingsTopic.reading -> {
+            item {
+                FormSection(header = "Reader") {
+                    PickerRow("Page turn", p.turn, listOf("flip" to "Curl", "fade" to "Fade", "none" to "Instant"),
+                        "For titles you have not set yourself") { theme.prefs = p.copy(turn = it) }
+                    PreferenceSwitch("Keep screen on while reading", p.awake) { theme.prefs = p.copy(awake = it) }
+                    PickerRow("Default text size", p.textSize, sizeOptions, divider = false) { theme.prefs = p.copy(textSize = it) }
                 }
-                PickerRow("Language", model.saved.language, discoveryLanguages, select = model.saved::selectLanguage)
-                PickerRow("Source language", theme.language, catalogLanguages) { theme.language = it }
-                PreferenceSwitch("Hide titles in my library", p.hideOwned) { theme.prefs = p.copy(hideOwned = it) }
             }
         }
-        model.saved.state?.let { saved ->
-            item("followed-authors") {
-                FormSection(header = "Followed authors") {
-                    if (saved.authors.isEmpty()) FormRow("No followed authors", divider = false)
-                    saved.authors.forEach { author ->
-                        FormRow(author.name) {
-                            GlassButton({ model.saved.unfollow(author.name) }) { Text("Unfollow") }
+        SettingsTopic.listening -> {
+            item {
+                FormSection(header = "Playback") {
+                    PreferenceSwitch("Skip silence", model.playback.skipSilence, model.playback::changeSkipSilence)
+                    PickerRow("Skip buttons", p.skip, listOf("10", "15", "30", "45").map { it to "$it sec" }) {
+                        theme.prefs = p.copy(skip = it)
+                    }
+                    PickerRow("Playback speed", p.speed, listOf("0.8", "1", "1.15", "1.25", "1.5", "1.75", "2").map { it to "$it×" }) {
+                        theme.prefs = p.copy(speed = it)
+                    }
+                    PickerRow("Rewind after a pause", p.rewind,
+                        listOf("0" to "Off", "5" to "5 sec", "10" to "10 sec", "30" to "30 sec"),
+                        "When you resume after 30 seconds or more") { theme.prefs = p.copy(rewind = it) }
+                    PreferenceSwitch("Look up chapters online", chapters) {
+                        theme.prefs = p.copy(onlineChapters = it)
+                    }
+                }
+            }
+            item {
+                FormSection(header = "Night") {
+                    PickerRow("Default sleep timer", p.sleep, listOf("0" to "Off") + listOf(15, 30, 45, 60).map { "$it" to "$it min" },
+                        "Starts by itself from 10 pm to 5 am", divider = false) { theme.prefs = p.copy(sleep = it) }
+                }
+            }
+        }
+        SettingsTopic.goals -> {
+            item {
+                FormSection(header = "Goals") {
+                    PickerRow("Daily goal", "${model.goal}", ActivityHistory.goalMinutes.map { "$it" to "$it min" },
+                        divider = model.saved.state != null) { model.goal = it.toInt() }
+                    if (model.saved.state != null) Box(Modifier.padding(12.dp)) { YearGoal(model) }
+                }
+            }
+            model.saved.state?.let { saved ->
+                item("followed-authors") {
+                    FormSection(header = "Followed authors") {
+                        if (saved.authors.isEmpty()) FormRow("No followed authors", divider = false)
+                        saved.authors.forEach { author ->
+                            FormRow(author.name) {
+                                GlassButton({ model.saved.unfollow(author.name) }) { Text("Unfollow") }
+                            }
+                        }
+                    }
+                }
+                item("hidden-titles") {
+                    FormSection(header = "Hidden titles") {
+                        if (saved.hidden.isEmpty()) FormRow("No hidden titles", divider = false)
+                        saved.hidden.forEach { book ->
+                            FormRow(book.title, subtitle = book.author) {
+                                GlassButton({ model.saved.restore(book.id) }) { Text("Restore") }
+                            }
                         }
                     }
                 }
             }
-            item("hidden-titles") {
-                FormSection(header = "Hidden titles") {
-                    if (saved.hidden.isEmpty()) FormRow("No hidden titles", divider = false)
-                    saved.hidden.forEach { book ->
-                        FormRow(book.title, subtitle = book.author) {
-                            GlassButton({ model.saved.restore(book.id) }) { Text("Restore") }
+            item {
+                FormSection(header = "Notifications") {
+                    PreferenceSwitch("New books from followed authors", p.notifyAuthors) { theme.prefs = p.copy(notifyAuthors = it) }
+                }
+            }
+        }
+        SettingsTopic.sync -> {
+            item {
+                FormSection(footer = "Progress, bookmarks and statistics of this profile sync by themselves with your server.") {
+                    FormRow("Sync", icon = Icons.Default.Sync, onClick = { model.router.push(Route.sync) })
+                    FormRow("Tracking", icon = Icons.Default.LibraryBooks, divider = false, onClick = { model.router.push(Route.trackers) })
+                }
+            }
+        }
+        SettingsTopic.downloads -> {
+            item {
+                FormSection(header = "Sources") {
+                    FormRow("Connections", icon = Icons.Default.Link, onClick = { model.router.push(Route.connections) })
+                    PickerRow("Source language", theme.language, catalogLanguages) { theme.language = it }
+                }
+            }
+            item {
+                FormSection(header = "Downloads") {
+                    PreferenceSwitch("Wi-Fi only downloads", p.wifiOnly) { theme.prefs = p.copy(wifiOnly = it) }
+                }
+            }
+        }
+        SettingsTopic.data -> {
+            item {
+                FormSection(header = "Storage") {
+                    val sizes by produceState<Pair<Long, Long>?>(null, model.titles, storageRevision) {
+                        value = withContext(Dispatchers.IO) {
+                            val offline = java.io.File(model.directory, "offline")
+                            val downloads = offline.listFiles().orEmpty().filter { it.isDirectory && it.name != "covers" }
+                                .sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+                            val covers = java.io.File(offline, "covers").listFiles().orEmpty().sumOf { it.length() }
+                            downloads to covers
                         }
                     }
-                }
-            }
-        }
-        item {
-            FormSection(header = "Listening") {
-                PreferenceSwitch("Skip silence", model.playback.skipSilence, model.playback::changeSkipSilence)
-                PickerRow("Skip buttons", p.skip, listOf("10", "15", "30", "45").map { it to "$it sec" }) {
-                    theme.prefs = p.copy(skip = it)
-                }
-                PickerRow("Playback speed", p.speed, listOf("0.8", "1", "1.15", "1.25", "1.5", "1.75", "2").map { it to "$it×" }) {
-                    theme.prefs = p.copy(speed = it)
-                }
-                PickerRow("Rewind after a pause", p.rewind,
-                    listOf("0" to "Off", "5" to "5 sec", "10" to "10 sec", "30" to "30 sec"),
-                    "When you resume after 30 seconds or more") { theme.prefs = p.copy(rewind = it) }
-                PreferenceSwitch("Look up chapters online", chapters) {
-                    theme.prefs = p.copy(onlineChapters = it)
-                }
-                PickerRow("Default sleep timer", p.sleep, listOf("0" to "Off") + listOf(15, 30, 45, 60).map { "$it" to "$it min" },
-                    "Starts by itself from 10 pm to 5 am", divider = false) { theme.prefs = p.copy(sleep = it) }
-            }
-        }
-        item {
-            FormSection(header = "Reading") {
-                PickerRow("Page turn", p.turn, listOf("flip" to "Curl", "fade" to "Fade", "none" to "Instant"),
-                    "For titles you have not set yourself") { theme.prefs = p.copy(turn = it) }
-                PreferenceSwitch("Keep screen on while reading", p.awake) { theme.prefs = p.copy(awake = it) }
-                PickerRow("Default text size", p.textSize, sizeOptions, divider = false) { theme.prefs = p.copy(textSize = it) }
-            }
-        }
-        item {
-            FormSection(header = "Goals") {
-                PickerRow("Daily goal", "${model.goal}", ActivityHistory.goalMinutes.map { "$it" to "$it min" },
-                    divider = model.saved.state != null) { model.goal = it.toInt() }
-                if (model.saved.state != null) Box(Modifier.padding(12.dp)) { YearGoal(model) }
-            }
-        }
-        item {
-            FormSection(header = "Notifications") {
-                PreferenceSwitch("New books from followed authors", p.notifyAuthors) { theme.prefs = p.copy(notifyAuthors = it) }
-            }
-        }
-        item {
-            FormSection(header = "Storage") {
-                val sizes by produceState<Pair<Long, Long>?>(null, model.titles, storageRevision) {
-                    value = withContext(Dispatchers.IO) {
-                        val offline = java.io.File(model.directory, "offline")
-                        val downloads = offline.listFiles().orEmpty().filter { it.isDirectory && it.name != "covers" }
-                            .sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
-                        val covers = java.io.File(offline, "covers").listFiles().orEmpty().sumOf { it.length() }
-                        downloads to covers
+                    val context = LocalContext.current
+                    sizes?.let { (downloads, covers) ->
+                        FormRow("Downloads") { Secondary(android.text.format.Formatter.formatShortFileSize(context, downloads)) }
+                        FormRow("Cached covers") { Secondary(android.text.format.Formatter.formatShortFileSize(context, covers)) }
                     }
+                    FormRow("Clear cover cache", onClick = { clearCovers = true })
                 }
+            }
+            item {
+                FormSection(header = "Backup and history") {
+                    FormRow("Backup and history", icon = Icons.Default.Archive, divider = false, onClick = { model.router.push(Route.backup) })
+                }
+            }
+            item {
+                FormSection(header = "Reset") {
+                    FormRow("Reset settings to defaults", destructive = true, divider = false, onClick = { reset = true })
+                }
+            }
+        }
+        SettingsTopic.about -> {
+            item {
                 val context = LocalContext.current
-                sizes?.let { (downloads, covers) ->
-                    FormRow("Downloads") { Secondary(android.text.format.Formatter.formatShortFileSize(context, downloads)) }
-                    FormRow("Cached covers") { Secondary(android.text.format.Formatter.formatShortFileSize(context, covers)) }
+                FormSection(header = "About", footer = Updater.status.ifEmpty { null }) {
+                    FormRow("Version", chevron = false) { Secondary(BuildConfig.VERSION_NAME) }
+                    val release = Updater.available
+                    FormRow(if (release != null) "Update to ${release.version}" else "Check for updates",
+                        icon = Icons.Default.SystemUpdate, chevron = false, divider = false,
+                        onClick = { if (release != null) Updater.install(context) else Updater.check(context) })
                 }
-                FormRow("Clear cover cache", onClick = { clearCovers = true })
-                PreferenceSwitch("Wi-Fi only downloads", p.wifiOnly) { theme.prefs = p.copy(wifiOnly = it) }
             }
         }
-        item {
-            FormSection(header = "Account and data") {
-                FormRow("Sync", icon = Icons.Default.Sync, onClick = { model.router.push(Route.sync) })
-                FormRow("Tracking", icon = Icons.Default.LibraryBooks, onClick = { model.router.push(Route.trackers) })
-                FormRow("Connections", icon = Icons.Default.Link, onClick = { model.router.push(Route.connections) })
-                FormRow("Backup", icon = Icons.Default.Archive, onClick = { model.router.push(Route.backup) })
-                FormRow("Reset settings to defaults", divider = false, onClick = { reset = true })
-            }
-        }
-        item {
-            val context = LocalContext.current
-            FormSection(header = "About", footer = Updater.status.ifEmpty { null }) {
-                FormRow("Version", chevron = false) { Secondary(BuildConfig.VERSION_NAME) }
-                val release = Updater.available
-                FormRow(if (release != null) "Update to ${release.version}" else "Check for updates",
-                    icon = Icons.Default.SystemUpdate, chevron = false, divider = false,
-                    onClick = { if (release != null) Updater.install(context) else Updater.check(context) })
-            }
         }
     }
     if (picking) ColourSheet(model, accent) { picking = false }

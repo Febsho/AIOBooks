@@ -177,6 +177,8 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
     var zoomStep by remember { mutableFloatStateOf(1f) }
     var zoomable by remember { mutableStateOf(false) }
     var jumpTo by remember { mutableStateOf<Int?>(null) }
+    var jumpMark by remember { mutableStateOf<Bookmark?>(null) }
+    var bookmarks by remember { mutableStateOf(false) }
     val index = remember(item.id, file) { ReaderIndex(model, item, file) }
     LaunchedEffect(index, count) { if (count > 0) index.archive(count) }
     var shown by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -200,6 +202,7 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
             current = mark?.takeIf { it.file == file || it.value == null }
                 ?.let { ReaderProgress.resumePage(it, file, item.files.size, first.count) } ?: 0
             jumpTo?.let { current = it.coerceIn(0, maxOf(0, first.count - 1)); jumpTo = null }
+            jumpMark?.let { current = it.page(first.count); jumpMark = null }
             count = first.count
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             if (!model.expired(e)) failure = errorMessage(e)
@@ -410,6 +413,10 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (index.hasContents(count))
                                     GlassIconButton(Icons.AutoMirrored.Filled.List, "Chapters", { chapters = true })
+                                val here = starts[pager.currentPage]..last(pager.currentPage)
+                                val marked = model.account.bookmarks.bookmarks(item.id).any { it.file == file && it.page(count) in here }
+                                GlassIconButton(if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                    if (marked) "Bookmarks, this page has one" else "Bookmarks", { bookmarks = true })
                                 GlassMenuButton(Icons.Default.MoreHoriz, "More", listOf(
                                     BookAction("Previously on", Icons.AutoMirrored.Filled.MenuBook) { recap = true },
                                     BookAction("Book club", Icons.Default.Groups) { club = true },
@@ -445,6 +452,15 @@ fun ReaderView(model: AppModel, item: LibraryItem) {
         jumpTo = page
         if (chosen != file) file = chosen
     }) { chapters = false }
+    if (bookmarks) {
+        val chapter = index.starts.keys.filter { it <= current }.maxOrNull()?.let { index.starts[it] }
+        val draft = remember(current, file) { Bookmark(item = item.id, file = file, page = current, count = count,
+            label = listOfNotNull(chapter, "Page ${current + 1}").joinToString(" · ")) }
+        BookmarkSheet(model, item, draft, { mark ->
+            if (mark.file == file) jumpTo = mark.page(count)
+            else if (mark.file in item.files.indices) { jumpMark = mark; file = mark.file }
+        }) { bookmarks = false }
+    }
     if (options) BookSheet({ options = false }) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             @Composable fun pick(title: String, values: List<Pair<String, String>>, selected: String, set: (String) -> Unit) {

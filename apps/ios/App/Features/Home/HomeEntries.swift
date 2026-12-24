@@ -11,7 +11,7 @@ struct OverviewView: View {
 
     var body: some View {
         MinuteClock { date in
-            let report = model.history.report(range: .week, at: date)
+            let report = model.activity.report(range: .week, at: date)
             let recent = Array(model.library.filter { mark($0) != nil && !finished($0) }.sorted {
                 let left = mark($0)?.at ?? 0
                 let right = mark($1)?.at ?? 0

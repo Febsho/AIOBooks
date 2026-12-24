@@ -12,6 +12,7 @@ enum AppTab: String, CaseIterable {
 
 enum Route: Hashable {
   case history, activity, settings, connections, sync, trackers, backup, profiles
+  case settingsTopic(SettingsTopic)
   case detail(Selection)
   case editor(String)
   struct Selection: Hashable {
@@ -87,6 +88,9 @@ func errorMessage(_ error: Error) -> String {
   private var requestedTitle: String?
   private var continueListeningRequested = false
   let saved = SavedLibrary()
+  let account: AccountSync
+  /// This device and the other devices of the profile together.
+  var activity: ActivityHistory { history.adding(account.others) }
   let playback = PlaybackController()
   let catalog = CatalogController()
   let tracking = TrackingController()
@@ -136,6 +140,7 @@ func errorMessage(_ error: Error) -> String {
     try FileManager.default.createDirectory(
       at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     let directory = file.deletingLastPathComponent()
+    account = AccountSync(folder: directory, accountID: key)
     let cache = try OfflineLibrary(account: directory)
     downloads = cache
     library = cache.items
@@ -471,6 +476,7 @@ func errorMessage(_ error: Error) -> String {
         Task { if !offline { await model.refreshLibrary() } },
         Task { await model.catalog.run(model) },
         Task { await model.tracking.run(model) },
+        Task { await model.account.run(model) },
         Task {
           for await _ in await client.expirations {
             model.expired(ClientError.unauthorized(nil))

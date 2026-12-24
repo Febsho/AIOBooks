@@ -1,124 +1,131 @@
 import AIOBooksKit
 import SwiftUI
 
+enum SettingsTopic: String, CaseIterable, Hashable {
+  case appearance, home, reading, listening, goals, sync, downloads, data, about
+
+  var title: String {
+    switch self {
+    case .appearance: "Appearance"
+    case .home: "Overview and Discovery"
+    case .reading: "Reading"
+    case .listening: "Listening"
+    case .goals: "Goals and saved"
+    case .sync: "Sync and tracking"
+    case .downloads: "Sources and downloads"
+    case .data: "Storage and backup"
+    case .about: "About"
+    }
+  }
+  var hint: String {
+    switch self {
+    case .appearance: "Background, colour and covers"
+    case .home: "Start page, sections and catalog"
+    case .reading: "Page turn, text and screen"
+    case .listening: "Speed, skipping and sleep timer"
+    case .goals: "Daily and yearly goal, authors"
+    case .sync: "Other servers, AniList, Hardcover"
+    case .downloads: "Connections, language and Wi-Fi"
+    case .data: "Storage, backup, history and reset"
+    case .about: "Version and updates"
+    }
+  }
+  var icon: String {
+    switch self {
+    case .appearance: "paintpalette.fill"
+    case .home: "house.fill"
+    case .reading: "book.fill"
+    case .listening: "headphones"
+    case .goals: "target"
+    case .sync: "arrow.triangle.2.circlepath"
+    case .downloads: "arrow.down.circle.fill"
+    case .data: "externaldrive.fill"
+    case .about: "info.circle.fill"
+    }
+  }
+  var color: Color {
+    switch self {
+    case .appearance: .purple
+    case .home: .orange
+    case .reading: .brown
+    case .listening: .pink
+    case .goals: .red
+    case .sync: .green
+    case .downloads: .blue
+    case .data: .gray
+    case .about: .indigo
+    }
+  }
+}
+
+/// The list of topics. Each one opens its own page.
 struct SettingsView: View {
+  @Environment(AppModel.self) private var model
+  private static let groups: [[SettingsTopic]] = [
+    [.appearance, .home], [.reading, .listening, .goals], [.sync, .downloads, .data], [.about],
+  ]
+
+  var body: some View {
+    Form {
+      Section {
+        NavigationLink(value: Route.profiles) {
+          Label {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(model.username).font(.headline)
+              Text("Profiles").font(.footnote).foregroundStyle(.secondary)
+            }
+          } icon: { Image(systemName: "person.crop.circle.fill").font(.title2) }
+            .padding(.vertical, 4)
+        }
+      }
+      ForEach(Self.groups, id: \.self) { topics in
+        Section {
+          ForEach(topics, id: \.self) { topic in
+            NavigationLink(value: Route.settingsTopic(topic)) {
+              Label {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(topic.title)
+                  Text(topic.hint).font(.footnote).foregroundStyle(.secondary)
+                }
+              } icon: {
+                Image(systemName: topic.icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                  .frame(width: 30, height: 30).background(topic.color.gradient, in: .rect(cornerRadius: 8))
+              }.padding(.vertical, 3)
+            }
+          }
+        }
+      }
+    }
+    .settingsPage("Settings")
+  }
+}
+
+struct SettingsTopicView: View {
+  let topic: SettingsTopic
   @State private var clearCache = false
   @State private var resetSettings = false
   @State private var coverBytes: Int64 = 0
   @State private var downloadBytes: Int64 = 0
   @Environment(AppModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
   @Environment(Theme.self) private var theme
   var body: some View {
-    @Bindable var theme = theme
-    @Bindable var model = model
     Form {
-      Section("Appearance") {
-        SettingsSwatches(
-          title: "Background",
-          swatches: ["graphite", "black", "midnight", "forest", "plum"].map {
-            SettingsSwatch(value: $0, name: $0.capitalized, color: Color(rgb: Theme.backgrounds[$0] ?? ""))
-          },
-          selection: $theme.prefs.theme
-        )
-        SettingsSwatches(
-          title: "Accent colour",
-          swatches: ["Automatic", "Peach", "Gold", "Mint", "Blue", "Lilac", "Rose", "Coral", "Lime"].map {
-            let code = Theme.accents[$0] ?? ""
-            return SettingsSwatch(value: code, name: $0,
-                                  color: code.isEmpty ? theme.accent(model.category) : Color(rgb: code))
-          },
-          selection: $theme.prefs.accent
-        )
-        ColorPicker(
-          "Own colour",
-          selection: Binding(
-            get: { theme.accent(model.category) },
-            set: { color in
-              var r: CGFloat = 0
-              var g: CGFloat = 0
-              var b: CGFloat = 0
-              var a: CGFloat = 0
-              if UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) {
-                theme.prefs.accent = String(
-                  format: "#%02x%02x%02x", channel(r), channel(g), channel(b))
-              }
-            }), supportsOpacity: false)
-          .accessibilityAddTraits(Theme.accents.values.contains(theme.prefs.accent) ? [] : .isSelected)
-        Picker("Animations", selection: $theme.prefs.motion) {
-          Text("Full").tag("full")
-          Text("Reduced").tag("reduced")
-        }
-        picker("Cover size", $theme.prefs.covers, Self.sizes)
-        Toggle("Short titles", isOn: $theme.prefs.shortTitles)
-        Toggle("Haptics", isOn: $theme.prefs.haptics)
-        Picker("Start page", selection: $theme.prefs.start) {
-          ForEach(AppTab.allCases.filter { $0 != .search }, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
-        }
+      switch topic {
+      case .appearance: appearance
+      case .home: home
+      case .reading: reading
+      case .listening: listening
+      case .goals: goals
+      case .sync: sync
+      case .downloads: downloads
+      case .data: data
+      case .about: UpdateSection()
       }
-      Section("Overview") {
-        Toggle("Statistics", isOn: $theme.prefs.homeStats)
-        Toggle("Yearly goal", isOn: $theme.prefs.homeGoal)
-        Toggle("Recently added", isOn: $theme.prefs.homeRecent)
-        Toggle("Wishlist", isOn: $theme.prefs.homeWishlist)
-      }
-      Section("Discovery") {
-        picker("Start category", $theme.prefs.discoveryKind, CatalogKinds.all.map {
-          ($0.rawValue, CatalogKinds.singular($0))
-        })
-        picker("Language", $theme.prefs.discoveryLanguage, DiscoveryLanguageMenu.options)
-        Toggle("Hide titles in my library", isOn: $theme.prefs.hideOwned)
-        Picker("Source language", selection: $theme.language) {
-          ForEach(Self.languages, id: \.0) { Text($0.1).tag($0.0) }
-        }
-        SavedSettingsRows()
-      }
-      Section("Listening") {
-        Toggle("Skip silence", isOn: $theme.prefs.skipSilence)
-        picker("Skip buttons", $theme.prefs.skip, ["10", "15", "30", "45"].map { ($0, $0 + " sec") })
-        picker("Playback speed", $theme.prefs.speed, ["0.8", "1", "1.15", "1.25", "1.5", "1.75", "2"].map { ($0, $0 + "×") })
-        picker("Rewind after a pause", $theme.prefs.rewind, [("0", "Off"), ("5", "5 sec"), ("10", "10 sec"), ("30", "30 sec")],
-               hint: "When you resume after 30 seconds or more")
-        Toggle("Look up chapters online", isOn: $theme.prefs.onlineChapters)
-        picker("Default sleep timer", $theme.prefs.sleep,
-               [("0", "Off")] + ["15", "30", "45", "60"].map { ($0, $0 + " min") },
-               hint: "Starts by itself from 10 PM to 5 AM")
-      }
-      Section("Reading") {
-        picker("Page turn", $theme.prefs.turn, [("flip", "Curl"), ("fade", "Fade"), ("none", "Instant")],
-               hint: "For titles you have not set yourself")
-        Toggle("Keep screen on while reading", isOn: $theme.prefs.awake)
-        picker("Default text size", $theme.prefs.textSize, Self.sizes)
-      }
-      Section("Goals") {
-        Picker("Daily goal", selection: $model.goal) {
-          ForEach(ActivityHistory.goalMinutes, id: \.self) { Text("\($0) min").tag($0) }
-        }
-        YearGoalButton { goal in
-          LabeledContent("Yearly goal", value: goal == 0 ? "Off" : "\(goal) " + (goal == 1 ? "book" : "books"))
-            .foregroundStyle(Color.primary)
-        }
-      }
-      Section("Notifications") {
-        Toggle("New books from followed authors", isOn: $theme.prefs.notifyAuthors)
-      }
-      Section("Storage") {
-        LabeledContent("Downloads", value: ByteCountFormatter.string(fromByteCount: downloadBytes, countStyle: .file))
-        LabeledContent("Cached covers", value: ByteCountFormatter.string(fromByteCount: coverBytes, countStyle: .file))
-        Button("Clear cover cache") { clearCache = true }
-        Toggle("Wi-Fi only downloads", isOn: $theme.prefs.wifiOnly)
-      }
-      Section("Account and data") {
-        NavigationLink(value: Route.sync) { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
-        NavigationLink(value: Route.trackers) { Label("Tracking", systemImage: "books.vertical") }
-        NavigationLink(value: Route.connections) { Label("Connections", systemImage: "network") }
-        NavigationLink(value: Route.backup) { Label("Backup", systemImage: "archivebox") }
-        Button("Reset settings to defaults", role: .destructive) { resetSettings = true }
-      }
-      UpdateSection()
     }
-    .settingsPage("Settings")
+    .settingsPage(topic.title)
+    .navigationBarTitleDisplayMode(.inline)
     .task {
+      guard topic == .data else { return }
       coverBytes = await model.covers.storageBytes()
       let root = URL.applicationSupportDirectory.appending(path: model.accountID).appending(path: "offline")
       downloadBytes = await Task.detached(priority: .utility) {
@@ -144,6 +151,155 @@ struct SettingsView: View {
           model.goal = ActivityHistory.defaultGoalMinutes
         }
       }
+    }
+  }
+
+  @ViewBuilder private var appearance: some View {
+    @Bindable var theme = theme
+    Section("Background") {
+      SettingsSwatches(
+        title: "Theme",
+        swatches: ["graphite", "black", "midnight", "forest", "plum"].map {
+          SettingsSwatch(value: $0, name: $0.capitalized, color: Color(rgb: Theme.backgrounds[$0] ?? ""))
+        },
+        selection: $theme.prefs.theme
+      )
+    }
+    Section("Accent colour") {
+      SettingsSwatches(
+        title: "Colour",
+        swatches: ["Automatic", "Peach", "Gold", "Mint", "Blue", "Lilac", "Rose", "Coral", "Lime"].map {
+          let code = Theme.accents[$0] ?? ""
+          return SettingsSwatch(value: code, name: $0,
+                                color: code.isEmpty ? theme.accent(model.category) : Color(rgb: code))
+        },
+        selection: $theme.prefs.accent
+      )
+      ColorPicker(
+        "Own colour",
+        selection: Binding(
+          get: { theme.accent(model.category) },
+          set: { color in
+            var r: CGFloat = 0
+            var g: CGFloat = 0
+            var b: CGFloat = 0
+            var a: CGFloat = 0
+            if UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) {
+              theme.prefs.accent = String(
+                format: "#%02x%02x%02x", channel(r), channel(g), channel(b))
+            }
+          }), supportsOpacity: false)
+        .accessibilityAddTraits(Theme.accents.values.contains(theme.prefs.accent) ? [] : .isSelected)
+    }
+    Section("Display") {
+      Picker("Animations", selection: $theme.prefs.motion) {
+        Text("Full").tag("full")
+        Text("Reduced").tag("reduced")
+      }
+      picker("Cover size", $theme.prefs.covers, Self.sizes)
+      Toggle("Short titles", isOn: $theme.prefs.shortTitles)
+      Toggle("Haptics", isOn: $theme.prefs.haptics)
+    }
+  }
+
+  @ViewBuilder private var home: some View {
+    @Bindable var theme = theme
+    Section("Start") {
+      Picker("Start page", selection: $theme.prefs.start) {
+        ForEach(AppTab.allCases.filter { $0 != .search }, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+      }
+    }
+    Section("Shown on Overview") {
+      Toggle("Statistics", isOn: $theme.prefs.homeStats)
+      Toggle("Yearly goal", isOn: $theme.prefs.homeGoal)
+      Toggle("Recently added", isOn: $theme.prefs.homeRecent)
+      Toggle("Wishlist", isOn: $theme.prefs.homeWishlist)
+    }
+    Section("Discovery") {
+      picker("Start category", $theme.prefs.discoveryKind, CatalogKinds.all.map {
+        ($0.rawValue, CatalogKinds.singular($0))
+      })
+      picker("Language", $theme.prefs.discoveryLanguage, DiscoveryLanguageMenu.options)
+      Toggle("Hide titles in my library", isOn: $theme.prefs.hideOwned)
+    }
+  }
+
+  @ViewBuilder private var reading: some View {
+    @Bindable var theme = theme
+    Section("Reader") {
+      picker("Page turn", $theme.prefs.turn, [("flip", "Curl"), ("fade", "Fade"), ("none", "Instant")],
+             hint: "For titles you have not set yourself")
+      Toggle("Keep screen on while reading", isOn: $theme.prefs.awake)
+      picker("Default text size", $theme.prefs.textSize, Self.sizes)
+    }
+  }
+
+  @ViewBuilder private var listening: some View {
+    @Bindable var theme = theme
+    Section("Playback") {
+      Toggle("Skip silence", isOn: $theme.prefs.skipSilence)
+      picker("Skip buttons", $theme.prefs.skip, ["10", "15", "30", "45"].map { ($0, $0 + " sec") })
+      picker("Playback speed", $theme.prefs.speed, ["0.8", "1", "1.15", "1.25", "1.5", "1.75", "2"].map { ($0, $0 + "×") })
+      picker("Rewind after a pause", $theme.prefs.rewind, [("0", "Off"), ("5", "5 sec"), ("10", "10 sec"), ("30", "30 sec")],
+             hint: "When you resume after 30 seconds or more")
+      Toggle("Look up chapters online", isOn: $theme.prefs.onlineChapters)
+    }
+    Section("Night") {
+      picker("Default sleep timer", $theme.prefs.sleep,
+             [("0", "Off")] + ["15", "30", "45", "60"].map { ($0, $0 + " min") },
+             hint: "Starts by itself from 10 PM to 5 AM")
+    }
+  }
+
+  @ViewBuilder private var goals: some View {
+    @Bindable var theme = theme
+    @Bindable var model = model
+    Section("Goals") {
+      Picker("Daily goal", selection: $model.goal) {
+        ForEach(ActivityHistory.goalMinutes, id: \.self) { Text("\($0) min").tag($0) }
+      }
+      YearGoalButton { goal in
+        LabeledContent("Yearly goal", value: goal == 0 ? "Off" : "\(goal) " + (goal == 1 ? "book" : "books"))
+          .foregroundStyle(Color.primary)
+      }
+    }
+    Section("Saved") { SavedSettingsRows() }
+    Section("Notifications") {
+      Toggle("New books from followed authors", isOn: $theme.prefs.notifyAuthors)
+    }
+  }
+
+  @ViewBuilder private var sync: some View {
+    Section {
+      NavigationLink(value: Route.sync) { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+      NavigationLink(value: Route.trackers) { Label("Tracking", systemImage: "books.vertical") }
+    } footer: {
+      Text("Progress, bookmarks and statistics of this profile sync by themselves with your server.")
+    }
+  }
+
+  @ViewBuilder private var downloads: some View {
+    @Bindable var theme = theme
+    Section("Sources") {
+      NavigationLink(value: Route.connections) { Label("Connections", systemImage: "network") }
+      Picker("Source language", selection: $theme.language) {
+        ForEach(Self.languages, id: \.0) { Text($0.1).tag($0.0) }
+      }
+    }
+    Section("Downloads") { Toggle("Wi-Fi only downloads", isOn: $theme.prefs.wifiOnly) }
+  }
+
+  @ViewBuilder private var data: some View {
+    Section("Storage") {
+      LabeledContent("Downloads", value: ByteCountFormatter.string(fromByteCount: downloadBytes, countStyle: .file))
+      LabeledContent("Cached covers", value: ByteCountFormatter.string(fromByteCount: coverBytes, countStyle: .file))
+      Button("Clear cover cache") { clearCache = true }
+    }
+    Section("Backup and history") {
+      NavigationLink(value: Route.backup) { Label("Backup and history", systemImage: "archivebox") }
+    }
+    Section("Reset") {
+      Button("Reset settings to defaults", role: .destructive) { resetSettings = true }
     }
   }
 

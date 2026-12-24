@@ -179,6 +179,7 @@ class Session internal constructor(val app: BooksApp) {
                     if (!offline) scope.launch { refreshLibrary() }
                     scope.launch { catalog.run(next) }
                     scope.launch { tracking.run(next) }
+                    scope.launch { account.run() }
                     if (!offline) scope.launch { saved.start() }
                 }
             } catch (e: Exception) {

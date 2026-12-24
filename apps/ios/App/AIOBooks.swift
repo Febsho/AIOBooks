@@ -92,7 +92,9 @@ struct RootView: View {
       if model.saved.state?.authors.isEmpty == false { await SavedLibrary.scheduleRefresh() }
     }
     .onChange(of: phase) {
-      guard phase == .active, let model = session.model else { return }
+      guard let model = session.model else { return }
+      Task { await model.account.sync(model) }
+      guard phase == .active else { return }
       Task {
         await model.saved.load(model)
         await model.saved.authorNews(model)
@@ -213,6 +215,7 @@ struct Shell: View {
             case .history: HistoryView()
             case .activity: ActivityView()
             case .settings: SettingsView()
+            case .settingsTopic(let topic): SettingsTopicView(topic: topic)
             case .connections: ConnectionsView()
             case .sync: SyncView()
             case .trackers: TrackersView()

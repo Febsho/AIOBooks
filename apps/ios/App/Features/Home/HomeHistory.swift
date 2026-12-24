@@ -6,13 +6,13 @@ struct HistoryView: View {
 
     var body: some View {
         let library = Dictionary(model.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let groups = model.history.days.sorted { left, right in
+        let groups = model.activity.days.sorted { left, right in
             let l = date(left.key, entries: left.value)
             let r = date(right.key, entries: right.value)
             return l == r ? left.key > right.key : l > r
         }.filter { !$0.value.isEmpty }
         HomePage {
-            Text("On this device").font(.bookCaption).foregroundStyle(.secondary)
+            Text("All devices").font(.bookCaption).foregroundStyle(.secondary)
             HomeLibraryStatus()
             if groups.isEmpty {
                 ContentUnavailableView {
