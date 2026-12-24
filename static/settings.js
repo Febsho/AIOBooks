@@ -364,9 +364,11 @@ function serverSettings(){
        const result=await api('/seed',{action:'list'});seedRows.replaceChildren();
        for(const torrent of result.torrents){
          const line=text('div','','connectionRow'),info=text('div','','info');
-         info.append(text('strong',torrent.name),text('div',Math.round(torrent.progress*100)+'% · ↑ '+formatBytes(torrent.upspeed)+'/s · '+torrent.state,'small'));
+         const remaining=torrent.minimumSeedRemaining||0;
+         const seedNote=torrent.completion_on?(remaining?`Minimum seeding: ${Math.floor(remaining/3600)}h ${Math.floor(remaining%3600/60)}m left`:'72h minimum reached'):'72h minimum starts after download completes';
+         info.append(text('strong',torrent.name),text('div',Math.round(torrent.progress*100)+'% · ↑ '+formatBytes(torrent.upspeed)+'/s · '+torrent.state,'small'),text('div',seedNote,'small'));
          line.append(info);
-         const action=(label,name)=>line.append(button(label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}}));
+         const action=(label,name)=>{const control=button(label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}});control.disabled=remaining>0&&name!=='resume';line.append(control)};
          if(torrent.state==='pausedDL'||torrent.state==='pausedUP')action('Resume','resume');else action('Pause','pause');
          action('Remove','delete');seedRows.append(line)
        }

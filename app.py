@@ -664,12 +664,16 @@ def search():
             # Private torrent trackers are profile-scoped through each user's Prowlarr connection.
             for src in own:
                 if src.get('type')=='prowlarr':
-                    add('Torrent · '+src['name'],('own-torrent',request.profile,src['id'],k,broad),
-                        lambda k=k,src=src:connections.direct(src,term,k,broad,'torrent'))
+                    torrent_terms=[term]+([term+' GER',term+' Deutsch'] if lang=='de' else [])
+                    for torrent_term in torrent_terms:
+                        add('Torrent · '+src['name'],('own-torrent',request.profile,src['id'],k,broad,torrent_term.casefold()),
+                            lambda q=torrent_term,k=k,src=src:connections.direct(src,q,k,broad,'torrent'))
             if os.getenv('NEWZNAB_URL') and os.getenv('NEWZNAB_API_KEY'):
                 host_indexer=dict(type='prowlarr',name='Host Prowlarr',url=os.environ['NEWZNAB_URL'].rstrip('/'),key=os.environ['NEWZNAB_API_KEY'],shared=True)
-                add('Host torrents',('host-torrent',request.profile,k,broad),
-                    lambda k=k:connections.direct(host_indexer,term,k,broad,'torrent'))
+                torrent_terms=[term]+([term+' GER',term+' Deutsch'] if lang=='de' else [])
+                for torrent_term in torrent_terms:
+                    add('Host torrents',('host-torrent',request.profile,k,broad,torrent_term.casefold()),
+                        lambda q=torrent_term,k=k:connections.direct(host_indexer,q,k,broad,'torrent'))
         return jobs
     own=connections.read()['sources']
     own_torbox=connections.own().get('torbox')
@@ -1370,13 +1374,26 @@ def seed_api():
             qbt.request('add-url',url=p.torrent_link(ident))
             return jsonify(ok=True)
         if not profiles.is_host():return jsonify(error='Only server admins can manage seeding.'),403
-        if action=='list':return jsonify(torrents=qbt.request('list'))
+        if action=='list':
+            torrents=qbt.request('list');now=time.time()
+            for torrent in torrents:
+                completed=torrent.get('completion_on',0)
+                torrent['minimumSeedRemaining']=max(0,int(completed)+72*3600-now) if completed else 0
+            return jsonify(torrents=torrents)
         if action=='add-magnet':
             link=string_field(d,'url')
             if not link.startswith('magnet:?xt=urn:btih:') or len(link)>4096:return jsonify(error='Enter a valid magnet link.'),400
             qbt.request('add-url',url=link);return jsonify(ok=True)
         if action in ('pause','resume','delete'):
-            qbt.request(action,hash=string_field(d,'hash'));return jsonify(ok=True)
+            torrent_hash=string_field(d,'hash')
+            if action in ('pause','delete'):
+                torrent=next((x for x in qbt.request('list') if x['hash']==torrent_hash),None)
+                if torrent and torrent.get('completion_on',0):
+                    remaining=int(torrent['completion_on'])+72*3600-time.time()
+                    if remaining>0:
+                        hours=int(remaining//3600);minutes=int((remaining%3600)//60)
+                        return jsonify(error=f'This torrent must seed for at least 72 hours after completion. {hours}h {minutes}m remain.'),409
+            qbt.request(action,hash=torrent_hash);return jsonify(ok=True)
         return jsonify(error='Unknown seeding action.'),400
     except Exception as e:
         return jsonify(error=str(e)[:180]),502

@@ -15,7 +15,7 @@ def request(action,**data):
     s,base=_session()
     if action=='list':
         r=s.get(base+'/api/v2/torrents/info',timeout=15);r.raise_for_status()
-        return [dict(hash=x['hash'],name=x['name'],state=x['state'],progress=x['progress'],size=x['size'],dlspeed=x['dlspeed'],upspeed=x['upspeed'],category=x.get('category','')) for x in r.json()]
+        return [dict(hash=x['hash'],name=x['name'],state=x['state'],progress=x['progress'],size=x['size'],dlspeed=x['dlspeed'],upspeed=x['upspeed'],category=x.get('category',''),completion_on=x.get('completion_on',0)) for x in r.json()]
     if action=='add-url':
         r=s.post(base+'/api/v2/torrents/add',data={'urls':data['url'],'category':'aiobooks','savepath':'/seed'},timeout=20)
     elif action in ('pause','resume','delete'):
