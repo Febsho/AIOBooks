@@ -10,6 +10,14 @@
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
       "versions": [
         {
+          "version": "1.5.0",
+          "date": "2026-12-24",
+          "localizedDescription": "Accounts: register from the sign-in screen, the host approves new users. Change your username and password. Profiles are fully separate.\nManga: chapters of a series are kept in one folder with their own covers and AniList matching.\nCovers for books and manga are found automatically; your own choice always wins.\niPad and Android tablets: adaptive layouts.\niOS: Spotlight search for your library.\nUpdate your server to the current image before using the new account features.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.5.0/AIOBooks-iOS.ipa",
+          "size": 6644249,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.4.0",
           "date": "2026-12-24",
           "localizedDescription": "**New**\n- Keep several versions of a book, audiobook, comic or manga, and choose which one is used.\n- Automatic collections: set rules, for example for Marvel, and matching titles are added by themselves. You can still make your own collections by hand.\n- Tap a shelf heading such as Recently Added or Wishlist to open the whole list with filters.\n- Reading order, \"More like this\" and author pages, with AniList for manga.\n- More Discovery shelves and suggestions based on what you read and listen to.\n\n**Better**\n- The accent colour and the Continue button follow the cover selected on Overview.\n- Larger covers in the Discovery banner.\n- \"Details\" stays available for titles that are already in your library.\n- The audio player has its previous layout again.\n- The Random button only shows its icon.\n\n**Fixed**\n- Covers in My Library have the same size, whatever the shape of the original image.\n- Going back from a title returns to the page you came from.\n- Chapters no longer stay on \"Loading\".\n- iOS widgets: a fix for \"Sharing Unavailable\". Open the app once after updating.\n\nVersions, related titles and the new shelves need an up-to-date server.",
