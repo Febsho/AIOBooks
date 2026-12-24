@@ -1,6 +1,6 @@
 # AIOBooks für Android
 
-Kotlin + Jetpack Compose, Android 13 oder neuer (arm64). Liquid Glass über `io.github.kyant0:backdrop`.
+Kotlin + Jetpack Compose, Android 11 or newer (arm64). Liquid Glass über `io.github.kyant0:backdrop`.
 `kit/` ist die portierte Logik aus `Packages/AIOBooksKit`, `app/` die Oberfläche.
 
 ## Bauen

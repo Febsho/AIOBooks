@@ -36,7 +36,7 @@ object HandoffSpeech {
 
     /** Words with their position in the file, in seconds. */
     suspend fun transcribe(context: Context, file: File, seconds: Double, language: String?): List<Pair<String, Double>> {
-        if (language.isNullOrEmpty() || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) throw Unavailable()
+        if (Build.VERSION.SDK_INT < 33 || language.isNullOrEmpty() || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) throw Unavailable()
         val start = maxOf(0.0, seconds - 24)
         val pcm = withContext(Dispatchers.Default) { decode(file, start) }
         if (pcm.size < RATE) throw Unavailable()
@@ -119,6 +119,7 @@ object HandoffSpeech {
         }
     }
 
+    @androidx.annotation.RequiresApi(33)
     private suspend fun recognize(context: Context, pcm: ByteArray, language: String): List<Pair<String, Double?>> =
         withContext(Dispatchers.Main) {
             val pipe = ParcelFileDescriptor.createPipe()

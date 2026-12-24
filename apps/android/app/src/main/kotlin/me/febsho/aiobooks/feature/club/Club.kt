@@ -41,12 +41,24 @@ class ClubStore(private val model: AppModel) {
     }
     /** Imports a received file and returns the title it belongs to. */
     fun accept(input: InputStream): String {
-        val data = input.readNBytes(ClubNotes.byteLimit + 1)
+        val data = input.readUpTo(ClubNotes.byteLimit + 1)
         if (data.size > ClubNotes.byteLimit) throw ClubError.large
         val book = ClubNotes.title(data)
         update(book) { it.merge(data, book) }
         return book.title
     }
+}
+
+/** InputStream.readNBytes needs Android 13. */
+internal fun InputStream.readUpTo(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (out.size() < limit) {
+        val count = read(buffer, 0, minOf(buffer.size, limit - out.size()))
+        if (count < 0) break
+        out.write(buffer, 0, count)
+    }
+    return out.toByteArray()
 }
 
 val LibraryItem.club get() = ClubTitle(title, author, kind)
@@ -80,7 +92,7 @@ fun ClubSheet(model: AppModel, book: ClubTitle, position: Pair<Double, String>?,
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) perform {
             context.contentResolver.openInputStream(uri)!!.use {
-                val data = it.readNBytes(ClubNotes.byteLimit + 1)
+                val data = it.readUpTo(ClubNotes.byteLimit + 1)
                 if (data.size > ClubNotes.byteLimit) throw ClubError.large
                 store.update(book) { notes -> notes.merge(data, book) }
             }

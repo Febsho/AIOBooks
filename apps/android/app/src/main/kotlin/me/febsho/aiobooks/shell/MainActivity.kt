@@ -1,5 +1,6 @@
 package me.febsho.aiobooks.shell
 
+import me.febsho.aiobooks.feature.club.readUpTo
 import me.febsho.aiobooks.BuildConfig
 import kotlinx.coroutines.launch
 import android.Manifest
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun requestAuthorNotifications() {
-        authorNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (android.os.Build.VERSION.SDK_INT >= 33) authorNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,7 +96,7 @@ class MainActivity : ComponentActivity() {
         if (data.scheme == "content" || data.scheme == "file") {
             intent.data = null
             try {
-                session.incomingClub = contentResolver.openInputStream(data)?.use { it.readNBytes(ClubNotes.byteLimit + 1) }
+                session.incomingClub = contentResolver.openInputStream(data)?.use { it.readUpTo(ClubNotes.byteLimit + 1) }
             } catch (e: Exception) { session.clubError = e.message }
             return
         }

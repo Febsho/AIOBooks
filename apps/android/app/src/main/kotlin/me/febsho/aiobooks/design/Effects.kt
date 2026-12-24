@@ -107,7 +107,7 @@ private fun Mesh(colors: List<Color>) {
     val b = tone(colors.getOrNull(1) ?: Color(0xff5e5ce6))
     val c = tone(colors.lastOrNull() ?: Color(0xff40c8e0))
     val base = LocalCanvasColor.current
-    val shader = remember { RuntimeShader(MESH) }
+    val shader = remember { if (android.os.Build.VERSION.SDK_INT >= 33) RuntimeShader(MESH) else null }
     val opacity = animated(if (colors.isEmpty()) .19f else .55f, tween(700, easing = Motion.easeInOut))
     Box(Modifier.fillMaxSize(1f / 3).graphicsLayer {
         scaleX = 4.26f
@@ -117,12 +117,14 @@ private fun Mesh(colors: List<Color>) {
         alpha = opacity
         compositingStrategy = CompositingStrategy.Offscreen
     }.drawWithCache {
-        shader.setFloatUniform("extent", size.width, size.height)
-        shader.setColorUniform("a", a.toArgb())
-        shader.setColorUniform("b", b.toArgb())
-        shader.setColorUniform("c", c.toArgb())
-        shader.setColorUniform("base", base.toArgb())
-        val brush = ShaderBrush(shader)
+        val brush = if (android.os.Build.VERSION.SDK_INT >= 33 && shader != null) {
+            shader.setFloatUniform("extent", size.width, size.height)
+            shader.setColorUniform("a", a.toArgb())
+            shader.setColorUniform("b", b.toArgb())
+            shader.setColorUniform("c", c.toArgb())
+            shader.setColorUniform("base", base.toArgb())
+            ShaderBrush(shader)
+        } else Brush.linearGradient(listOf(a.copy(alpha = .7f), base, b.copy(alpha = .6f), c.copy(alpha = .5f)))
         onDrawBehind { drawRect(brush) }
     })
 }

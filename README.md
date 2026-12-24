@@ -53,7 +53,7 @@ Sources and connections are set up in the web app.
 
 Get the files from [Releases](https://github.com/Febsho/AIOBooks/releases). On first start, enter the address of your own server.
 
-**Android** (13 or newer, arm64): install `AIOBooks-Android.apk`. Later versions install from inside the app.
+**Android** (11 or newer, arm64): install `AIOBooks-Android.apk`. Later versions install from inside the app.
 
 **iOS** (26 or newer): `AIOBooks-iOS.ipa` is meant for [SideStore](https://sidestore.io) or AltStore. Add this source to get updates:
 

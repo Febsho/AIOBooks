@@ -95,7 +95,7 @@ internal fun GlassWindow() {
     val reduced = LocalReducedTransparency.current
     val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
     DisposableEffect(window, reduced) {
-        if (window != null && !reduced) {
+        if (window != null && !reduced && android.os.Build.VERSION.SDK_INT >= 31) {
             val attributes = window.attributes
             attributes.blurBehindRadius = 20
             window.attributes = attributes

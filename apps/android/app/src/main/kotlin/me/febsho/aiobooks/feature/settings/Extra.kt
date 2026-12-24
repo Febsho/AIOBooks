@@ -1,5 +1,6 @@
 package me.febsho.aiobooks.feature.settings
 
+import me.febsho.aiobooks.feature.club.readUpTo
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -110,7 +111,7 @@ fun BackupView(model: AppModel, insets: PaddingValues) {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.scope.launch {
             message = try {
-                val bytes = checkNotNull(context.contentResolver.openInputStream(uri)) { "Could not open the backup file." }.use { it.readNBytes(8 * 1024 * 1024 + 1) }
+                val bytes = checkNotNull(context.contentResolver.openInputStream(uri)) { "Could not open the backup file." }.use { it.readUpTo(8 * 1024 * 1024 + 1) }
                 require(bytes.size <= 8 * 1024 * 1024) { "Invalid backup file." }
                 restore(model, bytes.decodeToString())
                 "Backup imported."

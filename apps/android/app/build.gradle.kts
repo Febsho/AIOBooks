@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 2 } }
   defaultConfig {
     applicationId = "me.febsho.aiobooks"
-    minSdk = 33
+    minSdk = 30
     targetSdk = 36
     versionName = (findProperty("appVersion") as String?) ?: "1.0.0"
     versionCode = versionName!!.split(".").fold(0) { total, part -> total * 100 + part.toInt() }

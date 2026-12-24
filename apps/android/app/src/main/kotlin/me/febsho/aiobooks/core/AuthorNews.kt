@@ -44,7 +44,8 @@ internal suspend fun refreshAuthorNews(
         if (!ThemePreferences(storage).prefs.notifyAuthors || books.isEmpty() || now - storage.getLong("$prefix.notifiedAt", 0) < day ||
             storage.getString("serverOrigin", null) != profile.server ||
             (storage.getString("aio.profileKey", null) ?: storage.getString("aio.profile", null)) != profile.key ||
-            app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            (android.os.Build.VERSION.SDK_INT >= 33 &&
+                app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) {
             return@withLock books
         }
         val manager = app.getSystemService(NotificationManager::class.java)

@@ -4,7 +4,7 @@ Native apps for the AIOBooks server. Downloads are on the [Releases](https://git
 
 On first start, enter the address of your own server.
 
-## Android (13 or newer, arm64)
+## Android (11 or newer, arm64)
 
 Install `AIOBooks-Android.apk`. The app reports new versions and installs them (**Settings → About**). Android asks once for permission to install apps.
 
