@@ -220,10 +220,8 @@ private fun Shell(model: AppModel) {
                     if (entry.tab == AppTab.library && entry.route == null)
                         GlassIconButton(Icons.Default.ArrowCircleDown, "Activity", { router.push(Route.activity) })
                     GlassMenuButton(Icons.Default.AccountCircle, "Account",
-                        model.session.profiles.filter { it != model.session.current }.map { profile ->
-                            BookAction("Switch to ${profile.username}", Icons.Default.Person) { model.session.switchTo(profile) }
-                        } + listOf(
-                            BookAction("Profiles", Icons.Default.Group) { router.push(Route.profiles) },
+                        listOf(
+                            BookAction(model.username, Icons.Default.Person) { router.push(Route.profiles) },
                             BookAction("Settings", Icons.Default.Settings) { router.push(Route.settings) },
                             BookAction("Sign out", Icons.Default.Logout, destructive = true) { model.signOut() }))
                     if (entry.route == null && entry.tab == AppTab.statistics)
@@ -290,13 +288,14 @@ private fun Shell(model: AppModel) {
             BookToast(model.toast, { model.toast = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding())
         }
         if (signingIn && model.session.connected) BookSheet({ signingIn = false }) {
+            var username by remember { mutableStateOf(model.username) }
             var password by remember { mutableStateOf("") }
             var error by remember { mutableStateOf<String?>(null) }
             var busy by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Heading("Sign in again")
-                Secondary(model.username)
+                Field("Username", username) { username = it }
                 Field("Password", password, secret = true) { password = it }
                 error?.let { Secondary(it) }
                 GlassButton({
@@ -305,13 +304,13 @@ private fun Shell(model: AppModel) {
                     busy = true
                     scope.launch {
                         try {
-                            model.session.reauthenticate(model, secret)
+                            model.session.reauthenticate(model, username.trim(), secret)
                             signingIn = false
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                         catch (e: Exception) { error = errorMessage(e) }
                         finally { busy = false }
                     }
-                }, enabled = password.isNotBlank() && !busy, prominent = true) {
+                }, enabled = username.isNotBlank() && password.isNotBlank() && !busy, prominent = true) {
                     androidx.compose.material3.Text(if (busy) "Signing in…" else "Sign in")
                 }
             }
@@ -338,7 +337,9 @@ private fun Screen(model: AppModel, entry: Entry, insets: PaddingValues) {
         Route.trackers -> TrackersView(model, insets)
         Route.backup -> BackupView(model, insets)
         Route.profiles -> ProfilesView(model, insets)
+        Route.serverUsers -> ProfilesView(model, insets, management = true)
         is Route.editor -> MetadataEditorView(model, route.itemID, insets)
+        is Route.mangaSeries -> MangaSeriesView(model, route.folder, insets)
         is Route.libraryDetail -> LibraryDetailsPage(model, route.fallback, insets)
         is Route.detail -> DetailView(model, route.book, route.source, insets)
         is Route.Page -> route.content(insets)

@@ -9,7 +9,10 @@ import kotlinx.serialization.json.JsonObject
 @Serializable
 data class UserSession(
     val username: String = "",
-)
+    val profileKey: String? = null,
+) {
+    val accountKey get() = profileKey ?: username
+}
 
 @Serializable
 data class Success(
@@ -248,11 +251,14 @@ data class LibraryItem(
     val files: List<LibraryFile> = emptyList(),
     val language: String? = null,
     val version: String? = null,
+    val chapter: MangaChapter? = null,
+    val progress: Position? = null,
 )
 
 @Serializable
 data class LibraryResponse(
     val items: List<LibraryItem> = emptyList(),
+    val series: List<MangaSeries> = emptyList(),
 )
 
 @Serializable

@@ -231,6 +231,18 @@ struct ReaderView: View {
           }
           Button("Save or share page", systemImage: "square.and.arrow.up") { exporting = true }
             .disabled(r.loading || r.visible.isEmpty)
+          if model.chapterFolders[r.book.id] != nil {
+            if r.visible.count > 1 {
+              Menu("Use page as chapter cover", systemImage: "photo") {
+                ForEach(r.visible) { leaf in
+                  Button("Page \(leaf.id + 1)") { chooseChapterCover(leaf.id) }
+                }
+              }.disabled(r.loading)
+            } else {
+              Button("Use page as chapter cover", systemImage: "photo") { chooseChapterCover(r.page) }
+                .disabled(r.loading || r.visible.isEmpty)
+            }
+          }
           if r.hasContents { Button("Contents", systemImage: "list.bullet") { chapters = true } }
           Button("Manage bookmarks", systemImage: "bookmark") { bookmarks = true }
           Button("Previously on", systemImage: "text.book.closed") { recap = true }
@@ -246,6 +258,11 @@ struct ReaderView: View {
         headerButton("Reader settings", icon: "textformat.size") { settings = true }
       }.foregroundStyle(.white)
     }
+  }
+
+  private func chooseChapterCover(_ page: Int) {
+    let file = r.file
+    Task { await model.setChapterCover(r.book, file: file, page: page) }
   }
 
   private func headerButton(_ label: String, icon: String, action: @escaping () -> Void) -> some View {

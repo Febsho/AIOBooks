@@ -72,7 +72,7 @@ struct SettingsView: View {
           Label {
             VStack(alignment: .leading, spacing: 2) {
               Text(model.username).font(.headline)
-              Text("Profiles").font(.footnote).foregroundStyle(.secondary)
+              Text("Account settings").font(.footnote).foregroundStyle(.secondary)
             }
           } icon: { Image(systemName: "person.crop.circle.fill").font(.title2) }
             .padding(.vertical, 4)

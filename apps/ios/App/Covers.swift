@@ -26,9 +26,9 @@ actor CoverCache {
   private let directory: URL
   private var paths: Set<String>
   private var cacheGeneration = 0
-  init(directory: URL, items: [LibraryItem]) {
+  init(directory: URL, paths: [String]) {
     self.directory = directory
-    paths = Set(items.map(\.cover))
+    self.paths = Set(paths)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let config = URLSessionConfiguration.ephemeral
     config.urlCache = nil
@@ -49,6 +49,12 @@ actor CoverCache {
   func cached(_ path: String, limit: Int) -> UIImage? {
     guard let entry = images.object(forKey: path as NSString), entry.limit >= limit else { return nil }
     return entry.image
+  }
+
+  func offlineImage(_ path: String, limit: Int) -> UIImage? {
+    if let image = cached(path, limit: limit) { return image }
+    guard paths.contains(path), let data = try? Data(contentsOf: file(path)) else { return nil }
+    return thumbnail(data, limit: limit)
   }
 
   func image(_ path: String, client: AIOBooksClient, limit: Int = 800) async throws -> UIImage? {
@@ -116,22 +122,33 @@ actor CoverCache {
     }
   }
 
-  func update(_ items: [LibraryItem], client: AIOBooksClient) async {
-    let next = Set(items.map(\.cover))
+  func update(_ covers: [String], client: AIOBooksClient, keeping: Set<String>,
+              changed: @MainActor @Sendable (String) async -> Void) async {
+    let next = Set(covers.filter { !$0.isEmpty })
     for path in paths.subtracting(next) { invalidate(path) }
     paths = next
     let generation = cacheGeneration
-    for path in next where !path.isEmpty && paths.contains(path) {
+    for path in next.subtracting(keeping) {
       if Task.isCancelled || generation != cacheGeneration { return }
-      if !FileManager.default.fileExists(atPath: file(path).path) {
-        try? await persist(path, client: client)
-      }
+      let previous = try? Data(contentsOf: file(path))
+      do {
+        let data = try await load(path, client: client, refresh: true)
+        if let data, data != previous {
+          images.removeObject(forKey: path as NSString)
+          await changed(path)
+        }
+      } catch ClientError.http(404, _) {
+        if !Task.isCancelled, generation == cacheGeneration {
+          invalidate(path)
+          if previous != nil { await changed(path) }
+        }
+      } catch { }
     }
   }
 
-  private func load(_ path: String, client: AIOBooksClient) async throws -> Data? {
+  private func load(_ path: String, client: AIOBooksClient, refresh: Bool = false) async throws -> Data? {
     try Task.checkCancellation()
-    if paths.contains(path), let data = try? Data(contentsOf: file(path)) { return data }
+    if !refresh, paths.contains(path), let data = try? Data(contentsOf: file(path)) { return data }
     let generation = cacheGeneration
     let data: Data
     if let key = Int(path) {
@@ -145,13 +162,28 @@ actor CoverCache {
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
       data = bytes
     } else {
-      data = try await client.resource(path).data
+      var resource = try await client.resource(path)
+      for _ in 0..<4 where resource.response.statusCode == 202 {
+        let delay = resource.response.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init) ?? 2
+        try await Task.sleep(for: .seconds(min(15, max(1, delay))))
+        resource = try await client.resource(path)
+      }
+      guard resource.response.statusCode == 200 else { return nil }
+      data = resource.data
     }
     try Task.checkCancellation()
-    if generation == cacheGeneration, paths.contains(path), CGImageSourceCreateWithData(data as CFData, nil) != nil {
+    guard CGImageSourceCreateWithData(data as CFData, nil) != nil else { return nil }
+    if generation == cacheGeneration, paths.contains(path) {
       try data.write(to: file(path), options: .atomic)
     }
     return data
+  }
+
+  func store(_ data: Data, for path: String) throws {
+    guard !path.isEmpty else { return }
+    invalidate(path)
+    paths.insert(path)
+    try data.write(to: file(path), options: .atomic)
   }
 
   private func thumbnail(_ data: Data, limit: Int) -> UIImage? {
@@ -271,6 +303,8 @@ struct CoverView: View {
   var illuminate = false
   var pixelLimit = 800
   var fixedRatio: CGFloat? = nil
+  var chapterID: String? = nil
+  var fallback = ""
   @State private var tones: [Color] = []
   @Environment(AppModel.self) private var model
   @Environment(\.coverNamespace) private var zoom
@@ -294,15 +328,46 @@ struct CoverView: View {
       if !Task.isCancelled { tones = colors.map(\.color) }
     }
     .onDisappear { loaded = nil }
-    .task(id: path) {
+    .task(id: artworkKey) {
       if loaded?.0 != path { loaded = nil; tones = [] }
       do {
-        let image = try await model.covers.image(path, client: model.client, limit: pixelLimit)
+        let local = chapterID.flatMap(model.local)
+        var image: UIImage?
+        if let local, let pick = artworkKey.pick,
+           let cover = try? await local.page(file: pick.file, page: pick.page) {
+          image = cover.inlineImage.flatMap { UIImage(data: $0) }
+        }
+        if image == nil { image = await loadArtwork(path) }
+        if image == nil, let local, let page = try? await local.page(file: 0, page: 0) {
+          image = page.inlineImage.flatMap { UIImage(data: $0) }
+        }
+        if image == nil, !fallback.isEmpty { image = await loadArtwork(fallback) }
         try Task.checkCancellation()
         withAnimation(reduce ? nil : .easeOut(duration: 0.22)) { loaded = image.map { (path, $0) } }
       } catch { model.expired(error) }
     }
   }
+
+  private var artworkKey: ArtworkKey {
+    ArtworkKey(path: path, version: model.coverVersions[path], fallback: fallback,
+               fallbackVersion: model.coverVersions[fallback], offline: model.offline,
+               pick: chapterID.flatMap { model.downloads.pendingChapterCovers[$0] })
+  }
+
+  private func loadArtwork(_ path: String) async -> UIImage? {
+    if model.offline { return await model.covers.offlineImage(path, limit: pixelLimit) }
+    return try? await model.covers.image(path, client: model.client, limit: pixelLimit)
+  }
+
+  private struct ArtworkKey: Equatable {
+    let path: String
+    let version: Int?
+    let fallback: String
+    let fallbackVersion: Int?
+    let offline: Bool
+    let pick: ChapterCoverPage?
+  }
+
   @ViewBuilder private var art: some View {
     if let zoom, let source, !reduce {
       jacket.matchedTransitionSource(id: source, in: zoom)

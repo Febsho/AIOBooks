@@ -43,7 +43,22 @@ enum class ConnectionType {
 }
 
 @Serializable
-data class ServerAccounts(val users: List<String>, val me: String)
+data class ServerAccounts(
+    val users: List<String> = emptyList(),
+    val me: String = "",
+    val host: Boolean = false,
+    val profiles: List<ServerProfile> = emptyList(),
+    val pending: List<PendingRegistration> = emptyList(),
+)
+
+@Serializable
+data class ServerProfile(val name: String, val host: Boolean = false, val shared: Boolean = false)
+
+@Serializable
+data class PendingRegistration(val name: String)
+
+@Serializable
+data class Registration(val status: String = "")
 
 @Serializable
 data class ReaderOptions(
@@ -249,8 +264,8 @@ suspend fun AIOBooksClient.disconnectTracker(service: TrackerService): TrackingO
 suspend fun AIOBooksClient.trackerList(service: TrackerService): TrackerEntries =
     post("/tracking", fields("action" to "list", "service" to service))
 
-suspend fun AIOBooksClient.trackerSearch(service: TrackerService, query: String): TrackerMatches =
-    post("/tracking", fields("action" to "search", "service" to service, "query" to query))
+suspend fun AIOBooksClient.trackerSearch(service: TrackerService, query: String, itemID: String? = null): TrackerMatches =
+    post("/tracking", fields("action" to "search", "service" to service, "query" to query, "item" to itemID))
 
 suspend fun AIOBooksClient.linkTracker(service: TrackerService, itemID: String, id: Int, title: String): TrackingOverview =
     post("/tracking", fields("action" to "link", "service" to service, "item" to itemID, "title" to title, "id" to id))
@@ -287,6 +302,15 @@ suspend fun AIOBooksClient.pullProgress(itemID: String? = null, account: String?
 
 suspend fun AIOBooksClient.accounts(): ServerAccounts =
     post("/server", fields("action" to "load"))
+
+suspend fun AIOBooksClient.changePassword(current: String, password: String): ServerAccounts =
+    post("/server", fields("action" to "password", "current" to current, "password" to password))
+
+suspend fun AIOBooksClient.reviewRegistration(username: String, approve: Boolean): ServerAccounts =
+    post("/server", fields("action" to if (approve) "approve" else "reject", "username" to username))
+
+suspend fun AIOBooksClient.shareConnections(username: String, shared: Boolean): ServerAccounts =
+    post("/server", fields("action" to "share", "username" to username, "share" to shared))
 
 suspend fun AIOBooksClient.addAccount(username: String, password: String): ServerAccounts =
     post("/server", fields("action" to "adduser", "username" to username, "password" to password))

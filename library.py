@@ -7,6 +7,7 @@ import zipfile
 import sys
 import library_tools
 import profiles
+import series
 import streaming
 import translation
 import hashlib
@@ -21,6 +22,7 @@ import threading
 import time
 import unicodedata
 
+from werkzeug.exceptions import HTTPException
 from flask import abort, jsonify, request, send_file, url_for
 
 ROOT = Path('/local')
@@ -78,14 +80,18 @@ def natural_key(value):
 
 
 def _metadata(directory):
-    path = directory / 'metadata.json'
-    try:
-        if path.is_symlink() or path.stat().st_size > (1 << 20):
-            return {}
-        value = json.loads(path.read_text(encoding='utf-8'))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError, UnicodeError):
-        return {}
+    overlay = library_tools.private_path(directory, '.json')
+    for path in (overlay, directory / 'metadata.json'):
+        try:
+            if path.is_symlink() or path.stat().st_size > (1 << 20):
+                continue
+            value = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(value, dict):
+                return value
+        except (OSError, ValueError, UnicodeError):
+            continue
+    return {}
+
 
 
 def _safe_entries(directory):
@@ -106,7 +112,7 @@ def _find_files(directory):
     preferred = directory/'.aio-cover'
     if preferred.is_file() and not preferred.is_symlink() and preferred.stat().st_size<20:
         name = preferred.read_text(errors='ignore')
-        if name in ('cover.jpg','cover.png'):
+        if name in ('cover.jpg','cover.png','cover.webp'):
             cover = next((e for e in entries if e.name==name),cover)
     files = []
     for entry in entries:
@@ -169,24 +175,41 @@ def _kind(name, files, metadata):
     return ''
 
 
+def storage_root(root=None, *, owner=None):
+    root = ROOT if root is None else root
+    owner = profiles.key() if owner is None else owner
+    if not owner:
+        return root
+    return root / ('.profile-' + hashlib.sha256(owner.encode()).hexdigest())
+
+
+def directories():
+    """Legacy titles are at the root; new guest downloads have a private namespace."""
+    if ROOT.is_symlink():
+        return
+    for root in dict.fromkeys((ROOT, storage_root())):
+        if root.is_symlink():
+            continue
+        try:
+            with os.scandir(root) as scan:
+                yield from [entry for entry in scan if not entry.name.startswith('.')
+                            and not entry.is_symlink() and entry.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+
+
 def _item_id(directory):
-    relative = directory.name.encode('utf-8', errors='surrogatepass')
-    return hashlib.sha256(relative).hexdigest()[:32]
+    name = directory.name
+    if directory.parent.name.startswith('.profile-'):
+        name = directory.parent.name + '/' + name
+    return hashlib.sha256(name.encode('utf-8', errors='surrogatepass')).hexdigest()[:32]
 
 
 def _library_items(kind='', query=''):
-    try:
-        if ROOT.is_symlink() or not ROOT.is_dir():
-            return []
-        directories = list(os.scandir(ROOT))
-    except OSError:
-        return []
     items = []
     q = query.casefold().strip()
-    for entry in directories:
-        if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
-            continue
-        directory = ROOT / entry.name
+    for entry in directories():
+        directory = Path(entry.path)
         if not profiles.visible(directory):
             continue
         files, cover = _find_files(directory)
@@ -222,14 +245,20 @@ def _library_items(kind='', query=''):
             'added': added,
             'stream': (directory/streaming.MANIFEST).is_file(),
             'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series','publisher')},
-            'cover': url_for('aio_library_cover', item_id=item_id) if cover else '',
+            'cover': url_for('aio_library_cover', item_id=item_id) if cover or title and author else '',
             'files': [{'name': name, 'url': url_for('aio_library_media', item_id=item_id, file_index=i),
                        'ext': suffix}
                       for i, (name, suffix) in enumerate(files)],
         }
         if not item['facets'].get('series'):
-            prefix=re.split(r'(?i)\s*(?:[·—–:-]\s*)?(?:\b(?:chapter|volume|vol\.|book|band|kapitel|part)\s+|#)\d+',title,1)
+            prefix=re.split(r'(?i)\s*(?:[·—–:-]\s*)?(?:\b(?:chapter|volume|vol\.|book|band|kapitel|part)\s+|#)\d+',title,maxsplit=1)
             if len(prefix)>1 and prefix[0].strip():item['facets']['series']=prefix[0].strip()
+        if media_kind == 'manga':
+            chapter = series.describe(metadata, title, author)
+            if chapter:
+                item['chapter'] = chapter
+                item['cover'] = url_for('aio_library_cover', item_id=item_id)
+                item['facets']['series'] = chapter['title']
         if metadata.get('publishedYear'):
             item['facets']['year'] = str(metadata['publishedYear'])[:4]
         item['version'] = _version(directory, files, metadata, item['stream'])
@@ -242,9 +271,11 @@ def _library_items(kind='', query=''):
 
 
 def _authenticated(sessions):
-    sid = request.cookies.get('sid', '')
-    user = sessions.get(sid) if sid else None
-    if not user or user.get('until', 0) < time.time():
+    # The main app validates persistent sessions before routing.
+    user = getattr(request, 'user', None)
+    if not hasattr(request, 'user'):
+        user = sessions.get(request.cookies.get('sid', ''))
+    if not user or user.get('until', 0) <= time.time():
         abort(401)
     return user
 
@@ -252,21 +283,12 @@ def _authenticated(sessions):
 def _locate(item_id):
     if not re.fullmatch(r'[0-9a-f]{32}', item_id or ''):
         abort(404)
-    try:
-        if ROOT.is_symlink() or not ROOT.is_dir():
-            abort(404)
-        with os.scandir(ROOT) as scan:
-            for entry in scan:
-                if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
-                    continue
-                directory = ROOT / entry.name
-                if _item_id(directory) == item_id and profiles.visible(directory):
-                    files, cover = _find_files(directory)
-                    files.sort(key=lambda pair: natural_key(pair[0]))
-                    if files:
-                        return directory, files, cover
-    except OSError:
-        pass
+    for entry in directories():
+        directory = Path(entry.path)
+        if _item_id(directory) == item_id and profiles.visible(directory):
+            files, cover = _find_files(directory)
+            if files:
+                return directory, sorted(files, key=lambda pair: natural_key(pair[0])), cover
     abort(404)
 
 
@@ -558,6 +580,40 @@ def _ocr(image, language):
     return result.stdout.decode('utf-8', errors='replace').strip()
 
 
+def cover_file(path):
+    if path.is_symlink() or not path.is_file():
+        abort(404)
+    response = send_file(path, mimetype=mimetypes.guess_type(path.name)[0] or 'image/jpeg',
+                         conditional=True, max_age=0)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def automatic_cover(directory, metadata, kind):
+    from covers import ranked
+    from flask import Response
+    book = metadata.get('chapterSeries') or library_tools.cover_book(directory, metadata, kind)
+    images = ranked(book, timeout=4)
+    if images is None:
+        return Response(status=202, headers={'Retry-After':'2', 'Cache-Control':'private, no-store'})
+    if not images:
+        abort(404)
+    image = images[0][1]
+    return Response(image, mimetype=_mime(image), headers={'Cache-Control':'private, no-store'})
+
+
+def chapter_image(item_id, file=0, page=0):
+    directory, files, _ = _locate(item_id)
+    path, suffix = _file(directory, files, file)
+    if suffix not in ('cbz', 'pdf', 'epub'):
+        abort(415, description='This chapter has no readable cover page.')
+    _, image, _ = _page_data(path, suffix, page, True, 900, None)
+    if not image:
+        abort(404)
+    from flask import Response
+    return Response(image, mimetype=_mime(image), headers={'Cache-Control': 'private, no-store'})
+
+
 def install(app, sessions):
     """Attach authenticated local library routes to the main Flask app."""
 
@@ -576,19 +632,38 @@ def install(app, sessions):
         query = data.get('q', '')
         if kind not in ('', 'audio', 'ebook', 'comic', 'manga') or not isinstance(query, str):
             abort(400)
-        return jsonify(items=_library_items(kind, query[:120]))
+        items = _library_items(kind, query[:120])
+        folders = list(series.group(items).values()) if 'aio_series_cover' in app.view_functions else []
+        for folder in folders:
+            folder['chapters'] = [chapter['id'] for chapter in folder['chapters']]
+        return jsonify(items=items, series=folders)
 
     @app.get('/media/<item_id>/cover')
     def aio_library_cover(item_id):
         _authenticated(sessions)
-        directory, _, cover = _locate(item_id)
-        if not cover:
-            abort(404)
-        path = directory / cover.name
-        mime = mimetypes.guess_type(cover.name)[0] or 'image/jpeg'
-        response = send_file(path, mimetype=mime, conditional=True, max_age=0)
-        response.headers['Cache-Control'] = 'private, no-store'
-        return response
+        directory, files, cover = _locate(item_id)
+        metadata = _metadata(directory)
+        kind = _kind(directory.name, files, metadata)
+        chapter = series.from_directory(directory) if kind == 'manga' else None
+        if chapter:
+            choice = series.cover_page(getattr(request, 'profile', None), item_id)
+            if choice:
+                try:
+                    return chapter_image(item_id, **choice)
+                except (HTTPException, OSError, ValueError, RuntimeError):
+                    pass
+        manual = library_tools.manual_cover(directory)
+        if manual:
+            return library_tools.cover_response(manual)
+        if chapter and not series.personal_cover(directory):
+            try:
+                return chapter_image(item_id)
+            except (HTTPException, OSError, ValueError, RuntimeError):
+                if 'aio_series_cover' in app.view_functions:
+                    return app.view_functions['aio_series_cover'](chapter['id'])
+        if cover:
+            return cover_file(directory / cover.name)
+        return automatic_cover(directory, metadata, kind)
 
     @app.get('/media/<item_id>/<int:file_index>')
     def aio_library_media(item_id, file_index):

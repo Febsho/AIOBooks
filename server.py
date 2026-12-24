@@ -4,6 +4,8 @@ import os
 import re
 import secrets
 import threading
+import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -15,7 +17,9 @@ SETTINGS = Path('/settings/server.json')
 USERS = Path('/settings/users.json')
 lock = threading.RLock()
 # Printed to the log while no account exists, so a stranger cannot claim a fresh server.
-setup_code = secrets.token_hex(4)
+setup_code = secrets.token_hex(8)
+PENDING_LIMIT = 40
+_DUMMY_PASSWORD = generate_password_hash(secrets.token_urlsafe(32))
 
 
 def _load(path):
@@ -26,10 +30,14 @@ def _load(path):
 
 
 def _store(path, data):
-    temp = path.with_suffix('.tmp')
-    with open(temp, 'w', opener=lambda p, flags: os.open(p, flags, 0o600)) as handle:
-        json.dump(data, handle)
-    temp.replace(path)
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            json.dump(data, handle)
+            handle.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 def get():
@@ -51,26 +59,104 @@ def users():
     return _load(USERS)
 
 
+def find_name(name, data):
+    if not isinstance(name, str):
+        return None
+    if name in data:
+        return name
+    return next((n for n in data if n.casefold() == name.casefold()), None)
+
+
+def identity(name, row):
+    return row.get('id', name) if isinstance(row, dict) else name
+
+
+def identities(data=None):
+    data = users() if data is None else data
+    return {identity(name, row): name for name, row in data.items()}
+
+
+def generation(row):
+    return row.get('generation', '') if isinstance(row, dict) else ''
+
+
 def valid_name(name):
-    return isinstance(name, str) and bool(re.fullmatch(r'[\w.@ -]{1,64}', name)) and name == name.strip()
+    return (isinstance(name, str) and len(name) <= 64
+            and bool(re.fullmatch(r'[\w.@ -]+', name))
+            and name == name.strip(' .') and any(c.isalnum() for c in name))
 
 
-def add_user(name, password):
+def valid_password(password):
+    return (isinstance(password, str) and 8 <= len(password) <= 200
+            and not any('\ud800' <= char <= '\udfff' for char in password))
+
+
+def validate(name, password=None, *, rename=False):
     if not valid_name(name):
-        raise ValueError('Use letters, numbers, spaces and . _ - @ in the username.')
-    if not isinstance(password, str) or not 8 <= len(password) <= 200:
-        raise ValueError('The password needs at least 8 characters.')
+        raise ValueError('Enter a username using letters, numbers, spaces or . _ - @. Start and end without a space or dot.')
+    if not rename and not valid_password(password):
+        raise ValueError('Use a password of 8 to 200 characters.')
+
+
+def pending_path():
+    return USERS.with_name('pending-accounts.json')
+
+
+def pending(data=None):
+    data = users() if data is None else data
+    names = {name.casefold() for name in data}
+    return {name: row for name, row in _load(pending_path()).items() if name.casefold() not in names}
+
+
+def new_identity(name, data):
+    import profiles
+    used = identities(data).keys() | set(profiles.state().get('retired', []))
+    return 'id:' + secrets.token_hex(16) if name in used else name
+
+
+def add_user(name, password, shared=False):
+    import profiles
+    validate(name, password)
     with lock:
         data = users()
-        if name.casefold() in (x.casefold() for x in data):
-            raise ValueError('That user already exists.')
-        data[name] = generate_password_hash(password)
+        if find_name(name, data) or find_name(name, pending(data)) or find_name(name, profiles.state().get('admins', [])):
+            raise ValueError('That username is unavailable.')
+        user = new_identity(name, data)
+        data[name] = dict(id=user, password=generate_password_hash(password), shared=shared)
         _store(USERS, data)
 
 
+def register(name, password):
+    import profiles
+    validate(name, password)
+    hashed = generate_password_hash(password)
+    with lock:
+        data = users()
+        if not data:
+            raise ValueError('The host must finish setup before you can register.')
+        queue = pending(data)
+        if len(queue) >= PENDING_LIMIT:
+            raise OverflowError('Registration is temporarily full. Try again later.')
+        if find_name(name, data) or find_name(name, queue) or find_name(name, profiles.state().get('admins', [])):
+            return
+        queue[name] = dict(password=hashed, at=int(time.time()))
+        _store(pending_path(), queue)
+
+
+def password_matches(row, password):
+    hashed = row.get('password') if isinstance(row, dict) else row
+    if not isinstance(password, str) or len(password) > 200:
+        return False
+    try:
+        valid = check_password_hash(hashed or _DUMMY_PASSWORD, password)
+    except (ValueError, UnicodeEncodeError):
+        return False
+    return bool(hashed and valid)
+
+
 def check(name, password):
-    stored = users().get(name)
-    return bool(stored and isinstance(password, str) and check_password_hash(stored, password))
+    data = users()
+    return password_matches(data.get(find_name(name, data)), password)
 
 
 # ---- Audiobookshelf, only when configured ----
@@ -163,63 +249,134 @@ def public():
                 abs_library=s['abs_library'])
 
 
-def install(app, sessions):
+def install(app, sessions, verify_external):
     if not users():
         print('AIOBooks setup code:', setup_code, flush=True)
 
     import profiles
 
+    def snapshot(user, host):
+        name = identities().get(user, request.user['username'])
+        if not host:
+            return dict(settings={}, users=[], profiles=[], pending=[], pendingCount=0, me=name, host=False)
+        accounts = users()
+        queue = pending(accounts)
+        known = {n: identity(n, row) for n, row in accounts.items()}
+        state = profiles.state()
+        known.update({n:n for n in state.get('admins', []) if n not in known.values()
+                      and n not in state.get('retired', []) and find_name(n, accounts) is None})
+        return dict(settings=public(), users=sorted(known), me=name, host=True, pendingCount=len(queue),
+                    pending=[dict(name=n, requestedAt=row['at']) for n, row in queue.items()],
+                    profiles=[dict(name=n, host=profiles.is_host(known[n]),
+                                   shared=profiles.uses_host(known[n])) for n in sorted(known)])
+
     @app.post('/server')
     def server_settings():
-        data, user = request.json, request.user['username']
+        data, user = request.json, request.profile
         action = data.get('action', 'load')
         host = profiles.is_host(user)
+        if action in ('save', 'adduser', 'removeuser', 'share', 'approve', 'reject') and not host:
+            return jsonify(error='Only the host can do this.'), 403
         try:
-            if action in ('save', 'adduser', 'removeuser', 'share') and not host:
-                return jsonify(error='Only the host can do this.'), 403
             if action == 'save':
                 save(data)
             elif action == 'adduser':
-                add_user(data.get('username'), data.get('password'))
-                profiles.set_sharing(data['username'], data.get('share') is not False)
-            elif action == 'share':
-                if not valid_name(data.get('username')) or data['username'] not in users():
-                    raise ValueError('Unknown profile.')
-                profiles.set_sharing(data['username'], data.get('share') is True)
-            elif action in ('removeuser', 'password'):
+                add_user(data.get('username'), data.get('password'), data.get('share') is True)
+            elif action in ('share', 'approve', 'reject', 'removeuser', 'password', 'rename'):
+                existing = users()
+                current = data.get('current')
+                external = (action in ('password','rename') and user not in identities(existing)
+                            and bool(existing) and isinstance(current,str) and 0 < len(current) <= 200
+                            and user in profiles.state().get('admins', [])
+                            and verify_external(user,current))
                 with lock:
-                    stored = users()
-                    name = data.get('username') if action == 'removeuser' else user
-                    if action == 'removeuser':
-                        if not valid_name(name) or name == user or name not in stored or name == profiles.host_name():
+                    accounts = users()
+                    name = find_name(data.get('username'), accounts)
+                    if action in ('approve', 'reject'):
+                        queue = pending(accounts)
+                        name = find_name(data.get('username'), queue)
+                        if name is None:
+                            raise ValueError('Unknown registration request.')
+                        row = queue.pop(name)
+                        if action == 'approve':
+                            account_id = new_identity(name, accounts)
+                            accounts[name] = dict(id=account_id, password=row['password'], shared=False)
+                            _store(USERS, accounts)
+                        _store(pending_path(), queue)
+                    elif action == 'share':
+                        shared = data.get('share') is True
+                        if name is None:
+                            legacy = find_name(data.get('username'), profiles.state().get('admins', []))
+                            if legacy is None or legacy in identities(accounts) or legacy in profiles.state().get('retired', []):
+                                raise ValueError('Unknown guest profile.')
+                            profiles.set_sharing(legacy, shared)
+                        else:
+                            if profiles.is_host(identity(name, accounts[name])):
+                                raise ValueError('Unknown guest profile.')
+                            row = accounts[name]
+                            if isinstance(row, str):
+                                row = dict(id=name, password=row)
+                            row['shared'] = shared
+                            accounts[name] = row
+                            _store(USERS, accounts)
+                    elif action == 'removeuser':
+                        if name is None:
+                            account_id = find_name(data.get('username'), profiles.state().get('admins', []))
+                            if account_id is None or account_id in identities(accounts):
+                                raise ValueError('You cannot remove this account.')
+                        else:
+                            account_id = identity(name, accounts[name])
+                        if profiles.is_host(account_id):
                             raise ValueError('You cannot remove this account.')
+                        profiles.retire(account_id)
+                        if name is not None:
+                            del accounts[name]
+                            _store(USERS, accounts)
+                        sessions.forget_user(account_id)
                         for hook in removal_hooks:
-                            hook(name)
-                        del stored[name]
+                            hook(account_id)
                     else:
-                        if not check(user, data.get('current')):
+                        old = identities(accounts).get(user)
+                        stored = accounts.get(old)
+                        adopt = (old is None and external and user not in profiles.state().get('retired', [])
+                                 and not find_name(user, accounts) and not find_name(user, pending(accounts)))
+                        if not adopt and not password_matches(stored, current):
                             raise ValueError('The current password is wrong.')
-                        if not isinstance(data.get('password'), str) or not 8 <= len(data['password']) <= 200:
-                            raise ValueError('The password needs at least 8 characters.')
-                        stored[name] = generate_password_hash(data['password'])
-                    _store(USERS, stored)
-                # Signed-in browsers of that account have to sign in again.
-                if hasattr(sessions, 'forget_user'):
-                    sessions.forget_user(name, request.sid)
-                else:
-                    for key, value in list(sessions.items()):
-                        if value['username'] == name and key != request.sid:
-                            sessions.pop(key, None)
+                        if adopt:
+                            old = user
+                            stored = dict(id=user, password='', shared=profiles.uses_host(user))
+                        row = dict(stored) if isinstance(stored, dict) else dict(id=user, password=stored)
+                        if action == 'password':
+                            new_password = data.get('password')
+                            if not valid_password(new_password):
+                                raise ValueError('Use a password of 8 to 200 characters.')
+                            row.update(password=generate_password_hash(new_password), generation=secrets.token_hex(16))
+                            accounts[old] = row
+                            _store(USERS, accounts)
+                            request.user.update(generation=row['generation'], account=user, external=False)
+                            if adopt:
+                                import sync
+                                sync.forget_signin(user)
+                            sessions.forget_user(user, request.sid)
+                            if request.sid in sessions:
+                                sessions.remember(request.sid)
+                        else:
+                            new = data.get('username')
+                            validate(new, rename=True)
+                            collision = find_name(new, accounts)
+                            legacy = find_name(new, profiles.state().get('admins', []))
+                            if ((collision is not None and collision != old) or find_name(new, pending(accounts))
+                                    or legacy is not None and legacy != user):
+                                raise ValueError('That username is unavailable.')
+                            if adopt:
+                                row['password'] = generate_password_hash(current)
+                                accounts[old] = row
+                            _store(USERS, {new if n == old else n: row if n == old else v for n, v in accounts.items()})
             elif action != 'load':
                 abort(400)
-            # Other profiles see who there is, not how the server is set up.
-            settings = public() if host else dict(public(), sab_url='', abs_url='', download_dir='', abs_library='',
-                                                  sab_key_set=False, abs_key_set=False)
-            return jsonify(settings=settings, users=sorted(users()), me=user, host=host,
-                           profiles=[dict(name=n, host=profiles.is_host(n), shared=profiles.uses_host(n))
-                                     for n in sorted(users())])
+            return jsonify(snapshot(user, host))
         except ValueError as error:
             return jsonify(error=str(error)), 400
         except OSError as error:
             print('server', type(error).__name__, error, flush=True)
-            return jsonify(error='The server cannot write to /settings. Check the volume permissions.'), 400
+            return jsonify(error='The server cannot write to /settings. Check the volume permissions.'), 503

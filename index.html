@@ -355,13 +355,13 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 </section></dialog>
 <dialog id="activityDialog" aria-label="Activity"><div class="top"><h2>Activity</h2><button class="btn" data-close="activityDialog" aria-label="Close activity">×</button></div><p class="small" id="jobSummary">Downloads and imports update automatically.</p><div id="jobs" class="activity"></div></dialog>
 <div class="overlay" id="overlay"><form class="login" id="loginForm"><div class="brand">AIOBooks</div><h2>Sign in</h2><p class="small" id="loginHint">Sign in to your library.</p>
-<div id="loginProfiles" aria-label="Remembered profiles"></div>
+<button type="button" class="btn ghost" id="loginMode">Register</button>
 <div class="loginFields">
 <label id="serverRow">Server<input id="loginServer" type="url" autocomplete="url" inputmode="url"></label>
 <label id="setupRow" hidden>Setup code<input id="setupCode" autocomplete="off"></label>
 <label id="usernameRow">Username<input id="username" autocomplete="username" required></label>
 <label id="passwordRow">Password<input id="password" type="password" autocomplete="current-password" enterkeyhint="done" required></label>
-</div><div class="error" id="loginError" role="alert"></div><button class="btn primary" id="loginButton">Sign in</button><button type="button" class="btn" id="leaveLogin" hidden>Back to downloads</button></form></div>
+</div><div class="error" id="loginError" role="status"></div><button class="btn primary" id="loginButton">Sign in</button><button type="button" class="btn" id="leaveLogin" hidden>Back to downloads</button></form></div>
 <script>
 const $=id=>document.getElementById(id);
 function glyph(name){
@@ -387,7 +387,7 @@ function showSignIn(){
  if(!navigator.onLine)return;
  ++authRevision;
  if($('user').textContent)window.dispatchEvent(new Event('mediaLogout'));
- $('user').textContent='';
+ $('user').textContent='';window.activeProfileKey='';
  for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=true;
  document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
  $('overlay').classList.remove('hidden')
@@ -397,12 +397,12 @@ async function api(path,data={}){
  const session=authRevision;
  let response;
  try{response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})}
- catch(error){if($('user').textContent&&!['/login','/setup'].includes(path))offlineTitles.disconnect();throw error}
+ catch(error){if($('user').textContent&&!['/login','/setup','/register'].includes(path))offlineTitles.disconnect();throw error}
  const result=await response.json().catch(()=>({error:'Invalid server response'}));
  if(session!==authRevision)throw Error('The active profile changed.');
- if(response.status===401&&!['/login','/setup'].includes(path)){
+ if(response.status===401&&!['/login','/setup','/register'].includes(path)){
    if('setup' in result)window.setupMode?.(result.setup);
-   if($('user').textContent)offlineTitles.lock()||showSignIn()
+   if($('user').textContent)showSignIn()
  }
  if(!response.ok||result.error){const error=Error(result.error||'Request failed');error.status=response.status;error.exists=result.exists===true;throw error}
  return result
@@ -986,7 +986,7 @@ function ask(title,message,ok,cancel='Cancel'){
    document.body.append(box);box.showModal()
  })
 }
-const notify=message=>ask('Something went wrong',message,'OK','');
+const notify=(message,title='Something went wrong')=>ask(title,message,'OK','');
 {
  const closable=['detailDialog','editBook','collection','activityDialog','drawer','prefsDialog','randomPicker'];
  const beside=e=>{
@@ -1108,7 +1108,7 @@ function coverZoom(el,origin){
 let detailTrail=[];
 $('detailBack').onclick=()=>{const book=detailTrail.pop();if(book)openDetail(book,null,null,true)};
 dialog.addEventListener('close',()=>{if(!dialog.open){++opening;++sourceRevision;detailTrail=[]}});
-async function openDetail(b,origin,cover,back=false){
+async function openDetail(b,origin,cover,back=false,chapter=''){
  const rev=++opening,panel=$('detailPanel');
  if(!dialog.open)detailTrail=[];
  else if(!back&&current&&current.id!==b.id)detailTrail.push(current);
@@ -1121,7 +1121,7 @@ async function openDetail(b,origin,cover,back=false){
  $('chapterSection').hidden=b.kind!=='manga';
  $('sourceLang').value=localStorage.getItem('sourceLanguage')||'';
  selectedChapters='';
- if(b.kind==='manga')setupChapters(b);
+ if(b.kind==='manga'){setupChapters(b);selectedChapters=chapter}
  findSources();
  if(b.kind==='manga')browseChapters();
  const enriched=await prepareDetail(b);
@@ -1668,30 +1668,37 @@ const running=(d.jobs||[]).filter(j=>j.active).length;$('jobSummary').textConten
  if(revision===jobsRevision&&$('activityDialog').open){previous='';emptyState($('jobs'),e.message,'Retry',refreshJobs)}
 }}
 $('activityBtn').onclick=()=>{refreshJobs();$('activityDialog').showModal()};
-function signedIn(j,offline=false){++authRevision;for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=false;if(!offline)rememberProfile(j.username);detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('badge').textContent=(j.username||'').slice(0,1);$('overlay').classList.add('hidden');$('loginError').textContent='';$('leaveLogin').hidden=true;offlineTitles.start(j.username,offline);if(offline==='session')offlineTitles.lock();profilePrefs.start(j.username);window.startSavedBooks?.();
+function accountBadge(count=0){
+ const settings=$('prefsBtn');
+ let badge=settings.querySelector('.pendingBadge');
+ if(!badge){badge=text('span','','pendingBadge');badge.setAttribute('aria-hidden','true');settings.append(badge)}
+ badge.hidden=!count;badge.textContent=count||'';
+ settings.setAttribute('aria-label',count?'Settings · '+count+' registrations pending':'Settings');
+ const hint=document.querySelector('#prefsDialog [data-page="account"] small');
+ if(hint)hint.textContent=count?count+' registrations pending':'Username, password and server';
+}
+function signedIn(j,offline=false){++authRevision;window.activeProfileKey=j.profileKey||j.username;accountBadge(j.pendingCount);for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=false;detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('badge').textContent=(j.username||'').slice(0,1);$('overlay').classList.add('hidden');$('loginError').textContent='';$('leaveLogin').hidden=true;offlineTitles.start(window.activeProfileKey,offline,j.username);profilePrefs.start(window.activeProfileKey);window.startSavedBooks?.();
  if(!offline)bookmarks.sync().catch(()=>{});window.mediaHome?.(offline);if(offline)return;
  refreshJobs();setTimeout(()=>{if($('overlay').classList.contains('hidden'))for(let category of searchKinds)cachedShelves(category).catch(()=>{})},1200)}
-let firstRun=false;
-window.setupMode=on=>{firstRun=on;$('setupRow').hidden=!on;$('setupCode').required=on;$('loginForm').querySelector('h2').textContent=on?'Create your account':'Sign in';$('loginButton').textContent=on?'Create account':'Sign in';$('loginHint').textContent=on?'First start: enter the setup code from the server log and choose a password of at least 8 characters.':'Sign in to your library.'};
+let firstRun=false,registering=false;
+function paintLogin(){
+ const title=firstRun?'Create your account':registering?'Register':'Sign in';
+ $('setupRow').hidden=!firstRun;$('setupCode').required=firstRun;
+ $('serverRow').hidden=registering;
+ $('loginMode').hidden=firstRun;
+ $('loginMode').textContent=registering?'Sign in':'Register';
+ $('loginForm').querySelector('h2').textContent=title;
+ $('loginButton').textContent=firstRun?'Create account':title;
+ $('password').autocomplete=firstRun||registering?'new-password':'current-password';
+ $('password').minLength=firstRun||registering?8:0;
+ $('loginHint').textContent=firstRun?'Enter the setup code from the server log and choose a password.':
+   registering?'Choose a username and password. The host will review your request.':'Sign in to your library.';
+}
+window.setupMode=on=>{firstRun=on;if(on)registering=false;paintLogin()};
+$('loginMode').onclick=()=>{registering=!registering;$('loginError').textContent='';$('password').value='';paintLogin();$('username').focus()};
 $('loginServer').value=location.origin;
 for(const [id,name] of [['serverRow','server'],['setupRow','lock'],['usernameRow','user'],['passwordRow','lock']])$(id).prepend(glyph(name));
-function rememberedProfiles(){
- try{return JSON.parse(localStorage.getItem('aio.loginProfiles'))?.filter(name=>typeof name==='string').slice(0,8)||[]}
- catch{return []}
-}
-function rememberProfile(name){
- if(!name)return;
- try{localStorage.setItem('aio.loginProfiles',JSON.stringify([name,...rememberedProfiles().filter(p=>p!==name)].slice(0,8)))}catch{}
- paintLoginProfiles()
-}
-function paintLoginProfiles(){
- $('loginProfiles').replaceChildren(...rememberedProfiles().map(name=>{
-   const button=text('button','','loginProfile');
-   button.type='button';button.append(text('span',name.slice(0,1),'badge'),text('span',name));
-   button.onclick=()=>{$('username').value=name;$('password').focus()};return button
- }))
-}
-paintLoginProfiles();
+paintLogin();
 $('loginServer').onchange=()=>{
  const server=$('loginServer');
  if(!server.value||!server.checkValidity())return;
@@ -1704,12 +1711,25 @@ $('loginForm').onsubmit=async e=>{
  e.preventDefault();const button=$('loginButton');
  if(button.disabled)return;
  button.disabled=true;$('loginError').textContent='';
- try{signedIn(await api(firstRun?'/setup':'/login',{code:$('setupCode').value,username:$('username').value,password:$('password').value}));localStorage.removeItem('aio.pendingSignOut');window.setupMode(false);$('password').value=''}
- catch(error){$('loginError').textContent=error.message}
+ const credentials={username:$('username').value,password:$('password').value};
+ try{
+   if(registering){
+     await api('/register',credentials);
+     registering=false;paintLogin();
+     $('loginError').classList.remove('error');
+     $('loginError').textContent='If your registration can be accepted, the host will review it. Sign in after approval.';
+   }else{
+     signedIn(await api(firstRun?'/setup':'/login',firstRun?{...credentials,code:$('setupCode').value}:credentials));
+     localStorage.removeItem('aio.pendingSignOut');window.setupMode(false);
+   }
+   $('password').value='';
+ }catch(error){$('loginError').classList.add('error');$('loginError').textContent=error.message}
  finally{button.disabled=false}
 };
 const openProfiles=async()=>{let d;try{d=await api('/session')}catch(e){if(!navigator.onLine||offlineTitles.locked()){const name=$('user').textContent;d={username:name,profiles:[{name,signedIn:true}]}}else return notify(e.message)}
  const list=$('profileList'),form=$('profileForm');form.hidden=true;list.replaceChildren();
+ $('profileDialog').querySelector('h2').textContent=d.host?'Profiles':'Account';
+ if(!d.host)list.append(text('p',d.username));
  for(const p of d.profiles){const b=text('button','','btn'),current=p.name===d.username;b.type='button';b.append(text('span',p.name.slice(0,1),'badge'),text('span',p.name),text('span',current?'✓':p.signedIn?'':'Password needed','check small'));
   b.onclick=async()=>{if(current)return $('profileDialog').close();
    if(p.signedIn){try{await api('/switch',{username:p.name});return location.reload()}catch(e){}}
@@ -1717,7 +1737,7 @@ const openProfiles=async()=>{let d;try{d=await api('/session')}catch(e){if(!navi
   list.append(b)}
  $('profileDialog').showModal()};
 $('profileBtn').onclick=openProfiles;
-addEventListener('focus',async()=>{const shown=$('user').textContent;if(!shown)return;try{const d=await api('/session');if($('user').textContent===shown&&d.username!==shown)location.reload()}catch(e){}});
+addEventListener('focus',async()=>{const shown=$('user').textContent;if(!shown)return;try{const d=await api('/session');if($('user').textContent===shown&&d.username!==shown)location.reload();else accountBadge(d.pendingCount)}catch(e){}});
 $('logout').onclick=async()=>{
  if(!$('user').textContent)return;
  if(navigator.onLine){
@@ -1725,7 +1745,7 @@ $('logout').onclick=async()=>{
    catch(error){if(error.status!==401)localStorage.setItem('aio.pendingSignOut','1')}
  }else localStorage.setItem('aio.pendingSignOut','1');
  offlineTitles.signOut();
- dispatchEvent(new Event('mediaLogout'));$('user').textContent='';$('badge').textContent='';
+ dispatchEvent(new Event('mediaLogout'));$('user').textContent='';window.activeProfileKey='';$('badge').textContent='';accountBadge();
  if(navigator.onLine)showSignIn();else location.reload()
 };
 </script>
@@ -1875,12 +1895,13 @@ async function loadConfig(){
  for(let warning of config.warnings)box.append(text('p',warning,'error'));
  box.append(text('h3','Download servers · '+config.active.length));
  if(!config.active.length)box.append(text('p','Configure a TLS server for Usenet downloads.','small'));
- config.active.forEach((s,i)=>row({...s,type:'server',id:s.name,label:s.host},(s.shared?'From the host · ':'')+(i?'Backup '+i:'Primary')+' · TLS '+s.port+' · '+s.connections+' Connections'));
+ config.active.forEach((s,i)=>row({...s,type:'server',id:s.name,label:s.host||s.name},s.shared?'From the host':
+   (i?'Backup '+i:'Primary')+' · TLS '+s.port+' · '+s.connections+' Connections',s.shared?null:'remove-server'));
  box.append(text('h3','Indexer'));
- config.builtins.filter(b=>!config.sources.some(s=>new URL(s.url).hostname===b.host)).forEach(b=>row({...b,id:'prowlarr-'+b.id,type:'indexer',label:b.name,shared:!config.host},config.host?'Prowlarr':'From the host · Prowlarr'));
- config.sources.forEach(x=>row({...x,label:x.name},({hydra:'NZBHydra2',prowlarr:'Prowlarr',indexer:'Newznab'})[x.type]+' · '+new URL(x.url).host+(x.shared?' · From the host':''),x.shared?null:'remove'));
- box.append(text('h3','Cloud'));row({id:'torbox',type:'torbox',label:'TorBox'},config.custom?'Your key':config.host?'Server key':config.shared?'Host’s key, if set':'Not set up',config.custom?'reset':null);
- $('connectionsHint').textContent=config.host?'Your connections. Profiles that may use them are set under Settings → Server.':config.shared?'You can use the host’s connections and add your own.':'Add your own Usenet server and indexers.';
+ config.builtins.filter(b=>!config.sources.some(s=>s.url&&new URL(s.url).hostname===b.host)).forEach(b=>row({...b,id:'prowlarr-'+b.id,type:'indexer',label:b.name,shared:!config.host},config.host?'Prowlarr':'From the host · Prowlarr'));
+ config.sources.forEach(x=>row({...x,label:x.name},({hydra:'NZBHydra2',prowlarr:'Prowlarr',indexer:'Newznab'})[x.type]+(x.shared?' · From the host':' · '+new URL(x.url).host),x.shared?null:'remove'));
+ box.append(text('h3','Cloud'));row({id:'torbox',type:'torbox',label:'TorBox'},config.custom?'Your key':config.host?'Server key':'Not set up',config.custom?'reset':null);
+ $('connectionsHint').textContent=config.host?'Your connections. Profiles that may use them are set under Settings → Account and server.':config.shared?'You can use the host’s connections and add your own.':'Add your own Usenet server and indexers.';
  $('priority').replaceChildren();for(let i=0;i<=ownServers();i++)$('priority').add(new Option(i?'Backup '+i:'Primary',i));presets()
 }
 $('settings').onclick=async()=>{let drawer=$('drawer');drawer.showModal();manageSources('list');$('active').replaceChildren(text('div','Loading connections …','small'));$('connection').hidden=true;
@@ -1988,7 +2009,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 <aside id="readSettings" hidden aria-label="Reader settings"><button type="button" class="sheetGrabber" id="readerSettingsHandle" aria-label="Close reader settings"></button>
  <div class="sideHead"><h3>Settings</h3><button type="button" class="mIcon" id="readSettingsClose" data-symbol="close" aria-label="Close settings"></button></div>
  <div class="sideBody">
-  <div class="setGroup" id="readerDownloadActions"></div>
+  <div class="setGroup" id="readerDownloadActions"></div><button class="btn" type="button" id="chapterCoverPage" hidden>Use this page as chapter cover</button>
   <h4>Page</h4>
   <div class="setGroup">
   <label class="setRow inline" id="panelSetting"><span class="setLabel">Panel by panel</span><input id="guidedToggle" type="checkbox" role="switch"></label>
@@ -2027,8 +2048,9 @@ async function boot(){
  }
  try{signedIn(await api('/session'))}
  catch(error){
-   const name=offlineTitles.initialOwner();
-   if(name){offlineTitles.start(name,true);if(!navigator.onLine||error.status!==401||offlineTitles.lock())return signedIn({username:name},error.status===401?'session':true);offlineTitles.signOut()}
+   const key=offlineTitles.initialOwner();
+   if(key&&error.status!==401)return signedIn({profileKey:key,username:offlineTitles.displayName(key)},true);
+   if(key)offlineTitles.signOut();
    $('overlay').classList.remove('hidden');
    if(!navigator.onLine||!error.status){$('loginForm').querySelector('h2').textContent='Server unavailable';$('loginHint').textContent='Connect to the server to open your library.';document.body.classList.add('offlineLogin')}
  }

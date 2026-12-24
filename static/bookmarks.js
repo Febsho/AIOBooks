@@ -1,7 +1,7 @@
 // Bookmarks with notes. Kept on this device, so they work offline, and synced for each profile.
 window.bookmarks=(()=>{
  let rows={},owner='',timer=0,running=null;
- const user=()=>document.getElementById('user').textContent;
+ const user=()=>window.activeProfileKey||'';
  const key=()=>'aio.bookmarks.'+owner;
  function load(){
    if(owner===user())return;

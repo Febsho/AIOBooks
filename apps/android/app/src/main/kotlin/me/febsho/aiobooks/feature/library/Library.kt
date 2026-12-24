@@ -48,6 +48,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
     var deleting by remember { mutableStateOf<LibraryItem?>(null) }
     var versions by remember { mutableStateOf<LibraryItem?>(null) }
     var collection by remember { mutableStateOf<LibraryItem?>(null) }
+    var covers by remember { mutableStateOf<LibraryItem?>(null) }
     var bookmark by remember { mutableStateOf<LibraryItem?>(null) }
     /** Stops anything that could write over the new state first. A null mark resets the progress. */
     fun change(item: LibraryItem, mark: Position?) {
@@ -68,12 +69,33 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         (kind == null || item.kind == kind) && (!(downloaded || model.offline) || model.local(item.id) != null)
     }
     val term = searchText(query)
-    val matchingWorks = if (term.isEmpty()) emptySet() else available.filter {
+    val availableById = available.associateBy { it.id }
+    val chapterIDs = model.mangaFolders.flatMapTo(hashSetOf()) { it.chapters }
+    val series = model.mangaFolders.mapNotNull { folder ->
+        val chapters = folder.chapters.mapNotNull(availableById::get)
+        if (chapters.isEmpty() || term.isNotEmpty() &&
+            term !in searchText("${folder.title} ${folder.author}") && chapters.none {
+                term in searchText("${it.title} ${it.author} ${it.folder}")
+            }) null else folder.id to chapters
+    }.toMap()
+    val seriesTiles = model.mangaFolders.filter { it.id in series }.map { folder ->
+        val chapters = series.getValue(folder.id)
+        LibraryItem(id = folder.id, title = folder.title, author = folder.author, kind = BookKind.manga,
+            cover = folder.cover, added = chapters.maxOf { it.added },
+            facets = chapters.first().facets + ("series" to folder.title))
+    }
+    val standalone = available.filterNot { it.id in chapterIDs }
+    val matchingWorks = if (term.isEmpty()) emptySet() else standalone.filter {
         term in searchText("${it.title} ${it.author} ${it.folder}")
     }.mapTo(mutableSetOf(), model.works::key)
-    val matches = model.works.collapse(available).filter { term.isEmpty() || model.works.key(it) in matchingWorks }
+    val matches = model.works.collapse(standalone).filter {
+        term.isEmpty() || model.works.key(it) in matchingWorks
+    } + seriesTiles
+    val seriesPositions = series.mapNotNull { (id, chapters) ->
+        chapters.mapNotNull(::position).maxByOrNull { it.at }?.let { id to it }
+    }.toMap()
     val facets = matches.map { libraryGroup(it, group) }.filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
-    val items = sortLibrary(matches.filter { facet !in facets || facet == libraryGroup(it, group) }, sort, model.positions)
+    val items = sortLibrary(matches.filter { facet !in facets || facet == libraryGroup(it, group) }, sort, model.positions + seriesPositions)
     fun actions(item: LibraryItem, source: String): List<BookAction> = listOf(
         BookAction(if (item.kind == BookKind.audio) "Play" else "Open",
             if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook) { model.open(item, source) },
@@ -83,6 +105,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         BookAction("Bookmarks", Icons.Default.Bookmark) { bookmark = item },
         model.finishAction(item),
     ) + model.downloadActions(item) + listOfNotNull(
+        BookAction("Choose cover", Icons.Default.Image, enabled = !model.offline) { covers = item },
         BookAction("Edit metadata", Icons.Default.Edit, enabled = !model.offline) { model.router.push(Route.editor(item.id)) },
         BookAction("Reset progress", Icons.Default.Replay) { change(item, null) }.takeIf { position(item) != null },
         BookAction(if (model.works.versions(item).size > 1) "Delete this version" else "Delete from library",
@@ -112,6 +135,33 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         previousFilter = "$kindCode/$downloaded"
     }
     val window = LocalBookWindow.current
+    val folders = model.mangaFolders.associateBy { it.id }
+    val resume = items.asSequence().flatMap { item ->
+        series[item.id]?.sortedByDescending { position(it)?.at ?: 0 }?.asSequence() ?: sequenceOf(item)
+    }.firstOrNull { (position(it)?.done ?: 1.0) < .95 }
+    val showResume = query.isBlank() && sort == "recent" && resume != null
+    @Composable fun continueCard(item: LibraryItem, modifier: Modifier) {
+        GlassSurface(modifier, RoundedCornerShape(22.dp)) {
+            val source = "resume/${item.id}"
+            Row(Modifier.fillMaxWidth().clickable { model.open(item, source) }.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(68.dp), source,
+                    chapter = item.takeIf { it.chapter != null }, fallback = folders[item.chapter?.id]?.cover.orEmpty())
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (item.kind == BookKind.audio) "Continue listening" else "Continue reading",
+                        style = Theme.caption, color = LocalAccent.current)
+                    Text(item.title, style = Theme.bookCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Secondary((if (item.files.size > 1) "Part ${(position(item)?.file ?: 0) + 1} · " else "") +
+                        "${((position(item)?.done ?: 0.0) * 100).toInt()} %")
+                }
+            }
+        }
+    }
+    @Composable fun tile(item: LibraryItem, source: String, modifier: Modifier = Modifier, list: Boolean = false) {
+        val folder = folders[item.id]
+        if (folder == null) LibraryCard(model, item, source, actions(item, source), position(item), modifier, list)
+        else SeriesFolderTile(model, folder, series[item.id].orEmpty(), source, modifier, list)
+    }
     LivingCanvas {
         val service = tracker
         if (service != null) TrackerList(model, service, query, insets,
@@ -122,8 +172,9 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
             }
         }
         else PullToRefreshBox(model.loadingLibrary, { model.scope.launch { model.refreshLibrary() } },
-            Modifier.align(Alignment.TopCenter).adaptiveWidth(if (view == "list") FormWidth else GalleryWidth).fillMaxSize()) {
-        LazyVerticalGrid(if (view != "grid") GridCells.Fixed(1) else GridCells.Adaptive(when (model.theme.prefs.covers) {
+            Modifier.align(Alignment.TopCenter).adaptiveWidth(GalleryWidth).fillMaxSize()) {
+        LazyVerticalGrid(if (view == "list" && window.wide) GridCells.Adaptive(300.dp)
+            else if (view != "grid") GridCells.Fixed(1) else GridCells.Adaptive(when (model.theme.prefs.covers) {
             "small" -> 110.dp
             "large" -> 170.dp
             else -> 145.dp
@@ -131,8 +182,18 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
             horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SearchField(query, { query = it }, "Find a title or author")
-                    filterChips()
+                    if (showResume && resume != null && window.wide) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SearchField(query, { query = it }, "Find a title or author")
+                                filterChips()
+                            }
+                            continueCard(resume, Modifier.weight(.85f))
+                        }
+                    } else {
+                        SearchField(query, { query = it }, "Find a title or author")
+                        filterChips()
+                    }
                     val views = listOf("grid", "list", "shelves")
                     val sorts = listOf("recent" to "Recently opened", "added" to "Recently added", "title" to "Title",
                         "author" to "Author", "progress" to "Progress")
@@ -152,21 +213,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                         facets.indexOf(facet) + 1) { facet = if (it == 0) "" else facets[it - 1] }
                     if (model.offline) Secondary("Offline. Showing downloaded titles.")
                     model.libraryError?.let { Secondary(it) }
-                    val resume = items.firstOrNull { (position(it)?.done ?: 1.0) < .95 }
-                    if (query.isBlank() && sort == "recent" && resume != null) GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
-                        val source = "resume/${resume.id}"
-                        Row(Modifier.fillMaxWidth().clickable { model.open(resume, source) }.padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            model.Cover(resume.cover, resume.title, resume.author, resume.kind, Modifier.width(68.dp), source)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(if (resume.kind == BookKind.audio) "Continue listening" else "Continue reading",
-                                    style = Theme.caption, color = LocalAccent.current)
-                                Text(resume.title, style = Theme.bookCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Secondary((if (resume.files.size > 1) "Part ${(position(resume)?.file ?: 0) + 1} · " else "") +
-                                    "${((position(resume)?.done ?: 0.0) * 100).toInt()} %")
-                            }
-                        }
-                    }
+                    if (showResume && resume != null && !window.wide) continueCard(resume, Modifier.fillMaxWidth())
                 }
             }
             if (kind == null && !downloaded && query.isBlank()) item("collections", span = { GridItemSpan(maxLineSpan) }) {
@@ -188,13 +235,12 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                     item("shelf/$name") {
                         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             ShelfHeading(name, { model.router.push(Route.Page(name) { padding ->
-                                ShelfGrid(model, books.map(::libraryRow), padding, "library/$name", libraryBacked = true, downloadedOnly = downloaded)
+                                ShelfGrid(model, books.map(::libraryRow), padding, "library/$name", libraryBacked = true, downloadedOnly = downloaded, series = folders)
                             }) })
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(books, key = { it.id }) { item ->
                                     val source = "library/shelf/${item.id}"
-                                    LibraryCard(model, item, source, actions(item, source), position(item),
-                                        Modifier.width(window.coverSize(122.dp)))
+                                    tile(item, source, Modifier.width(window.coverSize(122.dp)))
                                 }
                             }
                         }
@@ -205,18 +251,19 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                 sections.forEach { (name, books) ->
                     if (name.isNotBlank()) item("group/$name", span = { GridItemSpan(maxLineSpan) }) {
                         ShelfHeading(name, { model.router.push(Route.Page(name) { padding ->
-                            ShelfGrid(model, books.map(::libraryRow), padding, "library/$name", libraryBacked = true, downloadedOnly = downloaded)
+                            ShelfGrid(model, books.map(::libraryRow), padding, "library/$name", libraryBacked = true, downloadedOnly = downloaded, series = folders)
                         }) })
                     }
                     items(books, key = { it.id }) { item ->
                         val source = "library/${item.id}"
-                        LibraryCard(model, item, source, actions(item, source), position(item), list = view == "list")
+                        tile(item, source, list = view == "list")
                     }
                 }
             }
         }
         }
     }
+    covers?.let { CoverChoices(model, it.id, it.title, it.author, it.kind, it.cover) { covers = null } }
     versions?.let { VersionsSheet(model, it) { versions = null } }
     collection?.let { CollectionPicker(model, it) { collection = null } }
     bookmark?.let { item ->
@@ -238,6 +285,31 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
                     } catch (e: Exception) { model.report(e) }
                 }
             }), { deleting = null })
+    }
+}
+
+@Composable
+internal fun SeriesFolderTile(model: AppModel, folder: MangaSeries, chapters: List<LibraryItem>, source: String,
+                              modifier: Modifier = Modifier, list: Boolean = false) {
+    val open = { model.router.push(Route.mangaSeries(folder)) }
+    val first = orderedChapters(chapters).firstOrNull()
+    val count = "${chapters.size} ${if (chapters.size == 1) "chapter" else "chapters"}"
+    @Composable fun artwork(frame: Modifier) {
+        model.Cover(folder.cover, folder.title, folder.author, BookKind.manga, frame, source,
+            ratio = .70f, pixelLimit = 520, fallback = first?.cover.orEmpty(), chapter = first)
+    }
+    @Composable fun label() {
+        Text(folder.title, style = Theme.bookCaption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Secondary(folder.author, lines = 1)
+        Text(count, style = Theme.caption, color = LocalAccent.current)
+    }
+    if (list) Row(modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        artwork(Modifier.width(58.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { label() }
+    } else Column(modifier.clickable(onClick = open), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        artwork(Modifier.fillMaxWidth())
+        label()
     }
 }
 

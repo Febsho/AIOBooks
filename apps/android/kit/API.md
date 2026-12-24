@@ -17,8 +17,11 @@ AIOBooksClient(server: ServerAddress, store: SessionStore = MemorySessionStore()
 val server: ServerAddress
 val username: String?
 val storedUsername: String?
+val profileKey: String?
+val storedProfileKey: String?
 val expirations: Flow<Unit>
-suspend fun login(username: String, password: String): UserSession
+suspend fun register(username: String, password: String): Registration
+suspend fun login(username: String, password: String, expectedProfile: String? = null): UserSession
 suspend fun validateSession(): UserSession
 suspend fun logout()
 fun resourceRequest(path: String, range: String? = null, ifNoneMatch: String? = null, ifModifiedSince: String? = null): Request
@@ -26,7 +29,7 @@ suspend fun resource(path: String, range: String? = null, ifNoneMatch: String? =
 suspend fun downloadResource(path: String, to: File, progress: ((Double) -> Unit)? = null): Response
 ```
 
-Implement a thread-safe Keystore-backed store in the app. Treat the key as opaque. Login saves under `origin + "\n" + username`. Pass the profile to reopen it. The constructor migrates legacy origin-only records for their owner. `storedUsername` can survive cookie expiry for offline use. Collect expirations from one consumer. Keep synchronous file and store work off the UI thread.
+Implement a thread-safe Keystore-backed store in the app. Treat the key as opaque. Login saves under `origin + "\n" + profileKey`. Pass the stable profile key to reopen it. Older servers use the username as the key. Use the same key for the account arguments in progress, bookmarks, and activity. The constructor migrates legacy origin-only records for their owner. `storedUsername` can survive cookie expiry for offline use. Collect expirations from one consumer. Keep synchronous file and store work off the UI thread.
 
 `ResourceResponse(data: ByteArray, response: okhttp3.Response)` contains bytes and closed response metadata. Read `response.code` and `response.header(name)`. Keep redirects disabled when using authenticated requests with a separate transport. Transport exceptions include `IOException`. Check `Throwable.isConnectivityFailure`. Handle `ClientError.unauthorized(message)`, `http(status, message)`, `sessionChanged`, `invalidServerURL`, `invalidResourceURL`, `invalidResponse`, `invalidSessionCookie`, `previewTimedOut`, and `bodyTooLarge`.
 
@@ -37,7 +40,7 @@ All suspend except `mediaRequest`. Nullable endpoint parameters default to null.
 ```text
 ReaderOptions(inline: Boolean = true, width: Int?, layout: String?, ocr: Boolean = false, language: String?)
 ReleaseSelection(id: String, catalogID: String?, language: String?, book: JSONObject?)
-ServerAccounts(users: List<String>, me: String)
+ServerAccounts(users: List<String>, me: String, host: Boolean, profiles: List<ServerProfile>, pending: List<PendingRegistration>)
 coverPreview(key: Int, attempts: Int = 18): ResourceResponse
 pollJobs(every: Duration = 2.seconds, receive: suspend (JobsResponse) -> Unit): Unit
 homePage(): ResourceResponse
@@ -88,6 +91,10 @@ removeConnection(id: String): Success
 configureConnection(action: ConnectionAction, type: ConnectionType, id: String?, key: String?, name: String?, url: String?, host: String?, username: String?, port: Int?, priority: Int?, connections: Int?): Success
 pullProgress(itemID: String?, account: String?): ProgressPull
 accounts(): ServerAccounts
+renameAccount(username: String, current: String): ServerAccounts
+changePassword(current: String, password: String): ServerAccounts
+reviewRegistration(username: String, approve: Boolean): ServerAccounts
+shareConnections(username: String, shared: Boolean): ServerAccounts
 addAccount(username: String, password: String): ServerAccounts
 ```
 

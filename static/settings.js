@@ -1,10 +1,10 @@
 // Preferences of this device, and the reading trackers of the signed-in account.
 (()=>{
 const by=id=>document.getElementById(id);
-const DEFAULTS={accent:'',theme:'graphite',motion:'full',start:'Overview',covers:'medium',shortTitles:true,
+const DEFAULTS={accent:'',theme:'ambient',themeChosen:false,motion:'full',start:'Overview',covers:'medium',shortTitles:true,
  homeStats:true,homeGoal:true,homeRecent:true,homeWishlist:true,discoveryKind:'audio',hideOwned:false,
  skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium'};
-const VALUES={theme:['graphite','black','midnight','forest','plum'],motion:['full','reduced'],
+const VALUES={theme:['ambient','graphite','black','midnight','forest','plum'],motion:['full','reduced'],
  start:['Overview','My Library','Discovery','Statistics'],covers:['small','medium','large'],
  discoveryKind:['audio','ebook','comic','manga'],skip:['10','15','30','45'],
  speed:['0.8','1','1.15','1.25','1.5','1.75','2'],rewind:['0','5','10','30'],
@@ -16,7 +16,9 @@ for(const [key,fallback] of Object.entries(DEFAULTS)){
  if(VALUES[key]?.includes(value)||typeof fallback==='boolean'&&typeof value==='boolean'||
     key==='accent'&&typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value))prefs[key]=value
 }
-const THEMES={graphite:['Graphite','#0e0e11'],black:['Black','#000000'],midnight:['Midnight','#0a0f1f'],forest:['Forest','#0a1411'],plum:['Plum','#150d18']};
+// Every setting was saved along with the old default, so a saved Graphite is not a choice.
+if(!prefs.themeChosen&&prefs.theme==='graphite')prefs.theme='ambient';
+const THEMES={ambient:['Ambient','#0e0e11'],graphite:['Graphite','#0e0e11'],black:['Black','#000000'],midnight:['Midnight','#0a0f1f'],forest:['Forest','#0a1411'],plum:['Plum','#150d18']};
 const ACCENTS={'':'Automatic',"#f7bd83":'Peach','#ffd365':'Gold','#94dfce':'Mint','#8ab8ff':'Blue','#c6a4ff':'Lilac','#ff9bb3':'Rose','#ff8f70':'Coral','#a8e06c':'Lime'};
 function apply(){
  const root=document.documentElement,theme=THEMES[prefs.theme]||THEMES.graphite;
@@ -27,10 +29,11 @@ function apply(){
  if(/^#[0-9a-f]{6}$/i.test(prefs.accent))document.body.style.setProperty('--accent',prefs.accent);
  else{document.body.style.removeProperty('--accent');window.restoreAutomaticAccent?.()}
  root.classList.toggle('calm',prefs.motion==='reduced');
- window.applyPlayerPrefs?.()
+ window.applyPlayerPrefs?.();window.refreshAmbient?.()
 }
 function set(key,value){
  prefs[key]=value;
+ if(key==='theme')prefs.themeChosen=true;
  try{localStorage.setItem('aio.prefs',JSON.stringify(prefs))}catch{}
  apply();
  if(['homeStats','homeGoal','homeRecent','homeWishlist'].includes(key))window.refreshDashboard?.();
@@ -82,7 +85,7 @@ function appearance(){
  const themes=text('div','','swatches themes'),accents=text('div','','swatches accents');
  const mark=(root,on)=>{for(const option of root.children)option.setAttribute('aria-pressed',String(on(option)))};
  for(const [key,[name,color]] of Object.entries(THEMES)){
-   const b=swatch(name,color);b.dataset.theme=key;
+   const b=swatch(name,key==='ambient'?'linear-gradient(135deg,#815366,#303557,#38685d)':color);b.dataset.theme=key;
    b.onclick=()=>{set('theme',key);mark(themes,option=>option===b)};themes.append(b)
  }
  mark(themes,option=>option.dataset.theme===prefs.theme);
@@ -326,9 +329,10 @@ const stacked=line=>{line.classList.add('stack');return line};
 function serverSettings(){
  const box=group('Server',text('p','Applies to everyone on this server.','prefLabel')),content=text('div');inside(box).append(content);
  const fill=()=>{
+   accountBadge(serverData.pendingCount);
    if(!serverData.host){
      box.querySelector('h3').textContent='Your account';box.querySelector('p').textContent='Your library, connections and progress are your own.';
-     const message=text('p','','prefLabel');content.replaceChildren(passwordForm(message,fill),message);return
+     const message=text('p','','prefLabel');content.replaceChildren(renameForm(message,fill),passwordForm(message,fill),message);return
    }
    const s=serverData.settings,form=text('form','','serverForm'),message=text('p','','prefLabel');
    const downloader=choose([['builtin','Built in'],['sabnzbd','SABnzbd']],s.downloader,()=>show());
@@ -354,11 +358,23 @@ function serverSettings(){
 }
 function sender(message,redraw){
  return async(data,done)=>{
-   try{serverData=await api('/server',data);redraw();notify(done)}catch(err){message.textContent=err.message}
+   try{
+     serverData=await api('/server',data);
+     if(data.action==='rename'){location.reload();return}
+     redraw();notify(done,'Account updated')
+   }catch(err){message.textContent=err.message}
  }
+}
+function renameForm(message,redraw){
+ const send=sender(message,redraw),form=text('form','','serverForm'),name=field('Username','text',serverData.me),pass=field('Current password','password');
+ name.required=pass.required=true;name.maxLength=64;pass.autocomplete='current-password';
+ form.append(name,pass,text('button','Change my username','primary'));
+ form.onsubmit=e=>{e.preventDefault();send({action:'rename',current:pass.value,username:name.value},'Username changed.')};
+ return form
 }
 function passwordForm(message,redraw){
  const send=sender(message,redraw),change=text('form','','serverForm'),old=field('Current password','password'),next=field('New password','password');
+ old.required=next.required=true;next.minLength=8;next.maxLength=200;old.autocomplete='current-password';next.autocomplete='new-password';
  change.append(old,next,text('button','Change my password','primary'));
  change.onsubmit=e=>{e.preventDefault();send({action:'password',current:old.value,password:next.value},'Password changed.')};
  return change
@@ -369,7 +385,16 @@ function toggle(checked,label,change){
 }
 function accounts(redraw){
  const box=text('div'),message=text('p','','prefLabel'),send=sender(message,redraw);
- box.append(text('p','Profiles','prefLabel'),text('p','Each profile has its own library, progress, trackers and connections.','prefLabel'));
+ const registrations=text('div');
+ registrations.append(text('h3','Pending registrations · '+serverData.pendingCount));
+ if(!serverData.pendingCount)registrations.append(text('p','No pending requests.','prefLabel'));
+ for(const entry of serverData.pending){
+   const line=text('div','','prefRow'),actions=text('div','','actions');
+   actions.append(button('Approve',()=>send({action:'approve',username:entry.name},'Registration approved.')),
+     button('Reject',()=>send({action:'reject',username:entry.name},'Registration rejected.'),'danger'));
+   line.append(text('strong',entry.name),actions);registrations.append(line)
+ }
+ box.append(registrations,text('p','Profiles','prefLabel'),text('p','Each profile has its own library, progress, trackers and connections.','prefLabel'));
  for(const profile of serverData.profiles){
    const name=profile.name,control=text('span');
    if(name===serverData.me)control.append('You');
@@ -383,11 +408,11 @@ function accounts(redraw){
    const line=text('div','','prefRow');line.append(text('span',name),control);box.append(line)
  }
  const add=text('form','','serverForm'),name=field('New profile name','text'),pass=field('Password (8+ characters)','password');
- const [shareLine,share]=toggle(true,'Uses my Usenet, indexers and sources');
+ const [shareLine,share]=toggle(false,'Uses my Usenet, indexers and sources');
  add.append(name,pass,shareLine,text('button','Add profile','primary'));
  add.onsubmit=e=>{e.preventDefault();send({action:'adduser',username:name.value,password:pass.value,share:share.checked},'Profile added.')};
  box.append(add);
- if(serverData.users.includes(serverData.me))box.append(passwordForm(message,redraw));
+ box.append(renameForm(message,redraw),passwordForm(message,redraw));
  box.append(message);return box
 }
 // How releases are shown, filtered and ordered, stored on the server for this account.
@@ -522,7 +547,7 @@ by('prefsBtn').onclick=()=>{listed=innerWidth<=700;const track=draw();dialog.sho
 const sent=new Map(),timers=new Map();
 window.trackProgress=(item,file,extra)=>{
  const user=by('user').textContent;
- if(!user||!item?.id)return;
+ if(!user||!item?.id||item.chapter)return;
  const done=Math.min(1,extra?.done||0),fileDone=!!extra?.fileDone;
  const state=user+':'+Math.floor(done*50)+':'+(fileDone?file:-1)+':'+(done>=.95);
  if(sent.get(item.id)===state)return;

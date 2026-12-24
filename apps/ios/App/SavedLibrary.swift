@@ -36,7 +36,7 @@ import UserNotifications
     updating = true
     defer { updating = false }
     do {
-      let response = try await model.client.saved(action, account: model.username)
+      let response = try await model.client.saved(action, account: model.profileKey)
       try Task.checkCancellation()
       guard model.active else { return false }
       state = response
@@ -172,7 +172,7 @@ import UserNotifications
     defer { checkingNews = false }
     defaults.set(now.timeIntervalSince1970, forKey: key)
     do {
-      let books = try await model.client.savedNews(account: model.username)
+      let books = try await model.client.savedNews(account: model.profileKey)
       try Task.checkCancellation()
       guard model.active else { return }
       news = books

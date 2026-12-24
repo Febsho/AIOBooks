@@ -421,13 +421,25 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     Page(insets, maxWidth = DetailWidth) {
         item("hero") {
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+            val wide = LocalBookWindow.current.wide
+            val facts: @Composable ColumnScope.() -> Unit = {
+                book.metadata.keys.sorted().forEach { key ->
+                    catalogText(book.metadata[key])?.let { value ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(key, Modifier.width(100.dp), color = Theme.secondary, fontSize = 14.sp)
+                            Text(value, Modifier.weight(1f), fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
             DetailColumns(Modifier.clip(shape)
                 .background(Brush.linearGradient(listOf(LocalAccent.current.copy(alpha = .3f), Color.White.copy(alpha = .035f))))
                 .border(.5.dp, Color.White.copy(alpha = .14f), shape).padding(16.dp), spacing = 14.dp,
                 cover = { modifier ->
-                    model.Cover(book.cover, book.title, book.author, book.kind, modifier.width(226.dp), source,
-                        illuminate = true, pixelLimit = 1200)
-                }) {
+                    val cover = owned?.cover?.ifBlank { book.cover } ?: book.cover
+                    model.Cover(cover, book.title, book.author, book.kind, modifier.width(226.dp), source,
+                        illuminate = true, pixelLimit = 1200, fallback = book.cover.takeIf { it != cover }.orEmpty())
+                }, side = facts.takeIf { wide && book.metadata.isNotEmpty() }) {
                 Secondary(book.kind.label() + (catalogText(book.year)?.let { " · $it" } ?: ""))
                 Text(model.catalogTitle(book), style = Theme.bookHeading)
                 if (owned != null) GlassButton({ model.open(owned, source) }, prominent = true) {
@@ -465,14 +477,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                             style = Theme.caption)
                     }
                 }
-                book.metadata.keys.sorted().forEach { key ->
-                    catalogText(book.metadata[key])?.let { value ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(key, Modifier.width(100.dp), color = Theme.secondary, fontSize = 14.sp)
-                            Text(value, Modifier.weight(1f), fontSize = 14.sp)
-                        }
-                    }
-                }
+                if (!wide) facts()
                 book.metadataSource?.let { provider ->
                     val url = book.seriesUrl?.takeIf { it.startsWith("https://") }
                     if (url != null) Text("$provider ↗", Modifier.clickable { open(url) }, color = LocalAccent.current)

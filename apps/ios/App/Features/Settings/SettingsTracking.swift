@@ -78,7 +78,7 @@ extension TrackerService {
   }
 
   func sync(_ item: LibraryItem, position: Position, model: AppModel) async {
-    guard model.active, !item.id.isEmpty, position.reset != true, didLoadAccounts, !accounts.isEmpty else { return }
+    guard model.active, model.chapterFolders[item.id] == nil, !item.id.isEmpty, position.reset != true, didLoadAccounts, !accounts.isEmpty else { return }
     let finished = model.saved.isFinished(item)
     let done = finished ? 1 : position.done.isFinite ? min(0.94, max(0, position.done)) : 0
     let fileDone = position.fileDone == true

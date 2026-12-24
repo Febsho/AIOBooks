@@ -62,8 +62,17 @@ private fun DetailsContent(model: AppModel, item: LibraryItem, beforeNavigate: (
         if (!model.offline) try { metadata = model.client.readMetadata(item.id).values }
         catch (e: CancellationException) { throw e } catch (e: Exception) { model.expired(e) }
     }
+    var coverChoices by remember(item.id) { mutableStateOf(false) }
     DetailColumns(spacing = 12.dp, cover = { modifier ->
-        model.Cover(item.cover, item.title, item.author, item.kind, modifier.width(200.dp))
+        model.Cover(item.cover, item.title, item.author, item.kind, modifier.width(200.dp),
+            chapter = item.takeIf { it.chapter != null },
+            fallback = model.mangaFolders.firstOrNull { it.id == item.chapter?.id }?.cover.orEmpty())
+    }, side = {
+        (item.facets + metadata.filterKeys { it !in listOf("description", "title", "author") })
+            .filterValues { it.isNotEmpty() }.toSortedMap()
+            .forEach { (key, value) -> Secondary("${key.replaceFirstChar { it.uppercase() }}: $value") }
+        Heading("Files")
+        item.files.forEach { Secondary(it.name) }
     }) {
         Heading(item.title)
         item.author.split(',').map(String::trim).filter(String::isNotBlank).forEach { author ->
@@ -79,13 +88,10 @@ private fun DetailsContent(model: AppModel, item: LibraryItem, beforeNavigate: (
             VersionsButton(model, item)
             val action = model.finishAction(item)
             GlassButton(action.perform) { Text(action.title) }
+            if (!model.offline) GlassButton({ coverChoices = true }) { Text("Choose cover") }
         }
         SwitchFormatButton(model, item)
         metadata["description"]?.let { Text(it) }
-        (item.facets + metadata.filterKeys { it !in listOf("description", "title", "author") })
-            .filterValues { it.isNotEmpty() }.toSortedMap()
-            .forEach { (key, value) -> Secondary("${key.replaceFirstChar { it.uppercase() }}: $value") }
-        Heading("Files")
-        item.files.forEach { Secondary(it.name) }
     }
+    if (coverChoices) CoverChoices(model, item.id, item.title, item.author, item.kind, item.cover) { coverChoices = false }
 }

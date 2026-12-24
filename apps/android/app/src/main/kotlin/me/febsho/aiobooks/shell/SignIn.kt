@@ -1,16 +1,12 @@
 package me.febsho.aiobooks.shell
 
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -72,7 +68,11 @@ private fun CardField(label: String, value: String, secret: Boolean = false, ico
 fun SignInView(session: Session) {
     var user by remember(session.suggestedUser) { mutableStateOf(session.suggestedUser) }
     var password by remember { mutableStateOf("") }
-    val ready = session.connected && user.isNotBlank() && password.isNotEmpty() && session.server.isNotBlank() && !session.busy
+    var registering by remember { mutableStateOf(false) }
+    fun submit() {
+        if (registering) session.register(user.trim(), password) else session.authenticate(user.trim(), password)
+    }
+    val ready = session.connected && user.isNotBlank() && password.isNotEmpty() && (!registering || password.length in 8..200) && session.server.isNotBlank() && !session.busy
     LivingCanvas(listOf(Color(0xffff9500), Color(0xffff2d55), Color(0xff1a1a20))) {
         val wide = LocalBookWindow.current.wide
         Column(Modifier.align(Alignment.TopCenter).adaptiveWidth(480.dp).fillMaxSize()
@@ -82,25 +82,8 @@ fun SignInView(session: Session) {
             Spacer(Modifier.height(8.dp))
             Mark()
             Text("AIOBooks", style = Theme.bookHeading)
-            Text(if (session.connected) "Sign in" else "You’re offline", style = Theme.shelfHeading)
-            Secondary(if (session.connected) "Sign in with your AIOBooks account." else "Connect to open AIOBooks for the first time.")
-            if (session.profiles.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                session.profiles.forEach { profile ->
-                    GlassContextMenu(listOf(BookAction("Remove from this device", Icons.Default.Delete, destructive = true) {
-                        session.forget(profile)
-                    }), onClick = { user = profile.username; password = ""; session.switchTo(profile) }) {
-                        Column(Modifier.widthIn(min = 64.dp).padding(4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(48.dp).background(Color.White.copy(alpha = .14f), CircleShape),
-                                contentAlignment = Alignment.Center) {
-                                Text(profile.username.take(1).uppercase(), style = Theme.shelfHeading)
-                            }
-                            Text(profile.username, style = Theme.caption)
-                        }
-                    }
-                }
-            }
+            Text(if (session.connected) (if (registering) "Register" else "Sign in") else "You’re offline", style = Theme.shelfHeading)
+            Secondary(if (session.connected) (if (registering) "Request an account on this server." else "Sign in with your AIOBooks account.") else "Connect to open AIOBooks for the first time.")
             if (session.connected) GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
                     CardField("Server URL", session.server, icon = Icons.Default.Dns, ime = ImeAction.Next) { session.server = it }
@@ -108,16 +91,19 @@ fun SignInView(session: Session) {
                     CardField("Username", user, icon = Icons.Default.Person, ime = ImeAction.Next) { user = it }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Color.White.copy(alpha = .12f))
                     CardField("Password", password, secret = true, icon = Icons.Default.Lock, ime = ImeAction.Done,
-                        onDone = { if (ready) session.authenticate(user.trim(), password) }) { password = it }
+                        onDone = { if (ready) submit() }) { password = it }
                 }
             }
-            session.message?.let { Text(it, color = if (it == sessionExpiredMessage) Theme.secondary else Theme.destructive) }
-            if (session.connected) GlassButton({ session.authenticate(user.trim(), password) }, Modifier.fillMaxWidth(),
+            session.message?.let { Text(it, color = if (session.registrationNotice || it == sessionExpiredMessage) Theme.secondary else Theme.destructive) }
+            if (session.connected) GlassButton({ submit() }, Modifier.fillMaxWidth(),
                 prominent = true, enabled = ready) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
                     if (session.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Text("Sign in", fontWeight = FontWeight.Bold, color = Color.Black)
+                    else Text(if (registering) "Register" else "Sign in", fontWeight = FontWeight.Bold, color = Color.Black)
                 }
+            }
+            if (session.connected) GlassButton({ registering = !registering }, enabled = !session.busy) {
+                Text(if (registering) "Back to sign in" else "Register")
             }
         }
     }

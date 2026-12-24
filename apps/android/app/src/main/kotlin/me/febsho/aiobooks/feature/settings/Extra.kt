@@ -26,7 +26,7 @@ private val choices = mapOf(
 )
 
 private fun export(model: AppModel): String {
-    val user = model.username
+    val user = model.profile.key
     return buildJsonObject {
         put("aio.prefs", kitJson.encodeToString(model.theme.prefs.copy(
             discoveryLanguage = model.saved.language, skipSilence = model.playback.skipSilence,
@@ -55,7 +55,7 @@ private fun export(model: AppModel): String {
 
 private suspend fun restore(model: AppModel, text: String) {
     val values = kitJson.parseToJsonElement(text).jsonObject.mapValues { it.value.jsonPrimitive.content }
-    val user = model.username
+    val user = model.profile.key
     model.playback.stop()
     for ((key, value) in values) when {
         key == "aio.prefs" -> {

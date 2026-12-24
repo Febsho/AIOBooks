@@ -7,6 +7,7 @@ struct SignInView: View {
   @Environment(\.colorScheme) private var scheme
   @State private var user = ""
   @State private var password = ""
+  @State private var registering = false
   @Environment(\.scenePhase) private var phase
   @State private var markVisible = false
   @State private var lifted = 0.0
@@ -25,26 +26,11 @@ struct SignInView: View {
             mark.onScrollVisibilityChange(threshold: 0.01) { markVisible = $0 }
             Text("AIOBooks").font(.bookHeading)
           }
-          VStack(spacing: 6) {
-            Text("Sign in").font(.title2.bold())
-          }
-          if !session.profiles.isEmpty {
-            if AdaptiveLayout(size: geometry.size).isWide {
-              if session.profiles.count <= 4 {
-                HStack(spacing: 18) { profileButtons }
-                  .disabled(session.busy)
-              } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 18)], spacing: 12) {
-                  profileButtons
-                }.disabled(session.busy)
-              }
-            } else {
-              ScrollView(.horizontal) {
-                HStack(spacing: 18) { profileButtons }.padding(.horizontal, 4)
-              }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .disabled(session.busy)
-            }
-          }
+          Picker("Account action", selection: $registering) {
+            Text("Sign in").tag(false)
+            Text("Register").tag(true)
+          }.pickerStyle(.segmented).disabled(session.busy)
+            .onChange(of: registering) { session.message = nil }
           VStack(spacing: 0) {
             row("server.rack") {
               TextField("Server URL", text: $session.server).keyboardType(.URL).textContentType(
@@ -59,7 +45,7 @@ struct SignInView: View {
             }
             Divider()
             row("key") {
-              SecureField("Password", text: $password).textContentType(.password).focused(
+              SecureField("Password", text: $password).textContentType(registering ? .newPassword : .password).focused(
                 $focus, equals: .password
               ).submitLabel(.done).onSubmit(submit)
             }
@@ -70,10 +56,11 @@ struct SignInView: View {
           .padding(.horizontal, 16)
           .glassEffect(.regular, in: .rect(cornerRadius: 24))
           if let message = session.message {
-            Text(message).foregroundStyle(message == "Please sign in again." ? Color.secondary : Color.red).font(.callout).multilineTextAlignment(.center)
+            Text(message).foregroundStyle(session.registrationPending ? Color.secondary : Color.red)
+              .font(.callout).multilineTextAlignment(.center)
           }
           Button(action: submit) {
-            Group { if session.busy { ProgressView() } else { Text("Sign in").bold() } }
+            Group { if session.busy { ProgressView() } else { Text(registering ? "Register" : "Sign in").bold() } }
               .frame(maxWidth: .infinity).padding(.vertical, 6).foregroundStyle(.black)
           }.buttonStyle(.glassProminent).controlSize(.large).disabled(!ready)
         }
@@ -90,28 +77,7 @@ struct SignInView: View {
         }
       }
     }
-    .onAppear { user = session.suggestedUser }
     .oscillate($lifted, running: phase == .active && !reduce && markVisible, seconds: 4)
-  }
-  private var profileButtons: some View {
-    ForEach(session.profiles) { profile in
-      Button {
-        password = ""
-        user = profile.username
-        Task { await session.switchTo(profile) }
-      } label: {
-        VStack(spacing: 6) {
-          ProfileBadge(name: profile.username, size: 56)
-          Text(profile.username).font(.caption).lineLimit(1)
-        }.frame(width: 76)
-      }
-      .buttonStyle(HomePressStyle())
-      .contextMenu {
-        Button("Remove from this device", systemImage: "trash", role: .destructive) {
-          session.forget(profile)
-        }
-      }
-    }
   }
   var mark: some View {
     HStack(alignment: .center, spacing: 4) {
@@ -140,8 +106,10 @@ struct SignInView: View {
     guard ready else { return }
     focus = nil
     Task {
-      await session.authenticate(user.trimmingCharacters(in: .whitespacesAndNewlines), password)
-      if session.model != nil { password = "" }
+      let name = user.trimmingCharacters(in: .whitespacesAndNewlines)
+      if registering { await session.register(name, password) }
+      else { await session.authenticate(name, password) }
+      if session.model != nil || session.registrationPending { password = "" }
     }
   }
 }

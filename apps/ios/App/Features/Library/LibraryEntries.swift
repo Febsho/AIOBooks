@@ -71,12 +71,22 @@ struct LibraryView: View {
   }
   var body: some View {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let folderTiles = model.mangaSeries.compactMap { folder -> LibraryItem? in
+      guard filter == "All" || filter == "Downloaded" || filter == CatalogKinds.plural(.manga) else { return nil }
+      let chapters = model.seriesChapters(folder)
+      let available = chapters.filter { model.local($0.id) != nil }
+      if (model.offline || filter == "Downloaded") && available.isEmpty { return nil }
+      let text = [folder.title, folder.author] + chapters.map(\.title)
+      guard q.isEmpty || text.contains(where: { $0.localizedCaseInsensitiveContains(q) }) else { return nil }
+      return folder.tile(added: chapters.map(\.added).max() ?? 0)
+    }
     let matches = model.titles.filter { b in
+      model.chapterFolders[b.id] == nil &&
       (!model.offline || model.local(b.id) != nil) && (filter == "All" || (filter == "Downloaded" && model.local(b.id) != nil) || CatalogKinds.plural(b.kind) == filter)
         && (q.isEmpty
           || [b.title, b.author, b.folder].joined(separator: " ").localizedCaseInsensitiveContains(
             q))
-    }
+    } + folderTiles
     let facets = Set(matches.flatMap(groups)).sorted()
     let books = matches.filter { !facets.contains(facet) || groups($0).contains(facet) }.sorted {
       a, b in
@@ -168,13 +178,24 @@ struct LibraryView: View {
         } else if let error = model.libraryError, model.library.isEmpty {
           ErrorView(message: error) { Task { await model.refreshLibrary() } }
         } else {
-          if q.isEmpty, settings.sort == "recent",
-            let b = books.first(where: { position($0) != nil && !model.saved.isSetAside($0, at: position($0)) })
-          {
-            ribbon(b)
+          let resume = q.isEmpty && settings.sort == "recent" ? books.compactMap { book -> LibraryItem? in
+            if let folder = model.mangaSeries.first(where: { $0.id == book.id }) {
+              let chapters = model.seriesChapters(folder, availableOnly: model.offline || filter == "Downloaded")
+              return model.continuation(in: folder, chapters: chapters)
+            }
+            return book
+          }.first(where: { position($0) != nil && !model.saved.isSetAside($0, at: position($0)) }) : nil
+          let wide = layout.isWide && !type.isAccessibilitySize
+          if wide, filter == "All", let resume {
+            HStack(alignment: .top, spacing: 20) {
+              ribbon(resume).frame(maxWidth: 350)
+              CollectionsRail()
+            }
+          } else {
+            if let resume, !wide { ribbon(resume) }
+            if filter == "All", q.isEmpty { CollectionsRail() }
           }
           if filter == "All", q.isEmpty {
-            CollectionsRail()
             SavedBookShelf(title: "Wishlist", books: model.saved.state?.wishlist ?? [],
                            source: "library/wishlist", list: .wishlist, showsOwnership: true)
           }
@@ -189,7 +210,16 @@ struct LibraryView: View {
               }.buttonStyle(.glass)
             }
           }
-          libraryResults(books)
+          if wide, filter != "All", let resume {
+            HStack(alignment: .top, spacing: 20) {
+              ribbon(resume).frame(width: min(300, viewport.width * 0.34))
+              VStack(alignment: .leading, spacing: 16) {
+                libraryResults(books)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+          } else {
+            libraryResults(books)
+          }
         }
       }.padding().frame(maxWidth: 1120, alignment: .leading).frame(maxWidth: .infinity)
     }
@@ -253,9 +283,15 @@ struct LibraryView: View {
         }
       }
     } else if settings.view == "list" {
-      LazyVStack(alignment: .leading) {
-        ForEach(books, id: \.id) { card($0, source: "library/list/" + $0.id, list: true) }
-      }.frame(maxWidth: AdaptiveLayout.readableWidth).frame(maxWidth: .infinity)
+      if layout.isWide && !type.isAccessibilitySize {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .leading), count: 2), spacing: 16) {
+          ForEach(books) { card($0, source: "library/list/" + $0.id, list: true) }
+        }
+      } else {
+        LazyVStack(alignment: .leading) {
+          ForEach(books) { card($0, source: "library/list/" + $0.id, list: true) }
+        }.frame(maxWidth: AdaptiveLayout.readableWidth).frame(maxWidth: .infinity)
+      }
     } else {
       LazyVGrid(columns: layout.coverColumns(width * theme.prefs.coverScale), spacing: 22) {
         ForEach(books, id: \.id) { card($0, source: "library/grid/" + $0.id) }

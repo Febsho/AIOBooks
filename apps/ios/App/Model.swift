@@ -12,12 +12,12 @@ enum AppTab: String, CaseIterable {
 }
 
 enum Route: Hashable {
-  case history, activity, settings, sync, trackers, backup, profiles
+  case history, activity, settings, sync, trackers, backup, profiles, serverUsers
   case settingsTopic(SettingsTopic)
   case detail(Selection)
   case editor(String), author(AuthorPage), finished, collection(UUID), collections, downloads
   /// A title of the library, by its id.
-  case owned(String)
+  case owned(String), mangaSeries(String)
   case titles(TitleList)
   /// The catalog search for a title.
   case search(String)
@@ -83,7 +83,8 @@ func errorMessage(_ error: Error) -> String {
 
 @MainActor @Observable final class AppModel {
   let client: AIOBooksClient
-  let username: String
+  var username: String
+  let profileKey: String
   let router: Router
   let progress: ProgressSync
   let accountID: String
@@ -136,13 +137,30 @@ func errorMessage(_ error: Error) -> String {
     }
   }
   var library: [LibraryItem] = [] {
-    didSet { indexLibrary() }
+    didSet { indexLibrary(); indexSpotlight() }
   }
+  private(set) var libraryByID: [String: LibraryItem] = [:]
   private(set) var ownershipIndex: [String: [LibraryItem]] = [:]
   /// Every title once, with all its versions.
   private(set) var works: [LibraryWork] = []
   @ObservationIgnored private(set) var workIndex: [String: Int] = [:]
+  private(set) var mangaSeries: [MangaSeries] = []
+  private(set) var chapterFolders: [String: String] = [:]
+  private var seriesSummaries: [MangaSeries] = []
+  var coverVersions: [String: Int] = [:]
+  private var spotlightRequest: String?
+  @ObservationIgnored private var coverRefresh: Task<Void, Never>?
+
+  func requestSpotlight(_ token: String) {
+    if !openSpotlight(token) && !libraryReady { spotlightRequest = token }
+  }
+
   private func indexLibrary() {
+    libraryByID = Dictionary(library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    mangaSeries = MangaSeries.folders(in: library, summaries: seriesSummaries)
+    chapterFolders = Dictionary(mangaSeries.flatMap { folder in folder.chapters.map { ($0, folder.id) } },
+                                uniquingKeysWith: { first, _ in first })
+    if let token = spotlightRequest, openSpotlight(token) { spotlightRequest = nil }
     ownershipIndex = SavedLibrary.index(library)
     works = LibraryWork.group(library)
     workIndex = Dictionary(works.enumerated().flatMap { index, work in work.versions.map { ($0.id, index) } },
@@ -155,21 +173,22 @@ func errorMessage(_ error: Error) -> String {
   var failure: String?
   private(set) var active = true
   private var revision = 0
-  private let endSession: (Bool) -> Void
+  private let endSession: () -> Void
 
-  static func profileID(server: String, username: String) -> String {
-    SHA256.hash(data: Data((server + "\n" + username).utf8))
+  static func profileID(server: String, profileKey: String) -> String {
+    SHA256.hash(data: Data((server + "\n" + profileKey).utf8))
       .map { String(format: "%02x", $0) }.joined()
   }
 
-  init(client: AIOBooksClient, username: String, tab: AppTab, endSession: @escaping (Bool) -> Void)
+  init(client: AIOBooksClient, username: String, profileKey: String, tab: AppTab, endSession: @escaping () -> Void)
     throws
   {
     self.client = client
     self.username = username
+    self.profileKey = profileKey
     self.router = Router(tab: tab)
     self.endSession = endSession
-    let key = Self.profileID(server: client.server.url.absoluteString, username: username)
+    let key = Self.profileID(server: client.server.url.absoluteString, profileKey: profileKey)
     accountID = key
     pausedDownloads = Set(UserDefaults.standard.stringArray(forKey: "aio.pausedDownloads." + key) ?? [])
     finishedDownloadsToRemove = Set(UserDefaults.standard.stringArray(forKey: "aio.finishedDownloads." + key) ?? [])
@@ -187,17 +206,16 @@ func errorMessage(_ error: Error) -> String {
     let cache = try OfflineLibrary(account: directory)
     downloads = cache
     library = cache.items
-    covers = CoverCache(directory: directory.appending(path: "offline/covers"), items: cache.items)
+    seriesSummaries = cache.series
+    covers = CoverCache(directory: directory.appending(path: "offline/covers"),
+                        paths: cache.items.map(\.cover) + cache.series.map(\.cover))
     progress = try ProgressSync(
-      client: client, account: username, store: FileProgressStore(url: file))
+      client: client, account: profileKey, store: FileProgressStore(url: file))
     indexLibrary()
     playback.attach(self)
   }
 
-  func signOut() { finish(logout: true) }
-  /// Ends this profile's app state but keeps it signed in for a later switch.
-  func leave() { finish(logout: false) }
-  private func finish(logout: Bool) {
+  func signOut() {
     guard active else { return }
     router.media = nil
     playback.stop()
@@ -206,14 +224,17 @@ func errorMessage(_ error: Error) -> String {
     }
     transfers.values.forEach { $0.cancel() }
     active = false
+    coverRefresh?.cancel()
+    LibrarySpotlight.shared.replace(with: [])
     widget.clear()
     playback.reading = nil
-    endSession(logout)
+    endSession()
   }
   @discardableResult func expired(_ error: Error) -> Bool {
     guard case ClientError.unauthorized = error else { return false }
     needsSignIn = true
     offline = true
+    if active { LibrarySpotlight.shared.replace(with: []) }
     return true
   }
   func report(_ error: Error) {
@@ -236,20 +257,31 @@ func errorMessage(_ error: Error) -> String {
       }
     }
     do {
-      let items = try await client.library().items
+      let response = try await client.library()
       guard active, request == revision, !Task.isCancelled else { return }
       var ids = Set<String>()
-      library = (items + downloads.titles.values.filter(\.complete).map(\.item)).filter { ids.insert($0.id).inserted }
+      seriesSummaries = response.series
+      library = (response.items + downloads.titles.values.filter(\.complete).map(\.item)).filter { ids.insert($0.id).inserted }
       offline = false
       let previous = downloads.titles
-      do { try downloads.update(library) } catch { report(error) }
+      do { try downloads.update(library, series: mangaSeries) } catch { report(error) }
       for (id, title) in previous where downloads.titles[id] == nil {
         BackgroundDownloads.shared.cancel(title.identity)
         downloadErrors[id] = nil
       }
       for id in transfers.keys where downloads.titles[id] == nil { cancelTransfer(id) }
       resumeDownloads()
-      Task { await covers.update(library, client: client) }
+      let paths = library.map(\.cover) + mangaSeries.map(\.cover)
+      coverRefresh?.cancel()
+      coverRefresh = Task {
+        await syncChapterCovers()
+        guard !Task.isCancelled, active else { return }
+        let pendingPaths = Set(library.filter { downloads.pendingChapterCovers[$0.id] != nil }.map(\.cover))
+        await covers.update(paths, client: client, keeping: pendingPaths) { [weak self] path in
+          guard let self, self.active else { return }
+          self.coverVersions[path, default: 0] += 1
+        }
+      }
       Task {
         await pullPositions()
         pulledLibraryPositions = true
@@ -267,6 +299,46 @@ func errorMessage(_ error: Error) -> String {
       }
     }
   }
+  func reloadCover(_ path: String) async {
+    guard !path.isEmpty else { return }
+    coverRefresh?.cancel()
+    await covers.invalidate(path)
+    try? await covers.persist(path, client: client)
+    if active { coverVersions[path, default: 0] += 1 }
+  }
+
+  func setChapterCover(_ item: LibraryItem, file: Int, page: Int?) async {
+    do {
+      guard active else { return }
+      if offline, let page, let local = local(item.id),
+         let data = try await local.page(file: file, page: page).inlineImage {
+        guard active else { return }
+        try downloads.queueChapterCover(.init(file: file, page: page), for: item.id)
+        try await covers.store(data, for: item.cover)
+        if active { coverVersions[item.cover, default: 0] += 1 }
+      } else {
+        _ = try await client.chapterCover(id: item.id, file: file, page: page)
+        guard active else { return }
+        if downloads.pendingChapterCovers[item.id] != nil { try downloads.queueChapterCover(nil, for: item.id) }
+        await reloadCover(item.cover)
+      }
+      if active { toast = page == nil ? "Chapter cover reset." : "Chapter cover updated." }
+    } catch { report(error) }
+  }
+
+  private func syncChapterCovers() async {
+    for (id, choice) in downloads.pendingChapterCovers {
+      guard active, !Task.isCancelled else { return }
+      do {
+        _ = try await client.chapterCover(id: id, file: choice.file, page: choice.page)
+        guard active, !Task.isCancelled, downloads.pendingChapterCovers[id] == choice else { continue }
+        try downloads.queueChapterCover(nil, for: id)
+      } catch {
+        if expired(error) { return }
+      }
+    }
+  }
+
   func refreshPositions() async {
     positions = await progress.snapshot.positions
     LibraryPaper.migrateTextSize(account: accountID, library: library, positions: positions)
@@ -422,7 +494,7 @@ func errorMessage(_ error: Error) -> String {
     busy = true
     defer { busy = false; password = "" }
     do {
-      _ = try await model.client.login(username: model.username, password: password)
+      _ = try await model.client.login(username: model.username, password: password, profileKey: model.profileKey)
       model.needsSignIn = false
       model.offline = false
       showingReauthentication = false
@@ -435,65 +507,36 @@ func errorMessage(_ error: Error) -> String {
   private var finalSave: Task<Void, Never>?
   private var tasks: [Task<Void, Never>] = []
   private var initialTab: AppTab?
-  private var switching = false
-  var profiles = Profile.load() { didSet { Profile.store(profiles) } }
-  /// Fills the sign-in form when a profile needs its password again.
-  var suggestedUser = ""
-  var current: Profile? { model.map { Profile(server: server, username: $0.username) } }
+  var registrationPending = false
 
-  func switchTo(_ profile: Profile) async {
-    guard !busy, profile != current else { return }
-    restoring = true
-    defer { restoring = false }
-    switching = true
-    model?.leave()
-    switching = false
-    server = profile.server
-    suggestedUser = profile.username
-    UserDefaults.standard.set(profile.server, forKey: "serverOrigin")
-    UserDefaults.standard.set(profile.username, forKey: "aio.profile")
-    await authenticate(profile: profile.username)
-  }
-
-  /// Sign-in form for another account. The current one stays signed in.
-  func addProfile() {
-    switching = true
-    model?.leave()
-    switching = false
-    suggestedUser = ""
+  func register(_ username: String, _ password: String) async {
+    guard !busy else { return }
+    busy = true
+    registrationPending = false
     message = nil
+    defer { busy = false }
+    do {
+      let client = try AIOBooksClient(server: ServerAddress(server))
+      let result = try await client.register(username: username, password: password)
+      registrationPending = result.ok && result.status == "pending"
+      message = registrationPending
+        ? "Registration submitted. You can sign in once the host approves your request."
+        : "Registration status: " + result.status
+    } catch { message = errorMessage(error) }
   }
 
-  /// Creates the account on the server and keeps it ready to switch to on this device.
-  func createProfile(_ username: String, _ password: String) async throws -> ServerAccounts {
-    guard let model else { throw ClientError.unauthorized(nil) }
-    let origin = model.client.server.url.absoluteString
-    let accounts = try await model.client.addAccount(username: username, password: password)
-    profiles.append(Profile(server: origin, username: username))
-    // Best effort: without a session, the first switch asks for the password.
-    if let client = try? AIOBooksClient(
-      server: ServerAddress(origin), store: KeychainSessionStore(), profile: username)
-    {
-      _ = try? await client.login(username: username, password: password)
-    }
-    return accounts
-  }
-
-  /// Forgets a profile on this device. The account on the server stays.
-  func forget(_ profile: Profile) {
-    profiles.removeAll { $0 == profile }
-    let id = AppModel.profileID(server: profile.server, username: profile.username)
-    UserDefaults.standard.removeObject(forKey: "aio.remembered." + id)
-    guard profile != current,
-      let client = try? AIOBooksClient(
-        server: ServerAddress(profile.server), store: KeychainSessionStore(), profile: profile.username)
-    else { return }
-    Task { try? await client.logout() }
+  func updateUsername(_ username: String, for model: AppModel) {
+    guard self.model === model else { return }
+    model.username = username
+    UserDefaults.standard.set(username, forKey: "aio.profile")
   }
 
   func restore() async {
     guard restoring, !busy else { return }
-    defer { restoring = false }
+    defer {
+      restoring = false
+      if model == nil { LibrarySpotlight.shared.replace(with: []) }
+    }
     #if DEBUG
       let args = ProcessInfo.processInfo.arguments
       func argument(_ key: String) -> String? {
@@ -513,38 +556,42 @@ func errorMessage(_ error: Error) -> String {
     #endif
     await authenticate()
   }
-  func authenticate(_ user: String? = nil, _ password: String? = nil, profile: String? = nil) async {
+  func authenticate(_ user: String? = nil, _ password: String? = nil) async {
     guard !busy else { return }
     busy = true
     message = nil
+    registrationPending = false
     defer { busy = false }
+    await finalSave?.value
+    finalSave = nil
     do {
       let address = try ServerAddress(server)
-      var name = user == nil ? profile ?? UserDefaults.standard.string(forKey: "aio.profile") : nil
-      // An install from before profiles has one session without a name.
-      if user == nil && name == nil {
-        name = await (try AIOBooksClient(server: address, store: KeychainSessionStore())).storedUsername
-      }
-      let client = try AIOBooksClient(server: address, store: KeychainSessionStore(), profile: name)
-      if user == nil { suggestedUser = name ?? "" }
+      let defaults = UserDefaults.standard
+      if user == nil && defaults.bool(forKey: "aio.signedOut") { return }
+      let name = user == nil ? defaults.string(forKey: "aio.profile") : nil
+      let key = user == nil ? defaults.string(forKey: "aio.profileKey") ?? name : nil
+      let client = try AIOBooksClient(server: address, store: KeychainSessionStore(), profile: key)
       let username: String
+      let profileKey: String
       var offline = false
       var reauth = false
       if let user, let password {
-        username = try await client.login(username: user, password: password).username
+        let signedIn = try await client.login(username: user, password: password)
+        username = signedIn.username
+        profileKey = signedIn.profileKey
       } else {
-        let storedIdentity = await client.storedUsername
-        let lastProfile = UserDefaults.standard.string(forKey: "aio.activeProfile")
-        guard let stored = storedIdentity ?? name.flatMap({ candidate in
-          let origin = address.url.absoluteString
-          let id = AppModel.profileID(server: origin, username: candidate)
-          let remembered = UserDefaults.standard.bool(forKey: "aio.remembered." + id)
-          return remembered || lastProfile == origin + "\n" + candidate ? candidate : nil
-        }) else { return }
+        let origin = address.url.absoluteString
+        let storedKey = await client.storedProfileKey
+        let storedName = await client.storedUsername
+        let rememberedKey = key.flatMap { candidate in
+          defaults.string(forKey: "aio.activeProfile") == origin + "\n" + candidate ? candidate : nil
+        }
+        guard let stable = storedKey ?? rememberedKey, let stored = storedName ?? name else { return }
+        profileKey = stable
         do {
-          let current = try await client.validateSession().username
-          guard current == stored else { throw ClientError.sessionChanged }
-          username = current
+          let current = try await client.validateSession()
+          guard current.profileKey == stable else { throw ClientError.sessionChanged }
+          username = current.username
         } catch let error as URLError where error.isConnectivityFailure {
           username = stored
           offline = true
@@ -555,21 +602,11 @@ func errorMessage(_ error: Error) -> String {
         }
       }
       server = client.server.url.absoluteString
-      UserDefaults.standard.set(server, forKey: "serverOrigin")
-      UserDefaults.standard.set(username, forKey: "aio.profile")
-      UserDefaults.standard.set(server + "\n" + username, forKey: "aio.activeProfile")
-      let remembered = "aio.remembered." + AppModel.profileID(server: server, username: username)
-      UserDefaults.standard.set(true, forKey: remembered)
-      let signedIn = Profile(server: server, username: username)
-      if !profiles.contains(signedIn) { profiles.append(signedIn) }
-      suggestedUser = username
       let start = Preferences.load().start
-      await finalSave?.value
-      finalSave = nil
       let model = try AppModel(
-        client: client, username: username,
+        client: client, username: username, profileKey: profileKey,
         tab: offline ? .library : initialTab ?? AppTab(rawValue: start) ?? .overview
-      ) { [weak self] logout in
+      ) { [weak self] in
         guard let self, self.model?.client === client else { return }
         self.tasks.forEach { $0.cancel() }
         self.tasks.removeAll()
@@ -581,18 +618,27 @@ func errorMessage(_ error: Error) -> String {
           }
         }
         self.model = nil
-        if logout {
-          UserDefaults.standard.removeObject(forKey: "aio.activeProfile")
-          UserDefaults.standard.removeObject(forKey: remembered)
-          Task { try? await client.logout() }
-        } else if !self.switching {
-          self.message = "Please sign in again."
+        defaults.set(true, forKey: "aio.signedOut")
+        defaults.removeObject(forKey: "aio.activeProfile")
+        defaults.removeObject(forKey: "aio.profile")
+        defaults.removeObject(forKey: "aio.profileKey")
+        self.finalSave = Task { [save = self.finalSave] in
+          async let logout: Void? = try? client.logout()
+          await save?.value
+          await LibrarySpotlight.shared.waitForUpdate()
+          _ = await logout
         }
       }
+      defaults.set(server, forKey: "serverOrigin")
+      defaults.set(username, forKey: "aio.profile")
+      defaults.set(profileKey, forKey: "aio.profileKey")
+      defaults.set(server + "\n" + profileKey, forKey: "aio.activeProfile")
+      defaults.removeObject(forKey: "aio.signedOut")
       await model.refreshPositions()
       model.offline = offline
       model.needsSignIn = reauth
       self.model = model
+      model.indexSpotlight()
       if offline { model.startOffline() }
       // Presenting a full-screen reader or player can hide the tab view.
       // Keep session work alive until sign-out regardless of view visibility.
@@ -610,6 +656,9 @@ func errorMessage(_ error: Error) -> String {
         },
       ]
       initialTab = nil
+    } catch ClientError.unauthorized(let rejected) where user != nil {
+      let detail = rejected ?? "Sign-in failed."
+      message = detail + " If you registered recently, ask the host whether your request was approved."
     } catch { message = errorMessage(error) }
   }
 }

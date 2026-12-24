@@ -1,23 +1,6 @@
 import AIOBooksKit
 import SwiftUI
 
-/// An account this device knows. Passwords are never stored.
-struct Profile: Codable, Hashable, Identifiable {
-  let server: String
-  let username: String
-  var id: String { server + "\n" + username }
-
-  static func load() -> [Self] {
-    UserDefaults.standard.data(forKey: "aio.profiles").flatMap {
-      try? JSONDecoder().decode([Self].self, from: $0)
-    } ?? []
-  }
-
-  static func store(_ profiles: [Self]) {
-    UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: "aio.profiles")
-  }
-}
-
 struct ProfileBadge: View {
   let name: String
   var size: CGFloat = 32
@@ -36,117 +19,123 @@ struct ProfileBadge: View {
 struct ProfilesView: View {
   @Environment(AppModel.self) private var model
   @Environment(Session.self) private var session
-  @State private var accounts: [String] = []
+  @State private var accounts: ServerAccounts?
   @State private var name = ""
+  @State private var current = ""
   @State private var password = ""
   @State private var busy = false
   @State private var message = ""
   @State private var failed = false
 
-  private var server: String { model.client.server.url.absoluteString }
-  private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var canCreate: Bool { !busy && !trimmed.isEmpty && password.count >= 8 && !model.offline }
-  /// Server accounts that are not set up on this device yet.
-  private var others: [String] {
-    accounts.filter { account in
-      !session.profiles.contains(Profile(server: server, username: account))
-    }
-  }
-
   var body: some View {
     Form {
       Section {
-        ForEach(session.profiles) { profile in
-          let current = profile == session.current
-          Button {
-            Task { await session.switchTo(profile) }
-          } label: {
-            HStack(spacing: 12) {
-              ProfileBadge(name: profile.username)
-              VStack(alignment: .leading) {
-                Text(profile.username)
-                if profile.server != server {
-                  Text(profile.server).font(.footnote).foregroundStyle(.secondary)
-                }
-              }
-              Spacer()
-              if current { Image(systemName: "checkmark").foregroundStyle(.tint) }
-            }.frame(minHeight: 44).contentShape(.rect)
-          }
-          .buttonStyle(HomePressStyle())
-          .accessibilityAddTraits(current ? .isSelected : [])
-          .swipeActions {
-            if !current {
-              Button("Remove", role: .destructive) { session.forget(profile) }
+        Label { Text(model.username) } icon: { ProfileBadge(name: model.username) }
+        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+          model.signOut()
+        }
+      } footer: {
+        Text("Sign out to sign in to a different account.")
+      }
+      Section("Change account details") {
+        SecureField("Current password", text: $current).textContentType(.password)
+        TextField("New username", text: $name).textContentType(.username)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+        Button("Change username") {
+          Task { await update(rename: true) }
+        }.disabled(current.isEmpty || name.isEmpty)
+        SecureField("New password", text: $password).textContentType(.newPassword)
+        Button("Change password") {
+          Task { await update(rename: false) }
+        }.disabled(current.isEmpty || password.count < 8)
+        if !message.isEmpty { SettingsStatus(message: message, isError: failed) }
+      }.disabled(busy || model.offline)
+      if accounts?.host == true && !model.offline {
+        NavigationLink("Server users", value: Route.serverUsers)
+      }
+    }
+    .settingsPage("Account settings")
+    .task(id: model.offline) {
+      guard !model.offline else { accounts = nil; return }
+      do { accounts = try await model.client.accounts() } catch { model.expired(error) }
+    }
+  }
+
+  private func update(rename: Bool) async {
+    guard !busy, model.active else { return }
+    busy = true
+    defer { busy = false }
+    do {
+      if rename {
+        let response = try await model.client.renameAccount(username: name, current: current)
+        session.updateUsername(response.me, for: model)
+        accounts = response
+        name = ""
+      } else {
+        accounts = try await model.client.changePassword(password, current: current)
+        password = ""
+      }
+      current = ""
+      failed = false
+      message = rename ? "Username changed." : "Password changed."
+    } catch {
+      guard !model.expired(error) else { return }
+      failed = true
+      message = errorMessage(error)
+    }
+  }
+}
+
+struct ServerUsersView: View {
+  @Environment(AppModel.self) private var model
+  @State private var accounts: ServerAccounts?
+  @State private var busy = false
+  @State private var message: String?
+
+  var body: some View {
+    Form {
+      if !model.offline, let accounts, accounts.host == true {
+        Section("Pending registrations") {
+          if accounts.pending?.isEmpty != false { Text("No pending registrations").foregroundStyle(.secondary) }
+          ForEach(accounts.pending ?? [], id: \.name) { request in
+            LabeledContent(request.name) {
+              Button("Approve") { Task { await decide(request.name, approve: true) } }
+                .buttonStyle(.borderless)
+              Button("Reject", role: .destructive) { Task { await decide(request.name, approve: false) } }
+                .buttonStyle(.borderless)
             }
           }
         }
-        Button("Sign in to another account", systemImage: "person.badge.key") { session.addProfile() }
-      } header: {
-        Text("On this device")
-      } footer: {
-        Text("Each profile has its own library, progress and connections. Swiping removes a profile from this device only.")
-      }
-      if !others.isEmpty {
-        Section("Also on the server") {
-          ForEach(others, id: \.self) { account in
-            Button {
-              Task { await session.switchTo(Profile(server: server, username: account)) }
-            } label: {
-              HStack(spacing: 12) {
-                ProfileBadge(name: account)
-                Text(account)
-              }
-            }.frame(minHeight: 44).buttonStyle(HomePressStyle())
+        Section("Allow host connections") {
+          ForEach((accounts.profiles ?? []).filter { !$0.host }, id: \.name) { profile in
+            Toggle(profile.name, isOn: Binding(get: { profile.shared }, set: { share in
+              Task { await change { try await model.client.shareHostConnections(username: profile.name, share: share) } }
+            }))
           }
         }
       }
-      Section {
-        TextField("Name", text: $name).textContentType(.username)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-        SecureField("Password (8+ characters)", text: $password).textContentType(.newPassword)
-          .submitLabel(.done).onSubmit {
-            if canCreate { Task { await create() } }
-          }
-        Button {
-          Task { await create() }
-        } label: {
-          if busy { ProgressView() } else { Text("Create profile") }
-        }
-        .disabled(!canCreate)
-        if !message.isEmpty { SettingsStatus(message: message, isError: failed) }
-      } header: {
-        Text("New profile")
-      } footer: {
-        Text("Creates an account on \(model.client.server.url.host() ?? server). It also works in the web app.")
-      }
+      if let message { SettingsStatus(message: message, isError: true) }
     }
-    .settingsPage("Profiles")
-    .task { await load() }
+    .disabled(busy)
+    .settingsPage("Server users")
+    .task(id: model.offline) {
+      if model.offline { accounts = nil }
+      else { await change { try await model.client.accounts() } }
+    }
   }
 
-  private func load() async {
-    guard !model.offline else { return }
-    do { accounts = try await model.client.accounts().users } catch { show(error) }
+  private func decide(_ username: String, approve: Bool) async {
+    await change { try await model.client.decideRegistration(username: username, approve: approve) }
   }
 
-  private func create() async {
-    guard canCreate else { return }
+  private func change(_ operation: () async throws -> ServerAccounts) async {
+    guard !busy, model.active else { return }
     busy = true
+    message = nil
     defer { busy = false }
-    let created = trimmed
-    do {
-      accounts = try await session.createProfile(created, password).users
-      name = ""
-      password = ""
-      failed = false
-      message = "Profile “\(created)” created."
-    } catch { show(error) }
-  }
-
-  private func show(_ error: Error) {
-    guard !model.expired(error) else { return }
-    failed = true
-    message = errorMessage(error)
+    do { accounts = try await operation() }
+    catch {
+      if !model.expired(error) { message = errorMessage(error) }
+    }
   }
 }

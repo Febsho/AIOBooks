@@ -132,7 +132,12 @@ struct LibraryCover: View {
 
   var body: some View {
     let versions = badges ? model.versions(of: item).count : 1
-    TileCover { item.artwork(source, pixelLimit: pixelLimit, fixedRatio: 2 / 3) }
+    let folder = model.mangaSeries.first { $0.id == model.chapterFolders[item.id] }
+    TileCover {
+      CoverView(path: item.cover, title: item.title, author: item.author, kind: item.kind, source: source,
+                pixelLimit: pixelLimit, fixedRatio: 2 / 3, chapterID: folder == nil ? nil : item.id,
+                fallback: folder?.cover ?? "")
+    }
       // The page and the tile name the title next to the cover.
       .accessibilityHidden(true)
       .overlay(alignment: .bottom) {
@@ -168,6 +173,9 @@ struct LibraryTile: View {
   @Environment(AppModel.self) private var model
 
   private var detail: String {
+    if model.chapterFolders[item.id] != nil {
+      return MangaSeries.isRead(model.positions[item.id]) ? "Read" : "Unread"
+    }
     let mark = model.positions[item.id].flatMap { $0.reset == true ? nil : $0 }
     if model.saved.isSetAside(item, at: mark) { return "✓ Finished" }
     guard let mark else { return "" }
@@ -179,18 +187,22 @@ struct LibraryTile: View {
   var body: some View {
     let layout = list ? AnyLayout(HStackLayout(alignment: .center, spacing: 12))
       : AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
-    let tile = Button { model.open(item, source: source) } label: {
+    let folder = model.mangaSeries.first { $0.id == item.id }
+    let tile = Button {
+      if let folder { model.router.push(.mangaSeries(folder.id)) }
+      else { model.open(item, source: source) }
+    } label: {
       layout {
         LibraryCover(item: item, source: source, pixelLimit: list ? 240 : 560, badges: !list)
           .background {
-            if stacked { RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.17)).offset(x: 5, y: 3) }
+            if stacked || folder != nil { RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.17)).offset(x: 5, y: 3) }
           }
           .frame(width: list ? 55 : nil)
         VStack(alignment: .leading, spacing: 4) {
           Text(item.title).font(.headline).lineLimit(2, reservesSpace: !list)
           Text(item.author.isEmpty ? "Unknown author" : item.author).foregroundStyle(.secondary)
             .lineLimit(1).truncationMode(.tail)
-          Text([item.medium, detail].filter { !$0.isEmpty }.joined(separator: " · "))
+          Text(folder.map { "\($0.chapters.count) chapters" } ?? [item.medium, detail].filter { !$0.isEmpty }.joined(separator: " · "))
             .foregroundStyle(.tint).lineLimit(1)
           if let fraction = model.fractions[item.id] {
             ProgressView(value: fraction).accessibilityLabel("Downloading")
@@ -199,6 +211,6 @@ struct LibraryTile: View {
       }.font(.caption).multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }.buttonStyle(.plain)
-    if let state { tile.contextMenu { LibraryMenu(item: item, state: state, options: options) } } else { tile }
+    if let state, folder == nil { tile.contextMenu { LibraryMenu(item: item, state: state, options: options) } } else { tile }
   }
 }

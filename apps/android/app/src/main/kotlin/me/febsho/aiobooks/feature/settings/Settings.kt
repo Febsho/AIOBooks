@@ -1,9 +1,6 @@
 package me.febsho.aiobooks.feature.settings
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,59 +72,110 @@ fun Field(label: String, value: String, secret: Boolean = false, number: Boolean
             keyboardType = if (number) KeyboardType.Number else if (secret) KeyboardType.Password else KeyboardType.Text))
 }
 
-private fun AppModel.act(status: (String?) -> Unit, block: suspend () -> Unit) = scope.launch {
-    status(null)
-    try { block() }
-    catch (e: CancellationException) { throw e }
-    catch (e: Exception) { if (!expired(e)) status(errorMessage(e)) }
-}
-
 @Composable
-fun ProfilesView(model: AppModel, insets: PaddingValues) {
-    val session = model.session
-    var accounts by remember { mutableStateOf<List<String>>(emptyList()) }
-    var name by remember { mutableStateOf("") }
+fun ProfilesView(model: AppModel, insets: PaddingValues, management: Boolean = false) {
+    var accounts by remember { mutableStateOf<ServerAccounts?>(null) }
+    var name by remember { mutableStateOf(model.username) }
+    var current by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { if (!model.offline) model.act({ message = it }) { accounts = model.client.accounts().users } }
+    var busy by remember { mutableStateOf(false) }
+    val online = !model.offline && !model.needsSignIn
+    fun update(block: suspend () -> ServerAccounts) {
+        if (busy || !online) return
+        busy = true
+        message = null
+        model.scope.launch {
+            try { accounts = block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (!model.expired(e)) message = errorMessage(e) }
+            finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(online) { if (online) update { model.client.accounts() } }
+    val snapshot = accounts
     Page(insets, horizontal = 0) {
-        item {
-            FormSection(header = "On this device",
-                footer = "Each profile has its own positions, history and downloads. The library is shared. Swiping removes a profile from this device only.") {
-                session.profiles.forEach { profile ->
-                    val current = profile == session.current
-                    SwipeActions(if (current) emptyList() else listOf(BookAction("Remove", destructive = true) { session.forget(profile) })) {
-                        FormRow(profile.username, icon = Icons.Default.Person, subtitle = profile.server,
-                            chevron = false, onClick = { session.switchTo(profile) }) {
-                            if (current) Icon(Icons.Default.Check, "Selected")
+        if (!management) item {
+            FormSection(header = "Signed in") {
+                FormRow(model.username, icon = Icons.Default.Person, subtitle = model.profile.server, chevron = false)
+                FormRow("Change username", onClick = { name = model.username; editing = "username" })
+                FormRow("Change password", onClick = { editing = "password" })
+                if (online && snapshot?.host == true) {
+                    FormRow("Server users", subtitle = "${snapshot.pending.size} pending requests",
+                        onClick = { model.router.push(Route.serverUsers) })
+                }
+                FormRow("Sign out", icon = Icons.Default.Logout, divider = false, onClick = model::signOut)
+            }
+        }
+        if (management && online && snapshot?.host == true) {
+            item {
+                FormSection(header = "Pending requests") {
+                    if (snapshot.pending.isEmpty()) FormRow("No pending requests", chevron = false)
+                    snapshot.pending.forEach { request ->
+                        FormRow(request.name, chevron = false) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                GlassIconButton(Icons.Default.Check, "Approve ${request.name}", {
+                                    update { model.client.reviewRegistration(request.name, true) }
+                                })
+                                GlassIconButton(Icons.Default.Close, "Reject ${request.name}", {
+                                    update { model.client.reviewRegistration(request.name, false) }
+                                })
+                            }
                         }
                     }
                 }
-                FormRow("Sign in to another account", icon = Icons.Default.Key, divider = false, onClick = { session.addProfile() })
             }
-        }
-        val others = accounts.filter { account -> session.profiles.none { it.username == account && it.server == model.profile.server } }
-        if (others.isNotEmpty()) item {
-            FormSection(header = "Also on the server") {
-                others.forEach { FormRow(it, onClick = { session.switchTo(Profile(model.profile.server, it)) }) }
+            item {
+                FormSection(header = "Host connections") {
+                    val guests = snapshot.profiles.filterNot { it.host }
+                    if (guests.isEmpty()) FormRow("No guest accounts", chevron = false)
+                    guests.forEach { profile ->
+                        FormRow(profile.name, chevron = false) {
+                            Switch(profile.shared, { shared ->
+                                update { model.client.shareConnections(profile.name, shared) }
+                            }, enabled = !busy)
+                        }
+                    }
+                }
             }
         }
         item {
-            FormSection(header = "New profile", footer = "Creates an account on ${android.net.Uri.parse(model.profile.server).host ?: model.profile.server}. It also works in the web app.") {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field("Name", name) { name = it }
-                    Field("Password (8+ characters)", password, secret = true) { password = it }
-                    GlassButton({
-                        val created = name.trim()
-                        model.act({ message = it }) {
-                            accounts = session.createProfile(created, password).users
-                            name = ""
-                            password = ""
-                            message = "Profile “$created” created."
-                        }
-                    }, prominent = true, enabled = name.isNotBlank() && password.length >= 8 && !model.offline) { Text("Create profile") }
-                    message?.let { Text(it) }
-                }
+            when {
+                message != null -> Secondary(message.orEmpty(), Modifier.padding(horizontal = 16.dp))
+                !online -> Secondary("Connect and sign in to change account settings.", Modifier.padding(horizontal = 16.dp))
+                busy && editing == null -> LoadingView()
+            }
+        }
+    }
+    editing?.let { field ->
+        fun dismiss() {
+            if (!busy) { editing = null; current = ""; password = ""; message = null }
+        }
+        BookSheet(::dismiss) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Heading(if (field == "username") "Change username" else "Change password")
+                Field("Current password", current, secret = true) { current = it }
+                if (field == "username") Field("New username", name) { name = it }
+                else Field("New password (8–200 characters)", password, secret = true) { password = it }
+                message?.let { Secondary(it) }
+                if (!online) Secondary("Connect and sign in to make changes.")
+                GlassButton({
+                    update {
+                        val result = if (field == "username") {
+                            model.client.renameAccount(name.trim(), current).also {
+                                model.session.updateUsername(model, it.me)
+                            }
+                        } else model.client.changePassword(current, password)
+                        current = ""
+                        password = ""
+                        editing = null
+                        message = if (field == "username") "Username updated." else "Password updated."
+                        result
+                    }
+                }, prominent = true, enabled = online && !busy && current.isNotEmpty() &&
+                    (if (field == "username") name.isNotBlank() else password.length in 8..200)) { Text("Save") }
             }
         }
     }

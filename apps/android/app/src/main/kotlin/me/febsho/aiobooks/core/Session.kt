@@ -9,12 +9,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
-import kotlinx.serialization.*
 import me.febsho.aiobooks.BuildConfig
 import me.febsho.aiobooks.kit.*
 
 fun errorMessage(error: Throwable): String = when (error) {
+    ClientError.sessionChanged -> "That session does not match the current profile."
     ClientError.invalidServerURL -> "Enter an HTTPS server address or use HTTP on localhost."
     is ClientError.unauthorized -> error.message ?: "Please sign in again."
     is ClientError.http -> error.message ?: "Server returned HTTP ${error.status}."
@@ -40,11 +39,8 @@ class Session internal constructor(val app: BooksApp) {
         private set
     var suggestedUser by mutableStateOf("")
         private set
-    var profiles by mutableStateOf(runCatching {
-        kitJson.decodeFromString<List<Profile>>(storage.getString("aio.profiles", null) ?: "[]")
-    }.getOrDefault(emptyList()))
+    var registrationNotice by mutableStateOf(false)
         private set
-    val current get() = model?.profile
     private var initialTab: AppTab? = null
     private var finalSave: Job? = null
     private var started = false
@@ -73,15 +69,18 @@ class Session internal constructor(val app: BooksApp) {
         }
     }
 
-    private fun saveProfiles(next: List<Profile>) {
-        profiles = next.distinct()
-        storage.edit().putString("aio.profiles", kitJson.encodeToString(profiles)).apply()
-    }
-
     private fun select(profile: Profile) {
         server = profile.server
         suggestedUser = profile.username
-        storage.edit().putString("serverOrigin", server).putString("aio.profile", suggestedUser).apply()
+        storage.edit().putString("serverOrigin", server).putString("aio.profile", profile.username)
+            .putString("aio.profileKey", profile.key).apply()
+    }
+
+    internal fun updateUsername(active: AppModel, username: String) {
+        if (model !== active) return
+        val updated = active.profile.copy(username = username)
+        active.profile = updated
+        select(updated)
     }
 
     fun requestTitle(token: String) {
@@ -110,54 +109,53 @@ class Session internal constructor(val app: BooksApp) {
         if (user != null && password != null) authenticate(user, password) else authenticate()
     }
 
-    fun switchTo(profile: Profile) {
-        if (busy || profile == current) return
-        restoring = true
-        model?.leave()
-        select(profile)
-        authenticate()
-    }
-
-    fun addProfile() {
-        model?.leave()
-        suggestedUser = ""
+    fun register(username: String, password: String) {
+        if (busy || model != null || !connected) return
+        busy = true
         message = null
-    }
-
-    suspend fun createProfile(username: String, password: String): ServerAccounts {
-        val active = model ?: throw ClientError.unauthorized()
-        val accounts = active.client.addAccount(username, password)
-        val profile = Profile(active.profile.server, username)
-        saveProfiles(profiles + profile)
-        withContext(Dispatchers.IO) {
-            runCatching { app.client(active.endpoint, username).login(username, password) }
+        registrationNotice = false
+        scope.launch {
+            try {
+                val endpoint = Endpoint(server)
+                val registered = withContext(Dispatchers.IO) { app.client(endpoint, null).register(username, password) }
+                if (registered.status != "pending") throw ClientError.invalidResponse
+                registrationNotice = true
+                message = "Registration submitted. Sign in after the host approves your request."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = errorMessage(e)
+            } finally {
+                busy = false
+            }
         }
-        return accounts
     }
 
-    fun forget(profile: Profile) {
-        if (profile == current || busy) return
-        saveProfiles(profiles - profile)
-        app.io.launch { runCatching { app.client(Endpoint(profile.server), profile.username).logout() } }
-    }
-
-    internal fun finish(old: AppModel, logout: Boolean) {
+    internal fun finish(old: AppModel) {
         if (model !== old) return
         model = null
-        if (logout) storage.edit().remove("signedIn.${old.accountID}").apply()
+        suggestedUser = ""
+        message = null
+        registrationNotice = false
+        storage.edit().remove("signedIn.${old.accountID}").remove("aio.profile").remove("aio.profileKey").apply()
         finalSave = scope.launch {
             old.playback.pendingSave?.join()
             old.progress.close()
             old.historySave?.join()
             old.scope.cancel()
             old.widget.clear()
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(5_000) { runCatching { old.client.logout() } }
+            }
         }
-        if (logout) app.io.launch { runCatching { old.client.logout() } }
     }
 
-    suspend fun reauthenticate(active: AppModel, password: String) {
-        active.client.login(active.username, password)
+    suspend fun reauthenticate(active: AppModel, username: String, password: String) {
+        val user = withContext(Dispatchers.IO) {
+            active.client.login(username, password, expectedProfile = active.profile.key)
+        }
         if (model !== active) return
+        updateUsername(active, user.username)
         active.needsSignIn = false
         active.refreshLibrary()
         active.preferences.sync()
@@ -174,35 +172,34 @@ class Session internal constructor(val app: BooksApp) {
             try {
                 val endpoint = Endpoint(server)
                 val login = user != null && password != null
-                val name = if (login) null else storage.getString("aio.profile", null)
-                    ?: withContext(Dispatchers.IO) { app.client(endpoint, null).storedUsername }
-                if (!login) suggestedUser = name.orEmpty()
-                val client = withContext(Dispatchers.IO) { app.client(endpoint, name) }
+                val name = if (login || endpoint.origin != storage.getString("serverOrigin", null)) null
+                    else storage.getString("aio.profile", null)
+                val key = name?.let { storage.getString("aio.profileKey", null) ?: it }
+                finalSave?.join()
+                val client = withContext(Dispatchers.IO) { app.client(endpoint, key) }
                 var offline = false
                 var needsSignIn = false
-                val username = if (user != null && password != null) {
-                    withContext(Dispatchers.IO) { client.login(user, password).username }
+                val profile = if (user != null && password != null) {
+                    val authenticated = withContext(Dispatchers.IO) { client.login(user, password) }
+                    Profile(endpoint.origin, authenticated.username, authenticated.accountKey)
                 } else {
-                    val stored = client.storedUsername ?: name?.takeIf {
-                        storage.getBoolean("signedIn.${Profile(endpoint.origin, it).accountID}", false)
+                    val storedName = client.storedUsername ?: name?.takeIf {
+                        storage.getBoolean("signedIn.${Profile(endpoint.origin, it, key ?: it).accountID}", false)
                     } ?: return@launch
+                    val storedKey = client.storedProfileKey ?: key ?: storedName
                     try {
                         if (!connected) throw java.net.UnknownHostException()
-                        val validated = withContext(Dispatchers.IO) { client.validateSession().username }
-                        if (validated != stored) throw ClientError.sessionChanged
-                        validated
+                        val validated = withContext(Dispatchers.IO) { client.validateSession() }
+                        Profile(endpoint.origin, validated.username, validated.accountKey)
                     } catch (e: Exception) {
                         if (!e.isConnectivityFailure && e !is ClientError.unauthorized) throw e
                         needsSignIn = e is ClientError.unauthorized
                         offline = true
-                        stored
+                        Profile(endpoint.origin, storedName, storedKey)
                     }
                 }
-                val profile = Profile(endpoint.origin, username)
                 select(profile)
                 storage.edit().putBoolean("signedIn.${profile.accountID}", true).apply()
-                saveProfiles(profiles + profile)
-                finalSave?.join()
                 val tab = if (offline) AppTab.library else initialTab
                     ?: AppTab.entries.find { it.title == theme.prefs.start } ?: AppTab.overview
                 val next = withContext(Dispatchers.IO) {
@@ -228,8 +225,16 @@ class Session internal constructor(val app: BooksApp) {
                     scope.launch { account.run() }
                     if (!offline) scope.launch { saved.start() }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                message = if (user == null && e is ClientError.unauthorized) sessionExpiredMessage else errorMessage(e)
+                registrationNotice = e is ClientError.http && e.accountStatus == "pending"
+                message = when {
+                    user == null && e is ClientError.unauthorized -> sessionExpiredMessage
+                    e is ClientError.unauthorized -> "Wrong username or password. If you registered, the host may have declined your request."
+                    e is ClientError.http && e.accountStatus == "rejected" -> "The host declined your registration."
+                    else -> errorMessage(e)
+                }
             } finally {
                 restoring = false
                 busy = false

@@ -1,5 +1,7 @@
 """Library editing and cached audio chapter inspection."""
 import base64
+import hashlib
+import secrets
 import html
 import json
 import math
@@ -11,12 +13,14 @@ import unicodedata
 from functools import lru_cache
 from threading import RLock
 from flask import abort, jsonify, request
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urlsplit
 import requests
 import connections
+import covers
 import profiles
 import ratings
 import streaming
+from languages import AUDIO_DEMUXERS
 
 FIELDS = ('title','subtitle','authors','narrators','series','genres','tags','description',
           'publisher','publishedYear','pages','language','isbn','asin')
@@ -40,6 +44,7 @@ def values(data):
 def probe(path,mtime,size):
     remote = str(path).startswith(streaming.PROBE_BASE)
     raw = subprocess.check_output(['ffprobe','-v','error','-protocol_whitelist','http,tcp' if remote else 'file',
+        '-format_whitelist',AUDIO_DEMUXERS,
         '-show_entries','format=duration:format_tags=title:chapter=start_time,end_time:chapter_tags=title',
         '-of','json',str(path)],timeout=60 if remote else 12,stderr=subprocess.DEVNULL)
     obj = json.loads(raw)
@@ -177,29 +182,49 @@ def catalog_host(url):
         parts=urlsplit(url)
         host=parts.hostname or ''
         return (parts.scheme=='https' and parts.port in (443,None) and parts.username is None and
-                (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co','assets.hardcover.app')
+                (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co','assets.hardcover.app','books.google.com','books.googleusercontent.com','uploads.mangadex.org')
                  or host.endswith(('.mzstatic.com','.archive.org'))))
     except ValueError:
         return False
 
 
 def provider_image(url):
-    # Only use the environment proxy for known catalog CDNs. Recheck each redirect.
-    for _ in range(5):
-        parts=urlsplit(url)
-        if parts.scheme!='https' or parts.port not in (443,None) or parts.username is not None:
-            raise ValueError()
-        host=parts.hostname or ''
-        if not (host in ('archive.org','covers.openlibrary.org','m.media-amazon.com','s4.anilist.co','s.anilist.co','assets.hardcover.app')
-                or host.endswith(('.mzstatic.com','.archive.org'))):
-            return connections.fetch(url,5<<20,depth=1)
-        with requests.get(url,timeout=(4,12),stream=True,allow_redirects=False) as response:
-            if response.is_redirect:
-                url=urljoin(url,response.headers['Location'])
-                continue
-            response.raise_for_status()
-            return response.raw.read((5<<20)+1,decode_content=True)
-    raise ValueError()
+    return covers.image(url)
+
+
+def private_item_path(item_id, suffix):
+    folder = profiles.connections_file(profiles.key()).with_suffix('.library')
+    return folder / (item_id + suffix)
+
+
+def private_path(directory, suffix):
+    from library import _item_id
+    return private_item_path(_item_id(directory), suffix)
+
+
+def manual_cover(directory):
+    path = private_path(directory, '.cover')
+    if not path.is_symlink() and path.is_file():
+        return path
+    return None
+
+
+def cover_book(directory, metadata, kind):
+    from library import _title_from_folder
+    title, author = _title_from_folder(directory.name)
+    fields = values(metadata)
+    return dict(title=fields.get('title', title), author=fields.get('authors', author),
+                kind=kind, isbn=metadata.get('isbn'))
+
+
+def cover_response(path):
+    from flask import send_file
+    with path.open('rb') as handle:
+        header = handle.read(16)
+    from library import _mime
+    response=send_file(path, mimetype=_mime(header), conditional=True, max_age=0)
+    response.headers['Cache-Control']='private, no-store'
+    return response
 
 
 def atomic(path,content):
@@ -228,9 +253,11 @@ def install(app,sessions,lib):
     @app.post('/library/<item_id>/metadata')
     def metadata(item_id):
         user=lib._authenticated(sessions)
-        directory,_,cover=lib._locate(item_id)
+        directory,files,_=lib._locate(item_id)
         d=request.json
-        path=directory/'metadata.json'
+        original=directory/'metadata.json'
+        overlay=private_path(directory, '.json')
+        path=overlay if len(profiles.owners(directory))>1 or overlay.exists() else original
         if d.get('action')=='lookup':
             try:
                 rows=[]
@@ -273,12 +300,99 @@ def install(app,sessions,lib):
                 if key in LISTS:v=[x.strip() for x in v.split(',') if x.strip()]
                 if v:data[key]=v
                 else:data.pop(key,None)
+            if path == overlay:
+                path.parent.mkdir(parents=True, exist_ok=True)
             if image:
-                target=directory/('cover.jpg' if image.startswith(b'\xff') else 'cover.png')
-                atomic(target,image)
+                if path == overlay or manual_cover(directory):
+                    target = private_path(directory, '.cover')
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    atomic(target, image)
+                else:
+                    target = directory / ('cover.jpg' if image.startswith(b'\xff') else 'cover.png')
+                    atomic(target, image)
+                    atomic(directory/'.aio-cover', target.name.encode())
             atomic(path,json.dumps(data,ensure_ascii=False,indent=2).encode())
-            if image and cover and cover.name!=target.name:
-                # Keep the original file when changing formats.
-                atomic(directory/'.aio-cover',target.name.encode())
-            elif image:(directory/'.aio-cover').unlink(missing_ok=True)
+            if image and getattr(request, 'profile', None) and lib._kind(directory.name,files,data)=='manga':
+                from series import cover_page
+                cover_page(request.profile, item_id, {})
         return jsonify(ok=True)
+
+    @app.post('/library/<item_id>/covers')
+    def cover_choices(item_id):
+        user=lib._authenticated(sessions)
+        directory, files, _=lib._locate(item_id)
+        metadata=lib._metadata(directory)
+        kind=lib._kind(directory.name,files,metadata)
+        book=metadata.get('chapterSeries') or cover_book(directory,metadata,kind)
+
+        def clear_page():
+            if getattr(request, 'profile', None) and kind=='manga':
+                from series import cover_page
+                cover_page(request.profile, item_id, {})
+
+        return cover_action(user,item_id,book,'/library/'+item_id,'/media/'+item_id+'/cover',clear_page)
+
+    @app.get('/library/<item_id>/covers/<candidate>')
+    def cover_candidate(item_id,candidate):
+        user=lib._authenticated(sessions)
+        lib._locate(item_id)
+        return preview_candidate(user,item_id,candidate)
+
+
+def candidate_image(user,item_id,candidate):
+    if not isinstance(candidate,str):
+        abort(400)
+    choice=user.get('coverChoices',{}).get(item_id,{}).get(candidate)
+    if not choice:
+        abort(404)
+    url, digest=choice
+    image=provider_image(url)
+    covers.dimensions(image)
+    if hashlib.sha256(image).hexdigest()!=digest:
+        raise ValueError('The cover has changed. Search again.')
+    return image
+
+
+def preview_candidate(user,item_id,candidate):
+    from flask import Response
+    from library import _mime
+    try:
+        image=candidate_image(user,item_id,candidate)
+    except (OSError,ValueError,RuntimeError,connections.urllib3.exceptions.HTTPError):
+        abort(404)
+    return Response(image,mimetype=_mime(image),headers={'Cache-Control':'private, no-store'})
+
+
+def cover_action(user,item_id,book,endpoint,cover_url,after_choose=None):
+    data=request.json
+    action=data.get('action','search')
+    key=private_item_path(item_id,'.cover')
+    if action=='reset':
+        key.unlink(missing_ok=True)
+        return jsonify(ok=True,cover=cover_url)
+    if action=='choose':
+        try:
+            image=candidate_image(user,item_id,data.get('candidate'))
+            key.parent.mkdir(parents=True,exist_ok=True)
+            atomic(key,image)
+            if after_choose:
+                after_choose()
+        except (OSError,ValueError,RuntimeError,connections.urllib3.exceptions.HTTPError):
+            return jsonify(error='That cover is unavailable. Try another match.'),502
+        return jsonify(ok=True,cover=cover_url)
+    if action!='search':
+        abort(400)
+    ranked=covers.ranked(book)
+    if ranked is None:
+        return jsonify(status='searching',candidates=[]),202,{'Retry-After':'2'}
+    choices=user.setdefault('coverChoices',{})
+    if item_id not in choices and len(choices)>=12:
+        choices.pop(next(iter(choices)))
+    chosen=choices[item_id]={}
+    rows=[]
+    for row,image in ranked:
+        token=secrets.token_urlsafe(16)
+        chosen[token]=(row['url'],hashlib.sha256(image).hexdigest())
+        rows.append(dict(id=token,provider=row['provider'],width=row['width'],height=row['height'],
+                         cover=endpoint+'/covers/'+token))
+    return jsonify(candidates=rows)

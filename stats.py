@@ -12,6 +12,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
+import profiles
 from flask import abort, jsonify, request
 
 import sync
@@ -82,7 +83,11 @@ def send_listening(user, device, days):
     try:
         adapter = sync.Audiobookshelf(connection)
         entries = sync.catalog(user, adapter)
-        items = sync.titles()
+        before = profiles.current.set(user)
+        try:
+            items = sync.titles()
+        finally:
+            profiles.current.reset(before)
         records = sync.account(user).get('items', {})
         for day, rows in days.items():
             when = date(*map(int, day.split('-')))
@@ -110,7 +115,7 @@ def send_listening(user, device, days):
 def install(app):
     @app.post('/stats')
     def stats():
-        data, user = request.json, request.user['username']
+        data, user = request.json, profiles.request_key()
         device = data.get('device')
         if not isinstance(device, str) or not re.fullmatch(r'[\w-]{8,64}', device):
             abort(400)

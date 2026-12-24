@@ -85,14 +85,14 @@ Books, audiobooks and comics include daily Apple Books chart feeds from the US, 
 
 ### My Library
 
-Open **My Library** to browse your library. The files are under `/local` (one folder per title, with optional `metadata.json` and `cover.jpg`), and each profile sees only the titles it added. See [Profiles](#profiles).
+Open **My Library** to browse your titles. Manga chapters of the same series appear together in chapter order. Open the series to resume reading, see missing chapters, review releases for those gaps or delete chapters marked read. Each chapter starts with its first page as the cover. Choose another page from the chapter's cover picker or the reader settings. Choose a series cover from the series folder. AniList updates after a chapter is finished. **AniList match** in the series folder lets you correct the entry.
 
 - Play browser-compatible audio with speed controls, a sleep timer and a mini-player. Multiple tracks are sorted by filename.
 - Read DRM-free EPUB, PDF, CBZ, TXT and compatible MOBI/FB2 files. Manga starts right-to-left. CBR and AZW files require an external reader.
 
 ### Sync with Audiobookshelf and BookOrbit
 
-Positions are exchanged in both directions and the newest one wins. Open **Settings → Sync**. Audiobookshelf works through your sign-in; to keep syncing after a server restart, connect it with an API key or your username and password. BookOrbit needs an API key with read and write access (left empty, `/settings/orbit.key` is used). Titles are matched by folder name, otherwise by exact title and author. A background pass runs about every 90 seconds while the server is up, and opening a title fetches its latest position first. Keys are stored in `/settings/progress.json`.
+Positions are exchanged in both directions and the newest one wins. Open **Settings → Sync**. Audiobookshelf works through your sign-in; to keep syncing after a server restart, connect it with an API key or your username and password. BookOrbit needs an API key with read and write access. The host can leave it empty to use `/settings/orbit.key`. Titles are matched by folder name, otherwise by exact title and author. A background pass runs about every 90 seconds while the server is up, and opening a title fetches its latest position first. Keys are stored in `/settings/progress.json`.
 
 Comics, manga and PDFs sync by page, audiobooks by second. EPUB page numbers differ between readers, so those sync as a percentage. The Audiobookshelf EPUB reader keeps its own location and may not jump to that percentage.
 
@@ -118,20 +118,18 @@ The audio player probes file durations and embedded chapters with FFprobe. It st
 
 ### Editing shared metadata
 
-Right-click a library card or use **•••**. Compare individual editions from Audible, Open Library, Apple Books or AniList. **Match** sends the search text to the selected provider. Use individual fields, merge lists, keep your data or choose a cover from your device. Save writes the selected changes to the title folder under `/local`, so they apply to every profile that has this title. Audio files and embedded tags are unchanged. Page count is descriptive and does not change reader pagination. Series grouping uses metadata and infers numbered chapters or volumes when possible.
+Right-click a library card or use **•••**. Compare individual editions from Audible, Open Library, Apple Books or AniList. **Match** sends the search text to the selected provider. Use individual fields, merge lists, keep your data or choose a cover from your device. Changes apply to your library, including for titles several profiles previously owned together. Audio files and embedded tags are unchanged. Page count is descriptive and does not change reader pagination. Series grouping uses metadata and infers numbered chapters or volumes when possible.
 
 ## Profiles
 
-Every account is a profile of its own, switched at the top right of the web app. A browser asks for a profile's password once and then switches without it until the sign-in expires.
-
-The first account is the **host**. Only the host changes the server settings and adds or removes profiles (**Settings → Server**).
+Choose **Register** on the sign-in screen and enter a username and password. The first account is the **host**. The host reviews pending requests and controls connection sharing under **Settings → Account and server**. As soon as a request is approved the new account can sign in. Use the same settings page to change your own username or password. A rename keeps your library and progress. Changing the password signs out your other devices.
 
 | Per profile | |
 | --- | --- |
-| Library | Only the titles the profile downloaded or streamed. A title that another profile already has is added without a second download. Its files are deleted when the last profile removes it. |
+| Library | Only the titles the profile downloaded or streamed. Different accounts keep independent copies of new downloads. Existing shared files are deleted when the last owner removes them. |
 | Activity, progress, statistics, history | Own |
 | AniList, Hardcover, Audiobookshelf, BookOrbit, release list | Own |
-| Usenet servers, indexers, TorBox, manga and comic sources | Own. With **Uses my connections** the profile can also use the host's, without seeing their keys or passwords, and still add its own. |
+| Usenet servers, indexers, TorBox, manga and comic sources | Own. With **Uses my connections** the profile can also use the host’s configured Usenet, indexers and sources. TorBox uses the profile’s own token. Credentials stay on the server. |
 
 A profile with a Usenet server of its own downloads with the built-in downloader, because SABnzbd belongs to the host. Only the host installs, updates or signs in to source extensions, which run as code on the server.
 

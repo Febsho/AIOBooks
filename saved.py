@@ -10,6 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import profiles
 from flask import abort, jsonify, request
 
 import catalog
@@ -278,7 +279,7 @@ def restore_catalog(account, user, remember_books):
 def install(app, remember_books):
     @app.post('/saved')
     def saved_api():
-        data, user = request.json, request.user['username']
+        data, user = request.json, profiles.request_key()
         action = data.get('action')
         try:
             with lock:

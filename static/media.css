@@ -613,3 +613,15 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
 
 #readMore svg{stroke-width:3.4}
 #readToolsBody,#readToolsBody .toolList{position:relative}
+
+.seriesChapter { gap: 12px; }
+.seriesChapter .libArt { width: 42px; flex: 0 0 42px; }
+.seriesChapter .rowWords { flex: 1; }
+.seriesChapter .actions { margin-left: auto; }
+.coverChoices {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+.coverChoices button { display: grid; align-content: end; gap: 8px; }
+.coverChoices img { width: 100%; max-height: 220px; object-fit: contain; }

@@ -28,6 +28,8 @@ def read():
     host=host_config()
     merged=dict(host,**{k:v for k,v in mine.items() if v})
     merged['labels']=host.get('labels',{})
+    if not mine.get('torbox'):
+        merged.pop('torbox',None)
     for name in ('sources','aidoku'):
         merged[name]=mine.get(name,[])+[dict(x,shared=True) for x in host.get(name,[])]
     nntp=_ordered(mine.get('nntp',[]))
@@ -35,13 +37,17 @@ def read():
     merged['nntp']=[dict(x,priority=i) for i,x in enumerate(nntp)]
     return merged
 def token():
-    key=read().get('torbox') or (os.getenv('TORBOX_API_KEY') if profiles.uses_host() else None)
+    key=own().get('torbox') or (os.getenv('TORBOX_API_KEY') if profiles.is_host() else None)
     if not key:raise RuntimeError('Add a TorBox key under Connections.')
     return key
+_IPV6_TRANSITIONS=tuple(ipaddress.ip_network(net) for net in ('64:ff9b::/96','64:ff9b:1::/48','2001::/32','2002::/16'))
+
 def public(host,port):
-    ips=[i[4][0] for i in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)]
-    if not ips or not all(ipaddress.ip_address(i).is_global and not ipaddress.ip_address(i).is_multicast for i in ips):raise ValueError()
-    return sorted(ips,key=lambda i:':' in i)[0]
+    ips={ipaddress.ip_address(i[4][0]) for i in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)}
+    if not ips or any(not ip.is_global or ip.is_multicast or getattr(ip,'ipv4_mapped',None)
+                      or any(ip in net for net in _IPV6_TRANSITIONS) for ip in ips):
+        raise ValueError('This address must resolve to a public IP.')
+    return str(min(ips, key=lambda ip:(ip.version,int(ip))))
 def trusted(url):
     u=urlsplit(url)
     origins={x.strip().rstrip('/') for name in ('INDEXER_ORIGINS','SOURCE_ORIGINS') for x in os.getenv(name,'').split(',')}
@@ -50,13 +56,13 @@ def trusted(url):
 class Unauthorized(RuntimeError):pass
 
 @contextmanager
-def stream(url,headers=None,depth=0):
+def stream(url,headers=None,depth=0,*,shared=False,public_only=False,method='GET',body=None,raw_status=False):
     """A response read in pieces, under the same address rules as fetch. Sign-in headers stay on the first host."""
     u=urlsplit(url)
     if depth>4 or not u.hostname or u.username or u.password or '\\' in url:raise ValueError('This address cannot be used.')
     agent={'User-Agent':'AIOBooks/1.1',**(headers or {})}
     path=(u.path or '/')+('?'+u.query if u.query else '')
-    if trusted(url):
+    if not public_only and trusted(url) and (profiles.is_host() or shared):
         kind=urllib3.HTTPSConnectionPool if u.scheme=='https' else urllib3.HTTPConnectionPool
         pool=kind(u.hostname,u.port,timeout=urllib3.Timeout(connect=5,read=45))
     else:
@@ -65,20 +71,25 @@ def stream(url,headers=None,depth=0):
         pool=urllib3.HTTPSConnectionPool(ip,u.port or 443,server_hostname=u.hostname,assert_hostname=u.hostname,cert_reqs='CERT_REQUIRED',timeout=urllib3.Timeout(connect=5,read=45))
         agent['Host']=u.netloc
     with pool:
-        r=pool.urlopen('GET',path,headers=agent,redirect=False,retries=False,preload_content=False)
+        r=pool.urlopen(method,path,headers=agent,body=body,redirect=False,retries=False,preload_content=False)
         try:
+            if raw_status:
+                yield r
+                return
             if r.status in (301,302,303,307,308):
+                if method != 'GET':raise ValueError('Redirects are unavailable for this request.')
                 target=urljoin(url,r.headers['Location'])
                 same=urlsplit(target)[:2]==u[:2]
-                with stream(target,headers if same else None,depth+1) as final:yield final
+                with stream(target,headers if same else None,depth+1,shared=shared and same,
+                            public_only=public_only or not same) as final:yield final
                 return
             if r.status==401:raise Unauthorized('The server asks for a username and password.')
             if r.status!=200:raise RuntimeError('Address returned HTTP '+str(r.status))
             yield r
         finally:r.release_conn()
 
-def fetch(url,limit,depth=0,headers=None):
-    if trusted(url) and not depth:
+def fetch(url,limit,depth=0,headers=None,*,shared=False):
+    if trusted(url) and not depth and (profiles.is_host() or shared):
         with requests.get(url,headers=headers,stream=True,allow_redirects=False,timeout=(5,45)) as r:
             if r.is_redirect and not headers:
                 return fetch(urljoin(url,r.headers['Location']),limit,depth+1)
@@ -100,7 +111,8 @@ def fetch(url,limit,depth=0,headers=None):
 def prowlarr(src,path,params=None):
     url=src['url']+'/api/v1/'+path
     if params:url+='?'+urlencode(params,doseq=True)
-    data=json.loads(fetch(url,8<<20,headers={'X-Api-Key':src['key']}))
+    opts={'shared':True} if src.get('shared') else {}
+    data=json.loads(fetch(url,8<<20,headers={'X-Api-Key':src['key']},**opts))
     if not isinstance(data,list):raise RuntimeError('Invalid Prowlarr response')
     return data
 
@@ -120,7 +132,7 @@ def download_link(src,link):
 
 def query(src,q,cat):
     url=src['url']+'?'+urlencode(dict(t='search',apikey=src['key'],cat=cat,q=q,limit=100))
-    raw=fetch(url,8<<20)
+    raw=fetch(url,8<<20,**({'shared':True} if src.get('shared') else {}))
     if b'<!ENTITY' in raw:raise ValueError()
     root=ET.fromstring(raw)
     if root.tag.endswith('error'):raise RuntimeError('Newznab error '+str(root.get('code',''))+' · Check API key and account limits')
@@ -135,7 +147,7 @@ def direct(src,q,kind,broad=False):
         for x in prowlarr(src,'search',params):
             if not x.get('downloadUrl') or x.get('protocol','usenet')!='usenet' or not p.usable(x['title'],kind):continue
             url=download_link(src,x['downloadUrl'])
-            yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('direct',url),kind)
+            yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('shared-nzb' if src.get('shared') else 'direct',url),kind)
         return
     for i in query(src,q,cat):
         enc=i.find('enclosure')
@@ -145,7 +157,7 @@ def direct(src,q,kind,broad=False):
         declared=' '.join(a.get('value','') for a in i.findall('{*}attr') if a.get('name','').lower() in ('language','languages'))
         attrs={a.get('name','').lower():a.get('value','') for a in i.findall('{*}attr')}
         edition={k:attrs[k.lower()][:180] for k in ('ISBN','Publisher','Pages','Format') if attrs.get(k.lower())}
-        yield dict(edition=edition,declared=declared,sourceAuthor=attrs.get('author',''),sourceYear=attrs.get('year',''),**p._result(i.findtext('title') or 'Untitled',int(size or 0),'Usenet · '+src['name'],('direct',download_link(src,link)),kind))
+        yield dict(edition=edition,declared=declared,sourceAuthor=attrs.get('author',''),sourceYear=attrs.get('year',''),**p._result(i.findtext('title') or 'Untitled',int(size or 0),'Usenet · '+src['name'],('shared-nzb' if src.get('shared') else 'direct',download_link(src,link)),kind))
 def nntp(host,port,user,password):
     with socket.create_connection((public(host,port),port),timeout=10) as raw,ssl.create_default_context().wrap_socket(raw,server_hostname=host) as sock:
         f=sock.makefile('rb')
@@ -242,9 +254,11 @@ def install(app):
                 # The host's connections are listed by name only; their addresses and logins stay private.
                 for x in read()['sources']:
                     if x.get('shared'):
-                        u=urlsplit(x['url'])
-                        existing.append(dict(id=x['id'],name=x['name'],url=u.scheme+'://'+u.netloc.rpartition('@')[2],type=x.get('type','indexer'),shared=True))
-                try:names=[dict({k:x[k] for k in ('host','port','name','priority','username','connections')},**({'username':'','shared':True} if x.get('shared') else {})) for x in sabservers() if x['enable']]
+                        existing.append(dict(id=x['id'],name=x['name'],type=x.get('type','indexer'),shared=True))
+                try:
+                    names=[dict(name='Host Usenet server '+str(i+1), shared=True) if x.get('shared') else
+                           {k:x[k] for k in ('host','port','name','priority','username','connections')}
+                           for i,x in enumerate(sabservers()) if x['enable']]
                 except Exception:
                     names=[]
                     warnings.append('SABnzbd unavailable')
@@ -252,11 +266,23 @@ def install(app):
                 except Exception:
                     builtins=[]
                     warnings.append('Default Prowlarr unavailable')
+                if not profiles.is_host():
+                    builtins=[dict(id=b['id'],name=b['name'],shared=True) for b in builtins]
+                # Shared connections expose display labels only.
                 return jsonify(warnings=warnings,presets=presets,servers=servers,active=names,sources=existing,custom=bool(c.get('torbox')),builtins=builtins,host=profiles.is_host(),shared=profiles.uses_host())
-            if action in ('remove','reset'):
+            if action in ('remove','reset','remove-server'):
                 with lock:
                     c=own()
                     if action=='reset':c.pop('torbox',None)
+                    elif action=='remove-server':
+                        name=d.get('id')
+                        entries=[x for x in sabservers() if not x.get('shared')]
+                        if not any(x['name']==name for x in entries):
+                            raise RuntimeError('Unknown Usenet server.')
+                        if not builtin():
+                            sabpost(mode='del_config',section='servers',keyword=name)
+                        c['nntp']=[dict(x,priority=i) for i,x in enumerate(
+                            x for x in _ordered(c.get('nntp',[])) if x['name']!=name)]
                     else:c['sources']=[x for x in c['sources'] if x['id']!=d['id']]
                     save(c)
                 return jsonify(ok=True)

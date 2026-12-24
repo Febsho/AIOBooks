@@ -357,10 +357,27 @@ func endpoint(_ segments: [String], query: [URLQueryItem] = []) -> String {
     return components.string ?? ""
 }
 
-/// The accounts of the server. Each one keeps its own reading positions.
+public struct Registration: Decodable, Sendable {
+    public let ok: Bool
+    public let status: String
+}
+
 public struct ServerAccounts: Decodable, Sendable, Equatable {
+    public struct Profile: Decodable, Sendable, Equatable {
+        public let name: String
+        public let host: Bool
+        public let shared: Bool
+    }
+
+    public struct Request: Decodable, Sendable, Equatable {
+        public let name: String
+    }
+
     public let users: [String]
     public let me: String
+    public let host: Bool?
+    public let profiles: [Profile]?
+    public let pending: [Request]?
 }
 
 public extension AIOBooksClient {
@@ -369,7 +386,28 @@ public extension AIOBooksClient {
     }
 
     func addAccount(username: String, password: String) async throws -> ServerAccounts {
-        try await post("/server", ["action": .string("adduser"), "username": .string(username),
-                                   "password": .string(password)])
+        try await post("/server", fields(["action": "adduser", "username": username, "password": password]))
+    }
+
+    func renameAccount(username: String, current: String) async throws -> ServerAccounts {
+        let sentRevision = revision
+        let result: ServerAccounts = try await post("/server", fields([
+            "action": "rename", "username": username, "current": current,
+        ]))
+        guard revision == sentRevision else { throw ClientError.sessionChanged }
+        try updateSessionIdentity(username: result.me)
+        return result
+    }
+
+    func changePassword(_ password: String, current: String) async throws -> ServerAccounts {
+        try await post("/server", fields(["action": "password", "password": password, "current": current]))
+    }
+
+    func decideRegistration(username: String, approve: Bool) async throws -> ServerAccounts {
+        try await post("/server", fields(["action": approve ? "approve" : "reject", "username": username]))
+    }
+
+    func shareHostConnections(username: String, share: Bool) async throws -> ServerAccounts {
+        try await post("/server", ["action": .string("share"), "username": .string(username), "share": .bool(share)])
     }
 }

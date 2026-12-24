@@ -134,12 +134,16 @@ public actor AIOBooksClient {
 
     deinit { transport.invalidateAndCancel() }
 
-    private static func key(_ origin: String, _ username: String) -> String { origin + "\n" + username }
+    private static func key(_ origin: String, _ profileKey: String) -> String { origin + "\n" + profileKey }
 
     /// Identifies cached content only. Expired credentials are never sent.
     public var storedUsername: String? {
         guard let session, session.hasValidCookie, !session.username.isEmpty else { return nil }
         return session.username
+    }
+
+    public var storedProfileKey: String? {
+        storedUsername.map { session?.profileKey ?? $0 }
     }
 
     public var username: String? {
@@ -148,17 +152,18 @@ public actor AIOBooksClient {
     }
 
     @discardableResult
-    public func login(username: String, password: String) async throws -> UserSession {
+    public func login(username: String, password: String, profileKey: String? = nil) async throws -> UserSession {
         authOperation += 1
         let operation = authOperation
-        let request = try makeRequest("/login", body: ["username": .string(username), "password": .string(password)])
+        let request = try makeRequest("/login", body: ["username": .string(username), "password": .string(password)], authenticated: false)
         let result = try await execute(request, login: true)
         guard operation == authOperation else { throw ClientError.sessionChanged }
         let user = try decode(UserSession.self, result.data)
-        guard let newSession = updatedSession(result.response, username: user.username, fallbackAge: 43_200) else {
+        guard profileKey == nil || profileKey == user.profileKey else { throw ClientError.sessionChanged }
+        guard let newSession = updatedSession(result.response, username: user.username, profileKey: user.profileKey, fallbackAge: 43_200) else {
             throw ClientError.invalidSessionCookie
         }
-        let key = Self.key(server.url.absoluteString, user.username)
+        let key = Self.key(server.url.absoluteString, user.profileKey)
         try store.save(newSession, origin: key)
         storeKey = key
         session = newSession
@@ -166,7 +171,7 @@ public actor AIOBooksClient {
         return user
     }
 
-    private func updatedSession(_ response: HTTPURLResponse, username: String, fallbackAge: Int? = nil) -> StoredSession? {
+    private func updatedSession(_ response: HTTPURLResponse, username: String, profileKey: String?, fallbackAge: Int? = nil) -> StoredSession? {
         guard let raw = response.value(forHTTPHeaderField: "Set-Cookie"),
               let start = raw.range(of: #"(?:^|,\s*)sid="#, options: .regularExpression),
               !username.isEmpty else { return nil }
@@ -176,15 +181,47 @@ public actor AIOBooksClient {
             .first { $0.lowercased().hasPrefix("max-age=") }.flatMap { Int($0.dropFirst(8)) } ?? fallbackAge
         guard let age, age > 0 else { return nil }
         let result = StoredSession(sid: String(cookie), username: username,
-                                   expiresAt: Date().addingTimeInterval(TimeInterval(min(400 * 86_400, age))))
+                                   expiresAt: Date().addingTimeInterval(TimeInterval(min(400 * 86_400, age))),
+                                   profileKey: profileKey)
         return result.hasValidCookie ? result : nil
     }
 
-    public func validateSession() async throws -> UserSession { try await post("/session", [:]) }
+    public func validateSession() async throws -> UserSession {
+        let sentRevision = revision
+        let sentSession = session
+        let user: UserSession = try await post("/session", [:])
+        guard revision == sentRevision, let sentSession,
+              (sentSession.profileKey ?? sentSession.username) == user.profileKey else {
+            throw ClientError.sessionChanged
+        }
+        try updateSessionIdentity(username: user.username, profileKey: user.profileKey)
+        return user
+    }
+
+    func updateSessionIdentity(username: String, profileKey: String? = nil) throws {
+        guard let previous = session, !username.isEmpty else { throw ClientError.sessionChanged }
+        let stable = profileKey ?? previous.profileKey ?? previous.username
+        let updated = StoredSession(sid: previous.sid, username: username, expiresAt: previous.expiresAt,
+                                    profileKey: stable)
+        let key = Self.key(server.url.absoluteString, stable)
+        guard previous != updated || key != storeKey else { return }
+        guard try store.load(origin: storeKey) == previous else { throw ClientError.sessionChanged }
+        try store.save(updated, origin: key)
+        if key != storeKey { try store.remove(origin: storeKey) }
+        storeKey = key
+        session = updated
+    }
+
+    public func register(username: String, password: String) async throws -> Registration {
+        let request = try makeRequest("/register", body: ["username": .string(username), "password": .string(password)],
+                                      authenticated: false)
+        return try decode(Registration.self, await execute(request, login: true).data)
+    }
 
     public func logout() async throws {
         authOperation += 1
-        let request = try makeRequest("/logout", body: [:])
+        var request = try makeRequest("/logout", body: [:])
+        request.timeoutInterval = 10
         try invalidateSession()
         _ = try await execute(request, login: true)
     }
@@ -223,7 +260,7 @@ public actor AIOBooksClient {
     }
 
     func post<Response: Decodable>(_ path: String, _ body: JSONObject, account: String? = nil) async throws -> Response {
-        if let account, username != account {
+        if let account, (username == nil || storedProfileKey != account) {
             if username == nil { throw ClientError.unauthorized(nil) }
             throw ClientError.sessionChanged
         }
@@ -236,10 +273,10 @@ public actor AIOBooksClient {
         catch { throw ClientError.invalidResponse }
     }
 
-    private func makeRequest(_ path: String, body: JSONObject? = nil) throws -> URLRequest {
+    private func makeRequest(_ path: String, body: JSONObject? = nil, authenticated: Bool = true) throws -> URLRequest {
         var request = URLRequest(url: try server.resource(path), timeoutInterval: 180)
         request.httpShouldHandleCookies = false
-        if username != nil, let session {
+        if authenticated, username != nil, let session {
             request.setValue("sid=" + session.sid, forHTTPHeaderField: "Cookie")
         }
         if let body {
@@ -257,7 +294,7 @@ public actor AIOBooksClient {
         let (data, response) = try await transport.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
         try validate(http, data: data, sentRevision: sentRevision, login: login)
-        if !login, let previous = session, let renewed = updatedSession(http, username: previous.username),
+        if !login, let previous = session, let renewed = updatedSession(http, username: previous.username, profileKey: previous.profileKey),
            (try? store.load(origin: storeKey)) == previous {
             try store.save(renewed, origin: storeKey)
             session = renewed

@@ -53,12 +53,31 @@ for(const sheet of [by('editBook'),reader,player]){
  sheet.querySelector('[data-dismiss]').onclick=()=>dismiss(sheet);
  sheet.oncancel=e=>{e.preventDefault();dismiss(sheet)}
 }
+const coverVersions=new Map();
+addEventListener('mediaLogout',()=>coverVersions.clear());
 function art(item){
  const node=text('span','','libArt'+(item.kind==='audio'?' square':''));
  node.setAttribute('aria-hidden','true');node.append(text('b',item.title));
  if(item.cover){
-   const img=new Image();img.alt='';img.loading='lazy';img.src=offlineTitles.scoped(item,item.cover);
-   img.onerror=()=>img.remove();node.append(img)
+   const img=new Image();img.alt='';img.loading='lazy';
+   const version=coverVersions.get(item.id);
+   const url=version&&!offlineTitles.has(item.id)?item.cover+(item.cover.includes('?')?'&':'?')+'v='+version:item.cover;
+   const source=offlineTitles.scoped(item,url),session=authRevision;
+   let retries=0;
+   img.onerror=async()=>{
+     if(!img.isConnected||session!==authRevision||!navigator.onLine||!source.startsWith('/')||retries++>4){img.remove();return}
+     try{
+       const reply=await fetch(source,{cache:'no-store'});
+       if(reply.status===202){setTimeout(()=>{if(img.isConnected&&session===authRevision)img.src=source},2000);return}
+       if(reply.ok&&session===authRevision){
+         const local=URL.createObjectURL(await reply.blob());
+         img.onload=()=>URL.revokeObjectURL(local);img.onerror=()=>{URL.revokeObjectURL(local);img.remove()};
+         img.src=local;return
+       }
+     }catch{}
+     img.remove()
+   };
+   img.src=source;node.append(img)
  }
  return node
 }
@@ -71,7 +90,7 @@ const palettes=new Map();let accentItem='',accentRun=0,frontItem=null;
 // On Overview the accent belongs to the cover in front of the ring, elsewhere to the title opened last.
 function followFront(item){
  frontItem=item;
- if(view==='Overview')applyAutomaticAccent()
+ if(view==='Overview'){applyAutomaticAccent();refreshAmbient()}
 }
 function activateAccent(item){
  if(!item?.cover)return;
@@ -125,11 +144,53 @@ window.tintFrom=function(el,url){
  img.onload=()=>{try{const colours=pickColours(img);palettes.set(url,colours);apply(colours)}catch{}};
  img.src=foreign?'/artwork?url='+encodeURIComponent(source.href):url
 };
+// Match the desktop canvas to the artwork visible in the current view.
+const ambient=document.createElement('div');
+ambient.id='artworkCanvas';ambient.setAttribute('aria-hidden','true');document.body.prepend(ambient);
+const ambientScreen=matchMedia('(min-width: 900px)');
+let ambientTimer=0,ambientRun=0,ambientColours='',ambientShift=false;
+function refreshAmbient(){
+ clearTimeout(ambientTimer);
+ const run=++ambientRun;
+ if(!ambientScreen.matches||window.prefs?.theme!=='ambient'||document.hidden)return;
+ ambientTimer=setTimeout(async()=>{
+   const pane=document.querySelector('dialog[open]:has(.poster img,.libArt img)')||
+     [by('mediaLibrary'),by('discovery'),by('dashboard')].find(part=>part&&!part.hidden);
+   const artworks=[...(pane?.querySelectorAll('.poster img,.libArt img,.ringCover img')||[])]
+     .filter(img=>{const box=img.getBoundingClientRect();return img.complete&&img.naturalWidth&&
+       box.width>16&&box.height>16&&box.bottom>60&&box.top<innerHeight&&box.right>0&&box.left<innerWidth})
+     .sort((a,b)=>a.getBoundingClientRect().top-b.getBoundingClientRect().top).slice(0,3);
+   const found=await Promise.all(artworks.map(async img=>{
+     const url=img.currentSrc||img.src;
+     if(palettes.has(url))return palettes.get(url);
+     try{
+       const source=new URL(url,location.href);
+       if(source.origin!==location.origin&&source.protocol==='https:'){
+         const proxy=new Image();proxy.src='/artwork?url='+encodeURIComponent(source.href);await proxy.decode();img=proxy
+       }
+       const colours=pickColours(img);
+       if(palettes.size>240)palettes.clear();
+       palettes.set(url,colours);return colours
+     }catch{return []}
+   }));
+   if(run!==ambientRun)return;
+   const base=found.find(colors=>colors.length)||[],palette=[base[0],found[1]?.[0]||base[1],found[2]?.[0]||base[2]];
+   const hash=palette.join('|');if(hash===ambientColours)return;
+   ambientColours=hash;ambientShift=!ambientShift;ambient.classList.toggle('drift',ambientShift);
+   palette.forEach((value,i)=>value?ambient.style.setProperty('--artwork-'+i,value):ambient.style.removeProperty('--artwork-'+i))
+ },150)
+}
+window.refreshAmbient=refreshAmbient;
+ambientScreen.addEventListener('change',refreshAmbient);
+addEventListener('scroll',refreshAmbient,{passive:true,capture:true});
+document.addEventListener('visibilitychange',refreshAmbient);
+document.addEventListener('load',event=>{if(event.target instanceof HTMLImageElement)refreshAmbient()},true);
+new MutationObserver(refreshAmbient).observe(document.body,{subtree:true,childList:true});
 function clock(value){
  const t=Math.max(0,Math.floor(value||0)),hours=Math.floor(t/3600);
  return (hours?hours+':':'')+String(Math.floor(t/60)%60).padStart(hours?2:1,'0')+':'+String(t%60).padStart(2,'0')
 }
-function progressKey(item){return 'aio.media.'+by('user').textContent+'.'+(item.progressKey||item.id)}
+function progressKey(item){return 'aio.media.'+window.activeProfileKey+'.'+(item.progressKey||item.id)}
 function saved(item){
  try{return JSON.parse(localStorage.getItem(progressKey(item)))||{}}catch{return {}}
 }
@@ -211,7 +272,7 @@ const FILE_END=.98;
 let collection=[],filter='',loadId=0;
 let libraryIndex=new Map();
 // One item for each title; further versions of it stay behind the one in use.
-const titles=()=>titleVersions.single(collection);
+const titles=()=>groupChapters(titleVersions.single(collection));
 window.libraryItems=()=>collection;
 window.titleProgress=saved;
 window.libraryArt=art;
@@ -248,9 +309,182 @@ document.addEventListener('savedBooksChanged',()=>{
  if(!library.hidden)drawLibrary();
  if(view==='Statistics'||view==='Overview')dashboard()
 });
+function chapterRead(item){
+ return (saved(item).done||0)>=1
+}
+function groupChapters(items){
+ const groups=new Map(),output=[];
+ for(const item of items){
+   const info=item.chapter;
+   if(!info){output.push(item);continue}
+   if(groups.has(info.id))continue;
+   const chapters=collection.filter(entry=>entry.chapter?.id===info.id).sort((a,b)=>
+     (Number(a.chapter.number??Infinity)-Number(b.chapter.number??Infinity))||
+     (Number(a.chapter.volume??Infinity)-Number(b.chapter.volume??Infinity))||
+     a.title.localeCompare(b.title,undefined,{numeric:true}));
+   const folder={...item,id:info.id,title:info.title,author:info.author,seriesFolder:true,chapters,
+     cover:navigator.onLine&&!offlineTitles.locked()?'/library/series/'+info.id+'/cover':item.cover};
+   groups.set(info.id,folder);output.push(folder)
+ }
+ return output
+}
+const seriesAction=(id,data={})=>api('/library/series/'+id,data);
+async function openSeries(folder){
+ const {dialog,body}=libraryFeatures.sheet(folder.title);
+ let chapters=folder.chapters||collection.filter(item=>item.chapter?.id===folder.id),gaps=[],continueId=null;
+ const action=(label,fn)=>{const b=text('button',label,'btn');b.type='button';b.onclick=fn;return b};
+ const open=item=>{dialog.close();openItem(item)};
+ const openGap=async number=>{
+   try{
+     const found=await seriesAction(folder.id,{action:'find-chapter',number});
+     dialog.close();openDetail(found.book,null,null,false,found.number)
+   }catch(error){notify(error.message)}
+ };
+ function render(){
+   if(!dialog.open)return;
+   const own=new Map(collection.map(item=>[item.id,item]));
+   chapters=chapters.map(item=>({...item,...own.get(item.id)}));
+   const finished=item=>item.read??chapterRead(item);
+   const unread=chapters.filter(item=>!finished(item));
+   const resume=unread.find(i=>i.id===continueId)||unread.find(i=>saved(i).at)||unread[0];
+   const online=navigator.onLine&&!offlineTitles.locked(),controls=text('div','','actions');
+   if(resume)controls.append(action('Continue reading',()=>open(resume)));
+   if(online&&chapters.some(finished))controls.append(action('Delete read chapters',async()=>{
+     if(!await ask('Delete read chapters?','This removes the read chapters from your library.','Delete'))return;
+     try{
+       const result=await seriesAction(folder.id,{action:'delete-read'}),removed=new Set(result.deleted);
+       for(const id of removed){await offlineTitles.remove(id);localStorage.removeItem(progressKey({id}))}
+       chapters=chapters.filter(item=>!removed.has(item.id));
+       setCollection(collection.filter(item=>!removed.has(item.id)));redraw();
+       if(Object.keys(result.failed).length)notify(Object.values(result.failed)[0]);
+       if(chapters.length)await update();else dialog.close()
+     }catch(error){notify(error.message)}
+   }));
+   if(online)controls.append(action('Choose cover',()=>coverPicker(folder,render)),
+     action('AniList match',()=>seriesMatch(folder)));
+   body.replaceChildren(controls);
+   const rows=chapters.map(item=>({number:item.chapter.number,item})).concat(gaps.map(number=>({number})));
+   rows.sort((a,b)=>Number(a.number??Infinity)-Number(b.number??Infinity));
+   for(const {item,number} of rows){
+     const row=text('div','','featureRow seriesChapter');
+     if(!item){
+       row.append(text('span','Chapter '+number+' · Missing'));
+       if(online)row.append(action('Download chapter',()=>openGap(number)));
+     }else{
+       const details=text('span','','rowWords'),title=item.chapter.label||(number?'Chapter '+number:item.title);
+       const read=finished(item),mark=saved(item);
+       details.append(text('strong',title),text('small',read?'Read':mark.done>0||item.progress?.done>0?'In progress':'Unread'));
+       const start=action(read?'Read again':(mark.done||item.progress?.done)>0?'Continue':'Read',()=>open(item));
+       const controls=text('div','','actions');
+       controls.append(start);
+       if(online){
+         controls.append(action(read?'Mark unread':'Mark read',async()=>{
+           try{
+             const at=Date.now(),record={...saved(item),at,done:read?0:1,fileDone:false};
+             const response=await api('/progress',read?{action:'reset',item:item.id,at}:{action:'save',item:item.id,record});
+             if(read)store(item,{at,done:0,reset:true});else store(item,response.newer||record);
+             await update();redraw()
+           }catch(error){notify(error.message)}
+         }),action('Cover',()=>coverPicker(item,render)));
+       }
+       row.append(art(item),details,controls)
+     }
+     body.append(row)
+   }
+ }
+ async function update(){
+   const data=await seriesAction(folder.id);
+   chapters=data.series.chapters;gaps=data.gaps;continueId=data.series.continueId;
+   for(const item of chapters){
+     if(item.progress?.at>(saved(item).at||0))store(item,item.progress);
+   }
+   render()
+ }
+ render();
+ if(navigator.onLine&&!offlineTitles.locked()){
+   try{
+     await update();
+     const remote=await seriesAction(folder.id,{action:'gaps'});
+     gaps=[...new Set([...gaps,...remote.gaps])];render()
+   }catch(error){if(dialog.open)body.append(text('p',error.message,'notice'))}
+ }
+}
+async function seriesMatch(folder){
+ const {dialog,body}=libraryFeatures.sheet('AniList match');
+ const status=text('p','Loading …','notice'),form=text('form','','actions'),results=text('div');
+ const query=text('input');query.value=folder.title;query.required=true;query.setAttribute('aria-label','AniList title');
+ form.append(query,text('button','Search','btn'));body.append(status,form,results);
+ const base={service:'anilist',item:folder.id};
+ try{
+   const state=await api('/tracking',{...base,action:'match'});
+   status.textContent=state.connected?(state.match?'Matched to '+state.match.title:'No match selected.'):
+     'Connect AniList in Settings → Sync and tracking.';
+   if(!state.connected){form.hidden=true;return}
+   form.onsubmit=async event=>{
+     event.preventDefault();results.textContent='Searching …';
+     try{
+       const found=await api('/tracking',{...base,action:'search',query:query.value});
+       results.replaceChildren();
+       if(!found.found.length)results.textContent='No matches found.';
+       for(const match of found.found){
+         const button=text('button',[match.title,match.detail].filter(Boolean).join(' · '),'featureChoice');
+         button.onclick=async()=>{
+           try{await api('/tracking',{...base,action:'link',id:match.id});dialog.close();notify('AniList match saved.','AniList')}
+           catch(error){status.textContent=error.message}
+         };results.append(button)
+       }
+     }catch(error){results.textContent=error.message}
+   }
+ }catch(error){status.textContent=error.message;form.hidden=true}
+}
+async function coverPicker(item,redrawSheet){
+ const {dialog,body}=libraryFeatures.sheet('Choose cover');
+ const status=text('p','Searching for covers …','notice'),choices=text('div','','coverChoices'),actions=text('div','','actions');
+ body.append(status,actions,choices);
+ const endpoint='/library/'+(item.seriesFolder?'series/':'')+item.id+'/covers';
+ const confirm=async(path,data)=>{
+   try{
+     await api(path,data);coverVersions.set(item.id,Date.now());
+     dialog.close();await window.refreshLibraryFromJobs?.();redrawSheet?.();notify('Cover updated.','Artwork')
+   }
+   catch(error){status.textContent=error.message}
+ };
+ if(item.chapter){
+   const pick=text('form','','actions'),pageInput=text('input');
+   pageInput.type='number';pageInput.min=1;pageInput.value=1;pageInput.required=true;pageInput.setAttribute('aria-label','Page number');
+   const file=text('select');file.setAttribute('aria-label','Chapter file');item.files.forEach((f,i)=>file.add(new Option(f.name,i)));
+   pick.append(file,pageInput,text('button','Use page','btn'));pick.onsubmit=e=>{
+     e.preventDefault();confirm('/library/'+item.id+'/chapter-cover',{page:Number(pageInput.value)-1,file:Number(file.value)})
+   };
+   body.insertBefore(pick,status);
+   const reset=text('button','Reset page cover','btn');reset.onclick=()=>confirm('/library/'+item.id+'/chapter-cover',{action:'reset'});actions.append(reset)
+ }
+ const reset=text('button','Clear cover choice','btn');reset.onclick=()=>confirm(endpoint,{action:'reset'});actions.append(reset);
+ try{
+   let found;
+   do {
+     found=await api(endpoint,{action:'search'});
+     if(found.status==='searching')await new Promise(resolve=>setTimeout(resolve,2000));
+   }while(dialog.open&&found.status==='searching');
+   if(!dialog.open)return;
+   status.textContent=found.candidates.length?'':'No matching covers found.';
+   for(const option of found.candidates){
+     const button=text('button','','btn'),img=new Image();
+     img.alt='';img.src=option.cover;
+     button.append(img,text('span',option.provider+' · '+option.width+' × '+option.height));
+     button.onclick=()=>confirm(endpoint,{action:'choose',candidate:option.id});choices.append(button)
+   }
+ }catch(error){status.textContent=error.message}
+}
 // A title of the library as a tile, with its progress and its menu.
 function libraryCard(item,stack=[]){
   const b=text('button'),cover=art(item),mark=saved(item);paint(b,item);
+  if(item.seriesFolder){
+    const wrapper=text('div','','libItem seriesStack'),copy=text('div','','libCopy');
+    copy.append(text('strong',item.title),text('small',item.author),text('span',quantity(item.chapters.length,'chapter'),'mKicker'));
+    cover.append(text('span',String(item.chapters.length),'stackCount glass'));
+    b.append(cover,copy);b.onclick=()=>openSeries(item);wrapper.append(b);return wrapper
+  }
   const detail=savedBooks.setAside(item,mark)?'✓ Finished':mark.at?(item.kind==='audio'?clock(mark.value):
     Number.isFinite(mark.value)?'Page '+(mark.value+1):Math.round((mark.done||0)*100)+'%'):'';
   const copy=text('div','','libCopy');copy.append(text('strong',item.title),text('small',item.author||'Unknown author'),
@@ -283,7 +517,8 @@ function drawLibrary(){
  facet.hidden=!options.group||!names.length;facet.replaceChildren(new Option('All groups',''),...names.map(x=>new Option(x,x)));
  if(!facet.hidden&&names.includes(old)){facet.value=old;items=items.filter(i=>groups(i).includes(old))}
  const single=filter==='downloaded'?rows=>rows:titleVersions.single,eligible=new Set(items.map(item=>item.id));
- items=single(items);
+ const resumable=single(items);
+ items=groupChapters(resumable);
  grid.replaceChildren();resume.replaceChildren();grid.dataset.view=options.view;
  by('libStatus').textContent=quantity(items.length,'title');
  if(!items.length){emptyState(grid,collection.length?'No matching titles.':'Imported titles will appear here.',
@@ -295,7 +530,8 @@ function drawLibrary(){
  const ordering={recent:(a,b)=>(saved(b).at||0)-(saved(a).at||0),added:(a,b)=>(b.added||0)-(a.added||0),
    title:alpha,author:(a,b)=>(a.author||'').localeCompare(b.author||''),progress:(a,b)=>(saved(b).done||0)-(saved(a).done||0)};
  items.sort((a,b)=>(ordering[options.sort]||ordering.recent)(a,b)||alpha(a,b));
- const current=items.find(item=>saved(item).at&&!savedBooks.setAside(item,saved(item)));
+ const current=resumable.sort(ordering.recent).find(item=>saved(item).at&&
+   (item.chapter?!chapterRead(item):!savedBooks.setAside(item,saved(item))));
  if(current&&!q&&options.sort==='recent'){
    const button=text('button','','glass'),cover=art(current),copy=text('span','','resumeCopy'),arrow=text('span');
    paint(button,current);icon(arrow,current.kind==='audio'?'play':'right');
@@ -349,7 +585,7 @@ window.openLibrary=async function(folder){
    setCollection(result.items);
    if(folder){
      const item=collection.find(b=>b.folder===folder);
-     if(item){drawLibrary();openItem(item);return}
+     if(item){drawLibrary();openItem(item.chapter?groupChapters([item])[0]:item);return}
    }
    drawLibrary();window.spawn([...by('libResume').children,...by('libGrid').children]);
    window.refreshTrackerTabs?.();
@@ -370,6 +606,7 @@ by('facet').onchange=drawLibrary;
 by('libReload').onclick=()=>window.openLibrary();
 by('libSearch').oninput=drawLibrary;
 function openItem(item,cover){
+ if(item?.seriesFolder)return openSeries(item);
  if(!item?.files?.length){notify('There are no playable files for this title.');return}
  const origin=cover?.getBoundingClientRect?.();
  if((!navigator.onLine||offlineTitles.locked())&&!offlineTitles.has(item.id)){notify('Download this title before opening it offline.');return}
@@ -1018,7 +1255,7 @@ function applyReaderSettings(item,remote=false){
    select.oninput=()=>profilePrefs.set('reader.'+item.kind,{...profilePrefs.reader(item.kind),[field]:map[select.value]});
    if(remote&&before!==value)select.dispatchEvent(new Event('change'))
  }
- const size=by('textSize'),legacy=Number(localStorage.getItem('aio.reader.'+by('user').textContent+'.'+item.kind+'.textSize'));
+ const size=by('textSize'),legacy=Number(localStorage.getItem('aio.reader.'+window.activeProfileKey+'.'+item.kind+'.textSize'));
  size.value=String(profilePrefs.title(item).font||([14,17,20,24].includes(legacy)?legacy:0)||({small:14,medium:17,large:20})[window.prefs?.textSize]||17);
  size.oninput=()=>profilePrefs.title(item,{font:Number(size.value)});
  paper.style.setProperty('--reading-font',size.value+'px');
@@ -1180,12 +1417,18 @@ async function loadPage(n,turned=false,turnAction=false){
    const fresh=data?.file!==part;
    paper.querySelector('.turnStage')?.remove();
    const previousPage=page,viewed=spread.filter(p=>!samePage||!data.spread.some(old=>old.n===p.n));
-   total=count;page=n;data={spread,file:part};controls();// Showing where one left off is not progress; only moving on from there is.
-   if(!fresh||!saved(reading).at)save(reading,part,page,{done:(part+Math.min(total,page+spread.length)/total)/reading.files.length,fileDone:page+spread.length>=total*FILE_END,count:total});
+   total=count;page=n;data={spread,file:part};controls();
+   by('chapterCoverPage').hidden=!reading.chapter||!navigator.onLine||offlineTitles.locked();// Showing where one left off is not progress; only moving on from there is.
+   if(!fresh||!saved(reading).at){
+     const done=(part+Math.min(total,page+spread.length)/total)/reading.files.length;
+     if(!reading.chapter||!chapterRead(reading))save(reading,part,page,{
+       done:reading.chapter?Math.min(done,.999):done,fileDone:!reading.chapter&&page+spread.length>=total*(reading.kind==='manga'?1:FILE_END),count:total
+     });
+   }
    lastRead=Date.now();record(reading,0,viewed.length);
    const item=reading,arrived=turnAction&&(fresh||n>previousPage)&&n+spread.length>=count&&part===item.files.length-1;
    completion.reading(item,part,n,count,spread.length);
-   if(arrived)verifyReadCompletion(item,part,rev);
+   if(arrived||item.chapter&&count===1&&item.files.length===1&&!chapterRead(item))verifyReadCompletion(item,part,rev);
 
    paper.classList.toggle('paired',spread.length===2);
    const nodes=spread.map(v=>v.node);if(rtl())nodes.reverse();
@@ -1213,6 +1456,14 @@ async function loadPage(n,turned=false,turnAction=false){
    const link=text('a','Download file');link.href=reading.files[part].url;link.download=reading.files[part].name;status.append(link)
  }finally{clearTimeout(loading)}
 }
+by('chapterCoverPage').onclick=async()=>{
+ const item=reading;
+ if(!item?.chapter)return;
+ try{
+   await api('/library/'+item.id+'/chapter-cover',{file:part,page});
+   coverVersions.set(item.id,Date.now());await window.refreshLibraryFromJobs?.();notify('Chapter cover updated.','Artwork')
+ }catch(error){notify(error.message)}
+};
 async function verifyReadCompletion(item,file,run){
  const account=by('user').textContent;
  const counts=await Promise.all(item.files.map(async (entry,i)=>{
@@ -1226,6 +1477,12 @@ async function verifyReadCompletion(item,file,run){
    try{const response=await offlineTitles.asset(item,url);return response.ok?(await response.json()).count:0}catch{return 0}
  }));
  if(account!==by('user').textContent||counts.some(n=>!n)||!completion.readEnough(item,counts))return;
+ if(item.chapter){
+   if(run!==revision||item!==reading)return;
+   const record={file,value:page,count:counts[file],done:1,fileDone:true,at:Date.now()};
+   store(item,record);send(item.id,record);redraw();
+   return
+ }
  await savedBooks.finish(item).catch(e=>notify(e.message));
  if(run!==revision||item!==reading)return;
  offerNext(item,status,paper,()=>run===revision&&item===reading)
@@ -1605,7 +1862,7 @@ async function edit(item){
  by('matchBook').onclick()
 }
 let view='Overview',stats={},lastTick=Date.now(),lastRead=0;
-const accountKey=key=>'aio.'+key+'.'+by('user').textContent;
+const accountKey=key=>'aio.'+key+'.'+window.activeProfileKey;
 const dayKey=date=>[date.getFullYear(),date.getMonth()+1,date.getDate()].join('-');
 function record(item,seconds=0,pages=0){
  if(!item||!by('user').textContent)return;
@@ -1893,7 +2150,7 @@ function progressText(item){
  return percent+'Page '+(mark.value+1)
 }
 function startedItems(){
- return titles().filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at)
+ return titleVersions.single(collection).filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at)
 }
 function itemsInProgress(){
  return startedItems().filter(i=>!savedBooks.setAside(i,saved(i)))
@@ -2247,6 +2504,7 @@ function itemMenu(item,cover,at){
      {label:finished?'Mark as not finished':'Mark as finished',icon:'check',action:finish},
      ...(saved(item).at?[{label:'Reset progress',icon:'undo',action:()=>{forget(item);redraw()}}]:[]),
      ...(offlineTitles.supported()?[offline?{label:'Remove offline download',icon:'trash',action:unkeep}:{label:'Download for offline use',icon:'down',action:()=>{offlineTitles.download(item);offlineTitles.manager()}}]:[]),
+     {label:'Choose cover',icon:'image',action:()=>coverPicker(item)},
      {label:'Edit metadata',icon:'pencil',action:()=>edit(item)}]},
    {items:[{label:versions>1?'Delete this version':'Delete from library',icon:'trash',danger:true,action:()=>removeTitle(item)}]}
  ],{label:'Options for '+item.title})

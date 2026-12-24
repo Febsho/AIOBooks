@@ -1,9 +1,11 @@
 public struct UserSession: Codable, Sendable, Equatable {
     public let username: String
+    public let profileKey: String
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         username = try values.decodeIfPresent(String.self, forKey: .username) ?? ""
+        profileKey = try values.decodeIfPresent(String.self, forKey: .profileKey) ?? username
     }
 }
 
@@ -391,6 +393,7 @@ public struct DownloadJob: Codable, Sendable, Equatable {
 
 public struct Job: Codable, Sendable, Equatable {
     public let id: String
+    public let itemId: String?
     public let active: Bool
     public let title: String
     public let kind: BookKind
@@ -404,6 +407,7 @@ public struct Job: Codable, Sendable, Equatable {
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decodeIfPresent(String.self, forKey: .id) ?? ""
+        itemId = try values.decodeIfPresent(String.self, forKey: .itemId)
         active = try values.decodeIfPresent(Bool.self, forKey: .active) ?? false
         title = try values.decodeIfPresent(String.self, forKey: .title) ?? ""
         kind = try values.decodeIfPresent(BookKind.self, forKey: .kind) ?? .init(rawValue: "")
@@ -455,10 +459,11 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable {
     public let cover: String
     public let files: [LibraryFile]
     public let language: String?
+    public let chapter: MangaChapter?
     /// What tells this copy from others of the same work, for example "M4B · Ray Porter · 512 MB".
     public let version: String?
 
-    public init(id: String = "", folder: String = "", title: String = "", author: String = "", kind: BookKind = .init(rawValue: ""), added: Int64 = 0, facets: Metadata = [:], cover: String = "", files: [LibraryFile] = [], language: String? = nil, version: String? = nil) {
+    public init(id: String = "", folder: String = "", title: String = "", author: String = "", kind: BookKind = .init(rawValue: ""), added: Int64 = 0, facets: Metadata = [:], cover: String = "", files: [LibraryFile] = [], language: String? = nil, version: String? = nil, chapter: MangaChapter? = nil) {
         self.id = id
         self.folder = folder
         self.title = title
@@ -470,6 +475,7 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable {
         self.files = files
         self.language = language
         self.version = version
+        self.chapter = chapter
     }
 
     public init(from decoder: any Decoder) throws {
@@ -485,15 +491,18 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable {
         files = try values.decodeIfPresent([LibraryFile].self, forKey: .files) ?? []
         language = try values.decodeIfPresent(String.self, forKey: .language)
         version = try? values.decode(String.self, forKey: .version)
+        chapter = try values.decodeIfPresent(MangaChapter.self, forKey: .chapter)
     }
 }
 
 public struct LibraryResponse: Codable, Sendable, Equatable {
     public let items: [LibraryItem]
+    public let series: [MangaSeries]
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         items = try values.decodeIfPresent([LibraryItem].self, forKey: .items) ?? []
+        series = try values.decodeIfPresent([MangaSeries].self, forKey: .series) ?? []
     }
 }
 

@@ -8,11 +8,13 @@ public struct StoredSession: Codable, Sendable, Equatable {
     public let sid: String
     public let username: String
     public let expiresAt: Date
+    public let profileKey: String?
 
-    public init(sid: String, username: String, expiresAt: Date) {
+    public init(sid: String, username: String, expiresAt: Date, profileKey: String? = nil) {
         self.sid = sid
         self.username = username
         self.expiresAt = expiresAt
+        self.profileKey = profileKey
     }
 
     var hasValidCookie: Bool {
@@ -22,7 +24,7 @@ public struct StoredSession: Codable, Sendable, Equatable {
     }
 }
 
-/// Keys are a canonical server origin, followed by a newline and the username once it is known. Implementations must support concurrent clients.
+/// Keys are a canonical server origin, followed by a newline and the profile key once it is known. Implementations must support concurrent clients.
 public protocol SessionStore: Sendable {
     func load(origin: String) throws -> StoredSession?
     func save(_ session: StoredSession, origin: String) throws

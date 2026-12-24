@@ -105,6 +105,10 @@ struct BackupView: View {
     }
   }
 
+  private static let sessionKeys: Set<String> = [
+    "serverOrigin", "aio.profile", "aio.profileKey", "aio.profiles", "aio.activeProfile", "aio.signedOut",
+  ]
+
   private var archiveKey: String { "settingsBackup." + model.accountID }
 
   private func prepare(_ url: URL) async {
@@ -124,7 +128,8 @@ struct BackupView: View {
     do {
       let defaults = UserDefaults.standard
       var values = (defaults.dictionary(forKey: archiveKey) as? [String: String]) ?? [:]
-      for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix("aio.") {
+      for key in Self.sessionKeys { values[key] = nil }
+      for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix("aio.") && !Self.sessionKeys.contains(key) {
         if (key == "aio.volume" || key.hasPrefix("aio.textSize." + model.accountID + ".")),
            let number = value as? NSNumber {
           values[key] = number.stringValue
@@ -133,8 +138,8 @@ struct BackupView: View {
           values[key] = string
         }
       }
-      SettingsBackupReader.export(accountID: model.accountID, username: model.username, into: &values)
-      let prefix = "aio.media." + model.username + "."
+      SettingsBackupReader.export(accountID: model.accountID, profileKey: model.profileKey, into: &values)
+      let prefix = "aio.media." + model.profileKey + "."
       for (id, position) in await model.progress.snapshot.positions {
         values[prefix + id] = position.reset == true ? nil : try encode(position)
       }
@@ -142,8 +147,8 @@ struct BackupView: View {
       values["sourceLanguage"] = theme.language
       values["aio.discoveryLanguage"] = theme.prefs.discoveryLanguage
       values["aio.searchLanguage"] = theme.prefs.searchLanguage
-      values["aio.goal." + model.username] = String(model.goal)
-      values["aio.history." + model.username] = try encode(model.history)
+      values["aio.goal." + model.profileKey] = String(model.goal)
+      values["aio.history." + model.profileKey] = try encode(model.history)
       document = try SettingsBackupDocument(values: values)
       exporting = true
     } catch { self.error = errorMessage(error) }
@@ -157,9 +162,9 @@ struct BackupView: View {
     pending = [:]
     defer { busy = false }
     let decoder = JSONDecoder()
-    let prefix = "aio.media." + model.username + "."
-    let goalKey = "aio.goal." + model.username
-    let historyKey = "aio.history." + model.username
+    let prefix = "aio.media." + model.profileKey + "."
+    let goalKey = "aio.goal." + model.profileKey
+    let historyKey = "aio.history." + model.profileKey
     let defaults = UserDefaults.standard
 
     do {
@@ -189,11 +194,12 @@ struct BackupView: View {
       await model.refreshPositions()
 
       guard model.active else { return }
-      try SettingsBackupReader.restore(values, accountID: model.accountID, username: model.username)
+      try SettingsBackupReader.restore(values, accountID: model.accountID, profileKey: model.profileKey)
       let languages = DiscoveryLanguageMenu.options.map(\.0)
       let restoredPositionKeys = Set(positions.map { prefix + $0.0 })
       var passthrough = (defaults.dictionary(forKey: archiveKey) as? [String: String]) ?? [:]
-      for (key, value) in values {
+      for key in Self.sessionKeys { passthrough[key] = nil }
+      for (key, value) in values where !Self.sessionKeys.contains(key) {
         switch key {
         case "aio.prefs":
           if let prefs = Preferences.parse(value) { theme.prefs = prefs }

@@ -43,7 +43,7 @@ internal suspend fun refreshAuthorNews(
 
         if (!ThemePreferences(storage).prefs.notifyAuthors || books.isEmpty() || now - storage.getLong("$prefix.notifiedAt", 0) < day ||
             storage.getString("serverOrigin", null) != profile.server ||
-            storage.getString("aio.profile", null) != profile.username ||
+            (storage.getString("aio.profileKey", null) ?: storage.getString("aio.profile", null)) != profile.key ||
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             return@withLock books
         }
@@ -75,8 +75,9 @@ class AuthorNewsWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val app = applicationContext as BooksApp
         val server = app.storage.getString("serverOrigin", null) ?: return Result.success()
         val username = app.storage.getString("aio.profile", null) ?: return Result.success()
-        val client = app.client(Endpoint(server), username)
-        if (client.username == username) refreshAuthorNews(app, Profile(server, username), client)
+        val key = app.storage.getString("aio.profileKey", null) ?: username
+        val client = app.client(Endpoint(server), key)
+        if (client.profileKey == key) refreshAuthorNews(app, Profile(server, username, key), client)
         return Result.success()
     }
 

@@ -686,3 +686,63 @@ private func stubBody(_ request: URLRequest) throws -> JSONObject? {
         try await client.startDownload(selection, reviewID: "x", allowFallback: false)
     }
 }
+
+@Test func accountRenameKeepsCookieAndStableProgressNamespace() async throws {
+    let host = "rename.books.example"
+    let store = MemorySessionStore()
+    let renamed = Mutex(false)
+    StubProtocol.register(host) { request in
+        let path = request.url?.path
+        let cookie = request.value(forHTTPHeaderField: "Cookie")
+        if path == "/register" {
+            #expect(cookie == nil)
+            return .init(status: 202, body: #"{"ok":true,"status":"pending"}"#)
+        }
+        if path == "/login" {
+            #expect(cookie == nil)
+            return .init(status: 200, headers: ["Set-Cookie": "sid=reader-cookie; Max-Age=600; HttpOnly"],
+                         body: #"{"username":"Reader","profileKey":"original"}"#)
+        }
+        #expect(cookie == "sid=reader-cookie")
+        switch path {
+        case "/server":
+            let decoded = try stubBody(request)
+            let body = try #require(decoded)
+            if body["action"] == .string("rename") {
+                #expect(body["username"] == .string("New Name"))
+                #expect(body["current"] == .string("password"))
+                renamed.withLock { $0 = true }
+            } else {
+                #expect(body["action"] == .string("password"))
+                #expect(body["password"] == .string("new password"))
+            }
+            return .init(status: 200, body: #"{"me":"New Name","host":false,"users":[]}"#)
+        case "/session":
+            let name = renamed.withLock { $0 } ? "New Name" : "Reader"
+            return .init(status: 200, body: #"{"username":"\#(name)","profileKey":"original","profiles":[]}"#)
+        case "/progress":
+            return .init(status: 200, body: #"{"items":{},"now":0}"#)
+        case "/logout":
+            return .init(status: 200, body: #"{"ok":true}"#)
+        default:
+            return .init(status: 404)
+        }
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host, store: store)
+    #expect(try await client.register(username: "Reader", password: "password").status == "pending")
+    #expect(try await client.login(username: "Reader", password: "password").profileKey == "original")
+    #expect(try await client.renameAccount(username: "New Name", current: "password").me == "New Name")
+    #expect(try await client.changePassword("new password", current: "password").me == "New Name")
+    #expect(try await client.pullProgress(itemID: nil, account: "original").items.isEmpty)
+    await #expect(throws: ClientError.sessionChanged) { try await client.pullProgress(itemID: nil, account: "New Name") }
+    let key = "https://" + host + "\noriginal"
+    #expect(store.load(origin: key)?.sid == "reader-cookie")
+    #expect(store.load(origin: key)?.username == "New Name")
+    let reopened = try AIOBooksClient(server: ServerAddress(host), store: store, profile: "original")
+    #expect(await reopened.storedUsername == "New Name")
+    #expect(await reopened.storedProfileKey == "original")
+    #expect(try await client.validateSession().username == "New Name")
+    try await client.logout()
+    #expect(store.load(origin: key) == nil)
+}

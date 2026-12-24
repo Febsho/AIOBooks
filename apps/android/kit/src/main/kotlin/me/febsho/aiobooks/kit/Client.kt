@@ -24,7 +24,8 @@ sealed class ClientError(message: String? = null) : Exception(message) {
     object invalidSessionCookie : ClientError()
     object sessionChanged : ClientError()
     data class unauthorized(override val message: String? = null) : ClientError(message)
-    data class http(val status: Int, override val message: String? = null, val exists: Boolean = false) : ClientError(message)
+    data class http(val status: Int, override val message: String? = null, val exists: Boolean = false,
+        val accountStatus: String? = null) : ClientError(message)
     object previewTimedOut : ClientError()
     object bodyTooLarge : ClientError()
 }
@@ -81,7 +82,7 @@ class AIOBooksClient(
     private var storeKey = profile?.let { "$origin\n$it" } ?: origin
     private var session = synchronized(store) {
         store.load(storeKey) ?: profile?.let { name ->
-            store.load(origin)?.takeIf { it.username == name }?.also {
+            store.load(origin)?.takeIf { it.profileKey == name }?.also {
                 store.save(it, storeKey)
                 store.remove(origin)
             }
@@ -99,7 +100,14 @@ class AIOBooksClient(
         session?.takeIf { it.hasValidCookie && it.expiresAt > Instant.now() }?.username
     }
 
-    suspend fun login(username: String, password: String): UserSession {
+    val storedProfileKey get() = synchronized(this) { session?.profileKey }
+    val profileKey get() = synchronized(this) { session?.profileKey?.takeIf { username != null } }
+
+    suspend fun register(username: String, password: String): Registration =
+        decode(execute(makeRequest("/register", fields("username" to username, "password" to password))
+            .newBuilder().removeHeader("Cookie").build(), login = true).data)
+
+    suspend fun login(username: String, password: String, expectedProfile: String? = null): UserSession {
         val (operation, request) = synchronized(this) {
             ++authOperation to makeRequest("/login", fields("username" to username, "password" to password))
         }
@@ -107,15 +115,20 @@ class AIOBooksClient(
         return synchronized(this) {
             if (operation != authOperation) throw ClientError.sessionChanged
             val user = decode<UserSession>(result.data)
+            if (expectedProfile != null && user.accountKey != expectedProfile) throw ClientError.sessionChanged
             val cookie = result.response.headers("Set-Cookie").firstOrNull { it.startsWith("sid=") }?.split(';') ?: throw ClientError.invalidSessionCookie
-            if (!cookie.first().startsWith("sid=") || user.username.isEmpty()) throw ClientError.invalidSessionCookie
+            if (user.username.isBlank() || user.accountKey.isBlank()) throw ClientError.invalidSessionCookie
             val age = cookie.drop(1).map { it.trim() }.firstOrNull { it.startsWith("max-age=", true) }
                 ?.drop(8)?.toLongOrNull() ?: 43200L
             if (age <= 0) throw ClientError.invalidSessionCookie
-            val next = StoredSession(cookie.first().drop(4), user.username, Instant.now().plusSeconds(minOf(SESSION_LIFETIME, age)))
+            val next = StoredSession(cookie.first().drop(4), user.username, Instant.now().plusSeconds(minOf(SESSION_LIFETIME, age)),
+                user.accountKey)
             if (!next.hasValidCookie) throw ClientError.invalidSessionCookie
-            val key = "$origin\n${user.username}"
-            synchronized(store) { store.save(next, key) }
+            val key = "$origin\n${user.accountKey}"
+            synchronized(store) {
+                store.save(next, key)
+                if (storeKey == origin && session != null && store.load(origin)?.sid == session?.sid) store.remove(origin)
+            }
             storeKey = key
             session = next
             revision++
@@ -123,7 +136,33 @@ class AIOBooksClient(
         }
     }
 
-    suspend fun validateSession(): UserSession = post("/session")
+    suspend fun validateSession(): UserSession {
+        val key = profileKey
+        val user: UserSession = post("/session")
+        if (key != user.accountKey) throw ClientError.sessionChanged
+        updateUsername(key, user.username)
+        return user
+    }
+
+    suspend fun renameAccount(username: String, current: String): ServerAccounts {
+        val key = profileKey
+        val result: ServerAccounts = post("/server", fields("action" to "rename", "username" to username,
+            "current" to current), key)
+        updateUsername(key, result.me)
+        return result
+    }
+
+    @Synchronized
+    private fun updateUsername(key: String?, name: String) {
+        val old = session ?: throw ClientError.sessionChanged
+        if (old.profileKey != key) throw ClientError.sessionChanged
+        if (old.username == name) return
+        val next = old.copy(username = name)
+        synchronized(store) {
+            if (store.load(storeKey)?.sid == old.sid) store.save(next, storeKey)
+        }
+        session = next
+    }
     suspend fun logout() {
         val request = synchronized(this) {
             authOperation++
@@ -138,7 +177,7 @@ class AIOBooksClient(
         revision++
         if (old != null) synchronized(store) {
             val saved = store.load(storeKey)
-            if (saved != null && kitJson.encodeToString(saved) == kitJson.encodeToString(old)) store.remove(storeKey)
+            if (saved?.sid == old.sid) store.remove(storeKey)
         }
     }
 
@@ -153,9 +192,9 @@ class AIOBooksClient(
     @Synchronized
     internal fun makeRequest(path: String, body: JSONObject? = null, account: String? = null): Request {
         val current = username
-        if (account != null && current != account) {
+        if (account != null) {
             if (current == null) throw ClientError.unauthorized()
-            throw ClientError.sessionChanged
+            if (session?.profileKey != account) throw ClientError.sessionChanged
         }
         val builder = Request.Builder().url(server.resource(path)).tag(Revision::class.java, Revision(revision))
         if (current != null) builder.header("Cookie", "sid=" + session!!.sid)
@@ -201,7 +240,8 @@ class AIOBooksClient(
                 val next = current.copy(expiresAt = now.plusSeconds(SESSION_LIFETIME))
                 if (next.expiresAt.epochSecond - current.expiresAt.epochSecond >= 3600) {
                     synchronized(store) {
-                        if (store.load(storeKey)?.sid == current.sid) store.save(next, storeKey)
+                        val saved = store.load(storeKey)
+                        if (saved?.sid == current.sid) store.save(saved.copy(expiresAt = next.expiresAt), storeKey)
                     }
                     session = next
                 }
@@ -215,7 +255,7 @@ class AIOBooksClient(
             throw ClientError.unauthorized(message)
         }
         val exists = (error?.get("exists") as? JsonPrimitive)?.booleanOrNull == true
-        throw ClientError.http(response.code, message, exists)
+        throw ClientError.http(response.code, message, exists, (error?.get("status") as? JsonPrimitive)?.contentOrNull)
     }
 
     suspend fun downloadResource(path: String, to: File, progress: ((Double) -> Unit)? = null): Response =

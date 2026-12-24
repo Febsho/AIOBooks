@@ -38,7 +38,7 @@ const savedBooks=(()=>{
    return result
  }
  async function start(){
-   reset();owner=$('user').textContent;
+   reset();owner=window.activeProfileKey||'';
    try{const local=JSON.parse(localStorage.getItem('aio.saved.'+owner));if(local){state=local.state;outbox=local.outbox;available=true;update()}}catch{}
    await refresh()
  }

@@ -17,12 +17,12 @@ enum SettingsBackupReader {
   ]
   private static let formats = [BookKind.ebook, .comic, .manga, .audio]
 
-  static func export(accountID: String, username: String, into backup: inout [String: String]) {
+  static func export(accountID: String, profileKey: String, into backup: inout [String: String]) {
     for kind in formats {
       let key = "aio.media." + accountID + "." + kind.rawValue
       guard let data = UserDefaults.standard.data(forKey: key),
             let fields = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { continue }
-      let prefix = "aio.reader." + username + "." + kind.rawValue + "."
+      let prefix = "aio.reader." + profileKey + "." + kind.rawValue + "."
       for choice in choices {
         guard case let .string(value) = fields[choice.native] else {
           backup[prefix + choice.web] = nil
@@ -37,10 +37,10 @@ enum SettingsBackupReader {
     }
   }
 
-  static func restore(_ backup: [String: String], accountID: String, username: String) throws {
+  static func restore(_ backup: [String: String], accountID: String, profileKey: String) throws {
     let defaults = UserDefaults.standard
     for kind in formats {
-      let prefix = "aio.reader." + username + "." + kind.rawValue + "."
+      let prefix = "aio.reader." + profileKey + "." + kind.rawValue + "."
       guard backup.keys.contains(where: { $0.hasPrefix(prefix) }) else { continue }
       let key = "aio.media." + accountID + "." + kind.rawValue
       let existing = defaults.data(forKey: key).flatMap {

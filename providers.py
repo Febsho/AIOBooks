@@ -88,7 +88,7 @@ def _fetch(url, limit, params=None):
         if response.is_redirect:
             target=urljoin(url,response.headers['Location'])
             if url.startswith(os.environ['NEWZNAB_URL']+'/'):
-                return conn.fetch(target,limit)
+                return conn.fetch(target,limit,depth=1)
         if response.status_code != 200:
             raise RuntimeError('Prowlarr HTTP '+str(response.status_code)+' · Check indexer or download limit')
         for part in response.iter_content(65536):
@@ -152,9 +152,9 @@ def sab(mode,files=None,**params):
 class Cancelled(RuntimeError):pass
 class UsenetFailed(RuntimeError):pass
 
-def usenet(url,folder,ext,update,direct=False):
+def usenet(url,folder,ext,update,direct=False,shared=False):
     update(None,'Fetching NZB')
-    try:data=conn.fetch(url,64<<20) if direct else _fetch(url,64<<20)
+    try:data=conn.fetch(url,64<<20,shared=shared) if direct else _fetch(url,64<<20)
     except Exception:raise UsenetFailed('NZB download failed · Check indexer or TLS') from None
     usenet_data(data,folder,ext,update)
 
@@ -212,7 +212,12 @@ def receive(jid,folder,ext,update):
 def _stage(kind, ident, folder, ext, update):
     if kind=='chapter':
         import chapters
-        return chapters.download(ident,folder,update)
+        ref = ident
+        if not isinstance(ident[0],str):
+            ref, source = ident
+            if not any(e.get('id')==source for e in conn.read().get('aidoku',[])):
+                raise RuntimeError('This source is no longer available.')
+        return chapters.download(ref,folder,update)
     if kind=='pg':
         import zipfile
         r=requests.get('https://www.gutenberg.org/cache/epub/'+ident+'/pg'+ident+'-images.epub',timeout=40)
@@ -227,7 +232,9 @@ def _stage(kind, ident, folder, ext, update):
         job=_tb('torrents/createtorrent',{'magnet':(None,'magnet:?xt=urn:btih:'+ident),'add_only_if_cached':(None,'true'),'seed':(None,'3')})
         kind,ident='torrent',job['torrent_id']
     if kind=='lv':return archive(ident,folder,update)
-    if kind in ('nzb','direct'):return usenet(ident,folder,ext,update,kind=='direct')
+    if kind in ('nzb','direct','shared-nzb'):
+        if kind!='direct' and not profiles.uses_host():raise UsenetFailed('This connection is no longer shared.')
+        return usenet(ident,folder,ext,update,kind!='nzb',kind=='shared-nzb')
     endpoint, key = _TYPES[kind]
     deadline = time.monotonic() + 3600
     while True:
@@ -253,10 +260,9 @@ def _stage(kind, ident, folder, ext, update):
                   **{key: ident}, file_id=file['id'])
         if urlsplit(url).scheme != 'https':
             raise RuntimeError('Invalid download link.')
-        with requests.get(url, stream=True, timeout=(10, 120)) as response:
-            response.raise_for_status()
+        with conn.stream(url, public_only=True) as response:
             with dest.open('xb') as out:
-                for block in response.iter_content(1024 * 1024):
+                for block in response.stream(1024 * 1024, decode_content=True):
                     out.write(block)
                     done+=len(block);update(int(90*done/max(total,1)),str(done//1048576)+" MiB downloaded")
                 if file.get('size') and out.tell() != int(file['size']):
@@ -269,9 +275,9 @@ def nzb(id):
         expiry, ref = _refs.get(id, (0, None))
     if expiry <= time.monotonic():
         raise RuntimeError('Result expired. Search again.')
-    if ref[0] not in ('nzb','direct'):
+    if ref[0] not in ('nzb','direct','shared-nzb') or ref[0]!='direct' and not profiles.uses_host():
         raise UsenetFailed('Only Usenet releases can be streamed')
-    try:data=conn.fetch(ref[1],64<<20) if ref[0]=='direct' else _fetch(ref[1],64<<20)
+    try:data=conn.fetch(ref[1],64<<20,shared=ref[0]=='shared-nzb') if ref[0]!='nzb' else _fetch(ref[1],64<<20)
     except Exception:raise UsenetFailed('NZB download failed · Check indexer or TLS') from None
     if b'<nzb' not in data[:65536]:raise UsenetFailed('Invalid NZB file')
     return data

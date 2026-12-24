@@ -6,7 +6,7 @@
  --nav-space:calc(79px + env(safe-area-inset-bottom));
 }
 html,body{overscroll-behavior:contain;-webkit-tap-highlight-color:transparent}
-/* One background for every page, tinted by the chosen theme and by nothing else. */
+/* Base tint for the background themes. */
 :root{--tint:#7c7c94;--sheet:color-mix(in srgb,var(--bg) 90%,#8c8c9f)}
 :root[data-theme=midnight]{--tint:#3f66d1}
 :root[data-theme=forest]{--tint:#2f9670}
@@ -367,4 +367,44 @@ select:not([multiple]){appearance:none;-webkit-appearance:none;background-image:
 
  .randomRing .randomCover{width:122px}
  .randomRing{height:240px}
+}
+
+#prefsBtn .pendingBadge:not([hidden]) {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 4px;
+  min-width: 16px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #141319;
+  font: 700 10px/16px system-ui, sans-serif;
+  text-align: center;
+}
+#prefsBtn { position: relative; }
+
+@property --artwork-0 { syntax: '<color>'; inherits: false; initial-value: #433346; }
+@property --artwork-1 { syntax: '<color>'; inherits: false; initial-value: #292944; }
+@property --artwork-2 { syntax: '<color>'; inherits: false; initial-value: #1d3836; }
+#artworkCanvas { display: none; }
+@media (min-width: 900px) {
+  html[data-theme="ambient"] body { isolation: isolate; overflow-x: clip; }
+  html[data-theme="ambient"] #artworkCanvas {
+    display: block;
+    position: fixed;
+    z-index: -1;
+    inset: -10%;
+    pointer-events: none;
+    opacity: .76;
+    background:
+      radial-gradient(ellipse at 12% 13%, var(--artwork-0, #433346), transparent 49%),
+      radial-gradient(ellipse at 92% 23%, var(--artwork-1, #292944), transparent 51%),
+      radial-gradient(ellipse at 52% 96%, var(--artwork-2, #1d3836), transparent 56%);
+    transition: --artwork-0 .7s ease, --artwork-1 .7s ease, --artwork-2 .7s ease, transform 6s ease;
+  }
+  html[data-theme="ambient"]:not(.calm) #artworkCanvas.drift { transform: translate(3%, -2%); }
+  html.calm #artworkCanvas { transition: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="ambient"] #artworkCanvas { transition: none; transform: none !important; }
 }

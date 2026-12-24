@@ -15,12 +15,12 @@ const offlineTitles=(()=>{
    if(owner)write(manifestKey(),data);
    document.dispatchEvent(new Event('downloadsChanged'))
  };
- function start(name,offline=false){
+ function start(name,offline=false,display=name){
    for(const run of runs.values())run.abort();
    runs=new Map();owner=name;blocked=offline?'connection':false;catalog=[];jobs=[];
    data=read(manifestKey(),{token:crypto.randomUUID?.().replaceAll('-','')||'',titles:{},remove:false});
    for(const row of list())if(row.state==='Downloading')row.state='Paused';
-   write(activeKey,name);changed();banner()
+   write(activeKey,name);write(prefix+'name.'+name,display);changed();banner()
  }
  function signOut(){
    for(const run of runs.values())run.abort();
@@ -47,7 +47,7 @@ const offlineTitles=(()=>{
  async function restore(){
    if(!navigator.onLine||!owner||reopening)return;
    reopening=true;
-   try{const session=await api('/session');if(owner===session.username)unlock();else location.reload()}
+   try{const session=await api('/session');if(owner===(session.profileKey||session.username))unlock();else location.reload()}
    catch{}finally{reopening=false;banner()}
  }
  addEventListener('offline',banner);addEventListener('online',restore);
@@ -214,6 +214,6 @@ const offlineTitles=(()=>{
    }
    draw()
  }
- return {start,signOut,restore,unlock,banner,lock,disconnect,locked:()=>!!blocked,initialOwner,supported,has,titles,merged,download,remove,manager,
+ return {start,displayName:key=>read(prefix+'name.'+key,key),signOut,restore,unlock,banner,lock,disconnect,locked:()=>!!blocked,initialOwner,supported,has,titles,merged,download,remove,manager,
    setCatalog,setJobs,finished,scoped,asset,pagePath,contentsPath,layoutFor,get}
 })();

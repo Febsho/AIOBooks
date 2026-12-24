@@ -13,6 +13,7 @@ import requests
 from flask import abort, jsonify, request
 
 import library
+import connections as network
 import library_tools
 import profiles
 from trackers import plain
@@ -65,14 +66,8 @@ def account(user):
 def titles():
     """Every local title with its files, without needing a web request."""
     found = {}
-    try:
-        entries = list(os.scandir(library.ROOT))
-    except OSError:
-        return found
-    for entry in entries:
-        if entry.name.startswith('.') or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
-            continue
-        directory = library.ROOT / entry.name
+    for entry in library.directories():
+        directory = Path(entry.path)
         if not profiles.visible(directory):
             continue
         files, _ = library._find_files(directory)
@@ -195,21 +190,53 @@ def normalise_url(url, service):
 _refreshing = threading.Lock()
 
 
+def remote(connection, method, path, *, headers=None, **data):
+    url = connection['url'] + path
+    if not connection.get('public'):
+        requester = requests.post if method == 'POST' and path in ('/login', '/auth/refresh') else None
+        return (requester(url, headers=headers, timeout=(5, 20), allow_redirects=False, **data)
+                if requester else requests.request(method, url, headers=headers, timeout=(5, 20),
+                                                  allow_redirects=False, **data))
+    from types import SimpleNamespace
+    from urllib.parse import urlencode
+    import urllib3
+    if data.get('params'):
+        url += ('&' if '?' in url else '?') + urlencode(data['params'], doseq=True)
+    body = json.dumps(data['json']).encode() if 'json' in data else None
+    headers = dict(headers or {})
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+    try:
+        # Privileged local origins are never inherited from host configuration.
+        with network.stream(url, headers, public_only=True, method=method, body=body,
+                            raw_status=True) as response:
+            if response.status >= 300 or response.status == 204:
+                return SimpleNamespace(status_code=response.status, ok=False, content=b'', json=lambda: {})
+            content = response.read((12 << 20) + 1, decode_content=True)
+            if len(content) > 12 << 20:
+                raise ValueError()
+            return SimpleNamespace(status_code=response.status, ok=True, content=content, json=lambda: json.loads(content))
+    except (ValueError, RuntimeError, OSError, urllib3.exceptions.HTTPError):
+        raise requests.RequestException('Unsafe or unavailable remote address.') from None
+
+
 def refresh(connection):
     """Audiobookshelf sign-ins last an hour. Trade the refresh token for new ones; it changes every time."""
     old = connection.get('refresh')
     if not old:
         return False
     with _refreshing:
-        stored = [c for a in read().values() for c in [a.get('connections', {}).get('audiobookshelf') or {}]
-                  if c.get('url') == connection['url'] and c.get('signed') == connection.get('signed')]
+        def owns_remote(user, saved):
+            return ((user == connection['owner'] if 'owner' in connection else saved.get('refresh') == old)
+                    and saved.get('url') == connection['url'] and saved.get('signed') == connection.get('signed'))
+        stored = [c for user, a in read().items() for c in [a.get('connections', {}).get('audiobookshelf') or {}]
+                  if owns_remote(user, c)]
         if stored and stored[0].get('refresh') != old:
             # Another request renewed it meanwhile.
             connection.update(token=stored[0]['token'], refresh=stored[0].get('refresh'))
             return True
         try:
-            response = requests.post(connection['url'] + '/auth/refresh', headers={'x-refresh-token': old},
-                                     timeout=(5, 15), allow_redirects=False)
+            response = remote(connection, 'POST', '/auth/refresh', headers={'x-refresh-token': old})
             user = response.json().get('user', {}) if response.ok else {}
         except (requests.RequestException, ValueError):
             return False
@@ -218,9 +245,9 @@ def refresh(connection):
         connection.update(token=user['accessToken'], refresh=user.get('refreshToken') or old)
         with lock:
             data = read()
-            for account_ in data.values():
+            for user, account_ in data.items():
                 saved = account_.get('connections', {}).get('audiobookshelf') or {}
-                if saved.get('url') == connection['url'] and saved.get('signed') == connection.get('signed'):
+                if owns_remote(user, saved):
                     saved.update(token=connection['token'], refresh=connection['refresh'])
                     temp = store.with_suffix('.tmp')
                     temp.touch(mode=0o600)
@@ -235,8 +262,7 @@ def call(service, connection, method, path, retried=False, **kwargs):
     # BookOrbit accepts an API key in either header; Audiobookshelf only as a bearer token.
     headers = {'Authorization': 'Bearer ' + key} if service == 'audiobookshelf' else {'X-API-Key': key}
     try:
-        response = requests.request(method, connection['url'] + path, headers=headers, timeout=(5, 20),
-                                    allow_redirects=False, **kwargs)
+        response = remote(connection, method, path, headers=headers, **kwargs)
     except requests.RequestException:
         raise SyncError('The server cannot reach ' + name + '.')
     if response.status_code == 401 and service == 'audiobookshelf' and not retried and refresh(connection):
@@ -473,9 +499,13 @@ ADAPTERS = {'audiobookshelf': Audiobookshelf, 'bookorbit': BookOrbit}
 def connections(user):
     """Stored connections; Audiobookshelf also works through the sign-in unless it was switched off."""
     stored = dict(account(user).get('connections', {}))
-    if 'audiobookshelf' not in stored and _session_tokens.get(user):
-        stored['audiobookshelf'] = dict(url=DEFAULT_URLS['audiobookshelf'], token=_session_tokens[user], name=user, signin=True)
-    return {name: c for name, c in stored.items() if not c.get('off')}
+    result = {name: dict(c, owner=user, public=not profiles.is_host(user))
+              for name, c in stored.items() if not c.get('off')}
+    signin = _session_tokens.get(user)
+    if 'audiobookshelf' not in stored and signin:
+        url, token = signin
+        result['audiobookshelf'] = dict(url=url, token=token, name=user, signin=True)
+    return result
 
 
 def catalog(user, adapter, fresh=False):
@@ -641,9 +671,12 @@ def wake(user, item_id):
     _wake.set()
 
 
-def signed_in(user, token):
-    if token:
-        _session_tokens[user] = token
+def signed_in(user, url, token):
+    _session_tokens[user] = url, token
+
+
+def forget_signin(user):
+    _session_tokens.pop(user, None)
 
 
 # ---- routes ----
@@ -663,11 +696,12 @@ def overview(user):
                               url=(connection or stored.get(name, {})).get('url') or DEFAULT_URLS[name],
                               name=(connection or {}).get('name', ''), signin=bool((connection or {}).get('signin')),
                               status=data.get('status', {}).get(name) if connection else None)
-    return dict(services=services, syncing=busy(user), serverKey=Path('/settings/orbit.key').exists())
+    return dict(services=services, syncing=busy(user), serverKey=profiles.is_host(user) and Path('/settings/orbit.key').exists())
 
 
 def connect(user, service, data):
     url = normalise_url(data.get('url'), service)
+    public = not profiles.is_host(user)
     token = str(data.get('token') or '').strip()
     label = ''
     renew = {}
@@ -675,8 +709,8 @@ def connect(user, service, data):
         username, password = str(data.get('username') or '').strip(), str(data.get('password') or '')
         if username and password:
             try:
-                response = requests.post(url + '/login', json={'username': username, 'password': password},
-                                         headers={'x-return-tokens': 'true'}, timeout=(5, 15), allow_redirects=False)
+                response = remote(dict(url=url, public=public), 'POST', '/login',
+                                  json={'username': username, 'password': password}, headers={'x-return-tokens': 'true'})
                 body = response.json() if response.ok else {}
                 found = body.get('user', {}) if isinstance(body, dict) else {}
                 if not isinstance(found, dict):
@@ -688,7 +722,7 @@ def connect(user, service, data):
                 renew = dict(refresh=found['refreshToken'], signed=str(int(time.time() * 1000)))
             if not token:
                 raise SyncError('Audiobookshelf rejected that sign-in.')
-    elif not token:
+    elif not token and not public:
         # The key already mounted for library search.
         try:
             token = Path('/settings/orbit.key').read_text().strip()
@@ -696,7 +730,7 @@ def connect(user, service, data):
             pass
     if not isinstance(token, str) or not token or len(token) > 4000 or not token.isascii() or any(c.isspace() for c in token):
         raise SyncError('Enter an API key.' if service == 'bookorbit' else 'Enter an API key or your sign-in.')
-    connection = dict(url=url, token=token, **renew)
+    connection = dict(url=url, token=token, public=public, **renew)
     if service == 'audiobookshelf':
         me = call(service, connection, 'GET', '/api/me') or {}
         label = me.get('username') if isinstance(me, dict) else ''
@@ -717,25 +751,33 @@ def connect(user, service, data):
 def install(app):
     @app.post('/progress')
     def progress():
-        data, user = request.json, request.user['username']
+        data, user = request.json, profiles.request_key()
         action = data.get('action')
-        signed_in(user, request.user.get('token'))
         now = int(time.time() * 1000)
         try:
             if action in ('save', 'reset'):
                 item_id = str(data.get('item') or '')
                 if not re.fullmatch('[0-9a-f]{32}', item_id):
                     abort(400)
+                directory, _, _ = library._locate(item_id)
                 record = clean(data.get('record') if action == 'save' else {'reset': True, 'at': data.get('at')}, now)
 
+                completed = False
+
                 def keep(a):
+                    nonlocal completed
                     current = a.setdefault('items', {}).get(item_id)
                     if current and current.get('at', 0) >= record['at']:
                         return {k: v for k, v in current.items() if k != 'seen'}
                     a['items'][item_id] = dict(record, seen=(current or {}).get('seen', {}))
+                    completed = (action=='save' and record.get('fileDone') and record['done']>=1
+                                 and not ((current or {}).get('fileDone') and current.get('done',0)>=1))
                 newer = change(user, keep)
                 if connections(user):
                     wake(user, item_id)
+                if completed:
+                    import series
+                    series.track_finished(user, directory, item_id)
                 return jsonify(ok=True, newer=newer)
             if action == 'pull':
                 item_id = str(data.get('item') or '')

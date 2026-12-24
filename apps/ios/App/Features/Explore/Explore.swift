@@ -30,26 +30,24 @@ struct OwnedDetail: View {
     let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
       : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
     return ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
-        layout {
-          LibraryCover(item: item, source: "owned/" + item.id, pixelLimit: 800)
-            .frame(maxWidth: wide ? 250 : 210).frame(maxWidth: wide ? 250 : .infinity)
-          VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-              Text(item.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
-              AuthorLink(name: item.author, kind: item.kind)
-            }
-            LibraryPrimaryActions(item: item)
-            SwitchFormatButton(item: item)
-            if let description = metadata["description"], !description.isEmpty { CatalogDescription(text: description) }
+      layout {
+        LibraryCover(item: item, source: "owned/" + item.id, pixelLimit: 800)
+          .frame(maxWidth: wide ? 250 : 210).frame(maxWidth: wide ? 250 : .infinity)
+        VStack(alignment: .leading, spacing: 18) {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(item.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
+            AuthorLink(name: item.author, kind: item.kind)
           }
-        }
-        VersionsSection(item: item, actions: actions)
-        Button("Find another version", systemImage: "plus.magnifyingglass") { model.router.search(item.title) }
-          .buttonStyle(.glass).disabled(model.offline)
-        ExploreLinks(title: item.title, author: item.author, kind: item.kind,
-                     series: metadata["series"] ?? item.facets["series"],
-                     subjects: names(metadata["genres"] ?? item.facets["genres"]))
+          LibraryPrimaryActions(item: item)
+          SwitchFormatButton(item: item)
+          if let description = metadata["description"], !description.isEmpty { CatalogDescription(text: description) }
+          VersionsSection(item: item, actions: actions)
+          Button("Find another version", systemImage: "plus.magnifyingglass") { model.router.search(item.title) }
+            .buttonStyle(.glass).disabled(model.offline)
+          ExploreLinks(title: item.title, author: item.author, kind: item.kind,
+                       series: metadata["series"] ?? item.facets["series"],
+                       subjects: names(metadata["genres"] ?? item.facets["genres"]))
+        }.frame(maxWidth: .infinity, alignment: .leading)
       }.padding(16).frame(maxWidth: wide ? 1000 : 720, alignment: .leading).frame(maxWidth: .infinity)
     }.livingCanvas().navigationTitle(item.medium).navigationBarTitleDisplayMode(.inline)
       .toolbar {

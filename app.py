@@ -2,6 +2,7 @@ from flask import Flask,request,send_file,send_from_directory,jsonify,abort
 from werkzeug.exceptions import HTTPException
 import covers
 import chapters
+import series
 from urllib.parse import urlsplit
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releasefmt
 import server
@@ -102,7 +103,7 @@ def same_origin():
     origin=request.headers.get('Origin')
     if origin is None:return True
     host=os.getenv('AIOBOOKS_HOSTNAME')
-    return origin.partition('://')[2]==request.host or bool(host) and origin=='https://'+host
+    return origin in ('https://'+request.host, 'http://'+request.host) or bool(host) and origin=='https://'+host
 @app.errorhandler(HTTPException)
 def http_error(error):
     if request.method != 'POST' or not error.code or error.code < 400:
@@ -120,108 +121,268 @@ def string_field(data, key, default=None):
     return value
 
 
+def signed_session(sid):
+    signed = sessions.get(sid) if sid else None
+    if not signed or signed['until'] <= time.time():
+        return None
+    accounts = server.users()
+    user = signed.get('account', signed.get('username'))
+    name = server.identities(accounts).get(user)
+    if name is not None:
+        if server.generation(accounts[name]) != signed.get('generation', ''):
+            return None
+    elif signed.get('external') or signed.get('legacy'):
+        state = profiles.state()
+        if (user not in state.get('admins', []) or user in state.get('retired', [])
+                or server.find_name(user, accounts)):
+            return None
+    elif 'account' in signed:
+        return None
+    return signed, user, name or signed.get('username','')
+
+
 @app.before_request
 def check():
-    signed=sessions.get(request.cookies.get('sid',''))
-    profiles.current.set(signed.get('username') if signed and signed['until']>=time.time() else profiles.NOBODY)
-    if request.method=='GET':return
-    if request.method=='HEAD' and request.endpoint in ('static','pwa_asset'):
-        if request.path.rsplit('/',1)[-1] in _PWA_FILES:return
-    if not request.is_json or not same_origin():abort(403)
-    if not isinstance(request.json,dict):abort(400)
-    request.sid=request.cookies.get('sid','')
-    request.user=sessions.get(request.sid)
-    if request.path not in ('/login','/setup') and (not request.user or request.user['until']<time.time()):
-        return jsonify(error='Please sign in',setup=not server.users()),401
-def start_session(username,token=''):
-    for key,v in list(sessions.items()):
-        if v['until']<time.time():sessions.pop(key,None)
-    sid=secrets.token_urlsafe(32)
-    sessions[sid]=dict(username=username,token=token,until=time.time()+signins.LIFETIME,books=[],results={})
+    sid = request.cookies.get('sid', '')
+    signed = signed_session(sid)
+    request.sid = sid
+    request.user, request.profile, request.username = signed or (None, profiles.NOBODY, None)
+    request.profile_context = profiles.current.set(request.profile)
+    if request.method in ('GET', 'HEAD'):
+        return
+    if not request.is_json or not same_origin():
+        abort(403)
+    if not isinstance(request.json, dict):
+        abort(400)
+    if request.path not in ('/login', '/setup', '/register') and not signed:
+        return jsonify(error='Please sign in', setup=not server.users()), 401
+    if request.path == '/server' and request.json.get('action') in ('password', 'rename'):
+        if not auth_limits.allow('account', [(request.profile, 10)], 300):
+            return rate_limited()
+
+
+@app.teardown_request
+def reset_profile(error):
+    if hasattr(request, 'profile_context'):
+        profiles.current.reset(request.profile_context)
+
+
+def start_session(username, row=None, auth=None):
+    for key, value in list(sessions.items()):
+        if value['until'] < time.time():
+            sessions.pop(key, None)
+    user = server.identity(username, row)
+    sid = secrets.token_urlsafe(32)
+    sessions[sid] = dict(username=username, account=user, generation=server.generation(row), external=bool(auth),
+                         token='', until=time.time()+signins.LIFETIME, books=[], results={})
     sessions.remember(sid)
-    if token:
-        profiles.add_admin(username)
-        sync.signed_in(username,token)
-    res=jsonify(username=username)
-    # A browser keeps the other profiles it signed in to, so switching needs no password again.
-    kept=[s for s,u in browser_sessions() if u!=username]+[sid]
-    set_session_cookie(res,'sid',sid)
-    # A single account gets only 'sid': the installed Android app reads just the last cookie.
-    if len(kept)>1:set_session_cookie(res,'sids','.'.join(kept[-8:]))
-    return res
+    if auth:
+        sync.signed_in(user, *auth)
+    host = profiles.is_host(user)
+    response = jsonify(username=username, profileKey=user, host=host,
+                       pendingCount=len(server.pending()) if host else 0)
+    kept = [sid]
+    for other, _, key, _ in browser_sessions():
+        if key == user:
+            sessions.pop(other, None)
+        elif not profiles.is_host(user) and profiles.is_host(key):
+            sessions.pop(other, None)
+        else:
+            kept.insert(-1, other)
+    set_session_cookie(response, 'sid', sid)
+    if len(kept) > 1:
+        set_session_cookie(response, 'sids', '.'.join(kept[-8:]))
+    elif request.cookies.get('sids'):
+        response.delete_cookie('sids')
+    return response
+
+
 @app.after_request
 def renew_cookie(response):
-    # Opening the page or the app extends the sign-in on this device.
-    sid=request.cookies.get('sid','')
-    if request.path=='/session' and response.status_code==200 and sid:
-        set_session_cookie(response,'sid',sid)
-        if request.cookies.get('sids'):set_session_cookie(response,'sids',request.cookies['sids'])
+    if request.path == '/session' and response.status_code == 200 and request.sid:
+        set_session_cookie(response, 'sid', request.sid)
+    if getattr(request, 'user', None) or request.path in ('/setup', '/login', '/register', '/session'):
+        response.headers['Cache-Control'] = 'private, no-store'
     return response
-def set_session_cookie(res,name,value):
-    # Plain HTTP is only used when the app is opened that way, e.g. inside a home network.
-    res.set_cookie(name,value,secure=not request.headers.get('Origin','').startswith('http://'),httponly=True,samesite='Strict',max_age=signins.LIFETIME)
+
+
+def set_session_cookie(res, name, value):
+    res.set_cookie(name, value, secure=not request.headers.get('Origin', '').startswith('http://'),
+                   httponly=True, samesite='Strict', max_age=signins.LIFETIME)
+
+
 def browser_sessions():
-    found=[]
-    listed=request.cookies.get('sids','').split('.')
-    current=request.cookies.get('sid','')
-    for sid in listed+([current] if current not in listed else []):
-        u=sessions.get(sid)
-        if u and u['until']>=time.time():found.append((sid,u['username']))
-    return found
-failed=[]
-def throttled():
-    failed[:]=[t for t in failed if t>time.time()-300]
-    return len(failed)>=20
+    listed = request.cookies.get('sids', '').split('.')[-8:] + [request.sid]
+    for sid in dict.fromkeys(listed):
+        found = signed_session(sid)
+        if found:
+            yield sid, *found
+
+
+class AuthLimits:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.windows = {}
+
+    def allow(self, action, limits, duration):
+        now = time.monotonic()
+        with self.lock:
+            for key, (until, _) in list(self.windows.items()):
+                if until <= now:
+                    del self.windows[key]
+            keys = [((action, i, value), maximum) for i, (value, maximum) in enumerate(limits)]
+            if len(self.windows) + sum(key not in self.windows for key, _ in keys) > 4096:
+                return False
+            if any(self.windows.get(key, (0, 0))[1] >= maximum for key, maximum in keys):
+                return False
+            for key, _ in keys:
+                until, count = self.windows.get(key, (now + duration, 0))
+                self.windows[key] = until, count + 1
+        return True
+
+    def passed(self, action, index, value):
+        with self.lock:
+            self.windows.pop((action, index, value), None)
+
+
+auth_limits = AuthLimits()
+auth_work = threading.BoundedSemaphore(4)
+
+
+def rate_limited():
+    return jsonify(error='Too many attempts. Wait a few minutes.'), 429, {'Retry-After': '300'}
+
+
 @app.post('/setup')
 def setup():
-    d=request.json
-    if throttled():return jsonify(error='Too many attempts. Wait a few minutes.'),429
+    d = request.json
+    if not auth_limits.allow('setup', [(request.remote_addr, 10), ('all', 30)], 300):
+        return rate_limited()
     with server.lock:
-        if server.users():return jsonify(error='Setup is already done. Sign in.'),409
-        if not secrets.compare_digest(str(d.get('code','')).strip().encode(),server.setup_code.encode()):
-            failed.append(time.time())
-            return jsonify(error='Wrong setup code. It is printed in the server log.'),403
-        try:server.add_user(d.get('username'),d.get('password'))
-        except ValueError as e:return jsonify(error=str(e)),400
-    return start_session(d['username'])
+        if server.users():
+            return jsonify(error='Setup is already done. Sign in.'), 409
+        code = str(d.get('code', '')).strip().encode()
+        if not secrets.compare_digest(code, server.setup_code.encode()):
+            return jsonify(error='Wrong setup code. It is printed in the server log.'), 403
+        try:
+            server.add_user(d.get('username'), d.get('password'))
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        except OSError:
+            return jsonify(error='Setup cannot write to the settings volume.'), 503
+        return start_session(d['username'], server.users()[d['username']])
+
+
+@app.post('/register')
+def register():
+    if not auth_limits.allow('register', [(request.remote_addr, 5), ('all', 60)], 300) or not auth_work.acquire(False):
+        return rate_limited()
+    try:
+        try:
+            server.register(request.json.get('username'), request.json.get('password'))
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        except OverflowError as error:
+            return jsonify(error=str(error)), 503, {'Retry-After': '300'}
+        except OSError:
+            return jsonify(error='Registration is unavailable. Try again later.'), 503
+        return jsonify(ok=True, status='pending'), 202
+    finally:
+        auth_work.release()
+
+
 @app.post('/login')
 def login():
-    d=request.json
-    if throttled():return jsonify(error='Too many attempts. Wait a few minutes.'),429
-    username,password=string_field(d,'username'),string_field(d,'password')
-    if not username or not password:abort(400,description='Enter your username and password.')
-    if server.check(username,password):return start_session(username)
-    # Audiobookshelf administrators may still sign in when that server is configured.
-    url=server.get()['abs_url']
-    if url and username not in server.users():
-        try:
-            r=requests.post(url+'/login',json={'username':username,'password':password},timeout=12,allow_redirects=False)
-            body=r.json() if r.ok else {}
-            u=body.get('user',{}) if isinstance(body,dict) else {}
-        except (requests.RequestException,ValueError):u={}
-        if isinstance(u,dict) and isinstance(u.get('username'),str) and u.get('type') in ('root','admin'):return start_session(u['username'],u.get('token') or u.get('accessToken'))
-    failed.append(time.time())
-    return jsonify(error='Wrong username or password'),401
+    d = request.json
+    username, password = string_field(d, 'username'), string_field(d, 'password')
+    if not username or not password or len(username) > 64 or len(password) > 200:
+        abort(400, description='Enter your username and password.')
+    key = username.casefold()
+    if not auth_limits.allow('login', [(request.remote_addr, 50), (key, 10), ('all', 240)], 300) or not auth_work.acquire(False):
+        return rate_limited()
+    try:
+        accounts = server.users()
+        name = server.find_name(username, accounts)
+        pending = server.pending(accounts) if name is None else {}
+        waiting = server.find_name(username, pending)
+        row = accounts.get(name) if name is not None else pending.get(waiting)
+        if server.password_matches(row, password):
+            if waiting is not None:
+                auth_limits.passed('login', 1, key)
+                return jsonify(error='Your registration is awaiting host approval.', status='pending'), 403
+            with server.lock:
+                if server.users().get(name) == row:
+                    auth_limits.passed('login', 1, key)
+                    return start_session(name, row)
+        # Keep existing Audiobookshelf sign-ins for previously connected accounts.
+        external = server.find_name(username, profiles.state().get('admins', []))
+        if (row is None and external and external not in server.identities(accounts)
+                and external not in profiles.state().get('retired', [])):
+            auth = external_password(external, password)
+            with server.lock:
+                if (auth and external not in server.identities()
+                        and external not in profiles.state().get('retired', [])
+                        and not server.find_name(external, server.users()) and not server.find_name(external, server.pending())):
+                    auth_limits.passed('login', 1, key)
+                    return start_session(external, auth=auth)
+        return jsonify(error='Wrong username or password'), 401
+    finally:
+        auth_work.release()
+
+
+def external_password(username, password):
+    url = server.get()['abs_url']
+    if not url:
+        return None
+    try:
+        response = requests.post(url+'/login', json={'username': username, 'password': password}, timeout=12, allow_redirects=False)
+        found = response.json().get('user', {}) if response.ok else {}
+        if found.get('username') == username and found.get('type') in ('root', 'admin'):
+            token = found.get('token') or found.get('accessToken')
+            if isinstance(token,str) and token:
+                return url, token
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+
+
 @app.post('/session')
 def session():
-    name=request.user['username']
-    signed={u for _,u in browser_sessions()}|{name}
-    return jsonify(username=name,host=profiles.is_host(name),
-                   profiles=[dict(name=n,signedIn=n in signed) for n in sorted(signed|set(server.users()))])
+    host = profiles.is_host()
+    names = {name for _, _, _, name in browser_sessions()} if host else set()
+    accounts = server.users() if host else {}
+    return jsonify(username=request.username, profileKey=request.profile, host=host,
+                   profiles=[dict(name=n, signedIn=n in names) for n in sorted(names | accounts.keys())],
+                   pendingCount=len(server.pending(accounts)) if host else 0)
+
+
 @app.post('/switch')
 def switch():
-    name=request.json.get('username')
-    sid=next((s for s,u in browser_sessions() if u==name),None)
-    if not sid:return jsonify(error='Enter the password of this profile.'),409
-    res=jsonify(username=name)
-    set_session_cookie(res,'sid',sid)
+    if not profiles.is_host():
+        return jsonify(error='Sign in to the other account with its password.'), 403
+    name = request.json.get('username')
+    found = next(((s, key) for s, _, key, n in browser_sessions() if n == name), None)
+    if not found:
+        return jsonify(error='Enter the password of this profile.'), 409
+    sid, user = found
+    res = jsonify(username=name, profileKey=user)
+    set_session_cookie(res, 'sid', sid)
+    if user != request.profile:
+        sessions.pop(request.sid, None)
+        res.delete_cookie('sids')
     return res
+
+
 @app.post('/logout')
 def logout():
-    sessions.pop(request.sid,None)
-    res=jsonify(ok=True)
-    set_session_cookie(res,'sids','.'.join(s for s,_ in browser_sessions()))
-    return res
+    sessions.pop(request.sid, None)
+    response = jsonify(ok=True)
+    response.delete_cookie('sid')
+    kept = '.'.join(s for s, _, _, _ in browser_sessions())
+    if kept:
+        set_session_cookie(response, 'sids', kept)
+    else:
+        response.delete_cookie('sids')
+    return response
 picks_db=Path('/settings/discover.sqlite3')
 
 @app.post('/recommendations')
@@ -231,7 +392,7 @@ def recommendations():
     d=request.json
     kind=d.get('kind')
     if kind not in ('audio','ebook','comic','manga'):abort(400)
-    username=request.user['username']
+    username=request.profile
     prompt=d.get('prompt')
     book=d.get('id')
     if 'prompt' in d:
@@ -247,7 +408,7 @@ def recommendations():
                     db.execute('DELETE FROM picks WHERE kind=? AND prompt=? AND user=?',(kind,prompt,username))
                 else:
                     db.execute('INSERT OR REPLACE INTO picks VALUES (?,?,?,?)',(kind,prompt,username,book))
-            rows=db.execute('SELECT prompt,book,count(*),max(user=?) FROM picks WHERE kind=? GROUP BY prompt,book ORDER BY count(*) DESC',(username,kind))
+            rows=db.execute('SELECT prompt,book,count(*),1 FROM picks WHERE user=? AND kind=? GROUP BY prompt,book ORDER BY count(*) DESC',(username,kind))
             return jsonify(picks=[dict(prompt=q,id=b,count=n,mine=bool(m)) for q,b,n,m in rows])
     except sqlite3.Error:
         return jsonify(error='Recommendations unavailable. Check the settings volume.'),503
@@ -260,8 +421,8 @@ def metadata(q,lang):
     return [dict(kind='audio',title=x['collectionName'],author=x['artistName'],cover=x.get('artworkUrl100','').replace('100x100','400x400'),description=html.unescape(re.sub('<[^>]+>',' ',x.get('description','')))[:3000]) for x in r.json()['results'] if x.get('collectionName')]
 @app.get('/cover/<int:key>')
 def cover_preview(key):
-    user=sessions.get(request.cookies.get('sid',''))
-    if not user or user['until']<time.time():abort(401)
+    user=request.user
+    if not user:abort(401)
     book=user.get('covers',{}).get(str(key))
     if not book:abort(404)
     data=covers.preview(book)
@@ -272,8 +433,8 @@ def cover_preview(key):
 
 @app.get('/artwork')
 def artwork():
-    user=sessions.get(request.cookies.get('sid',''))
-    if not user or user['until']<time.time():abort(401)
+    user=request.user
+    if not user:abort(401)
     url=request.args.get('url','')
     if len(url)>600 or not library_tools.catalog_host(url):abort(404)
     try:
@@ -314,7 +475,7 @@ def catalog_api():
     if not q:
         try:
             import related
-            mine=related.personal(library._library_items(kind),sync.positions(request.user['username']))
+            mine=related.personal(library._library_items(kind),sync.positions(request.profile))
             # Behind the charts, where the first picture of the page comes from.
             groups=groups[:2]+mine+groups[2:]
         except Exception as error:print('personal shelves',type(error).__name__,flush=True)
@@ -464,7 +625,7 @@ def search():
         target=catalog.detail(target)
         q=target['title']
     # BookOrbit search uses the server's own key, so it follows the host's connections.
-    local=pool.submit(orbit.search if profiles.uses_host() else lambda *_:[],q,kind,lang)
+    local=pool.submit(orbit.search if profiles.is_host() else lambda *_:[],q,kind,lang)
     localized=[]
     for code in languages.SUPPORTED.get(lang,())[:2]:
         localized.extend((target or {}).get('localizedTitles',{}).get(code,[]))
@@ -488,19 +649,21 @@ def search():
         def add(name,key,work):jobs.append((name,key+(term.casefold(),),work))
         if libraries and torbox:
             add('TorBox Cache',('cache',torbox,kind),lambda:p.cached(term,kind))
-            add('TorBox Cloud',('cloud',torbox),lambda:p._cloud(term))
+            if profiles.is_host() or own_torbox:
+                add('TorBox Cloud',('cloud',torbox),lambda:p._cloud(term))
         if libraries:
             if kind in ('','audio'):add('LibriVox',('librivox',lang),lambda:p.librivox(term,lang))
             if kind in ('','ebook'):add('Gutenberg',('gutenberg',lang),lambda:p.gutenberg(term,lang))
         for k in ([kind] if kind else ['audio','ebook','comic']):
             # One request per indexer, so a slow one does not hold back the others.
             for ident,name in prowlarr.items():
-                add('Usenet · '+name,('prowlarr',ident,k,broad),lambda k=k,ident=ident:p._newznab(term,k,broad,ident))
+                add('Usenet · '+name,('prowlarr',request.profile,ident,k,broad),lambda k=k,ident=ident:p._newznab(term,k,broad,ident))
             for src in own:
-                add(src['name'],('own',src['id'],src['url'],k,broad),lambda k=k,src=src:connections.direct(src,term,k,broad))
+                add(src['name'],('own',request.profile,src['id'],src['url'],k,broad),lambda k=k,src=src:connections.direct(src,term,k,broad))
         return jobs
     own=connections.read()['sources']
-    torbox=connections.read().get('torbox') or (profiles.uses_host() and os.getenv('TORBOX_API_KEY'))
+    own_torbox=connections.own().get('torbox')
+    torbox=own_torbox or (profiles.is_host() and os.getenv('TORBOX_API_KEY'))
     try:prowlarr=p.prowlarr_ids()
     except Exception:
         prowlarr={};warnings.append('Default Prowlarr unavailable')
@@ -553,7 +716,7 @@ def search():
         except Exception as e:
             print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
     data=judge()
-    data,hidden,problem=releasefmt.apply(request.user['username'],data,target)
+    data,hidden,problem=releasefmt.apply(request.profile,data,target)
     if hidden:warnings.append(f'{hidden} release{"" if hidden==1 else "s"} hidden by your filters')
     if problem:warnings.append(problem)
     if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
@@ -592,22 +755,28 @@ def import_metadata(book,language):
     data.update(title=book['title'],authors=[book.get('author') or ''],description=book.get('description'),
                 publishedYear=str(book.get('year') or ''),genres=book.get('subjects'))
     meta=book.get('metadata') or {}
+    isbn = covers.isbn_for(book)
+    if isbn:
+        data['isbn'] = isbn
     if book['kind'] in ('ebook','comic') and meta.get('Publisher'):
         data['publisher']=meta['Publisher']
     if book['kind']=='audio':
         try:data.update(ratings.audio_metadata(book))
         except Exception:pass
+    if book.get('chapterSeries'):
+        data.update(chapterSeries=book['chapterSeries'], chapterNumber=book.get('chapterNumber'),
+                    chapterVolume=book.get('chapterVolume'), chapterLabel=book.get('chapterLabel'))
     return {k:v for k,v in data.items() if v and v!=['']}
 
-def add_cover(b,folder):
-    url=b.get('cover') or ''
-    if url.startswith('https://'):
-        try:
-            image=library_tools.provider_image(url)
-            if len(image)<=5<<20 and image.startswith(b'\xff\xd8\xff'):
-                Path(folder,'cover.jpg').write_bytes(image)
-        except Exception as error:
-            print('import cover',type(error).__name__,flush=True)
+def add_cover(book, folder):
+    try:
+        found = covers.ranked(book.get('chapterSeries') or book, timeout=4)
+        if found:
+            image = found[0][1]
+            extension = {'image/jpeg':'.jpg', 'image/png':'.png', 'image/webp':'.webp'}[library._mime(image)]
+            (folder/('cover'+extension)).write_bytes(image)
+    except (OSError, ValueError, TypeError) as error:
+        print('import cover', type(error).__name__, flush=True)
 
 
 def stream_sources(x,alternatives,update):
@@ -659,7 +828,7 @@ def repair_run(directory,j):
         update.check=check
         virtual=streaming.manifest(directory)
         if not virtual:raise RuntimeError('This title is not streamed anymore')
-        if shutil.disk_usage('/local').free<sum(f['size'] for f in virtual['files'])*3+8*1024**3:raise RuntimeError('Insufficient space to download a repaired copy')
+        if shutil.disk_usage(library.ROOT).free<sum(f['size'] for f in virtual['files'])*3+8*1024**3:raise RuntimeError('Insufficient space to download a repaired copy')
         suffixes={Path(f['name']).suffix.lower() for f in virtual['files']}
         saved=[directory/(streaming.BACKUP%n) for n in range(streaming.BACKUPS)]
         errors=[]
@@ -692,9 +861,10 @@ def repair(directory):
     """A streamed title lost articles: fetch it completely, with SABnzbd's PAR2 repair."""
     with gate:
         title=directory.name
-        if any(v.get('title')==title and v.get('active') for v in jobs.values()):return
-        if _repaired.get(title,0)>time.time()-3600:return
-        _repaired[title]=time.time()
+        if len(profiles.owners(directory)) > 1:return
+        if any(v.get('title')==title and v.get('active') and v.get('user','')==profiles.key() for v in jobs.values()):return
+        if _repaired.get(directory,0)>time.time()-3600:return
+        _repaired[directory]=time.time()
         key=secrets.token_hex(16)
         j=jobs[key]=dict(id=key,user=profiles.key(),active=True,repair=True,title=title,kind='audio',progress=None,detail='Parts are missing on Usenet',status='Queued')
         worker.submit(repair_run,directory,j)
@@ -715,9 +885,12 @@ def stream_run(x,b,j,alternatives=()):
         if b and len(found['files'])==1:
             found['files'][0]['name']=j['title']+Path(found['files'][0]['name']).suffix.lower()
         update(95,'Adding to library')
-        dest=Path('/local')/j['title']
+        root=download_root()
+        root.mkdir(exist_ok=True)
+        if root.is_symlink():raise RuntimeError('Invalid library location.')
+        dest=root/j['title']
         if dest.exists():raise RuntimeError('Already exists')
-        stage=Path('/local/.import-'+secrets.token_hex(8))
+        stage=root/('.import-'+secrets.token_hex(8))
         try:
             stage.mkdir()
             (stage/streaming.MANIFEST).write_text(json.dumps(found))
@@ -728,8 +901,9 @@ def stream_run(x,b,j,alternatives=()):
             if j.get('user'):profiles.set_owners(stage,[j['user']])
             with gate:
                 check()
+                if dest.exists():raise RuntimeError('Already exists')
                 stage.rename(dest)
-                j.update(committed=True,ino=dest.stat().st_ino)
+                j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
         finally:shutil.rmtree(stage,ignore_errors=True)
         j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was downloaded')
         threading.Thread(target=contextvars.copy_context().run,args=(warm,dest),daemon=True).start()
@@ -768,18 +942,27 @@ def run(x,b,j,alternatives=()):
                     files[0].rename(Path(tmp,j['title']+files[0].suffix.lower()))
                 add_cover(b,tmp)
             update(95,'Copying to library')
-            dest=Path('/local')/j['title']
+            root=download_root()
+            root.mkdir(exist_ok=True)
+            if root.is_symlink():raise RuntimeError('Invalid library location.')
+            dest=root/j['title']
             if dest.exists():raise RuntimeError('Already exists')
-            stage=Path('/local/.import-'+secrets.token_hex(8))
+            stage=root/('.import-'+secrets.token_hex(8))
             try:
                 shutil.copytree(tmp,stage)
                 if j.get('user'):profiles.set_owners(stage,[j['user']])
                 with gate:
                     check()
+                    if dest.exists():raise RuntimeError('Already exists')
+                    if b and b.get('chapterSeries'):
+                        key=series.identity_for(b['chapterSeries'])
+                        if key:
+                            meta['chapterSeriesKey']=key
+                            (stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
                     stage.rename(dest)
-                    j.update(committed=True,ino=dest.stat().st_ino)
+                    j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
             finally:shutil.rmtree(stage,ignore_errors=True)
-        connected=server.audiobookshelf()
+        connected=server.audiobookshelf() if profiles.is_host() else None
         if not connected:
             j.update(status='Saved',progress=100,detail='Available in My Library')
             return
@@ -810,7 +993,7 @@ def remove_folder(directory):
     """Take a title out of this library. The files and the Audiobookshelf entry go with
     its last owner. Returns an error text."""
     if profiles.release(directory):return
-    connected=server.audiobookshelf()
+    connected=server.audiobookshelf() if profiles.is_host() else None
     item=None
     if connected:
         absurl,h,library_id=connected
@@ -833,7 +1016,7 @@ def remove_folder(directory):
 def delete_title(item_id):
     directory=library._locate(item_id)[0]
     with gate:
-        if any(j.get('active') and j.get('title')==directory.name for j in jobs.values()):
+        if any(j.get('active') and j.get('title')==directory.name and j.get('user','')==profiles.key() for j in jobs.values()):
             return jsonify(error='This title is still being imported.'),409
         problem=remove_folder(directory)
     if problem:return jsonify(error=problem),409
@@ -850,8 +1033,9 @@ def job_action():
             j.update(cancel=True,status='Canceling')
             return jsonify(ok=True)
         if action=='delete' and j.get('committed'):
-            dest=Path('/local')/j['title']
-            if dest.parent!=Path('/local') or dest.is_symlink() or not dest.is_dir() or dest.stat().st_ino!=j['ino'] or not profiles.visible(dest):
+            dest=library._locate(j['itemId'])[0] if j.get('itemId') else library.ROOT/j['title']
+            if (dest.parent not in (library.ROOT, library.storage_root()) or dest.is_symlink()
+                    or not dest.is_dir() or dest.stat().st_ino!=j['ino'] or not profiles.visible(dest)):
                 return jsonify(error='Folder changed. Deletion refused.'),409
             problem=remove_folder(dest)
             if problem:return jsonify(error=problem),409
@@ -931,9 +1115,11 @@ def manga_sources():
         elif d['action']!='list':abort(400)
         cfg=connections.read()
         entries=cfg.get('aidoku',[])
-        index=cfg.get('aidoku_index') or next((e['index'] for e in reversed(entries) if e.get('index') and not urlsplit(e['index']).path.lower().endswith('.aix')),'')
+        index=connections.own().get('aidoku_index') or next((e['index'] for e in reversed(entries) if not e.get('shared') and e.get('index') and not urlsplit(e['index']).path.lower().endswith('.aix')),'')
         # Catalog addresses and sign-ins stay on the server.
-        entries=[{k:v for k,v in e.items() if k not in ('feed','auth','titles')} for e in entries]
+        entries=[{k:v for k,v in e.items() if k in ('id','adapter','name','languages','shared')}
+                 if e.get('shared') else {k:v for k,v in e.items() if k not in ('feed','auth','titles')}
+                 for e in entries]
         return jsonify(entries=entries,index=index,host=profiles.is_host(),**({'added':added} if added else {}))
     except HTTPException:
         raise
@@ -993,12 +1179,14 @@ def chapter_list():
             if d.get('menu') and chapters.number(number):
                 rows.append(dict(chapterNumber=str(number),label=label,group=group,source=entry['name']))
                 continue
-            row=p._result(title,0,entry['name'],('chapter',ref),'comic')
+            row=p._result(title,0,entry['name'],('chapter',(ref,entry['id'])) if entry.get('id') else ('chapter',ref),'comic')
             language=(lang or 'en') if ref[0]=='dex' else ref[1][1] if ref[0]=='wasm' else ''
             with gate:
                 tickets=u.setdefault('chapters',{})
                 if len(tickets)>=5000:tickets.pop(next(iter(tickets)))
-                tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language,searchLang=lang,chapterLabel=label)
+                tickets[row['id']]=dict(row,requested='',chapterBook=book['id'],chapterLang=language,searchLang=lang,
+                                        chapterLabel=label, chapterNumber=chapters.number(number),
+                                        chapterVolume=ref[1][2] if ref[0]=='wasm' else None)
             rows.append(dict(row,label=label,group=group,pages=count,lang=language,chapterNumber=str(number)))
     return jsonify(rows=rows,more=more,warnings=warnings,configured=bool(entries))
 
@@ -1039,18 +1227,24 @@ def review_fields(book,source):
 
 
 VERSIONS=Path('/settings/versions.json')
+def download_root():
+    return library.storage_root(Path(str(library.ROOT)))
+
+
 def free_version(title,take=False):
     """The folder for a further version. Numbers are never used twice: progress and collections belong to a folder."""
     title=re.sub(r' \(Version \d+\)$','',title)
     with gate:
-        busy={j['title'] for j in jobs.values() if j.get('active')}
-        def free(name):return not Path('/local',name).exists() and name not in busy
-        used=server._load(VERSIONS)
+        busy={j['title'] for j in jobs.values() if j.get('active') and j.get('user','')==profiles.key()}
+        def free(name):return not (download_root()/name).exists() and name not in busy
+        path = VERSIONS if profiles.is_host() else profiles.connections_file(profiles.key()).with_suffix('.versions')
+        used=server._load(path)
         if title not in used and free(title):return title
         number=next(n for n in itertools.count(used.get(title,1)+1) if free(f'{title} (Version {n})'))
         if take:
             used[title]=number
-            server._store(VERSIONS,used)
+            path.parent.mkdir(exist_ok=True)
+            server._store(path,used)
         return f'{title} (Version {number})'
 
 def owns(kind,b):
@@ -1082,11 +1276,16 @@ def download():
         b=u.get('catalog',{}).get(catalog_id)
         if not b or source_kind(b)!=x['kind']:return jsonify(error='Reopen the title'),400
         b=catalog.detail(b)
+        base = b
         if x.get('chapterBook'):
             suffix=' ['+x['chapterLang'].upper()+']' if x['chapterLang'] else ''
             b=dict(b,title=b['title']+' · '+x['title']+suffix)
         elif x.get('chapterNumber'):b=dict(b,title=b['title']+' · Chapter '+x['chapterNumber'])
         elif b['kind']=='manga':b=manga_edition(b,x['title'])
+        if base['kind']=='manga' and (x.get('chapterBook') or x.get('chapterNumber')):
+            series_book = {k:base[k] for k in ('id','title','author','kind','year','cover','aliases','metadata') if k in base}
+            b = dict(b, chapterSeries=series_book, chapterNumber=x.get('chapterNumber'),
+                     chapterVolume=x.get('chapterVolume'), chapterLabel=x.get('chapterLabel'))
     elif b and (b not in books or b['kind']!=x['kind']):return jsonify(error='Please search again'),400
     stated=x['lang'] if 'lang' in x else languages.identify(x)
     if x['requested'] and (x['requested']!=stated or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Language selection changed. Search again.'),409
@@ -1118,22 +1317,13 @@ def download():
         return jsonify(error='Streaming needs your Usenet password once: open Connections, edit the download server, enter the password and save.'),400
     if not another and b and owns(x['kind'],b):
         return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
-    dest=Path('/local',title) if title else None
-    if dest and not another and dest.is_dir() and not dest.is_symlink() and not profiles.visible(dest):
-        # Another profile has these files already: nothing to download again.
-        with gate:
-            profiles.claim(dest)
-            key=secrets.token_hex(16)
-            jobs[key]=dict(id=key,user=profiles.key(),active=False,committed=True,ino=dest.stat().st_ino,title=title,
-                           kind=x['kind'],progress=100,status='Saved',detail='Added to your library')
-            persist()
-        return jsonify(ok=True,jobId=key)
+    dest=download_root()/title if title else None
     if not title:return jsonify(error='This release has no title.'),409
     if dest.exists():return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
-    if not stream and shutil.disk_usage('/local').free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
+    if not stream and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
     with gate:
         if another:title=free_version(title,True)
-        if any(v['title']==title and v.get('active') for v in jobs.values()):return jsonify(error='Already started. Try again when it is done.'),409
+        if any(v['title']==title and v.get('active') and v.get('user','')==profiles.key() for v in jobs.values()):return jsonify(error='Already started. Try again when it is done.'),409
         key=secrets.token_hex(16)
         j=dict(id=key,user=profiles.key(),active=True,title=title,kind=x['kind'],stream=stream,progress=None,detail='Waiting for download',status='Queued')
         jobs[key]=j
@@ -1165,7 +1355,19 @@ def forget_profile(name):
             if j.get('active'):j['cancel']=True
             else:del jobs[key]
         persist()
-    profiles.forget(name,Path('/local'))
+    profiles.forget(name, library.ROOT)
+    shutil.rmtree(library.storage_root(owner=name), ignore_errors=True)
+    config=profiles.connections_file(name)
+    for extension in ('.versions','.chapter-covers'):
+        config.with_suffix(extension).unlink(missing_ok=True)
+    shutil.rmtree(config.with_suffix('.library'),ignore_errors=True)
+    sync.forget_signin(name)
+    if picks_db.exists():
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(picks_db)) as db, db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='picks'").fetchone():
+                db.execute('DELETE FROM picks WHERE user=?', (name,))
     for module,store_lock,path in ((sync,sync.lock,sync.store),(stats,stats.lock,stats.store),
                                    (trackers,trackers.lock,trackers.store),(releasefmt,releasefmt._lock,releasefmt.PATH),
                                    (saved,saved.lock,saved.store),(bookmarks,bookmarks.lock,bookmarks.store),
@@ -1174,11 +1376,12 @@ def forget_profile(name):
             data=server._load(path)
             if data.pop(name,None) is not None:server._store(path,data)
 server.removal_hooks.append(forget_profile)
-server.install(app,sessions)
+server.install(app,sessions,external_password)
 connections.install(app)
 releasefmt.install(app)
 import library
 library.install(app,sessions)
+series.install(app,remove_folder,gate)
 sync.install(app)
 import stats
 stats.install(app)

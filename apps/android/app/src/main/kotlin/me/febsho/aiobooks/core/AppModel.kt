@@ -27,8 +27,10 @@ sealed class Route(val title: String, val source: String? = null) {
     data object sync : Route("Sync")
     data object trackers : Route("Tracking")
     data object backup : Route("Backup and history")
-    data object profiles : Route("Profiles")
+    data object profiles : Route("Account")
+    data object serverUsers : Route("Server users")
     class editor(val itemID: String) : Route("Edit metadata")
+    class mangaSeries(val folder: MangaSeries) : Route(folder.title)
     class libraryDetail(val itemID: String, val fallback: LibraryItem) : Route("")
     class detail(val book: Book, source: String? = null) : Route(book.title, source)
     class Page(title: String, source: String? = null, val content: @Composable (PaddingValues) -> Unit) :
@@ -126,18 +128,26 @@ class Router(initial: AppTab) {
 }
 
 class AppModel internal constructor(
-    val session: Session, val profile: Profile, val endpoint: Endpoint, val client: AIOBooksClient, tab: AppTab
+    val session: Session, profile: Profile, val endpoint: Endpoint, val client: AIOBooksClient, tab: AppTab
 ) {
     val app = session.app
     val theme = session.theme
-    val username = profile.username
+    var profile by mutableStateOf(profile)
+        internal set
+    val username get() = profile.username
     val accountID = profile.accountID
     val directory = File(app.noBackupFilesDir, accountID).apply { mkdirs() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val router = Router(tab)
     val downloads = app.library(accountID)
-    val covers = CoverCache(File(directory, "offline/covers"), downloads.items, client, endpoint)
-    val progress = ProgressSync(client, username, FileProgressStore(File(directory, "progress.json")))
+    private val seriesKey = "library.series.$accountID"
+    private var seriesSummaries by mutableStateOf(runCatching {
+        kitJson.decodeFromString<List<MangaSeries>>(app.storage.getString(seriesKey, null) ?: "[]")
+    }.getOrDefault(emptyList()))
+    val covers = CoverCache(File(directory, "offline/covers"), downloads.items, client, endpoint,
+        seriesSummaries.map { it.cover })
+    internal val chapterCovers = ChapterCovers(this)
+    val progress = ProgressSync(client, profile.key, FileProgressStore(File(directory, "progress.json")))
     val playback = PlaybackController()
     val catalog = CatalogController()
     val tracking = TrackingController()
@@ -166,6 +176,7 @@ class AppModel internal constructor(
     var positions by mutableStateOf(progress.snapshot.positions)
         private set
     var library by mutableStateOf(downloads.items)
+    val mangaFolders by derivedStateOf { mangaFolders(library, seriesSummaries) }
     val works by derivedStateOf {
         LibraryWorks(library, positions, preferences.value<Map<String, String>>("versions").orEmpty(), ::finishKey)
     }
@@ -253,9 +264,7 @@ class AppModel internal constructor(
         range, workLibrary, positions, representativeIDs = library.associate { it.id to works.preferred(it).id },
     )
 
-    fun signOut() = finish(logout = true)
-    fun leave() = finish()
-    private fun finish(logout: Boolean = false) {
+    fun signOut() {
         if (!active) return
         router.media = null
         playback.stop()
@@ -264,7 +273,7 @@ class AppModel internal constructor(
         active = false
         cancelDownloads()
         covers.cancelPending()
-        session.finish(this, logout)
+        session.finish(this)
     }
     fun expired(error: Throwable): Boolean {
         if (error !is ClientError.unauthorized) return false
@@ -288,6 +297,8 @@ class AppModel internal constructor(
             currentCoroutineContext().ensureActive()
             if (!active || request != revision) return
             library = items
+            seriesSummaries = response.series
+            app.storage.edit().putString(seriesKey, kitJson.encodeToString(response.series)).apply()
             val wasOffline = offline
             offline = false
             if (wasOffline) scope.launch {
@@ -297,7 +308,12 @@ class AppModel internal constructor(
             updateDownloads(items)
             if (!active || request != revision) return
             resumeDownloads()
-            scope.launch { covers.update(items) }
+            covers.update(items, mangaFolders.map { it.cover })
+            scope.launch {
+                try { chapterCovers.sync(items) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { report(e) }
+            }
             scope.launch { pullPositions() }
             playback.reading?.let { book -> playback.reading = items.find { it.id == book.id } }
             playback.current?.let { audio ->

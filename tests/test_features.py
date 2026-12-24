@@ -342,6 +342,36 @@ class CoversAndComics(unittest.TestCase):
             self.assertIn('olid/OL1M',read.call_args.args[0])
             self.assertIsNone(covers.cover_id(dict(cover='https://example.com/42-L.jpg')))
 
+    def test_matched_covers_are_ranked_by_dimensions(self):
+        import covers
+        from pathlib import Path
+        small='https://covers.openlibrary.org/b/id/1-L.jpg'
+        large='https://books.google.com/books/content?vid=2'
+        images={small:Path('static/icon-192.png').read_bytes(),large:Path('static/icon-512.png').read_bytes()}
+        book=dict(kind='ebook',title='The Trail',author='Mira Writer')
+        self.assertTrue(covers.exact(book,'The Trail',['Mira Writer']))
+        self.assertFalse(covers.exact(book,'The Trail',['Mira Reader']))
+        self.assertFalse(covers.exact(book,'The Trail II',['Mira Writer']))
+        with patch.object(covers,'openlibrary',return_value=[small]),patch.object(covers,'google_books',return_value=[large]), \
+                patch.object(covers,'apple_books',return_value=[]),patch.object(covers,'image',side_effect=images.__getitem__):
+            self.assertEqual([row['width'] for row,data in covers.search_book(book)],[512,192])
+
+    def test_cover_fetch_checks_public_dns_again_after_redirect(self):
+        import covers
+        from unittest.mock import MagicMock
+        reply=MagicMock(status=302,headers={'Location':'https://next.example/cover.png'})
+        pool=MagicMock()
+        pool.__enter__.return_value=pool
+        pool.urlopen.return_value=reply
+        with patch.object(connections,'public',side_effect=['93.184.216.34',ValueError]) as resolve, \
+                patch.object(connections.urllib3,'HTTPSConnectionPool',return_value=pool) as connect:
+            with self.assertRaises(ValueError):
+                covers.image('https://covers.openlibrary.org/b/id/1-L.jpg')
+            self.assertEqual([call.args for call in resolve.call_args_list],
+                             [('covers.openlibrary.org',443),('next.example',443)])
+            self.assertEqual(connect.call_count,1)
+            self.assertEqual(connect.call_args.kwargs['server_hostname'],'covers.openlibrary.org')
+
     def test_cover_route(self):
         import app,time
         client=app.app.test_client()
@@ -357,7 +387,7 @@ class CoversAndComics(unittest.TestCase):
 
 
 class Recommendations(unittest.TestCase):
-    def test_vote_is_scoped_replaceable_and_anonymous_to_others(self):
+    def test_vote_is_scoped_and_replaceable(self):
         import app,time,tempfile
         from pathlib import Path
         client=app.app.test_client()
@@ -370,8 +400,8 @@ class Recommendations(unittest.TestCase):
             self.assertTrue(vote('a').json['picks'][0]['mine'])
             self.assertEqual(len(vote('b').json['picks']),1)
             user['username']='B'
-            self.assertEqual(vote('b').json['picks'][0]['count'],2)
-            self.assertEqual(vote(None).json['picks'],[dict(prompt='escape',id='b',mine=False,count=1)])
+            self.assertEqual(vote('b').json['picks'][0]['count'],1)
+            self.assertEqual(vote(None).json['picks'],[])
 
 class DownloadReview(unittest.TestCase):
     def test_comparison_uses_available_evidence(self):

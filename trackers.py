@@ -1,10 +1,13 @@
 """Reading progress on AniList and Hardcover, with one account per signed-in user."""
 import json,os,re,time,threading,unicodedata,requests
 from pathlib import Path
+import profiles
 from flask import request,jsonify,abort
 
 store=Path('/settings/tracking.json')
 lock=threading.Lock()
+lock_for_links=threading.Lock()
+_anilist_writes=[threading.Lock() for _ in range(16)]
 URLS={'anilist':'https://graphql.anilist.co','hardcover':'https://api.hardcover.app/v1/graphql'}
 NAMES={'anilist':'AniList','hardcover':'Hardcover'}
 
@@ -106,8 +109,16 @@ def anilist(token,media_id,item):
     media=graphql('anilist',token,'query($id:Int){Media(id:$id){chapters volumes mediaListEntry{status progress progressVolumes}}}',{'id':media_id})['Media']
     entry=media.get('mediaListEntry') or {}
     if entry.get('status')=='COMPLETED':return 'Already completed'
+    if not item.get('fileDone'):
+        return 'Waiting for finished reading'
     update={}
-    field,value=number(item.get('file'))
+    chapter, volume = item.get('chapterNumber'), item.get('chapterVolume')
+    if chapter is not None:
+        field, value = 'progress', int(float(chapter))
+    elif volume is not None:
+        field, value = 'progressVolumes', int(float(volume))
+    else:
+        field,value=number(item.get('file'))
     if item.get('fileDone') and field and value>(entry.get(field) or 0):update[field]=value
     total=media.get('volumes' if field=='progressVolumes' else 'chapters')
     finished=item.get('fileDone') and ((total and field and value>=total) or (not field and item.get('files')==1))
@@ -227,15 +238,28 @@ def sync(user,item):
     results={}
     account=read().get(user,{})
     for service,settings in account.get('services',{}).items():
-        if item['kind'] not in KINDS[service]:continue
+        if item['kind'] not in KINDS[service] or service=='anilist' and not item.get('fileDone'):continue
         try:
             link=account.get('links',{}).get(service,{}).get(item['id'])
             # An unmatched title is searched again after a day.
             if not link or (not link['id'] and time.time()-link.get('at',0)>86400):
-                found=match(service,settings['token'],item)
+                canonical=item.get('anilistId') if service=='anilist' else None
+                found=dict(id=canonical,title=item['title']) if canonical else match(service,settings['token'],item)
                 link={'id':found['id'] if found else None,'title':found['title'] if found else '','at':time.time()}
-                change(user,lambda a:a.setdefault('links',{}).setdefault(service,{}).__setitem__(item['id'],link))
-            state=SYNC[service](settings['token'],link['id'],item) if link['id'] else 'No match found'
+                with lock_for_links:
+                    current=read().get(user,{}).get('links',{}).get(service,{}).get(item['id'])
+                    if current and current.get('manual'):
+                        link=current
+                    else:
+                        change(user,lambda a:a.setdefault('links',{}).setdefault(service,{}).__setitem__(item['id'],link))
+            state='No match found'
+            if link['id']:
+                token=settings['token']
+                if service=='anilist':
+                    with _anilist_writes[hash(token)%len(_anilist_writes)]:
+                        state=SYNC[service](token,link['id'],item)
+                else:
+                    state=SYNC[service](token,link['id'],item)
             results[service]={'ok':bool(link['id']),'state':state,'match':link['title']}
         except TrackingError as error:results[service]={'ok':False,'state':str(error),'match':''}
     if results:
@@ -254,11 +278,23 @@ def overview(user):
 def install(app):
     @app.post('/tracking')
     def tracking():
-        d,user=request.json,request.user['username']
+        d,user=request.json,profiles.request_key()
         action,service=d.get('action'),d.get('service')
         if action not in ('status','sync') and (not isinstance(service,str) or service not in URLS):abort(400)
         try:
-            if action=='sync':return jsonify(results=sync(user,clean(d.get('item'))),**overview(user))
+            if action=='sync':
+                item=clean(d.get('item'))
+                if item['kind']=='manga':
+                    import library, series, sync as progress
+                    directory, _, _=library._locate(item['id'])
+                    chapter=series.track_item(directory)
+                    if chapter:
+                        record=progress.positions(user).get(item['id'],{})
+                        if record.get('done',0)<1 or not record.get('fileDone'):
+                            return jsonify(results={},**overview(user))
+                        queued=series.track_finished(user,directory,item['id'])
+                        return jsonify(results={},queued=bool(queued),**overview(user))
+                return jsonify(results=sync(user,item),**overview(user))
             if action=='list':return jsonify(entries=listing(user,service))
             if action=='connect':
                 token=re.sub(r'^bearer\s+','',str(d.get('token') or '').strip(),flags=re.I)
@@ -272,16 +308,31 @@ def install(app):
                     a.get('links',{}).pop(service,None)
                     for entry in a.get('log',{}).values():entry['services'].pop(service,None)
                 change(user,forget)
-            elif action in ('search','link'):
+            elif action in ('search','link','match'):
                 settings=read().get(user,{}).get('services',{}).get(service)
+                item_id=str(d.get('item') or '')[:300]
+                if item_id.startswith('series-'):
+                    if service!='anilist':abort(400)
+                    import series
+                    series.locate(item_id)
+                if action=='match':
+                    link=read().get(user,{}).get('links',{}).get(service,{}).get(item_id)
+                    return jsonify(match=dict(id=link['id'],title=link['title']) if link and link.get('id') else None,
+                                   connected=bool(settings))
                 if not settings:return jsonify(error=NAMES[service]+' is not connected.'),400
                 if action=='search':
                     found=search(service,settings['token'],str(d.get('query') or '')[:200])
                     return jsonify(found=[{k:f[k] for k in ('id','title','detail')} for f in found])
-                try:link=dict(id=int(d['id']),title=str(d.get('title') or '')[:300],at=time.time())
+                try:link=dict(id=int(d['id']),title=str(d.get('title') or '')[:300],at=time.time(),manual=True)
                 except (KeyError,TypeError,ValueError,OverflowError):abort(400)
-                item_id=str(d.get('item') or '')[:300]
-                change(user,lambda a:a.setdefault('links',{}).setdefault(service,{}).__setitem__(item_id,link))
+                if link['id']<=0:abort(400)
+                if item_id.startswith('series-'):
+                    found=graphql(service,settings['token'],
+                                  'query($id:Int){Media(id:$id,type:MANGA){id title{english romaji native}}}',{'id':link['id']})['Media']
+                    if not found:abort(400,description='Choose an AniList manga entry.')
+                    link['title']=next((name for name in found['title'].values() if name),'')
+                with lock_for_links:
+                    change(user,lambda a:a.setdefault('links',{}).setdefault(service,{}).__setitem__(item_id,link))
             elif action!='status':abort(400)
             return jsonify(overview(user))
         except TrackingError as error:return jsonify(error=str(error)),400

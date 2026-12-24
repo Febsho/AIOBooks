@@ -225,7 +225,9 @@ enum CatalogLoad<Value> {
       var resolved = Set<String>()
       for job in terminal {
         if job.committed == true || job.status == "Import complete" {
-          guard let item = model.library.first(where: { $0.folder == job.title }) else { continue }
+          let item = if let id = job.itemId { model.libraryByID[id] }
+            else { model.library.first { $0.folder == job.title } }
+          guard let item else { continue }
           if model.downloads.titles[item.id] == nil && model.transfers[item.id] == nil {
             model.importOffline(item)
           }

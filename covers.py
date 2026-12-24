@@ -5,6 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import requests
+import urllib3
 
 ROOT=Path('/settings/covers')
 _pool=ThreadPoolExecutor(4)
@@ -20,13 +21,9 @@ def cover_id(book):
 
 
 def read_image(url):
-    with requests.get(url,timeout=(3,6),stream=True,headers={'User-Agent':'AIOBooks/1.0'}) as r:
-        if r.status_code!=200:return
-        data=bytearray()
-        for part in r.iter_content(65536):
-            data.extend(part)
-            if len(data)>3<<20:return
-        if data.startswith(b'\xff\xd8\xff') and len(data)>1500:return bytes(data)
+    data = image(url)
+    if data.startswith(b'\xff\xd8\xff') and len(data) > 1500:
+        return data
 
 
 def store(key,data):
@@ -51,11 +48,9 @@ def backup_urls(book):
     edition=book.get('coverEdition') or ''
     if not numbers and re.fullmatch(r'OL\d+M',edition):
         try:
-            r=requests.get(f'https://openlibrary.org/books/{edition}.json',timeout=(3,5))
-            r.raise_for_status()
-            doc=r.json()
+            doc=json_get(f'https://openlibrary.org/books/{edition}.json')
             numbers=doc.get('isbn_13') or doc.get('isbn_10') or []
-        except (requests.RequestException,ValueError,AttributeError):return
+        except (requests.RequestException,ValueError,AttributeError,RuntimeError,OSError,urllib3.exceptions.HTTPError):return
     for isbn in numbers[:2]:
         if isinstance(isbn,str) and re.fullmatch(r'(?:97[89]\d{10}|\d{9}[0-9X])',isbn):
             yield f'https://books.google.com/books/content?vid=ISBN{isbn}&printsec=frontcover&img=1&zoom=1'
@@ -69,7 +64,7 @@ def fetch(book,key):
         urls.append(f'https://covers.openlibrary.org/b/olid/{edition}-M.jpg?default=false')
     for url in chain(urls[:1],backup_urls(book),urls[1:]):
         try:data=read_image(url)
-        except requests.RequestException:continue
+        except (requests.RequestException,ValueError,RuntimeError,OSError,urllib3.exceptions.HTTPError):continue
         if data:
             try:store(key,data)
             except OSError:pass
@@ -94,3 +89,247 @@ def preview(book):
     if not future.done():return False
     try:return future.result()
     except (OSError,ValueError,TypeError,AttributeError,requests.RequestException):return None
+
+
+def image(url):
+    """Fetch a bounded image using a pinned public address on every hop."""
+    from urllib.parse import urlsplit
+    import connections
+
+    parts = urlsplit(url)
+    if parts.scheme != 'https' or parts.port not in (443, None) or parts.username is not None:
+        raise ValueError('Choose an HTTPS cover.')
+    return connections.fetch(url, 5 << 20, depth=1)
+
+
+def dimensions(data):
+    """Read raster dimensions without decoding untrusted images."""
+    from struct import unpack
+
+    if data.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR') and len(data) >= 33:
+        width, height = unpack('>II', data[16:24])
+    elif data.startswith(b'\xff\xd8\xff'):
+        width, height = jpeg_dimensions(data)
+    elif data.startswith(b'RIFF') and data[8:12] == b'WEBP' and len(data) >= 30:
+        chunk = data[12:16]
+        if chunk == b'VP8X':
+            width = 1 + int.from_bytes(data[24:27], 'little')
+            height = 1 + int.from_bytes(data[27:30], 'little')
+        elif chunk == b'VP8L' and data[20] == 0x2f:
+            bits = int.from_bytes(data[21:25], 'little')
+            width, height = 1 + (bits & 0x3fff), 1 + ((bits >> 14) & 0x3fff)
+        elif chunk == b'VP8 ' and data[23:26] == b'\x9d\x01\x2a':
+            width, height = (n & 0x3fff for n in unpack('<HH', data[26:30]))
+        else:
+            raise ValueError('Unsupported WebP image.')
+    else:
+        raise ValueError('Unsupported cover image.')
+    if min(width, height) < 70 or width * height > 16_000_000:
+        raise ValueError('Unsupported cover dimensions.')
+    return width, height
+
+
+def jpeg_dimensions(data):
+    from struct import unpack
+
+    start = 2
+    frames = {0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf}
+    while start + 8 < len(data) and data[start] == 0xff:
+        marker = data[start+1]
+        if marker == 0xff:
+            start += 1
+            continue
+        length = int.from_bytes(data[start+2:start+4], 'big')
+        if length < 2 or marker in (0x00, 0xd9, 0xda) or start+2+length > len(data):
+            break
+        if marker in frames and length >= 8:
+            height, width = unpack('>HH', data[start+5:start+9])
+            return width, height
+        start += 2+length
+    raise ValueError('Invalid JPEG image.')
+
+
+def json_get(url, **params):
+    import json
+    from urllib.parse import urlencode
+    import connections
+    address = url + ('?' + urlencode(params, doseq=True) if params else '')
+    return json.loads(connections.fetch(address, 2 << 20, depth=1))
+
+
+def author_keys(value):
+    from trackers import plain
+    names = value if isinstance(value, list) else str(value or '').split(', ')
+    return {plain(name) for name in names if isinstance(name, str) and plain(name)}
+
+
+def exact(book, title, authors):
+    from trackers import plain
+    expected = author_keys(book.get('authorNames') or book.get('author'))
+    return (bool(expected) and bool(plain(title))
+            and plain(title) in {plain(book['title']), *(plain(a) for a in book.get('aliases') or [])}
+            and expected.issubset(author_keys(authors)))
+
+
+def isbn_for(book):
+    meta = book.get('metadata') or {}
+    text = ' '.join(map(str, [book.get('isbn'), meta.get('ISBN'), *(book.get('coverIsbns') or [])]))
+    return next(iter(re.findall(r'(?<!\w)(?:97[89]\d{10}|\d{9}[0-9X])(?!\w)', text)), '')
+
+
+def openlibrary(book, isbn):
+    fields = 'title,subtitle,author_name,cover_i,isbn'
+    query = dict(isbn=isbn) if isbn else dict(title=book['title'], author=book['author'])
+    for row in json_get('https://openlibrary.org/search.json', **query, fields=fields, limit=8).get('docs', []):
+        title = row.get('title')
+        if title and row.get('subtitle'):
+            title += ': ' + row['subtitle']
+        if not exact(book, title, row.get('author_name')):
+            continue
+        if isbn and isbn in row.get('isbn', []):
+            yield f'https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false'
+        if type(row.get('cover_i')) is int and row['cover_i'] > 0:
+            yield f"https://covers.openlibrary.org/b/id/{row['cover_i']}-L.jpg?default=false"
+
+
+def google_books(book, isbn):
+    q = 'isbn:'+isbn if isbn else 'intitle:"'+book['title']+'" inauthor:"'+book['author']+'"'
+    for row in json_get('https://www.googleapis.com/books/v1/volumes', q=q, maxResults=8).get('items', []):
+        volume = row.get('volumeInfo', {})
+        title = volume.get('title') or ''
+        full = title + ': ' + volume['subtitle'] if volume.get('subtitle') else title
+        if not exact(book, full, volume.get('authors')):
+            continue
+        if isbn and isbn not in {i.get('identifier') for i in volume.get('industryIdentifiers', [])}:
+            continue
+        images = volume.get('imageLinks') or {}
+        for label in ('extraLarge', 'large', 'medium', 'thumbnail'):
+            url = images.get(label)
+            if url:
+                yield url.replace('http://', 'https://', 1)
+
+
+def apple_books(book, isbn):
+    media = 'audiobook' if book.get('kind') == 'audio' else 'ebook'
+    for row in json_get('https://itunes.apple.com/search', term=book['title']+' '+book['author'],
+                        media=media, limit=10).get('results', []):
+        if exact(book, row.get('collectionName') or row.get('trackName'), [row.get('artistName')]):
+            artwork = row.get('artworkUrl100')
+            if artwork:
+                yield re.sub(r'/\d+x\d+([^/]*)$', r'/1200x1200\1', artwork)
+                yield artwork
+
+
+def anilist(book, isbn):
+    import json
+    import connections
+
+    query = """query($title:String){Page(perPage:8){media(type:MANGA,search:$title){
+      title{romaji english native} synonyms coverImage{extraLarge large}
+      staff(perPage:12){edges{role node{name{full}}}}}}}"""
+    payload = json.dumps(dict(query=query, variables={'title':book['title']})).encode()
+    with connections.stream('https://graphql.anilist.co', {'Content-Type':'application/json'},
+                            public_only=True, method='POST', body=payload) as response:
+        rows = json.loads(response.read(2 << 20))['data']['Page']['media']
+    for row in rows:
+        names = [*row['title'].values(), *(row.get('synonyms') or [])]
+        authors = [edge['node']['name']['full'] for edge in row['staff']['edges']
+                   if re.search('story|art|original creator', edge['role'], re.I) and 'assistant' not in edge['role'].lower()]
+        if any(exact(book, name, authors) for name in names):
+            image = row.get('coverImage') or {}
+            url = image.get('extraLarge') or image.get('large')
+            if url:
+                yield url
+
+
+def mangadex(book, isbn):
+    from uuid import UUID
+    rows = json_get('https://api.mangadex.org/manga', title=book['title'], limit=8,
+                    **{'includes[]': ['author', 'artist', 'cover_art']}).get('data', [])
+    for row in rows:
+        meta = row['attributes']
+        names = [name for entry in [meta['title'], *meta.get('altTitles', [])] for name in entry.values()]
+        authors = [(r.get('attributes') or {}).get('name') for r in row['relationships']
+                   if r['type'] in ('author', 'artist')]
+        if not any(exact(book, name, authors) for name in names):
+            continue
+        for rel in row['relationships']:
+            name = (rel.get('attributes') or {}).get('fileName')
+            if rel['type'] == 'cover_art' and name and re.fullmatch(r'[\w.-]{1,120}', name) and not name.startswith('.'):
+                yield f"https://uploads.mangadex.org/covers/{UUID(row['id'])}/{name}"
+
+
+def search_book(book):
+    """Only matches with both title and author evidence enter the size comparison."""
+    from itertools import islice
+    from urllib.parse import urlsplit
+    import urllib3
+
+    if not book.get('title') or not book.get('author'):
+        return []
+    isbn = isbn_for(book)
+    sources = [('AniList', anilist), ('MangaDex', mangadex)] if book.get('kind') == 'manga' else []
+    sources += [('Open Library', openlibrary), ('Google Books', google_books), ('Apple Books', apple_books)]
+    found, seen = [], set()
+    for provider, lookup in sources:
+        try:
+            urls = list(islice(lookup(book, isbn), 3))
+            if not urls and isbn and lookup in (openlibrary, google_books):
+                urls = list(islice(lookup(book, ''), 3))
+        except (ValueError, KeyError, TypeError, AttributeError, RuntimeError, OSError, requests.RequestException, urllib3.exceptions.HTTPError):
+            continue
+        for url in urls:
+            try:
+                host = urlsplit(url).hostname or ''
+                if host not in ('covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com',
+                                 's4.anilist.co', 's.anilist.co', 'uploads.mangadex.org') and not host.endswith('.mzstatic.com'):
+                    continue
+                if url in seen:
+                    continue
+                seen.add(url)
+                data = image(url)
+                width, height = dimensions(data)
+                found.append((dict(provider=provider,width=width,height=height,url=url),data))
+                found.sort(key=lambda row: row[0]['width'] * row[0]['height'], reverse=True)
+                del found[3:]
+            except (ValueError, RuntimeError, OSError, urllib3.exceptions.HTTPError):
+                continue
+    return found
+
+
+_search_pool = ThreadPoolExecutor(4)
+_search_slots = threading.BoundedSemaphore(12)
+_search_results = {}
+
+
+def ranked(book, timeout=30):
+    """Deduplicate provider work and bound retained image bytes."""
+    from concurrent.futures import TimeoutError
+
+    if not isinstance(book,dict) or not isinstance(book.get('title'),str) or not isinstance(book.get('author'),str):
+        return []
+    aliases = [a for a in book.get('aliases',[]) or [] if isinstance(a,str)][:12]
+    book = dict(book, aliases=aliases)
+    key = (book.get('kind'), book['title'], book['author'], isbn_for(book), tuple(aliases),
+           tuple(sorted(author_keys(book.get('authorNames')))))
+    with _lock:
+        item = _search_results.get(key)
+        now = time.monotonic()
+        if not item or (item[1].done() and now-item[0] > 900):
+            for old, (_, task) in list(_search_results.items()):
+                if task.done() and len(_search_results) >= 12:
+                    del _search_results[old]
+            if not _search_slots.acquire(False):
+                return None
+
+            def search():
+                try:
+                    return search_book(book)[:3]
+                finally:
+                    _search_slots.release()
+
+            item = _search_results[key] = (now, _search_pool.submit(search))
+    try:
+        return item[1].result(timeout)
+    except TimeoutError:
+        return None

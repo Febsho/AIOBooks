@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 import regex
+import profiles
 from flask import jsonify, request
 
 PATH = Path('/settings/release-rules.json')
@@ -689,7 +690,7 @@ SAMPLES = [
 def install(app):
     @app.post('/rules')
     def release_rules():
-        user = request.user['username']
+        user = profiles.request_key()
         action = request.json.get('action', 'load')
         if action == 'load':
             stored = load(user)

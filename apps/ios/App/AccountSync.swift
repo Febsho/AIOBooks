@@ -65,7 +65,7 @@ import SwiftUI
       // Also asks for changes from other devices when there is nothing to send.
       repeat {
         let sent = bookmarks.unsent
-        let remote = try await model.client.syncBookmarks(sent, account: model.username)
+        let remote = try await model.client.syncBookmarks(sent, account: model.profileKey)
         guard model.active else { return }
         var next = bookmarks
         next.merge(remote, sent: sent)
@@ -87,7 +87,7 @@ import SwiftUI
     do {
       for part in parts {
         try Task.checkCancellation()
-        let reply = try await model.client.syncActivity(part, device: Self.device, account: model.username)
+        let reply = try await model.client.syncActivity(part, device: Self.device, account: model.profileKey)
         guard model.active else { return }
         accept(reply, model)
       }
@@ -109,7 +109,7 @@ import SwiftUI
   func clearActivity(_ model: AppModel) async throws {
     if !statsMissing {
       do {
-        _ = try await model.client.syncActivity(device: Self.device, clear: true, account: model.username)
+        _ = try await model.client.syncActivity(device: Self.device, clear: true, account: model.profileKey)
       } catch ClientError.http(404, _) { statsMissing = true }
     }
     model.history = ActivityHistory()

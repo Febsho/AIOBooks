@@ -121,8 +121,8 @@ class Endpoint(input: String) {
 }
 
 @Serializable
-data class Profile(val server: String, val username: String) {
-    val accountID get() = hash("$server\n$username")
+data class Profile(val server: String, val username: String, val key: String = username) {
+    val accountID get() = hash("$server\n$key")
 }
 
 class BooksApp : Application() {

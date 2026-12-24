@@ -10,6 +10,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from flask import request
+
 import server
 
 STATE = Path('/settings/profiles.json')
@@ -29,6 +31,10 @@ class Pool(ThreadPoolExecutor):
 
     def submit(self, fn, /, *args, **kwargs):
         return super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
+def request_key():
+    return getattr(request, 'profile', request.user.get('username'))
 
 
 def state():
@@ -52,18 +58,26 @@ def is_host(name=_ACTIVE):
         return True
     users = server.users()
     # Without local accounts there are no profiles to keep apart.
+    if name == NOBODY:
+        return False
     if not users:
-        return True
-    if name in users:
-        return name == next(iter(users))
-    # Audiobookshelf administrators run the server too.
-    return name in state().get('admins', [])
+        return name not in state().get('admins', [])
+    first, row = next(iter(users.items()))
+    return name == server.identity(first, row)
 
 
 def uses_host(name=_ACTIVE):
     """Whether the host's Usenet servers, indexers and sources are available."""
     name = current.get() if name is _ACTIVE else name
-    return is_host(name) or name in server.users() and name not in state().get('private', [])
+    if is_host(name):
+        return True
+    users = server.users()
+    row = users.get(server.identities(users).get(name))
+    if isinstance(row, dict) and 'shared' in row:
+        return row['shared'] is True
+    flags = state()
+    known = name in flags.get('admins', []) and name not in flags.get('retired', [])
+    return (row is not None or known) and name not in flags.get('private', [])
 
 
 def set_sharing(name, shared):
@@ -72,6 +86,14 @@ def set_sharing(name, shared):
         if not shared:
             private.add(name)
         data['private'] = sorted(private)
+    _change(edit)
+
+
+def retire(name):
+    def edit(data):
+        retired = data.setdefault('retired', [])
+        if name not in retired:
+            retired.append(name)
     _change(edit)
 
 
@@ -97,12 +119,19 @@ def connections_file(name):
 # ---- who has which title ----
 
 def owners(directory):
+    marker = directory / OWNERS
+    if marker.is_symlink():
+        return []
     try:
-        stored = json.loads((directory / OWNERS).read_text())
-    except (OSError, ValueError):
+        stored = json.loads(marker.read_text())
+    except FileNotFoundError:
         return [HOST]
-    users = server.users()
-    return [x for x in stored if x == HOST or x in users] or [HOST]
+    except (OSError, ValueError):
+        return []
+    if not isinstance(stored, list):
+        return []
+    users = server.identities()
+    return [x for x in stored if isinstance(x, str) and (x == HOST or x in users)]
 
 
 def set_owners(directory, names):
@@ -138,11 +167,12 @@ def forget(name, library):
         if not library.is_dir():
             return
         for directory in library.iterdir():
-            if directory.is_symlink() or not (directory / OWNERS).is_file():
+            marker = directory / OWNERS
+            if directory.is_symlink() or marker.is_symlink() or not marker.is_file():
                 continue
             try:
-                stored = json.loads((directory / OWNERS).read_text())
-                if name in stored:
+                stored = json.loads(marker.read_text())
+                if isinstance(stored,list) and name in stored:
                     set_owners(directory, [x for x in stored if x != name] or [HOST])
             except (OSError, ValueError):
                 pass

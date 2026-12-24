@@ -34,18 +34,25 @@ internal fun Modifier.adaptiveWidth(max: Dp): Modifier =
 /** Put the cover beside the details when the pane has space for both. */
 @Composable
 internal fun DetailColumns(modifier: Modifier = Modifier, spacing: Dp,
-    cover: @Composable (Modifier) -> Unit, details: @Composable ColumnScope.() -> Unit) {
+    cover: @Composable (Modifier) -> Unit, side: (@Composable ColumnScope.() -> Unit)? = null, details: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         if (LocalBookWindow.current.wide && maxWidth >= 480.dp) {
-            val coverWidth = minOf(248.dp, maxWidth * .32f)
+            val threeColumns = side != null && maxWidth >= 740.dp
+            val coverWidth = minOf(248.dp, maxWidth * if (threeColumns) .23f else .32f)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 cover(Modifier.width(coverWidth))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing), content = details)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing)) {
+                    details()
+                    if (!threeColumns) side?.invoke(this)
+                }
+                if (threeColumns && side != null) Column(Modifier.weight(.65f),
+                    verticalArrangement = Arrangement.spacedBy(spacing), content = side)
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing)) {
                 cover(Modifier.align(Alignment.CenterHorizontally))
                 details()
+                side?.invoke(this)
             }
         }
     }

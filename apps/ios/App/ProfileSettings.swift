@@ -48,7 +48,7 @@ import SwiftUI
     do {
       while !Task.isCancelled {
         let sent = values.batch()
-        let delta = try await model.client.preferences(since: values.revision, changes: sent, account: model.username)
+        let delta = try await model.client.preferences(since: values.revision, changes: sent, account: model.profileKey)
         guard model.active, !Task.isCancelled else { return }
         var next = values
         next.merge(delta, sent: sent)

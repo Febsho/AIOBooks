@@ -35,7 +35,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            val profile = Profile(requireNotNull(inputData.getString("server")), requireNotNull(inputData.getString("user")))
+            val profile = Profile(requireNotNull(inputData.getString("server")), requireNotNull(inputData.getString("user")),
+                inputData.getString("profileKey") ?: requireNotNull(inputData.getString("user")))
             val wifiOnly = ThemePreferences(app.storage).prefs.wifiOnly
             val connectivity = app.getSystemService(ConnectivityManager::class.java)
             val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
@@ -43,7 +44,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return@withContext Result.retry()
             }
             val endpoint = Endpoint(profile.server)
-            val client = app.client(endpoint, profile.username)
+            val client = app.client(endpoint, profile.key)
             val library = app.library(profile.accountID)
             val title = synchronized(library) {
                 library.titles.values.find { it.identity == inputData.getString("identity") }
@@ -54,7 +55,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             try { setForeground(foreground(title.item.title)) } catch (_: IllegalStateException) { ensureActive() }
             val covers = CoverCache(File(app.noBackupFilesDir, "${profile.accountID}/offline/covers"),
                 listOf(title.item), client, endpoint)
-            try { covers.persist(title.item.cover) } catch (e: ClientError.http) { if (e.status != 404) throw e }
+            try { withTimeoutOrNull(8_000) { covers.persist(title.item.cover) } }
+            catch (e: ClientError.unauthorized) { throw e }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Artwork is optional for offline reading. */ }
             var last = 0
             val result = title.transfer(client) { fraction ->
                 val step = (fraction * 1000).toInt()
@@ -135,7 +139,7 @@ fun AppModel.download(item: LibraryItem, options: ReaderOptions = ReaderOptions(
             } else constraints.setRequiredNetworkType(NetworkType.CONNECTED)
             val request = OneTimeWorkRequestBuilder<DownloadWorker>().addTag(accountID)
                 .setInputData(workDataOf("identity" to title.identity, "server" to profile.server,
-                    "user" to username, "credential" to client.credential()))
+                    "user" to username, "profileKey" to profile.key, "credential" to client.credential()))
                 .setConstraints(constraints.build()).build()
             // KEEP reattaches to a job restored by WorkManager after process death.
             val operation = work.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request)

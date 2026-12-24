@@ -20,19 +20,21 @@ struct DetailView: View {
     let details = enriched ?? book
     ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
-          hero(details)
-          if let owned = model.ownedBook(details), owned.kind == details.kind {
-            VersionsSection(item: owned, actions: actions)
-          }
-          ExploreLinks(id: book.id, title: details.title, author: details.author, kind: details.kind,
-                       series: catalogText(details.metadata["Series"]), subjects: details.subjects,
-                       ready: lookedUp || !CatalogController.enriches(book))
-          CatalogSourcePanel(book: book, review: $review, returnFocus: returnFocus) {
-            withAnimation(reduce ? nil : .smooth(duration: 0.35)) {
-              proxy.scrollTo("catalog-source-heading", anchor: .top)
+        let wide = viewport.isWide && !type.isAccessibilitySize
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+          : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
+        layout {
+          hero(details, wide: wide).frame(width: wide ? min(330, viewport.size.width * 0.39) : nil)
+          VStack(alignment: .leading, spacing: 24) {
+            if let owned = model.ownedBook(details), owned.kind == details.kind {
+              VersionsSection(item: owned, actions: actions)
             }
-          }.rise(3)
+            if wide { sourcePanel(proxy) }
+            ExploreLinks(id: book.id, title: details.title, author: details.author, kind: details.kind,
+                         series: catalogText(details.metadata["Series"]), subjects: details.subjects,
+                         ready: lookedUp || !CatalogController.enriches(book))
+            if !wide { sourcePanel(proxy) }
+          }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16).frame(maxWidth: 1050).frame(maxWidth: .infinity)
       }
@@ -61,17 +63,21 @@ struct DetailView: View {
     }
   }
 
-  private func hero(_ details: Book) -> some View {
+  private func sourcePanel(_ proxy: ScrollViewProxy) -> some View {
+    CatalogSourcePanel(book: book, review: $review, returnFocus: returnFocus) {
+      withAnimation(reduce ? nil : .smooth(duration: 0.35)) {
+        proxy.scrollTo("catalog-source-heading", anchor: .top)
+      }
+    }.rise(3)
+  }
+
+  private func hero(_ details: Book, wide: Bool) -> some View {
     let colors = palette.isEmpty ? [theme.accent(book.kind)] : palette.map(\.color)
     return VStack(alignment: .leading, spacing: 18) {
-      if viewport.isWide && !type.isAccessibilitySize {
-        HStack(alignment: .top, spacing: 28) {
-          cover(details).frame(width: min(250, viewport.size.width * 0.28))
-          VStack(alignment: .leading, spacing: 18) {
-            heading(details)
-            summary(details)
-          }.frame(maxWidth: .infinity, alignment: .leading)
-        }
+      if wide {
+        cover(details).frame(maxWidth: 200).frame(maxWidth: .infinity)
+        heading(details)
+        summary(details)
       } else {
         ViewThatFits(in: .horizontal) {
           HStack(alignment: .center, spacing: 28) {

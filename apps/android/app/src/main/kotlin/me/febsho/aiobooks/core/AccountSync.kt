@@ -66,7 +66,7 @@ class AccountSync(private val model: AppModel) {
             // Also asks for changes from other devices when there is nothing to send.
             do {
                 val sent = bookmarks.unsent
-                val remote = model.client.syncBookmarks(sent, model.username)
+                val remote = model.client.syncBookmarks(sent, model.profile.key)
                 if (!model.active) return
                 val next = bookmarks.merge(remote, sent)
                 if (next != bookmarks) {
@@ -83,7 +83,7 @@ class AccountSync(private val model: AppModel) {
         val latest = model.history.latest
         try {
             for (part in model.history.changes(since).ifEmpty { listOf(ActivityHistory()) }) {
-                val reply = model.client.syncActivity(part, device, account = model.username)
+                val reply = model.client.syncActivity(part, device, account = model.profile.key)
                 if (!model.active) return
                 accept(reply)
             }
@@ -105,7 +105,7 @@ class AccountSync(private val model: AppModel) {
     /** Clears statistics and history on every device of this profile. */
     suspend fun clearActivity() {
         if (!statsMissing) try {
-            model.client.syncActivity(device = device, clear = true, account = model.username)
+            model.client.syncActivity(device = device, clear = true, account = model.profile.key)
         } catch (e: ClientError.http) { if (e.status == 404) statsMissing = true else throw e }
         model.history = ActivityHistory()
         keep(ActivityHistory())

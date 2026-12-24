@@ -47,9 +47,9 @@ def _headers(auth):
     return {'Authorization': auth} if auth else None
 
 
-def feed(url, auth):
+def feed(url, auth, shared=False):
     try:
-        with connections.stream(url, _headers(auth)) as r:
+        with connections.stream(url, _headers(auth), shared=shared) as r:
             data = r.read((8 << 20) + 1, decode_content=True)
     except (urllib3.exceptions.HTTPError, OSError):
         # The address can carry an API key, so it is not repeated.
@@ -84,8 +84,8 @@ def configure(url, username='', password=''):
                 name='OPDS · ' + name, feed=url, auth=auth)
 
 
-def search_template(url, auth, root=None):
-    root = feed(url, auth) if root is None else root
+def search_template(url, auth, root=None, shared=False):
+    root = feed(url, auth, shared) if root is None else root
     links = [x for x in root.findall(ATOM + 'link') if x.get('rel') == 'search' and x.get('href')]
     for link in links:
         href = link.get('href')
@@ -94,7 +94,7 @@ def search_template(url, auth, root=None):
     for link in links:
         if 'opensearchdescription' in (link.get('type') or ''):
             address = _link(url, link.get('href'))
-            for node in feed(address, auth).iter('{http://a9.com/-/spec/opensearch/1.1/}Url'):
+            for node in feed(address, auth, shared).iter('{http://a9.com/-/spec/opensearch/1.1/}Url'):
                 template = node.get('template', '')
                 if 'atom' in node.get('type', '') and '{searchTerms}' in template:
                     return _link(address, template.replace('{searchTerms}', 'aioterms')).replace('aioterms', '{searchTerms}')
@@ -127,12 +127,12 @@ def _entries(base, root):
             yield title, folder, (best[1], best[2]) if best else None
 
 
-def _pages(url, auth):
+def _pages(url, auth, shared):
     """All entries of a feed, following its next pages."""
     seen = set()
     while url and url not in seen and len(seen) < 40:
         seen.add(url)
-        root = feed(url, auth)
+        root = feed(url, auth, shared)
         yield from _entries(url, root)
         url = next((_link(url, x.get('href')) for x in root.findall(ATOM + 'link')
                     if x.get('rel') == 'next' and x.get('href')), '')
@@ -145,21 +145,22 @@ def _natural(text):
 def books(entry, queries, wanted, normalize):
     """The files of the series in the catalog, as (title, address, kind)."""
     auth = entry.get('auth', '')
-    template = search_template(entry['feed'], auth)
+    shared = entry.get('shared', False)
+    template = search_template(entry['feed'], auth, shared=shared)
     found = {}
     for query in queries:
-        for title, folder, file in _pages(template.replace('{searchTerms}', quote(query, safe='')), auth):
+        for title, folder, file in _pages(template.replace('{searchTerms}', quote(query, safe='')), auth, shared):
             if file:
                 # A single book: its name is the series plus a volume or chapter number.
                 series = re.split(r'(?i)\s*(?:[-–:,(]\s*)?(?:#|\b(?:vol|volume|band|tome|chapter|ch|c|v)[\s._#-]*)\d', title)[0]
                 if normalize(title) in wanted or normalize(series) in wanted:
                     found[file[0]] = (title, *file)
             elif normalize(title) in wanted:
-                for name, deeper, book in _pages(folder, auth):
+                for name, deeper, book in _pages(folder, auth, shared):
                     if book:
                         found[book[0]] = (name, *book)
                     elif deeper:
-                        for inner, _, item in _pages(deeper, auth):
+                        for inner, _, item in _pages(deeper, auth, shared):
                             if item:
                                 found[item[0]] = (inner, *item)
         if found:
@@ -177,7 +178,7 @@ def download(entry, address, kind, folder, update):
     """Save one book. Returns nothing; the file is named chapter.cbz, .cbr or .pdf."""
     part = folder / 'chapter.part'
     try:
-        with connections.stream(address, _headers(entry.get('auth', ''))) as r, part.open('xb') as out:
+        with connections.stream(address, _headers(entry.get('auth', '')), shared=entry.get('shared', False)) as r, part.open('xb') as out:
             total, size = int(r.headers.get('Content-Length') or 0), 0
             for block in r.stream(1 << 20, decode_content=True):
                 size += len(block)

@@ -8,11 +8,24 @@ public extension URLError {
     }
 }
 
+public struct ChapterCoverPage: Codable, Equatable, Sendable {
+    public let file: Int
+    public let page: Int
+
+    public init(file: Int, page: Int) {
+        self.file = file
+        self.page = page
+    }
+}
+
 /// Each instance belongs to a single account directory. Server names never become paths.
 public struct OfflineLibrary: Sendable {
     private let root: URL
     public private(set) var titles: [String: OfflineTitle] = [:]
     public private(set) var items: [LibraryItem]
+    public private(set) var series: [MangaSeries]
+    public private(set) var pendingChapterCovers: [String: ChapterCoverPage]
+    private var seriesGaps: [String: [String]]
 
     public init(account: URL) throws {
         var directory = account.appending(path: "offline")
@@ -23,6 +36,9 @@ public struct OfflineLibrary: Sendable {
         try directory.setResourceValues(values)
         root = directory
         items = (try? directory.appending(path: "library.json").read([LibraryItem].self)) ?? []
+        series = (try? directory.appending(path: "series.json").read([MangaSeries].self)) ?? []
+        pendingChapterCovers = (try? directory.appending(path: "chapter-covers.json").read([String: ChapterCoverPage].self)) ?? [:]
+        seriesGaps = (try? directory.appending(path: "series-gaps.json").read([String: [String]].self)) ?? [:]
         for url in try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
             guard UUID(uuidString: url.lastPathComponent) != nil,
                   let record = try? url.appending(path: "manifest.json").read(OfflineTitle.Record.self)
@@ -32,13 +48,39 @@ public struct OfflineLibrary: Sendable {
         }
     }
 
-    public mutating func update(_ library: [LibraryItem]) throws {
+    public mutating func queueChapterCover(_ page: ChapterCoverPage?, for id: String) throws {
+        var next = pendingChapterCovers
+        next[id] = page
+        try root.appending(path: "chapter-covers.json").write(next)
+        pendingChapterCovers = next
+    }
+
+    public func gaps(for id: String) -> [String] { seriesGaps[id] ?? [] }
+
+    public mutating func cacheGaps(_ gaps: [String], for id: String) throws {
+        guard seriesGaps[id] != gaps else { return }
+        var next = seriesGaps
+        next[id] = gaps
+        try root.appending(path: "series-gaps.json").write(next)
+        seriesGaps = next
+    }
+
+    public mutating func update(_ library: [LibraryItem], series: [MangaSeries]? = nil) throws {
         let itemsByID = Dictionary(library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (id, title) in titles where itemsByID[id]?.files != title.item.files || itemsByID[id]?.kind != title.item.kind {
             try remove(id)
         }
         try root.appending(path: "library.json").write(library)
         items = library
+        let pending = pendingChapterCovers.filter { itemsByID[$0.key] != nil }
+        if pending != pendingChapterCovers {
+            try root.appending(path: "chapter-covers.json").write(pending)
+            pendingChapterCovers = pending
+        }
+        if let series, self.series != series {
+            try root.appending(path: "series.json").write(series)
+            self.series = series
+        }
     }
 
     public mutating func prepare(_ item: LibraryItem, options: ReaderOptions) throws -> OfflineTitle {

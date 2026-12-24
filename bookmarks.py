@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 import os
 
+import profiles
 from flask import abort, jsonify, request
 
 store = Path('/settings/bookmarks.json')
@@ -90,7 +91,7 @@ def merge(account, rows, now):
 def install(app):
     @app.post('/bookmarks')
     def bookmarks_api():
-        data, user = request.json, request.user['username']
+        data, user = request.json, profiles.request_key()
         rows = data.get('changes', [])
         if not isinstance(rows, list) or len(rows) > 1000:
             abort(400)

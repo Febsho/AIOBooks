@@ -115,7 +115,7 @@ internal fun AppModel.BookRailTiles(rows: List<ShelfBook>, source: String, horiz
 internal fun ShelfGrid(
     model: AppModel, rows: List<ShelfBook>, insets: PaddingValues, source: String, libraryBacked: Boolean = false,
     header: (@Composable () -> Unit)? = null, actions: ((LibraryItem) -> List<BookAction>)? = null,
-    downloadedOnly: Boolean = false,
+    downloadedOnly: Boolean = false, series: Map<String, MangaSeries> = emptyMap(),
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableIntStateOf(0) }
@@ -124,8 +124,13 @@ internal fun ShelfGrid(
     val byID = model.library.associateBy { it.id }
     val statuses = WorkStatus.entries
     val search = searchText(query)
+    val folders = model.mangaFolders.filter { it.id in series }.associateBy { it.id }
+    val chapters = folders.mapValues { (_, folder) ->
+        folder.chapters.mapNotNull(byID::get).filter { !(model.offline || downloadedOnly) || model.local(it.id) != null }
+    }
     val visible = rows.mapNotNull { row ->
-        if (row.item == null) row
+        if (row.id in series) row.takeIf { !chapters[it.id].isNullOrEmpty() }
+        else if (row.item == null) row
         else {
             val item = byID[row.item.id] ?: model.works.versions(row.item).firstOrNull()
             item?.let {
@@ -180,7 +185,10 @@ internal fun ShelfGrid(
                 EmptyView("No matching titles", Icons.Default.LibraryBooks)
             }
             items(visible, key = { it.id }) { row ->
-                model.ShelfTile(row, "$source/all/${row.id}", actions = row.item?.let { actions?.invoke(it) }.orEmpty())
+                val folder = folders[row.id]
+                if (folder != null) me.febsho.aiobooks.feature.library.SeriesFolderTile(
+                    model, folder, chapters[row.id].orEmpty(), "$source/all/${row.id}")
+                else model.ShelfTile(row, "$source/all/${row.id}", actions = row.item?.let { actions?.invoke(it) }.orEmpty())
             }
         }
     }

@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+import profiles
 from flask import abort, jsonify, request
 
 store = Path('/settings/preferences.json')
@@ -74,7 +75,7 @@ def merged(old, new):
 def install(app):
     @app.post('/preferences')
     def preferences_api():
-        data, user = request.json, request.user['username']
+        data, user = request.json, profiles.request_key()
         changes, since = data.get('changes', {}), data.get('since', 0)
         if not isinstance(changes, dict) or len(changes) > 500 or type(since) is not int:
             abort(400)

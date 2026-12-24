@@ -37,6 +37,7 @@ extension AppModel {
 
   /// The version in use now, for an item that was read earlier. The item itself may be gone.
   func present(_ item: LibraryItem) -> LibraryItem? {
+    if let folder = mangaSeries.first(where: { $0.id == item.id }) { return folder.tile(added: item.added) }
     guard let work = work(of: item) ?? works.first(where: { $0.key == WorkKey.key(item) }) else { return nil }
     return work.versions.count > 1 ? current(work, chosen: chosenVersions) : work.versions.first
   }

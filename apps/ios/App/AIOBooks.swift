@@ -1,4 +1,5 @@
 import AIOBooksKit
+import CoreSpotlight
 import SwiftUI
 
 @main struct AIOBooksApp: App {
@@ -24,6 +25,7 @@ import SwiftUI
 struct RootView: View {
   @State private var incomingClub: URL?
   @State private var pendingBook: String?
+  @State private var pendingSpotlight: String?
   @Environment(\.scenePhase) private var phase
 
   private func openShortcut() {
@@ -102,10 +104,20 @@ struct RootView: View {
       pendingBook = url.lastPathComponent
       continueBook()
     }
+    .onContinueUserActivity(CSSearchableItemActionType) { activity in
+      guard let token = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
+      if let model = session.model { model.requestSpotlight(token) }
+      else if session.restoring { pendingSpotlight = token }
+    }
     .onChange(of: session.model?.accountID) {
+      if let model = session.model, let pendingSpotlight {
+        model.requestSpotlight(pendingSpotlight)
+        self.pendingSpotlight = nil
+      }
       continueBook()
       openShortcut()
     }
+    .onChange(of: session.restoring) { if !session.restoring && session.model == nil { pendingSpotlight = nil } }
     .onChange(of: BookShortcutRequest.shared.action, initial: true) { openShortcut() }
     .task(id: session.model?.accountID) {
       guard let model = session.model else { return }
@@ -120,7 +132,9 @@ struct RootView: View {
       Task {
         if model.offline && !model.needsSignIn { await model.refreshLibrary() }
         await model.settings.sync(model)
-        if !model.offline { _ = try? await model.client.validateSession() }
+        if !model.offline, let account = try? await model.client.validateSession() {
+          session.updateUsername(account.username, for: model)
+        }
         await model.saved.load(model)
         await model.saved.authorNews(model)
         if model.saved.state?.authors.isEmpty == false { await SavedLibrary.scheduleRefresh() }
@@ -240,12 +254,7 @@ struct Shell: View {
           ToolbarItem(placement: .topBarTrailing) {
             Menu {
               Section(model.username) {
-                ForEach(session.profiles.filter { $0 != session.current }) { profile in
-                  Button("Switch to \(profile.username)", systemImage: "person") {
-                    Task { await session.switchTo(profile) }
-                  }
-                }
-                Button("Profiles", systemImage: "person.2") { router.push(.profiles) }
+                Button("Account settings", systemImage: "person") { router.push(.profiles) }
               }
               Button("Settings", systemImage: "gearshape") { router.push(.settings) }
               Button(
@@ -265,6 +274,7 @@ struct Shell: View {
             case .settingsTopic(let topic): SettingsTopicView(topic: topic)
             case .author(let page): AuthorView(page: page)
             case .owned(let id): OwnedDetail(id: id)
+            case .mangaSeries(let id): MangaSeriesView(id: id)
             case .titles(let list): TitleListView(list: list)
             case .search(let title):
               SearchView(initialTitle: title).navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
@@ -276,6 +286,7 @@ struct Shell: View {
             case .trackers: TrackersView()
             case .backup: BackupView()
             case .profiles: ProfilesView()
+            case .serverUsers: ServerUsersView()
             case .editor(let id): MetadataEditorView(itemID: id)
             case .detail(let selection):
               DetailView(book: selection.book).bookZoom(selection.source, in: zoom, reduce: reduce)

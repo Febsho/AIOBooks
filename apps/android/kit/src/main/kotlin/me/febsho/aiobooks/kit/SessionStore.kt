@@ -22,7 +22,8 @@ internal object FoundationDate : KSerializer<Instant> {
 @Serializable
 data class StoredSession(
     val sid: String, val username: String,
-    @Serializable(with = FoundationDate::class) val expiresAt: Instant
+    @Serializable(with = FoundationDate::class) val expiresAt: Instant,
+    val profileKey: String = username,
 ) {
     val hasValidCookie get() = sid.isNotEmpty() && sid.all { it.code in 33..126 && it != '"' && it != ',' && it != ';' && it != '\\' }
     override fun toString() = "StoredSession(username=$username, expiresAt=$expiresAt)"

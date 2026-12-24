@@ -138,7 +138,7 @@ fun SettingsView(model: AppModel, insets: PaddingValues) {
     Page(insets, horizontal = 0) {
         item {
             FormSection {
-                FormRow(model.username, icon = Icons.Default.AccountCircle, subtitle = "Profiles", divider = false,
+                FormRow(model.username, icon = Icons.Default.AccountCircle, subtitle = "Account", divider = false,
                     onClick = { model.router.push(Route.profiles) })
             }
         }

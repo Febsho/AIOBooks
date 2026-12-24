@@ -3,6 +3,13 @@ import Foundation
 
 extension AppModel {
   func nextInSeries(after item: LibraryItem) -> LibraryItem? {
+    if let folderID = chapterFolders[item.id], let folder = mangaSeries.first(where: { $0.id == folderID }),
+       let index = folder.chapters.firstIndex(of: item.id) {
+      let later = Set(folder.chapters.dropFirst(index + 1))
+      return seriesChapters(folder, availableOnly: offline).first {
+        later.contains($0.id) && !MangaSeries.isRead(positions[$0.id])
+      }
+    }
     guard let series = Self.seriesInfo(item) else { return nil }
     return titles.compactMap { candidate -> (LibraryItem, Double)? in
       guard candidate.id != item.id, WorkKey.key(candidate) != WorkKey.key(item), candidate.kind == item.kind, !saved.isFinished(candidate),
@@ -14,7 +21,7 @@ extension AppModel {
   }
 
   func nextCatalogInSeries(after item: LibraryItem) async -> Book? {
-    guard !offline, let series = Self.seriesInfo(item),
+    guard !offline, chapterFolders[item.id] == nil, let series = Self.seriesInfo(item),
           let author = item.author.split(separator: ",").first,
           let response = try? await client.author(name: String(author), language: item.language, kind: item.kind)
     else { return nil }

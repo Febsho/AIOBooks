@@ -49,11 +49,15 @@ def identify(item,own=()):
             marks.add(lang)
     return marks.pop() if len(marks)==1 else ''
 
+# Standalone audio demuxers. Playlist inputs may open other URLs or files.
+AUDIO_DEMUXERS = 'aac,aiff,asf,au,flac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav,w64'
+
+
 def audio_sample(file,fraction):
-    duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(file)],timeout=15))
+    duration=float(subprocess.check_output(['ffprobe','-v','error','-protocol_whitelist','file','-format_whitelist',AUDIO_DEMUXERS,'-show_entries','format=duration','-of','csv=p=0',str(file)],timeout=15))
     with tempfile.TemporaryDirectory() as td:
         wav=td+'/sample.wav'
-        subprocess.run(['ffmpeg','-nostdin','-v','error','-ss',str(max(0,(duration-29)*fraction)),'-i',str(file),'-map','0:a:0','-t','29','-ac','1','-ar','16000',wav],timeout=30,check=True)
+        subprocess.run(['ffmpeg','-nostdin','-v','error','-ss',str(max(0,(duration-29)*fraction)),'-protocol_whitelist','file','-format_whitelist',AUDIO_DEMUXERS,'-i',str(file),'-map','0:a:0','-t','29','-ac','1','-ar','16000',wav],timeout=30,check=True)
         result=subprocess.run(['whisper-cli','-t','2','-m','/settings/tiny.bin','-dl','-f',wav],capture_output=True,timeout=60,text=True)
         m=re.search(r'auto-detected language:\s*(\w+)\s*\(p\s*=\s*([0-9.]+)',result.stderr+result.stdout)
         if m:return m[1],float(m[2])
