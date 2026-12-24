@@ -7,8 +7,16 @@
       "bundleIdentifier": "me.febsho.aiobooks",
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
-      "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks-Server/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
+      "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
       "versions": [
+        {
+          "version": "1.3.0",
+          "date": "2026-12-24",
+          "localizedDescription": "**New**\n- Two home-screen widgets on iOS and Android: Continue Reading for books, comics and manga, and Continue Listening for audiobooks. Each comes in every size, and playback can be controlled from the widget on Android.\n- New timeline in the reader and player: open it for chapters, bookmarks and page thumbnails, and tap a mark to jump there.\n- Downloads manager: see every offline title with its size, sort, select and remove.\n- Author pages list an author's main books, most popular first, with release dates on the covers if you want them.\n- Collections, a year in review, an Overview you can rearrange, and search inside books on Android.\n- The accent colour can follow the cover of what you are reading or listening to.\n\n**Better**\n- Translated pages keep the original letter size and stay on the page.\n- Reader settings are always dark and are kept separately for books, comics and manga. The translate button sits in the top bar.\n- The share panel works the same for books, comics and manga, and shared pages keep Night mode.\n- All covers in My Library have the same size, and finished downloads show up by themselves.\n- The Discovery banner scrolls smoothly.\n- Android has the same glass look and layout as iOS.\n- Sources are now managed in the web app only.\n\n**Fixed**\n- Downloaded titles open offline without signing in again, and you stay signed in until you sign out.\n- iOS widgets show your titles again.\n- The yearly goal only counts titles you really finished.\n- A finished title that you start again appears under Continue.\n\nSome features need server version 1.3.0.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.3.0/AIOBooks-iOS.ipa",
+          "size": 6064778,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.2.0",
           "date": "2026-12-24",
