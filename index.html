@@ -1470,7 +1470,6 @@ async function reviewDownload(btn,r,another=false){
    try{
      const result=await api('/download',payload);
      if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
-     else if(r.source?.startsWith('Torrent ·'))notify('qBittorrent is downloading the book. It will be ready in My Library when complete, and seeding will continue for at least 72 hours.','Download started');
      else notify('Download started.','Download started');
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()

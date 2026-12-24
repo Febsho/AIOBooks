@@ -151,6 +151,10 @@ def check():
     request.profile_context = profiles.current.set(request.profile)
     if request.method in ('GET', 'HEAD'):
         return
+    if request.path=='/seed/upload':
+        if not signed:return jsonify(error='Please sign in',setup=not server.users()),401
+        if request.mimetype!='multipart/form-data' or not same_origin():abort(403)
+        return
     if not request.is_json or not same_origin():
         abort(403)
     if not isinstance(request.json, dict):
@@ -743,13 +747,15 @@ def search():
     with gate:
         if request.user.get('searching')!=marker:return jsonify(error='A new search has started'),409
         request.user.update(books=books,matchedCatalog=catalog_id if target else None,results=results)
-    return jsonify(results=stored+data,books=[],warnings=list(dict.fromkeys(warnings)),searched=len(dict.fromkeys(asked)))
+    visible=[{k:v for k,v in x.items() if not k.startswith('_')} for x in stored+data]
+    return jsonify(results=visible,books=[],warnings=list(dict.fromkeys(warnings)),searched=len(dict.fromkeys(asked)))
 def download_sources(x,alternatives,tmp,update):
     errors=[]
     for n,source in enumerate([x]+alternatives):
         update(None,'Source '+str(n+1)+' is downloading')
         try:
-            p.download(source['id'],tmp,source['kind'],update)
+            p.download(source['id'],tmp,source['kind'],update,
+                       torrent_url=source.get('_torrentUrl'),torrent_shared=source.get('_torrentShared',False))
             if not any(Path(tmp).iterdir()):
                 raise p.UsenetFailed('No supported book files found')
             return
@@ -1371,7 +1377,7 @@ def seed_api():
             result=request.user.get('results',{}).get(ident)
             if not result or not result.get('source','').startswith('Torrent ·'):
                 return jsonify(error='Search for a torrent result again.'),400
-            raw=p.torrent_payload(ident)
+            raw=p.torrent_payload(ident,result.get('_torrentUrl'),result.get('_torrentShared',False))
             qbt.add_file(raw,'mam-'+qbt.info_hash(raw)[:12]+'.torrent')
             return jsonify(ok=True)
         if not profiles.is_host():return jsonify(error='Only server admins can manage seeding.'),403
@@ -1398,6 +1404,23 @@ def seed_api():
         return jsonify(error='Unknown seeding action.'),400
     except Exception as e:
         return jsonify(error=str(e)[:180]),502
+
+@app.post('/seed/upload')
+def seed_upload():
+    if not profiles.is_host():return jsonify(error='Only server admins can add torrent files.'),403
+    request.max_content_length=32<<20
+    file=request.files.get('torrent')
+    if not file or not file.filename or not file.filename.lower().endswith('.torrent'):
+        return jsonify(error='Choose a .torrent file.'),400
+    raw=file.read((32<<20)+1)
+    if len(raw)>32<<20:return jsonify(error='Torrent file is too large (32 MiB maximum).'),413
+    try:
+        import qbt
+        digest=qbt.info_hash(raw)
+        name=file.filename.replace('\\','/').rsplit('/',1)[-1]
+        qbt.add_file(raw,name)
+        return jsonify(ok=True,hash=digest)
+    except Exception as e:return jsonify(error=str(e)[:180]),502
 
 def forget_profile(name):
     with gate:

@@ -270,10 +270,10 @@ def _stage(kind, ident, folder, ext, update):
                 if file.get('size') and out.tell() != int(file['size']):
                     raise RuntimeError('File size mismatch.')
 
-def torrent_download(id,folder,ext,update):
+def torrent_download(id,folder,ext,update,torrent_url=None,torrent_shared=False):
     import qbt
     update(None,'Fetching authenticated torrent from Prowlarr')
-    raw=torrent_payload(id)
+    raw=torrent_payload(id,torrent_url,torrent_shared)
     digest=qbt.add_file(raw,'mam-'+qbt.info_hash(raw)[:12]+'.torrent')
     update(4,'Torrent added to qBittorrent · waiting for the book files')
     deadline=time.monotonic()+7*24*3600
@@ -311,7 +311,11 @@ def torrent_download(id,folder,ext,update):
     if not copied:raise UsenetFailed('Torrent finished, but it contains no supported book files.')
     update(91,'Book files copied · seeding continues in qBittorrent')
 
-def torrent_payload(id):
+def torrent_payload(id,url=None,shared=False):
+    if url:
+        raw=conn.fetch(url,32<<20,shared=shared)
+        if not raw.startswith(b'd'):raise RuntimeError('Prowlarr did not return a torrent file.')
+        return raw
     with _lock:
         expiry,ref=_refs.get(id,(0,None))
     if expiry<=time.monotonic() or not ref or ref[0]!='torrent':
@@ -337,7 +341,12 @@ def nzb(id):
 def extensions(kind):
     return AUDIO if kind=='audio' else COMIC|{'.pdf'} if kind=='comic' else EBOOK-COMIC
 
-def download(id, folder,kind,update):
+def download(id, folder,kind,update,torrent_url=None,torrent_shared=False):
+    if torrent_url:
+        folder=Path(folder)
+        folder.mkdir(parents=True,exist_ok=True)
+        if folder.is_symlink() or any(folder.iterdir()):raise RuntimeError('Destination folder must be empty.')
+        return torrent_download(id,folder,extensions(kind),update,torrent_url,torrent_shared)
     with _lock:
         expiry, ref = _refs.get(id, (0, None))
     if expiry <= time.monotonic():

@@ -359,6 +359,19 @@ function serverSettings(){
      catch(error){seedMessage.textContent=error.message}
      finally{addMagnet.disabled=false}
    });
+   const torrentFile=text('input');torrentFile.type='file';torrentFile.accept='.torrent,application/x-bittorrent';torrentFile.setAttribute('aria-label','Torrent file');
+   const addFile=button('Add torrent file',async()=>{
+     const file=torrentFile.files?.[0];if(!file){seedMessage.textContent='Choose a .torrent file.';return}
+     addFile.disabled=true;seedMessage.textContent='Adding …';
+     try{
+       const body=new FormData();body.append('torrent',file);
+       const response=await fetch('/seed/upload',{method:'POST',body});
+       const result=await response.json().catch(()=>({error:'Invalid server response'}));
+       if(!response.ok||result.error)throw Error(result.error||'Upload failed');
+       torrentFile.value='';seedMessage.textContent='Added.';await refreshSeeds()
+     }catch(error){seedMessage.textContent=error.message}
+     finally{addFile.disabled=false}
+   });
    const refreshSeeds=async()=>{
      try{
        const result=await api('/seed',{action:'list'});seedRows.replaceChildren();
@@ -376,7 +389,7 @@ function serverSettings(){
      }catch(error){seedRows.replaceChildren(text('p',error.message,'prefLabel'))}
    };
    function formatBytes(value){return value>=1048576?(value/1048576).toFixed(1)+' MiB':Math.round(value/1024)+' KiB'}
-   const refresh=button('Refresh',refreshSeeds);seedBody.append(magnet,addMagnet,seedMessage,refresh,seedRows);
+   const refresh=button('Refresh',refreshSeeds);seedBody.append(magnet,addMagnet,text('label','Torrent file'),torrentFile,addFile,seedMessage,refresh,seedRows);
    content.replaceChildren(form,accounts(fill),seeding);refreshSeeds()
  };
  content.append(text('p','Loading …','prefLabel'));

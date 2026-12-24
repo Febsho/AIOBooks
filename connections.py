@@ -151,7 +151,8 @@ def direct(src,q,kind,broad=False,protocol='usenet'):
             if not x.get('downloadUrl') or x.get('protocol',protocol)!=protocol or (protocol=='usenet' and not p.usable(x['title'],kind)):continue
             url=download_link(src,x['downloadUrl'])
             if protocol=='torrent':
-                yield p._result(x['title'],x.get('size') or 0,'Torrent · '+src['name']+' / '+x.get('indexer',''),('torrent',url),kind)
+                yield dict(p._result(x['title'],x.get('size') or 0,'Torrent · '+src['name']+' / '+x.get('indexer',''),('torrent',url),kind),
+                            _torrentUrl=url,_torrentShared=bool(src.get('shared')))
             else:
                 yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('shared-nzb' if src.get('shared') else 'direct',url),kind)
         return
