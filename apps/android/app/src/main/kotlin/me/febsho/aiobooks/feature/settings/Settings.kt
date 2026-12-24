@@ -127,21 +127,22 @@ fun ProfilesView(model: AppModel, insets: PaddingValues, management: Boolean = f
                     }
                 }
             }
-            item {
-                FormSection(header = "Accounts") {
-                    val guests = snapshot.profiles.filterNot { it.host }
-                    if (guests.isEmpty()) FormRow("No guest accounts", chevron = false)
-                    guests.forEach { profile ->
-                        FormRow(profile.name, subtitle = "Admin", chevron = false) {
-                            Switch(profile.admin, { admin ->
-                                update { model.client.setAdmin(profile.name, admin) }
-                            }, enabled = !busy)
-                        }
-                        if (!profile.admin) FormRow(profile.name, subtitle = "Uses the host's connections", chevron = false) {
-                            Switch(profile.shared, { shared ->
-                                update { model.client.shareConnections(profile.name, shared) }
-                            }, enabled = !busy)
-                        }
+            val guests = snapshot.profiles.filterNot { it.host }
+            if (guests.isEmpty()) item {
+                FormSection(header = "Accounts") { FormRow("No guest accounts", chevron = false) }
+            }
+            items(guests.size) { index ->
+                val profile = guests[index]
+                FormSection(header = profile.name) {
+                    FormRow("Admin", chevron = false) {
+                        Switch(profile.admin, { admin ->
+                            update { model.client.setAdmin(profile.name, admin) }
+                        }, enabled = !busy)
+                    }
+                    if (!profile.admin) FormRow("Uses the host's connections", chevron = false) {
+                        Switch(profile.shared, { shared ->
+                            update { model.client.shareConnections(profile.name, shared) }
+                        }, enabled = !busy)
                     }
                 }
             }
