@@ -1608,7 +1608,7 @@ const matchNote=r=>{
 function releaseCard(r){
  const row=text('div','','source'),info=text('div','','releaseInfo'),name=text('strong',r.display?.name||[r.title,r.label].filter(Boolean).join(' · '));
  name.title=r.title;
- info.append(name,text('div',r.display?.description||[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small formatted'));
+ info.append(name,text('div',[r.source,r.display?.description,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small formatted'));
  const evidence=text('div',matchNote(r),'small evidence');evidence.dataset.status=r.match.status;info.append(evidence);
  if(r.match.sourceYears?.length)info.append(text('div','Source year '+r.match.sourceYears.join(', '),'small'));
  row.append(info);
