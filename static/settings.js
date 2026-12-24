@@ -373,6 +373,7 @@ function serverSettings(){
      finally{addFile.disabled=false}
    });
    const refreshSeeds=async()=>{
+     seedMessage.textContent='Refreshing torrents …';
      try{
        const result=await api('/seed',{action:'list'});seedRows.replaceChildren();
        for(const torrent of result.torrents){
@@ -381,12 +382,13 @@ function serverSettings(){
          const seedNote=torrent.completion_on?(remaining?`Minimum seeding: ${Math.floor(remaining/3600)}h ${Math.floor(remaining%3600/60)}m left`:'72h minimum reached'):'72h minimum starts after download completes';
          info.append(text('strong',torrent.name),text('div',Math.round(torrent.progress*100)+'% · ↑ '+formatBytes(torrent.upspeed)+'/s · '+torrent.state,'small'),text('div',seedNote,'small'));
          line.append(info);
-         const action=(label,name)=>{const control=button(label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}});control.disabled=remaining>0&&name!=='resume';line.append(control)};
+         const action=(label,name)=>{const locked=remaining>0&&name!=='resume',control=button(locked?label+' (72h locked)':label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}});control.disabled=locked;if(locked)control.title='Available after the 72-hour minimum seeding period.';line.append(control)};
          if(torrent.state==='pausedDL'||torrent.state==='pausedUP')action('Resume','resume');else action('Pause','pause');
          action('Remove','delete');seedRows.append(line)
        }
-       if(!result.torrents.length)seedRows.append(text('p','No active torrents.','prefLabel'))
-     }catch(error){seedRows.replaceChildren(text('p',error.message,'prefLabel'))}
+       if(!result.torrents.length)seedRows.append(text('p','No active torrents.','prefLabel'));
+       seedMessage.textContent=`Refreshed ${result.torrents.length} torrent${result.torrents.length===1?'':'s'} just now.`
+     }catch(error){seedRows.replaceChildren(text('p',error.message,'prefLabel'));seedMessage.textContent=error.message}
    };
    function formatBytes(value){return value>=1048576?(value/1048576).toFixed(1)+' MiB':Math.round(value/1024)+' KiB'}
    const refresh=button('Refresh',refreshSeeds);seedBody.append(magnet,addMagnet,text('label','Torrent file'),torrentFile,addFile,seedMessage,refresh,seedRows);
