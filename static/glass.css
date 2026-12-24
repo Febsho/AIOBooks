@@ -406,7 +406,14 @@ html{overflow-x:clip}
  .touchPager .pagerCard .pagerCover:not(.audio) .poster{max-height:220px}
 }
 #libGrid .libArt.square,.libGroupGrid .libArt.square{margin-top:0!important}
-#readSheet,#readSheet[data-look=art]{background:#000}
+#readSheet[data-look=art]{background:#000}
+/* Books fill the whole reader with their paper, as in the apps. */
+#readSheet[data-look=original]{--page:#fff;--ink:#1d1d22}
+#readSheet[data-look=warm]{--page:#f4ead5;--ink:#3a3022}
+#readSheet[data-look=night]{--page:#171717;--ink:#c9c9cc}
+#readSheet:is([data-look=original],[data-look=warm],[data-look=night]){background:var(--page)}
+#readSheet:is([data-look=original],[data-look=warm],[data-look=night]) #readTitle{color:var(--ink)}
+@media(min-width:701px){#readSheet:not([data-look=art]) #paper{box-shadow:none}}
 #readTools .actions,#readTools .toolActions{display:flex;flex-wrap:wrap;gap:9px}
 #readTools .btn,#readTools .toolButton{min-height:44px;padding:0 18px;border:1px solid var(--glass-rim)!important;border-radius:24px!important;background:color-mix(in srgb,var(--accent) 20%,#2a2a34)!important;color:var(--accent)!important;font-size:15px!important;font-weight:600}
 #readTools :is(.btn,.toolButton).primary{background:color-mix(in srgb,var(--accent) 62%,#fff)!important;color:#141414!important}
