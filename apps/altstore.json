@@ -10,6 +10,14 @@
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
       "versions": [
         {
+          "version": "1.7.0",
+          "date": "2026-12-25",
+          "localizedDescription": "- Torrent seeding screen for server hosts: pause, resume, remove, add magnet links or torrent files\n- Readers are dark around the page by default; change it under Reading\n- Opening a book and the player animate, with a sound wave and a sleep ring\n- Achievements, saved quotes, reading together and download progress on the lock screen or in notifications\n- Manga: a selected chapter also finds the volume that contains it\n- Better statistics on Android tablets\n- Removed the Extend 5 min button of the sleep timer\n- Self-hosted servers need to be updated to get all new features",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.7.0/AIOBooks-iOS.ipa",
+          "size": 6986145,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.6.0",
           "date": "2026-12-24",
           "localizedDescription": "- Manga chapters are picked from a searchable dropdown, both for missing chapters and in the details; more chapters are found\n- Long-press a manga or your own folder for more options, and open its details from there\n- Make your own folders for comics and books\n- Rate books, audiobooks and comics; ratings show up in Statistics\n- Statistics can be filtered by audiobooks, books, comics and manga; entries can be removed and covers stay after deletion; fixed the jumping tile on All time\n- Arrange or hide library sections such as the wishlist\n- Next up for books and comics in the Overview\n- Downloads get matching metadata and covers automatically\n- Admins see server storage and load and can make other users admins\n- Better search results and simpler source descriptions; the release formatter and regex options are gone\n- Android now runs on Android 11 and newer (before: Android 13)\n- Self-hosted servers need to be updated to get all new features",
