@@ -120,6 +120,18 @@ Under **Settings → Server**:
 
 `compose.yaml` is for a server with [Traefik](https://traefik.io/) and an existing `aio_network`. Copy `.env.example` to `.env` and set `AIOBOOKS_HOSTNAME`.
 
+### Torrents and seeding
+
+`compose.yaml` includes qBittorrent for private trackers added to Prowlarr.
+
+1. Create the shared folder for the user both containers run as: `mkdir -p data/torrents data/qbittorrent && sudo chown -R 1001:1001 data/torrents data/qbittorrent`
+2. Start it and read the temporary password: `docker compose logs aiobooks-qbt`. qBittorrent makes a new one at every start until you set your own.
+3. Open its web interface (port 8080, not published by default, so use an SSH tunnel or publish it on your home network only), set a password under **Options → WebUI** and put it into `.env` as `QBITTORRENT_PASSWORD`.
+4. Put the Prowlarr address into `INDEXER_ORIGINS` if it starts with `http://`, then run `docker compose up -d`.
+5. Forward port 52341 (TCP and UDP) to this server, so other peers can reach you.
+
+A torrent keeps seeding after the download. It uploads only while someone else is downloading it. **Settings → Server → Seeding** allows removal after 72 hours during which data was actually uploaded. Removing keeps the downloaded files in `data/torrents`.
+
 ### Updating from an older version
 
 - Sign-in no longer goes through Audiobookshelf. Create your account with the setup code, and **use the same username as before** so your reading positions stay.

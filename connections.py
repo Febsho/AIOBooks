@@ -121,7 +121,6 @@ def enabled(src,protocol='usenet'):
     cached=_enabled.get((src['url'],src['key'],protocol))
     if cached and cached[0]>time.monotonic():return cached[1]
     ids=[i['id'] for i in prowlarr(src,'indexer') if i.get('enable') and i.get('protocol')==protocol]
-    if not ids:raise RuntimeError('No active '+protocol+' indexers in Prowlarr')
     _enabled[src['url'],src['key'],protocol]=(time.monotonic()+300,ids)
     return ids
 
@@ -146,7 +145,9 @@ def direct(src,q,kind,broad=False,protocol='usenet'):
     cats=p.CATEGORIES[broad][kind]
     cat=','.join(map(str,cats))
     if src.get('type')=='prowlarr':
-        params=dict(query=q,categories=cats,type='search',limit=100,indexerIds=enabled(src,protocol))
+        ids=enabled(src,protocol)
+        if not ids:return
+        params=dict(query=q,categories=cats,type='search',limit=100,indexerIds=ids)
         for x in prowlarr(src,'search',params):
             if not x.get('downloadUrl') or x.get('protocol',protocol)!=protocol or (protocol=='usenet' and not p.usable(x['title'],kind)):continue
             url=download_link(src,x['downloadUrl'])
@@ -330,11 +331,7 @@ def install(app):
                 if not key:raise RuntimeError('Enter an API key.')
                 src=dict(type=kind,name=d['name'].strip()[:60] or u.hostname,url=url,key=key,id=old['id'] if old else secrets.token_hex(8))
                 if kind=='prowlarr':
-                    available=False
-                    for protocol in ('usenet','torrent'):
-                        try:enabled(src,protocol);available=True
-                        except RuntimeError:pass
-                    if not available:raise RuntimeError('No active Usenet or torrent indexers in Prowlarr')
+                    if not (enabled(src,'usenet') or enabled(src,'torrent')):raise RuntimeError('No active Usenet or torrent indexers in Prowlarr')
                 else:query(src,'Odyssey',3030)
             elif kind=='server':
                 server_action(d,editing,action,key)

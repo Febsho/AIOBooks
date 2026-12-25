@@ -19,7 +19,7 @@ def request(action,**data):
     s,base=_session()
     if action=='list':
         r=s.get(base+'/api/v2/torrents/info',timeout=15);r.raise_for_status()
-        return [dict(hash=x['hash'],name=x['name'],state=x['state'],progress=x['progress'],size=x['size'],dlspeed=x['dlspeed'],upspeed=x['upspeed'],uploaded=x.get('uploaded',0),category=x.get('category',''),completion_on=x.get('completion_on',0),seeding_time=x.get('seeding_time',0)) for x in r.json()]
+        return [dict(hash=x['hash'],name=x['name'],state=x['state'],progress=x['progress'],size=x['size'],dlspeed=x['dlspeed'],upspeed=x['upspeed'],uploaded=x.get('uploaded',0),category=x.get('category',''),completion_on=max(0,x.get('completion_on') or 0),seeding_time=x.get('seeding_time',0)) for x in r.json()]
     if action=='info':
         r=s.get(base+'/api/v2/torrents/info',params={'hashes':data['hash']},timeout=15);r.raise_for_status()
         return r.json()[0] if r.json() else None
@@ -29,7 +29,7 @@ def request(action,**data):
     if action=='add-url':
         r=s.post(base+'/api/v2/torrents/add',data={'urls':data['url'],'category':'aiobooks','savepath':'/seed'},timeout=20)
     elif action in ('pause','resume','delete'):
-        endpoint={'pause':'pause','resume':'resume','delete':'delete'}[action]
+        endpoint={'pause':'stop','resume':'start','delete':'delete'}[action]
         payload={'hashes':data['hash']}
         if action=='delete':payload['deleteFiles']='false'
         r=s.post(base+'/api/v2/torrents/'+endpoint,data=payload,timeout=20)

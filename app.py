@@ -85,6 +85,7 @@ def rank(data,books,q):
 
 pool=ThreadPoolExecutor(8)
 worker=profiles.Pool(1)
+torrent_worker=profiles.Pool(4)
 @app.get('/')
 def home():
     response=send_file('index.html',conditional=False)
@@ -672,7 +673,8 @@ def search():
                     for torrent_term in torrent_terms:
                         add('Torrent · '+src['name'],('own-torrent',request.profile,src['id'],k,broad,torrent_term.casefold()),
                             lambda q=torrent_term,k=k,src=src:connections.direct(src,q,k,broad,'torrent'))
-            if os.getenv('NEWZNAB_URL') and os.getenv('NEWZNAB_API_KEY'):
+            if (os.getenv('NEWZNAB_URL') and os.getenv('NEWZNAB_API_KEY')
+                    and not any(s['url']==os.environ['NEWZNAB_URL'].rstrip('/') for s in own)):
                 host_indexer=dict(type='prowlarr',name='Host Prowlarr',url=os.environ['NEWZNAB_URL'].rstrip('/'),key=os.environ['NEWZNAB_API_KEY'],shared=True)
                 torrent_terms=[term]+([term+' GER',term+' Deutsch'] if lang=='de' else [])
                 for torrent_term in torrent_terms:
@@ -1362,7 +1364,7 @@ def download():
                     and (not years or not other or bool(years & other))):
                     alternatives.append(candidate);seen.add(key)
                     if len(alternatives)==2:break
-        worker.submit(stream_run if stream else run,x,b,j,alternatives)
+        (torrent_worker if x.get('_torrentUrl') else worker).submit(stream_run if stream else run,x,b,j,alternatives)
     return jsonify(ok=True,jobId=j['id'])
 @app.post('/jobs')
 def status():

@@ -25,7 +25,7 @@ def _poll():
     now = time.time()
     with _lock, closing(_db()) as db, db:
         for torrent in rows:
-            if not torrent.get('completion_on'):
+            if (torrent.get('completion_on') or 0) <= 0:
                 continue
             digest = torrent['hash']
             uploaded = int(torrent.get('uploaded') or 0)
@@ -69,7 +69,5 @@ def start():
     with _lock:
         if _started:
             return
-        with closing(_db()):
-            pass
         threading.Thread(target=_loop, daemon=True, name='torrent-upload-time').start()
         _started = True

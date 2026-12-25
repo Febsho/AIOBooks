@@ -383,7 +383,7 @@ function serverSettings(){
          info.append(text('strong',torrent.name),text('div',Math.round(torrent.progress*100)+'% · ↑ '+formatBytes(torrent.upspeed)+'/s · '+torrent.state,'small'),text('div',seedNote,'small'));
          line.append(info);
          const action=(label,name)=>{const locked=name==='delete'&&remaining>0,control=button(locked?label+' (upload time remaining)':label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}});control.disabled=locked;if(locked)control.title='Available after 72 hours of actual uploads. Pause remains available.';line.append(control)};
-         if(torrent.state==='pausedDL'||torrent.state==='pausedUP')action('Resume','resume');else action('Pause','pause');
+         if(torrent.state==='stoppedDL'||torrent.state==='stoppedUP')action('Resume','resume');else action('Pause','pause');
          action('Remove','delete');seedRows.append(line)
        }
        if(!result.torrents.length)seedRows.append(text('p','No active torrents.','prefLabel'));
