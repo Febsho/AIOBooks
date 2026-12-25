@@ -321,10 +321,14 @@ struct BookOpening: ViewModifier {
   func body(content: Content) -> some View {
     content.overlay {
       if !done && !reduce {
-        ZStack {
-          Color(red: 0.043, green: 0.043, blue: 0.063).ignoresSafeArea()
-          item.artwork().frame(maxWidth: 210).hidden().overlay { book }
-            .offset(x: item.kind == .manga ? -48 : 48)
+        GeometryReader { screen in
+          // Open, the book is two pages wide with the spine in the middle: all of it stays on the screen.
+          let width = max(1, min(screen.size.width * 0.46, screen.size.height * 0.4, 320))
+          ZStack {
+            Color(red: 0.043, green: 0.043, blue: 0.063).ignoresSafeArea()
+            item.artwork().frame(width: width).hidden().overlay { book }
+              .offset(x: item.kind == .manga ? -width / 2 : width / 2)
+          }.frame(width: screen.size.width, height: screen.size.height)
         }
         .opacity(faded ? 0 : 1)
         .allowsHitTesting(false).accessibilityHidden(true)
@@ -347,9 +351,9 @@ struct BookOpening: ViewModifier {
 
   private var book: some View {
     ZStack {
-      BookPage()
+      BookPage(kind: item.kind)
       ForEach((1...Self.pages).reversed(), id: \.self) { number in
-        swung(BookPage(), leaf: number)
+        swung(BookPage(kind: item.kind), leaf: number)
       }
       swung(item.artwork(), leaf: 0)
     }
@@ -365,17 +369,96 @@ struct BookOpening: ViewModifier {
   }
 }
 
-/// Lines of text, so that a turning page is seen as one.
+/// Pages show what is inside: black and white panels for manga, colored ones for comics, lines for books.
 private struct BookPage: View {
+  let kind: BookKind
+
   var body: some View {
     Canvas { context, size in
-      context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.965, green: 0.945, blue: 0.894)))
-      for line in stride(from: size.height * 0.1, to: size.height * 0.9, by: 8) {
-        context.fill(Path(CGRect(x: size.width * 0.14, y: line, width: size.width * 0.72, height: 1)),
-                     with: .color(Color(red: 0.79, green: 0.75, blue: 0.67)))
+      let drawn = kind == .manga || kind == .comic
+      context.fill(Path(CGRect(origin: .zero, size: size)),
+                   with: .color(drawn ? Color(white: 0.98) : Color(red: 0.965, green: 0.945, blue: 0.894)))
+      guard drawn else {
+        for line in stride(from: size.height * 0.1, to: size.height * 0.9, by: 8) {
+          context.fill(Path(CGRect(x: size.width * 0.14, y: line, width: size.width * 0.72, height: 1)),
+                       with: .color(Color(red: 0.79, green: 0.75, blue: 0.67)))
+        }
+        return
       }
+      Self.panels(&context, size: size, color: kind == .comic)
     }
     .clipShape(.rect(cornerRadius: 5)).shadow(color: .black.opacity(0.25), radius: 1)
+  }
+
+  private static func panels(_ context: inout GraphicsContext, size: CGSize, color: Bool) {
+    // Drawn on a page of 100 by 150.
+    context.scaleBy(x: size.width / 100, y: size.height / 150)
+    let ink = Color(white: 0.08)
+    func rgb(_ hex: UInt32) -> Color {
+      Color(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255)
+    }
+    func shape(_ path: Path, _ fill: Color, line: CGFloat = 1) {
+      context.fill(path, with: .color(fill))
+      context.stroke(path, with: .color(ink), lineWidth: line)
+    }
+    func line(_ from: CGPoint, _ to: CGPoint, _ width: CGFloat) {
+      context.stroke(Path { $0.move(to: from); $0.addLine(to: to) }, with: .color(Color(white: 0.3)), lineWidth: width)
+    }
+    func panel(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ fill: Color) {
+      shape(Path(CGRect(x: x, y: y, width: width, height: height)), fill, line: 1.4)
+    }
+    func figure(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ fill: Color) {
+      shape(Path { path in
+        path.move(to: CGPoint(x: x - r * 1.7, y: y + r * 3))
+        path.addQuadCurve(to: CGPoint(x: x + r * 1.7, y: y + r * 3), control: CGPoint(x: x, y: y))
+        path.closeSubpath()
+      }, fill)
+      shape(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), fill)
+    }
+    func bubble(_ x: CGFloat, _ y: CGFloat) {
+      shape(Path(ellipseIn: CGRect(x: x - 13, y: y - 8, width: 26, height: 16)), .white)
+      for row in [-3.0, 0, 3] { line(CGPoint(x: x - 8, y: y + row), CGPoint(x: x + 8, y: y + row), 0.8) }
+    }
+    func speed(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat) {
+      for row in 0..<9 {
+        let top = y + CGFloat(row) * 4
+        line(CGPoint(x: x, y: top), CGPoint(x: x + width - CGFloat(row % 3) * 7, y: top), 0.5)
+      }
+    }
+
+    panel(6, 6, 88, 52, color ? rgb(0x4EA3E8) : .white)
+    if color {
+      let points: [(CGFloat, CGFloat)] = [(50, 8), (57, 22), (74, 16), (67, 30), (82, 40), (64, 42), (68, 56), (52, 46),
+                                          (42, 56), (40, 42), (24, 44), (36, 32), (24, 20), (40, 22)]
+      shape(Path { path in
+        path.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
+        path.closeSubpath()
+      }, rgb(0xFFD33D))
+      figure(50, 28, 7, rgb(0xE8483F))
+      bubble(20, 16)
+    } else {
+      speed(8, 12, 62)
+      figure(72, 28, 9, .white)
+      bubble(30, 24)
+    }
+    panel(6, 62, 40, 40, color ? rgb(0xEF5B4C) : Color(white: 0.85))
+    figure(26, 78, 7, color ? rgb(0x2F66C9) : .white)
+    panel(50, 62, 44, 40, color ? rgb(0xFFD33D) : .white)
+    if color {
+      figure(72, 78, 7, rgb(0x3F9B57))
+      bubble(70, 93)
+    } else {
+      bubble(72, 74)
+      figure(70, 88, 4, Color(white: 0.13))
+    }
+    panel(6, 106, 88, 38, color ? rgb(0x8C5BC7) : .white)
+    figure(color ? 28 : 24, 118, 8, color ? rgb(0xFFB03A) : Color(white: 0.27))
+    if color {
+      bubble(66, 120)
+    } else {
+      speed(40, 110, 50)
+      bubble(72, 126)
+    }
   }
 }
 

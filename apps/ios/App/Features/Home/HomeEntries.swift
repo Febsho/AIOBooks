@@ -55,6 +55,7 @@ struct OverviewView: View {
         case "recent": recentShelf(at: date)
         case "next":
             LibraryTitleRail(title: "Next up", items: model.upNext, source: "overview/next", list: .upNext)
+            UpcomingRail(heading: model.upNext.isEmpty)
         case "downloads":
             LibraryTitleRail(title: "Downloads", items: model.downloadedTitles, source: "overview/downloads", list: .downloads)
         case "collections": CollectionsRail()

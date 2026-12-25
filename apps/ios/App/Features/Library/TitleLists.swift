@@ -108,7 +108,13 @@ extension AppModel {
 
   var upNext: [LibraryItem] {
     var seen = Set<String>()
-    return (continuing + titles.filter(saved.isFinished)).compactMap(nextInSeries).filter { seen.insert($0.id).inserted }
+    return (continuing + titles.filter(saved.isFinished)).compactMap(nextInSeries).filter { next in
+      // A later chapter does not count while the one in between is still missing.
+      if let chapter = next.chapter, let number = chapter.number.flatMap(Double.init),
+         let reading = continuing.first(where: { $0.chapter?.id == chapter.id })?.chapter?.number.flatMap(Double.init),
+         number >= reading.rounded(.down) + 2 { return false }
+      return seen.insert(next.id).inserted
+    }
   }
 
   var downloadedTitles: [LibraryItem] {

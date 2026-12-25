@@ -35,6 +35,9 @@ public struct SavedState: Codable, Sendable {
     public let authors: [Author]
     public let hidden: [Hidden]
     public let yearGoal: Int
+    /// A goal of its own for single formats, and whether manga count chapters or whole series.
+    public let goals: [String: Int]?
+    public let mangaUnit: String?
     public let finished: [Finished]
     public let ratings: [Rating]?
 
@@ -48,6 +51,24 @@ public struct SavedState: Codable, Sendable {
         public var id: String { key }
     }
 
+    private static func seriesName(_ title: String) -> String {
+        title.replacingOccurrences(of: #"(?i)[\s·,:-]+(?:chapter|ch\.?|vol\.?|volume|band|kapitel)\s*\d.*$"#,
+                                   with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    /// Titles of one format finished in a year. A whole manga counts once nothing of it among `unread` is left.
+    public func finishedCount(kind: BookKind, at date: Date, unread: [LibraryItem] = [],
+                              calendar: Calendar = .current) -> Int {
+        guard let year = calendar.dateInterval(of: .year, for: date) else { return 0 }
+        let rows = finished.filter {
+            let time = Date(timeIntervalSince1970: Double($0.at) / 1000)
+            return $0.kind == kind && year.start <= time && time < year.end
+        }
+        guard kind == .manga, mangaUnit == "series" else { return rows.count }
+        let open = Set(unread.filter { $0.kind == .manga }.map { Self.seriesName($0.title) })
+        return Set(rows.map { Self.seriesName($0.title) }).subtracting(open).count
+    }
+
     public func finishedThisYear(at date: Date, calendar: Calendar = .current) -> Int {
         guard let year = calendar.dateInterval(of: .year, for: date) else { return 0 }
         return finished.count { entry in
@@ -59,7 +80,7 @@ public struct SavedState: Codable, Sendable {
 
 public enum SavedAction: Sendable {
     case get, wish(Book), unwish(String), follow(String), unfollow(String)
-    case hide(Book), unhide(String), goal(Int), finish(SavedState.Finished), unfinish(String)
+    case hide(Book), unhide(String), goal(Int, kind: BookKind? = nil), mangaUnit(String), finish(SavedState.Finished), unfinish(String)
     case rate(key: String, stars: Int, title: String, author: String, kind: BookKind), unrate(String)
 
     fileprivate var body: JSONObject {
@@ -71,7 +92,10 @@ public enum SavedAction: Sendable {
         case .unfollow(let author): ["action": .string("unfollow"), "author": .string(author)]
         case .hide(let book): ["action": .string("hide"), "book": .object(book.catalogFields)]
         case .unhide(let id): ["action": .string("unhide"), "id": .string(id)]
-        case .goal(let books): ["action": .string("goal"), "books": .integer(Int64(books))]
+        case .goal(let books, let kind):
+            ["action": .string("goal"), "books": .integer(Int64(books))]
+                .merging(kind.map { ["kind": .string($0.rawValue)] } ?? [:]) { first, _ in first }
+        case .mangaUnit(let unit): ["action": .string("mangaunit"), "unit": .string(unit)]
         case .unfinish(let key): ["action": .string("unfinish"), "key": .string(key)]
         case .unrate(let key): ["action": .string("unrate"), "key": .string(key)]
         case .rate(let key, let stars, let title, let author, let kind):

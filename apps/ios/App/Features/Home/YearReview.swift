@@ -6,7 +6,10 @@ struct YearReviewView: View {
   @Environment(\.accent) private var accent
   @Environment(\.dismiss) private var dismiss
   @State private var artwork: URL?
-  @State private var selection = ReviewCard.summary
+  @State private var selection = ReviewCard.hours
+  @State private var progress = 0.0
+  @State private var held = false
+  private static let order: [ReviewCard] = [.hours, .finished, .author, .streak, .rhythm, .summary]
 
   private enum ReviewCard: String, CaseIterable {
     case summary = "Overview", hours = "Hours", finished = "Finished", author = "Top author",
@@ -18,14 +21,40 @@ struct YearReviewView: View {
     let review = YearReviewSummary(history: model.activity, library: model.library,
                                    finished: model.saved.finishedThisYear().count, year: year)
     NavigationStack {
-      ScrollView {
-        VStack(spacing: 18) {
-          Picker("Review card", selection: $selection) {
-            ForEach(ReviewCard.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-          }.pickerStyle(.menu).buttonStyle(.glass)
+      // A story: one card at a time, tap right for the next, left to go back, hold to pause.
+      VStack(spacing: 14) {
+        let at = Self.order.firstIndex(of: selection) ?? 0
+        HStack(spacing: 4) {
+          ForEach(Self.order.indices, id: \.self) { index in
+            Capsule().fill(.white.opacity(0.2)).frame(height: 3).overlay(alignment: .leading) {
+              GeometryReader { bar in
+                Capsule().fill(.white).frame(width: bar.size.width * (index < at ? 1 : index == at ? progress : 0))
+              }
+            }
+          }
+        }.accessibilityHidden(true)
+        GeometryReader { area in
           card(review, selection: selection)
-        }.padding().frame(maxWidth: 580).frame(maxWidth: .infinity)
-      }.navigationTitle("Year in review").navigationBarTitleDisplayMode(.inline)
+            .frame(width: area.size.width, height: area.size.height)
+            .contentShape(Rectangle())
+            .onTapGesture { point in step(point.x < area.size.width / 3 ? -1 : 1) }
+            .onLongPressGesture(minimumDuration: 0.3, perform: {}, onPressingChanged: { held = $0 })
+            .id(selection)
+            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+        }
+        .accessibilityAction(named: "Next card") { step(1) }
+        .accessibilityAction(named: "Previous card") { step(-1) }
+      }
+      .padding().frame(maxWidth: 580).frame(maxWidth: .infinity)
+      .task(id: [AnyHashable(selection), AnyHashable(held)]) {
+        guard !held, selection != .summary else { return }
+        while progress < 1 {
+          do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+          progress = min(1, progress + 0.01)
+        }
+        step(1)
+      }
+      .navigationTitle("Year in review").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
           ToolbarItem(placement: .primaryAction) {
@@ -49,6 +78,13 @@ struct YearReviewView: View {
           } catch { model.report(error) }
         }
     }
+  }
+
+  private func step(_ by: Int) {
+    let at = Self.order.firstIndex(of: selection) ?? 0
+    let next = min(max(at + by, 0), Self.order.count - 1)
+    progress = 0
+    withAnimation(.easeOut(duration: 0.3)) { selection = Self.order[next] }
   }
 
   private func card(_ review: YearReviewSummary, selection: ReviewCard) -> some View {

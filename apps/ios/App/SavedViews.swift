@@ -60,16 +60,33 @@ struct SavedBookShelf: View {
   }
 }
 
+enum GoalFormat {
+  static let kinds: [(BookKind, String)] = [(.ebook, "Books"), (.audio, "Audiobooks"), (.comic, "Comics"), (.manga, "Manga")]
+
+  static func amount(_ value: Int, kind: BookKind?, chapters: Bool) -> String {
+    if kind == .manga && !chapters { return "\(value) series" }
+    return "\(value) " + (kind == .manga ? "chapter" : "book") + (value == 1 ? "" : "s")
+  }
+}
+
 struct YearGoalButton<Caption: View>: View {
   @Environment(AppModel.self) private var model
   @State private var editing = false
   @State private var books = 12
+  @State private var kind: BookKind?
   @ViewBuilder let caption: (Int) -> Caption
+
+  private var chapters: Bool { kind == .manga && model.saved.state?.mangaUnit != "series" }
+  private var stored: Int {
+    guard let kind else { return model.saved.state?.yearGoal ?? 0 }
+    return model.saved.state?.goals?[kind.rawValue] ?? 0
+  }
 
   var body: some View {
     if let state = model.saved.state {
       Button {
-        books = state.yearGoal > 0 ? state.yearGoal : 12
+        kind = nil
+        reset()
         editing = true
       } label: {
         caption(state.yearGoal)
@@ -78,13 +95,27 @@ struct YearGoalButton<Caption: View>: View {
       .sheet(isPresented: $editing) {
         NavigationStack {
           Form {
-            Stepper("\(books) " + (books == 1 ? "book" : "books"), value: $books, in: 1...1000)
+            Picker("Goal for", selection: $kind) {
+              Text("Everything together").tag(BookKind?.none)
+              ForEach(GoalFormat.kinds, id: \.0) { Text($0.1).tag(BookKind?.some($0.0)) }
+            }
+            if kind == .manga {
+              Picker("Manga count", selection: Binding(
+                get: { model.saved.state?.mangaUnit ?? "chapter" },
+                set: { unit in Task { await model.saved.update(.mangaUnit(unit), model: model) } })) {
+                Text("Chapters").tag("chapter")
+                Text("Whole series").tag("series")
+              }.pickerStyle(.segmented)
+            }
+            Stepper(GoalFormat.amount(books, kind: kind, chapters: chapters), value: $books,
+                    in: 1...(chapters ? 20000 : 1000), step: chapters ? 10 : 1)
+            let presets = chapters ? [100, 250, 500, 1000] : [6, 12, 24, 52]
             Picker("Presets", selection: $books) {
-              if ![6, 12, 24, 52].contains(books) { Text("Custom").tag(books) }
-              ForEach([6, 12, 24, 52], id: \.self) { Text(String($0)).tag($0) }
+              if !presets.contains(books) { Text("Custom").tag(books) }
+              ForEach(presets, id: \.self) { Text(String($0)).tag($0) }
             }.pickerStyle(.segmented)
-            if state.yearGoal > 0 {
-              Button("Clear yearly goal", role: .destructive) { save(0) }
+            if stored > 0 {
+              Button("Clear goal", role: .destructive) { save(0) }
             }
           }.readableContent()
           .navigationTitle("Yearly goal")
@@ -93,15 +124,21 @@ struct YearGoalButton<Caption: View>: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
             ToolbarItem(placement: .confirmationAction) { Button("Save") { save(books) } }
           }
+          .onChange(of: kind) { reset() }
+          .onChange(of: model.saved.state?.mangaUnit) { reset() }
         }
         .presentationDetents([.medium, .large])
       }
     }
   }
 
+  private func reset() {
+    books = stored > 0 ? stored : chapters ? 250 : 12
+  }
+
   private func save(_ value: Int) {
     editing = false
-    Task { await model.saved.update(.goal(value), model: model) }
+    Task { await model.saved.update(.goal(value, kind: kind), model: model) }
   }
 }
 
@@ -126,6 +163,16 @@ struct YearGoalCard: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(goal > 0 ? "\(count) of \(goal)" : "\(count)").font(.headline)
           Label("Finished this year", systemImage: "target").font(.subheadline).foregroundStyle(.secondary)
+          if let state = model.saved.state {
+            let unread = model.library.filter { !model.saved.isFinished($0) }
+            ForEach(GoalFormat.kinds, id: \.0) { kind, name in
+              if let own = state.goals?[kind.rawValue], own > 0 {
+                let done = state.finishedCount(kind: kind, at: date, unread: unread)
+                Text("\(name) · \(done) of " + GoalFormat.amount(own, kind: kind, chapters: state.mangaUnit != "series"))
+                  .font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
         }
         Spacer(minLength: 0)
         Image(systemName: "chevron.right").font(.caption.bold())
