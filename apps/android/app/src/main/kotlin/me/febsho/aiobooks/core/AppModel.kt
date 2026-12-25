@@ -186,14 +186,24 @@ class AppModel internal constructor(
 
     fun workStatus(item: LibraryItem): WorkStatus = workStatus(positions[item.id], saved.isSetAside(item))
 
+    /** Manga chapters stand as their series, once, wherever single titles are listed. */
+    fun grouped(items: List<LibraryItem>): List<LibraryItem> {
+        val folders = mangaFolders.flatMap { folder -> folder.chapters.map { it to folder } }.toMap()
+        return items.map { item ->
+            val folder = folders[item.id] ?: return@map item
+            LibraryItem(id = folder.id, title = folder.title, author = folder.author, kind = BookKind.manga,
+                added = item.added, cover = folder.cover)
+        }.distinctBy { it.id }
+    }
+
     fun collectionBooks(collection: UserCollection, now: Long = System.currentTimeMillis()): List<LibraryItem> {
         val byID = library.associateBy { it.id }
         val matches = library.filter { item ->
             collection.rule?.matches(item, positions[item.id], workStatus(item), works.versions(item).size, now) == true
         }
         val members = (collection.items.mapNotNull(byID::get) + matches).distinctBy(works::key)
-        if (!offline) return members.map(works::preferred)
-        return works.collapse(members.flatMap(works::versions).filter { local(it.id) != null })
+        if (!offline) return grouped(members.map(works::preferred))
+        return grouped(works.collapse(members.flatMap(works::versions).filter { local(it.id) != null }))
     }
 
     /** Another version takes the place of a deleted one in the collections the title was added to by hand. */
@@ -445,6 +455,7 @@ class AppModel internal constructor(
 
     fun open(item: LibraryItem, source: String? = null, bookmark: Bookmark? = null) {
         if (!active || router.media != null) return
+        mangaFolders.firstOrNull { it.id == item.id }?.let { router.push(Route.mangaSeries(it)); return }
         if (offline && local(item.id) == null) {
             toast = "This title isn’t downloaded. Connect to download it."
             return

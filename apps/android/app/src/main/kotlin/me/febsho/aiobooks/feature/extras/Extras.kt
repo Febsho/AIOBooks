@@ -1,5 +1,8 @@
 package me.febsho.aiobooks.feature.extras
 
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
@@ -373,24 +376,55 @@ fun SleepRing(remaining: Double, running: Boolean, content: @Composable () -> Un
     }) { content() }
 }
 
-/** The cover swings open like the front of a book while the reader appears. */
+/** The cover swings open and a few pages turn before the reader shows. Manga turns the other way. */
 @Composable
 fun BookOpening(model: AppModel, item: LibraryItem, content: @Composable () -> Unit) {
     val calm = LocalReducedMotion.current
-    val turn = remember(item.id) { Animatable(0f) }
+    val time = remember(item.id) { Animatable(0f) }
     LaunchedEffect(item.id) {
         delay(450) // the cover first finishes flying in from the shelf
-        turn.animateTo(1f, tween(550, easing = FastOutSlowInEasing))
+        time.animateTo(OPENING_MS, tween(OPENING_MS.toInt(), easing = LinearEasing))
     }
+    val manga = item.kind == BookKind.manga
+    // Leaf 0 is the cover, then the pages. Each starts a moment after the one before.
+    fun turn(leaf: Int) = FastOutSlowInEasing.transform(((time.value - leaf * 170f) / 460f).coerceIn(0f, 1f))
     Box(Modifier.fillMaxSize()) {
         content()
-        if (!calm && turn.value < 1f) Box(Modifier.align(Alignment.Center).width(260.dp).graphicsLayer {
-            transformOrigin = TransformOrigin(0f, .5f)
-            rotationY = -105f * turn.value
-            cameraDistance = 16 * density
-            alpha = if (turn.value == 0f) 0f else 1f - turn.value * turn.value
-        }.clearAndSetSemantics {}) {
-            model.Cover(item.cover, item.title, item.author, item.kind, Modifier.fillMaxWidth())
+        if (!calm && time.value < OPENING_MS) Box(Modifier.fillMaxSize()
+            .graphicsLayer { alpha = ((OPENING_MS - time.value) / 250f).coerceIn(0f, 1f) }
+            .background(Color(0xFF0B0B10)).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            Box(Modifier.offset(x = if (manga) (-48).dp else 48.dp).width(210.dp).height(IntrinsicSize.Min)) {
+                // Sized by the cover, which also lies on top until it has turned.
+                Box(Modifier.alpha(0f)) { model.Cover(item.cover, item.title, item.author, item.kind, Modifier.fillMaxWidth()) }
+                BookPage(Modifier.matchParentSize())
+                for (leaf in 0..OPENING_PAGES) {
+                    val turned = turn(leaf)
+                    val face = Modifier.matchParentSize()
+                        // A landed leaf lies on top of the ones before it.
+                        .zIndex(if (turned > .5f) 10f + leaf else (OPENING_PAGES + 1 - leaf).toFloat())
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(if (manga) 1f else 0f, .5f)
+                            rotationY = (if (manga) 168f else -168f) * turned
+                            cameraDistance = 16 * density
+                        }
+                    if (leaf == 0) Box(face) { model.Cover(item.cover, item.title, item.author, item.kind, Modifier.fillMaxSize()) }
+                    else BookPage(face)
+                }
+            }
         }
+    }
+}
+
+private const val OPENING_PAGES = 4
+private const val OPENING_MS = 1750f
+
+/** Lines of text, so that a turning page is seen as one. */
+@Composable
+private fun BookPage(modifier: Modifier) = Canvas(modifier.clip(RoundedCornerShape(5.dp))) {
+    drawRect(Color(0xFFF6F1E4))
+    var line = size.height * .1f
+    while (line < size.height * .9f) {
+        drawRect(Color(0xFFC9BFAA), Offset(size.width * .14f, line), Size(size.width * .72f, 1.dp.toPx()))
+        line += 8.dp.toPx()
     }
 }

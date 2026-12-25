@@ -614,6 +614,12 @@ html.calm *,html.calm *:before,html.calm *:after{animation-duration:.01ms!import
 #readMore svg{stroke-width:3.4}
 #readToolsBody,#readToolsBody .toolList{position:relative}
 
+.seriesSheet{background:linear-gradient(175deg,color-mix(in srgb,var(--c1,#1b1b20) 70%,#0b0b10),color-mix(in srgb,var(--c2,#141418) 55%,#0b0b10) 45%,color-mix(in srgb,var(--c3,#111114) 45%,#0b0b10))!important}
+.bigCovers .seriesList{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+.bigCovers .seriesChapter{flex-direction:column;align-items:stretch;border:0;padding:0}
+.bigCovers .seriesChapter .libArt{width:100%;flex:none;height:auto;aspect-ratio:2/3;cursor:pointer}
+.bigCovers .seriesChapter .libArt img{width:100%;height:100%;object-fit:cover}
+.bigCovers .seriesChapter .actions{margin-left:0;flex-wrap:wrap}
 .seriesChapter { gap: 12px; }
 .seriesChapter .libArt { width: 42px; flex: 0 0 42px; }
 .seriesChapter .rowWords { flex: 1; }

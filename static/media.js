@@ -331,7 +331,9 @@ function groupChapters(items){
 const seriesAction=(id,data={})=>api('/library/series/'+id,data);
 async function openSeries(folder){
  const {dialog,body}=libraryFeatures.sheet(folder.title);
- let chapters=folder.chapters||collection.filter(item=>item.chapter?.id===folder.id),gaps=[],continueId=null;
+ // The page takes the colours of the series cover, like the page of a single title.
+ dialog.classList.add('seriesSheet');window.tintFrom(dialog,folder.cover);
+ let large=localStorage.getItem('aio.seriesLargeCovers')==='1',chapters=folder.chapters||collection.filter(item=>item.chapter?.id===folder.id),gaps=[],continueId=null;
  const action=(label,fn)=>{const b=text('button',label,'btn');b.type='button';b.onclick=fn;return b};
  const open=item=>{dialog.close();openItem(item)};
  const openGap=async number=>{
@@ -361,6 +363,8 @@ async function openSeries(folder){
      }catch(error){notify(error.message)}
    }));
    const own=chapters[0]?.chapter.custom;
+   dialog.classList.toggle('bigCovers',large);
+   controls.append(action(large?'Show as list':'Large covers',()=>{large=!large;localStorage.setItem('aio.seriesLargeCovers',large?'1':'0');render()}));
    if(online)controls.append(action('Choose cover',()=>coverPicker(folder,render)));
    if(online&&!own)controls.append(action('AniList match',()=>seriesMatch(folder)),action('Series details',()=>seriesDetails(folder,dialog)));
    body.replaceChildren(controls);
@@ -369,6 +373,7 @@ async function openSeries(folder){
      missing.onclick=()=>glassMenu.open(missing,[{items:[...gaps].sort((a,b)=>a-b).map(number=>({label:'Chapter '+number,action:()=>openGap(number)}))}],{label:'Missing chapters',search:true});
      body.append(missing)
    }
+   const list=text('div','','seriesList');body.append(list);
    for(const item of chapters){
      const number=item.chapter.number,row=text('div','','featureRow seriesChapter');row.dataset.item=item.id;
      {
@@ -389,9 +394,10 @@ async function openSeries(folder){
          }),action('Cover',()=>coverPicker(item,render)));
          if(item.chapter.custom)controls.append(action('Remove from folder',()=>placeInFolder([item],'').then(()=>{chapters=chapters.filter(c=>c.id!==item.id);chapters.length?render():dialog.close()}).catch(error=>notify(error.message))));
        }
-       row.append(art(item),details,controls)
+       const cover=art(item);cover.onclick=()=>open(item);
+       row.append(cover,details,controls)
      }
-     body.append(row)
+     list.append(row)
    }
  }
  async function update(){
@@ -691,7 +697,7 @@ function openItem(item,cover){
    if(active?.id!==item.id){startTrack(item,part,mark.value||0);catchUp()}
    else{catchUp();play()}
  }else{
-   audio.pause();activateAccent(item);openReader(item);window.extras?.openBook(cover)
+   audio.pause();activateAccent(item);openReader(item);window.extras?.openBook(cover,item.kind==='manga')
  }
 }
 async function catchUp(){
@@ -1135,12 +1141,6 @@ audio.onerror=()=>{
  by('playerStatus').textContent='Reconnecting …';
  clearTimeout(retryTimer);
  retryTimer=setTimeout(()=>{if(active===item&&track===index&&audio.error)startTrack(item,index,at,true)},1500*++retries)
-};
-// Phones only let sound start from a tap, so claim the player while the stream is still being prepared.
-window.primeAudio=()=>{
- if(active)return;
- audio.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
- audio.play().catch(()=>{})
 };
 // A repaired title has real files under the same addresses; continue where it stopped.
 window.reloadTitle=folder=>{

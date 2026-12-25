@@ -130,24 +130,38 @@ def rank(row):
     return (status, bool(row.get('assumed')), abridged, fmt, ready, -(row.get('match') or {}).get('score', 0))
 
 
+def source_name(row):
+    """Where the post comes from: the indexer or library, without the protocol's language note."""
+    source = str(row.get('source') or '')
+    return 'LibriVox' if source.startswith('LibriVox') else source
+
+
 def describe(row, book, best):
     info = facts(row)
     status = (row.get('match') or {}).get('status', '')
     sure = status in ('confirmed', 'plausible', 'title') and book and book.get('kind') in ('audio', 'ebook')
-    name = ' \u2013 '.join(x for x in (book.get('title'), book.get('author')) if x) if sure else info['clean']
+    name = book.get('title') if sure else info['clean']
     chapter = row.get('chapterNumber')
     if chapter:
         name = 'Chapter ' + str(chapter) + ' \u00b7 ' + info['clean']
-    words = [info['format'], info['bitrate'], {'Ungek\u00fcrzt': 'Unabridged', 'Gek\u00fcrzt': 'Abridged'}.get(info['edition'], ''),
-             readable_size(info['size']) if info['size'] else '',
-             '' if row.get('assumed') else _LANGUAGES.get(row.get('lang') or '', '')]
-    second = [{'confirmed': 'Right book', 'plausible': 'Right book', 'title': 'Title matches', 'library': 'Already in your library',
-               'edition': 'Check the edition', 'possible': 'Might be something else'}.get(status, ''),
-              'read by ' + info['narrator'] if info['narrator'] else '', info['year']]
-    lines = [' \u00b7 '.join(x for x in words if x), ' \u00b7 '.join(x for x in second if x)]
+    author = str(row.get('sourceAuthor') or '')
+    if not author and book and status in ('confirmed', 'plausible'):
+        author = str(book.get('author') or '')
+    named = _YEAR.findall(str(row.get('title', '')))
+    year = (info['year'] or str(row.get('sourceYear') or '')[:4]
+            or str(((row.get('match') or {}).get('sourceYears') or [''])[0]) or (named[0] if len(named) == 1 else ''))
+    language = '' if row.get('assumed') else _LANGUAGES.get(row.get('lang') or '', '')
+    first = [source_name(row), readable_size(info['size']) if info['size'] else 'Size unknown', year or 'Year unknown',
+             language or 'Language not stated']
+    second = [info['format'], info['bitrate'],
+              {'Ungek\u00fcrzt': 'Unabridged', 'Gek\u00fcrzt': 'Abridged'}.get(info['edition'], ''),
+              'by ' + author[:120] if author else '', 'read by ' + info['narrator'] if info['narrator'] else '']
+    third = {'confirmed': 'Right book', 'plausible': 'Right book', 'title': 'Title matches', 'library': 'Already in your library',
+             'edition': 'Check the edition', 'possible': 'Might be something else'}.get(status, '')
     if best:
-        lines[0] = ' \u00b7 '.join(x for x in ('\u2605 Recommended', lines[0]) if x)
-    return dict(name=name[:300], description='\n'.join(x for x in lines if x))
+        third = ' \u00b7 '.join(x for x in ('\u2605 Recommended', third) if x)
+    lines = [' \u00b7 '.join(x for x in line if x) for line in (first, second)] + [third]
+    return dict(name=str(name or '')[:300], description='\n'.join(x for x in lines if x), source=source_name(row))
 
 
 def present(rows, book=None):

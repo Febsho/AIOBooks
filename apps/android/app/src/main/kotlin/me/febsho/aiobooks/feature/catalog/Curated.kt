@@ -281,9 +281,12 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean, pla
                 val lines = if (wide) 3 else 2
                 Text(info.description, color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyMedium,
                     minLines = lines, maxLines = lines, overflow = TextOverflow.Ellipsis)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // On a phone, Details sits exactly in the middle and the bookmark beside it.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (!wide) Spacer(Modifier.weight(1f))
                     GlassButton({ model.router.detail(book, source) }, prominent = true) { Text("Details") }
-                    WishlistButton(model, book, iconOnly = true)
+                    Box(if (wide) Modifier else Modifier.weight(1f)) { WishlistButton(model, book, iconOnly = true) }
                 }
             }
         }

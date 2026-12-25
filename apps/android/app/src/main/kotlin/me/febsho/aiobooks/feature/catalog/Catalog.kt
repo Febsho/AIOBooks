@@ -365,6 +365,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     var catalogReady by remember(start.id, source) { mutableStateOf(source?.startsWith("wishlist/") != true) }
     var expanded by remember { mutableStateOf(false) }
     val state = remember(start.id) { SourceState() }
+    var origin by remember(start.id) { mutableStateOf("") }
     var format by remember(start.id) { mutableStateOf("") }
     var quality by remember(start.id) { mutableStateOf("") }
     var uncertain by remember(start.id) { mutableStateOf(false) }
@@ -410,6 +411,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     LaunchedEffect(start.id, catalogReady, model.theme.language, chapter, reload, model.offline) {
         if (!catalogReady || model.offline) return@LaunchedEffect
         state.find(start, model.theme.language, chapter, model)
+        if (state.rows.none { it.origin == origin }) origin = ""
         if (state.rows.none { it.format == format }) format = ""
         if (state.rows.none { it.quality == quality }) quality = ""
     }
@@ -496,7 +498,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
         }
         if (!related.isEmpty) item("explore") { ExploreLinks(model, related) }
         if (model.offline) item("offline-sources") { Secondary("Download sources are available online.") }
-        else sourcePanel(model, book, state, format, { format = it }, quality, { quality = it }, uncertain,
+        else sourcePanel(model, book, state, origin, { origin = it }, format, { format = it }, quality, { quality = it }, uncertain,
             { uncertain = it }, chapter, { chapter = if (chapter == it) "" else it },
             rescan = { reload++ },
             more = { scope.launch { state.more(start, model.theme.language, chapter, model) } },

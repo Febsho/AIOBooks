@@ -43,7 +43,7 @@ def transliterate(term):
     for a,b in zip('äöüÄÖÜß',('ae','oe','ue','Ae','Oe','Ue','ss')):term=term.replace(a,b)
     return term
 
-def queries(title,kind,author='',localized=(),aliases=()):
+def queries(title,kind,author='',localized=(),aliases=(),preferred=False):
     """Search terms in two waves: precise ones first, broader ones only when those find nothing."""
     name=surname(author)
     full=plain(core(title))
@@ -52,9 +52,15 @@ def queries(title,kind,author='',localized=(),aliases=()):
         full=plain(VOLUME.sub(' ',core(title))) or full
         main=plain(VOLUME.sub(' ',main_title(title))) or main
     local=[plain(core(t)) for t in localized]
-    first=[main,*local[:2]]
-    if name and main:first.append(name+' '+main)
     second=[full,plain(title)]
+    if preferred and local:
+        # The reader asked for another language: its title goes first, the catalog's title waits.
+        head=plain(main_title(localized[0])) or local[0]
+        first=[head,*([name+' '+head] if name else []),*local[:2]]
+        second=[main,*second]
+    else:
+        first=[main,*local[:2]]
+        if name and main:first.append(name+' '+main)
     parts=main.split()
     if len(parts)>1 and parts[0].casefold() in ARTICLES:second.append(' '.join(parts[1:]))
     # Some posts drop the possessive word or spell it apart.

@@ -1,5 +1,6 @@
 package me.febsho.aiobooks.feature.library
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -80,21 +81,33 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
             finally { busy = false }
         }
     }
-    val columns = if (LocalBookWindow.current.wide) GridCells.Adaptive(300.dp) else GridCells.Fixed(1)
+    val context = LocalContext.current
+    val viewStore = remember { context.getSharedPreferences("series", 0) }
+    var largeCovers by remember { mutableStateOf(viewStore.getBoolean("largeCovers", false)) }
+    val columns = when {
+        largeCovers -> GridCells.Adaptive(150.dp)
+        LocalBookWindow.current.wide -> GridCells.Adaptive(300.dp)
+        else -> GridCells.Fixed(1)
+    }
     LivingCanvas {
         LazyVerticalGrid(columns, Modifier.align(Alignment.TopCenter).adaptiveWidth(DetailWidth).fillMaxSize(),
             contentPadding = merge(insets, 16), horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item("series", span = { GridItemSpan(maxLineSpan) }) {
                 DetailColumns(spacing = 10.dp, cover = { modifier ->
+                    // The page takes the colours of the series cover, like the page of a single title.
                     model.Cover(series.cover, series.title, series.author, BookKind.manga, modifier.width(170.dp),
-                        fallback = chapters.firstOrNull()?.cover.orEmpty(), chapter = chapters.firstOrNull())
+                        illuminate = true, fallback = chapters.firstOrNull()?.cover.orEmpty(), chapter = chapters.firstOrNull())
                 }) {
                     Heading(series.title)
                     if (series.author.isNotBlank()) Secondary(series.author)
                     Secondary("${chapters.size} ${if (series.custom) "titles" else "chapters"} · ${read.size} read")
                     if (!online) Secondary("Offline chapters are available on this device.")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassButton({
+                            largeCovers = !largeCovers
+                            viewStore.edit().putBoolean("largeCovers", largeCovers).apply()
+                        }) { Text(if (largeCovers) "Show as list" else "Large covers") }
                         resume?.let { next ->
                             GlassButton({ model.open(next) }, prominent = true) { Text("Continue") }
                         }
@@ -136,12 +149,22 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                     BookAction("Rate", Icons.Default.Star) { rating = chapter },
                     BookAction("Move to folder", Icons.Default.Folder, enabled = online) { foldering = chapter },
                 ) + model.downloadActions(chapter)
-                Row(Modifier.fillMaxWidth().clickable(onClick = open), verticalAlignment = Alignment.CenterVertically,
+                val title = chapter.chapter?.number?.takeIf { !series.custom }?.let { "Chapter $it" } ?: chapter.title
+                if (largeCovers) Column(Modifier.fillMaxWidth().clickable(onClick = open), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    model.Cover(chapter.cover, chapter.title, chapter.author, chapter.kind, Modifier.fillMaxWidth(),
+                        pixelLimit = 520, fallback = series.cover, chapter = chapter)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, style = Theme.bookCaption, maxLines = 2)
+                            Secondary(if (isRead) "Read" else "Unread")
+                        }
+                        GlassMenuButton(Icons.Default.MoreHoriz, "Chapter actions", actions)
+                    }
+                } else Row(Modifier.fillMaxWidth().clickable(onClick = open), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     model.Cover(chapter.cover, chapter.title, chapter.author, chapter.kind, Modifier.width(64.dp),
                         pixelLimit = 280, fallback = series.cover, chapter = chapter)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val title = chapter.chapter?.number?.takeIf { !series.custom }?.let { "Chapter $it" } ?: chapter.title
                         Text(title, style = Theme.bookCaption)
                         chapter.chapter?.label?.takeIf { it.isNotBlank() && it != title }?.let { Secondary(it) }
                         Secondary(if (isRead) "Read" else "Unread")

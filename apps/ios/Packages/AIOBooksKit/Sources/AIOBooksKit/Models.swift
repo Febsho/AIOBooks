@@ -208,6 +208,7 @@ public struct Release: Codable, Sendable, Equatable {
     public struct Display: Codable, Sendable, Equatable {
         public let name: String
         public let description: String
+        public let source: String?
     }
 
     public init(from decoder: any Decoder) throws {

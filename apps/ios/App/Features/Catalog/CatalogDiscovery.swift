@@ -377,14 +377,16 @@ private struct CatalogHero: View {
 
         VStack(alignment: .leading, spacing: 2) {
         GlassEffectContainer {
+          // On a phone, Details sits exactly in the middle and the bookmark beside it.
           HStack(spacing: 10) {
+            if !wide { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
             Button {
               model.router.detail(book, source: "discovery/hero/" + book.id)
             } label: {
               Text("Details").frame(minWidth: 136)
                 .foregroundStyle(.black)
             }.buttonStyle(.glassProminent)
-            WishlistButton(book: book)
+            WishlistButton(book: book).frame(maxWidth: wide ? nil : .infinity, alignment: .leading)
           }
         }.padding(.horizontal, wide ? 44 : 20)
         if picks.count > 1 {

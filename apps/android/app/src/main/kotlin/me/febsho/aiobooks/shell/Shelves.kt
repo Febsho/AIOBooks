@@ -66,7 +66,7 @@ internal fun AppModel.ShelfTile(row: ShelfBook, source: String, modifier: Modifi
     val versionCount = owned?.let { works.versions(it).size } ?: 0
     var versions by remember { mutableStateOf(false) }
     val versionLabel = "$versionCount versions".takeIf { versionCount > 1 }
-    val badge = listOfNotNull("Current".takeIf { row.current }, "In library".takeIf { row.ownedHint || row.catalog != null && owned != null },
+    val badge = listOfNotNull("In library".takeIf { row.ownedHint || row.catalog != null && owned != null },
         row.label?.takeIf(String::isNotBlank)).joinToString(" · ").ifBlank { null }
     val progress = item?.let { positions[it.id]?.takeUnless { it.reset == true }?.done }
     val open = {

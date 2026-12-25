@@ -171,35 +171,41 @@ async function companions(){
 }
 
 // ---- A book that opens ----
+// The cover swings open, a few pages turn, and only then the reader shows. Manga turns the other way.
 let opened=null;
+function leaves(from){
+ const {rect,image,rtl}=from,stage=node('div','bookOpen'),book=node('div','bookLeaf'+(rtl?' rtl':''));
+ const paper=node('div','bookPaper'),pages=[0,1,2,3].map(()=>node('div','bookPaper page')),front=image.cloneNode();
+ stage.setAttribute('aria-hidden','true');book.append(paper,...pages.reverse(),front);pages.reverse();stage.append(book);
+ Object.assign(book.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
+ const scale=Math.min(innerWidth*(innerWidth<700?.62:.34)/rect.width,innerHeight*.66/rect.height);
+ // The spine sits in the middle, so that both halves of the open book stay on screen.
+ const x=innerWidth/2-rect.left-rect.width/2+(rtl?-1:1)*rect.width*scale*(innerWidth<700?.18:.5),y=innerHeight/2-rect.top-rect.height/2;
+ return {stage,book,pages,front,middle:'translate('+x+'px,'+y+'px) scale('+scale+')',turned:'rotateY('+(rtl?'':'-')+'168deg)'}
+}
 function closeBook(){
  const from=opened;opened=null;
  if(!from||still())return;
- const {rect,image}=from,stage=node('div','bookOpen'),book=node('div','bookLeaf'),page=node('div','bookPaper'),front=image.cloneNode();
- stage.setAttribute('aria-hidden','true');book.append(page,front);stage.append(book);document.body.append(stage);
- Object.assign(book.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
- const scale=Math.min(innerWidth*.7/rect.width,innerHeight*.75/rect.height);
- const x=innerWidth/2-rect.left-rect.width/2,y=innerHeight/2-rect.top-rect.height/2;
- const middle='translate('+x+'px,'+y+'px) scale('+scale+')';
- front.animate([{transform:'rotateY(-165deg)'},{transform:'rotateY(0)'}],{duration:380,easing:'ease-in-out',fill:'both'});
+ const {stage,book,pages,front,middle,turned}=leaves(from);
+ document.body.append(stage);pages.forEach(p=>p.remove());
+ front.animate([{transform:turned},{transform:'rotateY(0)'}],{duration:380,easing:'ease-in-out',fill:'both'});
  book.animate([{transform:middle},{transform:'none'}],{delay:340,duration:300,easing:'cubic-bezier(.2,.7,.2,1)',fill:'both'});
  stage.animate([{opacity:1},{opacity:1,offset:.85},{opacity:0}],{duration:720,fill:'forwards'}).onfinish=()=>stage.remove();
  setTimeout(()=>stage.remove(),1100)
 }
-function openBook(cover){
+function openBook(cover,rtl){
  const rect=cover?.getBoundingClientRect?.(),image=cover?.querySelector?.('img');
  if(still()||!rect?.width||!image)return;
- opened={rect,image};
- const stage=node('div','bookOpen'),book=node('div','bookLeaf'),page=node('div','bookPaper'),front=image.cloneNode();
- stage.setAttribute('aria-hidden','true');book.append(page,front);stage.append(book);reader.append(stage);
- Object.assign(book.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
- const scale=Math.min(innerWidth*.7/rect.width,innerHeight*.75/rect.height);
- const x=innerWidth/2-rect.left-rect.width/2,y=innerHeight/2-rect.top-rect.height/2;
- const middle='translate('+x+'px,'+y+'px) scale('+scale+')';
- book.animate([{transform:'none'},{transform:middle}],{duration:300,easing:'cubic-bezier(.2,.7,.2,1)',fill:'forwards'});
- front.animate([{transform:'rotateY(0)'},{transform:'rotateY(-165deg)'}],{delay:260,duration:420,easing:'ease-in-out',fill:'forwards'});
- stage.animate([{opacity:1},{opacity:1,offset:.75},{opacity:0}],{duration:820,fill:'forwards'}).onfinish=()=>stage.remove();
- setTimeout(()=>stage.remove(),1200)
+ opened={rect,image,rtl};
+ const {stage,book,pages,front,middle,turned}=leaves(opened);
+ reader.append(stage);
+ book.animate([{transform:'none'},{transform:middle}],{duration:320,easing:'cubic-bezier(.2,.7,.2,1)',fill:'forwards'});
+ [front,...pages].forEach((leaf,n)=>leaf.animate([{transform:'rotateY(0)'},{transform:turned}],
+   {delay:340+n*170,duration:460,easing:'cubic-bezier(.45,0,.3,1)',fill:'forwards'}));
+ // Turned pages lie on top of each other in the order they arrived.
+ [front,...pages].forEach((leaf,n)=>setTimeout(()=>leaf.style.zIndex=n+1,340+n*170+230));
+ stage.animate([{opacity:1},{opacity:1,offset:.84},{opacity:0}],{duration:1750,fill:'forwards'}).onfinish=()=>stage.remove();
+ setTimeout(()=>stage.remove(),2100)
 }
 
 // ---- The mini player grows into the player ----

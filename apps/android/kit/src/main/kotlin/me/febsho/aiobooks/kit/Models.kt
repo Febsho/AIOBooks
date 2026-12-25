@@ -128,7 +128,7 @@ data class Release(
 )
 
 @Serializable
-data class ReleaseDisplay(val name: String = "", val description: String = "")
+data class ReleaseDisplay(val name: String = "", val description: String = "", val source: String = "")
 
 @Serializable
 data class Orbit(

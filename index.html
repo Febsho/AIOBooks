@@ -205,7 +205,7 @@ header{background:#0e0e11e8}
 #sources .formatted,#sources .source strong{white-space:pre-line}
 .sourceActions{display:flex;flex-wrap:wrap;gap:8px;flex:none}
 .sourceActions .btn{min-height:44px;touch-action:manipulation}
-#startStream{margin-left:auto;min-height:44px;touch-action:manipulation}
+
 @keyframes compareIn{from{opacity:0;transform:translateX(var(--from)) scale(.96)}}
 @keyframes verdictIn{from{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:no-preference){
@@ -327,7 +327,7 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 <div id="chapterChoices"></div>
 <p id="chapterCount" class="small" role="status"></p>
 </section><section id="sourceSection"><div class="top"><h2>Sources</h2><button class="btn" id="rescan">Search again</button></div>
-<div class="sourceBox"><div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">Any quality</option></select></label></div><label class="switchRow"><span>Show uncertain matches</span><input type="checkbox" role="switch" id="uncertain"></label></div><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div><button id="chapterMore" class="btn" hidden>Load more chapters</button></section></div>
+<div class="sourceBox"><div class="filters"><label class="field">Language<select id="sourceLang"><option value="de">German</option><option value="en">English</option><option value="">All</option></select></label><label class="field">Source<select id="originFilter"><option value="">All sources</option></select></label><label class="field">Format<select id="formatFilter"><option value="">All formats</option></select></label><label class="field">Quality<select id="qualityFilter"><option value="">Any quality</option></select></label></div><label class="switchRow"><span>Show uncertain matches</span><input type="checkbox" role="switch" id="uncertain"></label></div><div id="sourceStatus" class="small"></div><div id="sources" class="source-list"></div><button id="chapterMore" class="btn" hidden>Load more chapters</button></section></div>
 <section hidden id="compare" aria-labelledby="compareTitle" aria-describedby="matchNote">
  <header class="reviewTop">
   <div><div class="eyebrow">Before downloading</div><h2 id="compareTitle">Is this the right edition?</h2></div>
@@ -345,7 +345,6 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
  </div>
  <footer class="reviewActions">
   <button class="btn" data-back>Back</button>
-  <button class="btn" id="startStream" hidden>Stream ▶</button>
   <button class="btn" id="startTransfer">Start download ↓</button>
  </footer>
 </section></dialog>
@@ -1088,7 +1087,7 @@ searchTabs();
 addEventListener('mediaLogout',()=>{
  clearTimeout(typingTimer);++searchRevision;++suggestionRevision;++revision;
  lastQuery='';searchState={};$('query').value='';$('searchResults').replaceChildren();
- randomHistory.clear();playWhenReady.clear();repairs.clear();transfers.clear();previous='';jobsRevision++;$('jobs').replaceChildren()
+ randomHistory.clear();repairs.clear();transfers.clear();previous='';jobsRevision++;$('jobs').replaceChildren()
 });
 let opening=0;
 const dialog=$('detailDialog');
@@ -1185,7 +1184,7 @@ function orderTile(work,b){
  if(!work.book){const cover=text('div','','poster');displayCover(cover,book);el.append(cover,text('strong',work.title))}
  const note=[work.number!=null?'#'+work.number:'',work.label&&work.label!=='#'+work.number?work.label:''].filter(Boolean).join(' · ');
  el.querySelector('.poster').append(...(note?[text('span',note,'orderLabel')]:[]));
- if(here){el.classList.add('here');el.setAttribute('aria-current','true');el.querySelector('.poster').append(text('span','Open now','hereBadge'))}
+ if(here){el.classList.add('here');el.setAttribute('aria-current','true')}
  return el
 }
 // The reading order, more by the same author in every format, and similar titles.
@@ -1253,10 +1252,10 @@ function quality(s){return (s.match(/\b(320\s?kbps|256\s?kbps|192\s?kbps|128\s?k
 let chapterOffset=0,sourcePending=0,sourceWarnings=[];
 const trustedSource=r=>['confirmed','plausible','title','edition','library','chapter'].includes(r.match.status);
 function updateSources(){
- for(const [id,key,label] of [['formatFilter','fmt','All formats'],['qualityFilter','quality','Any quality']]){
+ for(const [id,key,label] of [['originFilter','origin','All sources'],['formatFilter','fmt','All formats'],['qualityFilter','quality','Any quality']]){
    const el=$(id),old=el.value;
    el.replaceChildren(new Option(label,''));
-   for(const v of new Set(sourceRows.map(r=>r[key]).filter(Boolean)))el.add(new Option(v,v));
+   for(const v of new Set(sourceRows.map(r=>key==='origin'?originOf(r):r[key]).filter(Boolean)))el.add(new Option(v,v));
    el.value=[...el.options].some(o=>o.value===old)?old:''
  }
  if(current.kind==='manga')rememberChapters(sourceRows);
@@ -1379,7 +1378,6 @@ async function reviewDownload(btn,r,another=false){
  const review=$('compare'),book=current,match=r.match||{},chapter=r.pages!=null;
  const start=$('startTransfer'),revision=++reviewRevision;
  $('allowOther').hidden=true;$('fallbackChoice').checked=false;
- const streamBtn=$('startStream');streamBtn.hidden=true;streamBtn.onclick=null;
  $('sourceSummary').replaceChildren();$('reviewFacts').replaceChildren();
  start.disabled=true;start.textContent='Checking release …';start.onclick=null;
  $('fieldReview').replaceChildren(text('p','Comparing release details …','small'));
@@ -1459,18 +1457,15 @@ async function reviewDownload(btn,r,another=false){
    }
    return
  }
- const begin=async stream=>{
+ const begin=async()=>{
    if(review.hidden||start.disabled||transfers.get(r.id)?.active)return;
    start.disabled=true;
-   payload.stream=stream;
    payload.allowFallback=!!canFallback&&$('fallbackChoice').checked;
    transfers.set(r.id,{active:true});paintDownload(btn);
-   if(stream)window.primeAudio?.();
    leaveReview();
    try{
      const result=await api('/download',payload);
-     if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
-     else notify('Download started.','Download started');
+     notify('Download started.','Download started');
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()
    }catch(e){
@@ -1482,29 +1477,7 @@ async function reviewDownload(btn,r,another=false){
      }
    }
  };
- start.onclick=()=>begin(false);
- streamBtn.hidden=!canFallback;streamBtn.onclick=()=>begin(true);
-}
-// One tap: a release that clearly matches starts at once, a doubtful one is shown for review first.
-async function streamNow(play,r){
- const download=play.parentElement.querySelector('.transfer');
- if(!['confirmed','plausible','title'].includes(r.match?.status))return reviewDownload(download,r);
- if(play.disabled||transfers.get(r.id)?.active)return;
- const book=current;
- play.disabled=true;play.textContent='Preparing …';
- window.primeAudio?.();
- try{
-   const payload={id:r.id,lang:$('sourceLang').value,catalogId:book.id,...(window.libraryMatch?.(book)?{another:true}:{})};
-   const checked=await api('/download/review',payload);
-   if(checked.fields.some(x=>x.verdict==='mismatch'))return reviewDownload(download,r);
-   const result=await api('/download',{...payload,reviewId:checked.reviewId,stream:true,allowFallback:true});
-   playWhenReady.add(result.jobId);transfers.set(r.id,{active:true,id:result.jobId});
-   notify('Preparing stream · it starts by itself');
-   await refreshJobs()
- }catch(e){
-   notify(e.message);
-   if(e.exists&&dialog.open&&current?.id===book.id&&$('compare').hidden)reviewDownload(download,r,true)
- }finally{play.disabled=false;play.textContent='Stream ▶'}
+ start.onclick=begin;
 }
 function bindDownload(btn,r){
  btn.type='button';
@@ -1516,7 +1489,7 @@ function bindDownload(btn,r){
 let selectedChapters='',chapterOrder=1;
 function setupChapters(book){
  selectedChapters='';
- for(const [id,label] of [['formatFilter','All formats'],['qualityFilter','Any quality']])$(id).replaceChildren(new Option(label,''));
+ for(const [id,label] of [['originFilter','All sources'],['formatFilter','All formats'],['qualityFilter','Any quality']])$(id).replaceChildren(new Option(label,''));
  clearChapterMenu();
  $('rescan').disabled=false;
  $('sources').replaceChildren();$('sourceStatus').textContent=''
@@ -1602,37 +1575,28 @@ const matchNote=r=>{
  return {chapter:['Aidoku',r.group!==r.lang?r.group:'',r.pages?r.pages+' pages':''].filter(Boolean).join(' · '),confirmed:'Author and year match',
    plausible:'Author matches · Year unverified',edition:'Check edition · '+issues,title:'Title matches · '+issues,library:'In library'}[m.status]||'Uncertain · '+issues
 };
+const originOf=r=>r.display?.source||r.source||'';
 function releaseCard(r){
  const row=text('div','','source'),info=text('div','','releaseInfo'),name=text('strong',r.display?.name||[r.title,r.label].filter(Boolean).join(' · '));
  name.title=r.title;
- info.append(name,text('div',[r.source,r.display?.description,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1048576).toFixed(1)+' MB':''].filter(Boolean).join(' · '),'small formatted'));
- const evidence=text('div',matchNote(r),'small evidence');evidence.dataset.status=r.match.status;info.append(evidence);
- if(r.match.sourceYears?.length)info.append(text('div','Source year '+r.match.sourceYears.join(', '),'small'));
+ info.append(name,text('div',r.display?.description||[r.source,languageNames[r.lang]||'',r.fmt,r.quality,r.size?(r.size/1073741824).toFixed(2)+' GB':''].filter(Boolean).join(' · '),'small formatted'));
+ if(!['confirmed','plausible','title'].includes(r.match.status)){const evidence=text('div',matchNote(r),'small evidence');evidence.dataset.status=r.match.status;info.append(evidence)}
  row.append(info);
  if(r.orbit){row.append(text('span','In BookOrbit','small'));return row}
  const btn=text('button','Download','btn primary transfer'),note=text('div','','small transferDetail'),actions=text('div','','sourceActions');
  note.setAttribute('role','status');info.append(note);btn.dataset.source=r.id;
- if(current.kind!=='manga'&&r.source?.startsWith('Usenet')){
-   const play=text('button','Stream','btn streamNow');play.append(glyph('play'));
-   play.type='button';play.onclick=()=>streamNow(play,r);actions.append(play)
- }
  actions.append(btn);row.append(actions);paintDownload(btn);bindDownload(btn,r);return row
 }
 function renderSources(){
  const box=$('sources'),all=$('uncertain').checked||!sourcePending&&!sourceRows.some(trustedSource);
- const rows=sourceRows.filter(r=>(all||trustedSource(r))&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));
+ const rows=sourceRows.filter(r=>(all||trustedSource(r))&&(!$('originFilter').value||originOf(r)===$('originFilter').value)&&(!$('formatFilter').value||r.fmt===$('formatFilter').value)&&(!$('qualityFilter').value||r.quality===$('qualityFilter').value));
  if(rows.length)box.replaceChildren(...rows.map(releaseCard));
  else message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.')
 }
-$('uncertain').onchange=renderSources;$('rescan').onclick=findSources;$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources();if(current.kind==='manga')browseChapters()};$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
-const playWhenReady=new Set(),repairs=new Set();
+$('uncertain').onchange=renderSources;$('rescan').onclick=findSources;$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources();if(current.kind==='manga')browseChapters()};$('originFilter').onchange=$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
+const repairs=new Set();
 function followStreams(jobs){
  for(const job of jobs){
-   if(playWhenReady.has(job.id)&&!job.active){
-     playWhenReady.delete(job.id);
-     if(job.committed){if(dialog.open)dialog.close();window.openLibrary?.(job.title)}
-     else if(job.status==='Error')notify(job.detail)
-   }
    if(job.repair&&job.active)repairs.add(job.id);
    else if(repairs.delete(job.id)&&job.status==='Repaired')window.reloadTitle?.(job.title)
  }

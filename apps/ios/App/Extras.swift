@@ -309,28 +309,73 @@ struct SleepRing: View {
   }
 }
 
-/// The cover swings open like the front of a book while the reader appears.
+/// The cover swings open and a few pages turn before the reader shows. Manga turns the other way.
 struct BookOpening: ViewModifier {
   let item: LibraryItem
   @Environment(\.reducedMotion) private var reduce
-  @State private var open = false
+  @State private var turned = 0
+  @State private var faded = false
   @State private var done = false
+  private static let pages = 4
 
   func body(content: Content) -> some View {
     content.overlay {
       if !done && !reduce {
-        item.artwork().frame(maxWidth: 260)
-          .rotation3DEffect(.degrees(open ? -105 : 0), axis: (x: 0, y: 1, z: 0), anchor: .leading, perspective: 0.5)
-          .opacity(open ? 0 : 1)
-          .allowsHitTesting(false).accessibilityHidden(true)
-          .task {
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            withAnimation(.easeInOut(duration: 0.55)) { open = true }
-            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            done = true
-          }
+        ZStack {
+          Color(red: 0.043, green: 0.043, blue: 0.063).ignoresSafeArea()
+          item.artwork().frame(maxWidth: 210).hidden().overlay { book }
+            .offset(x: item.kind == .manga ? -48 : 48)
+        }
+        .opacity(faded ? 0 : 1)
+        .allowsHitTesting(false).accessibilityHidden(true)
+        .task {
+          do {
+            try await Task.sleep(for: .milliseconds(280))
+            for leaf in 1...(Self.pages + 1) {
+              withAnimation(.timingCurve(0.45, 0, 0.3, 1, duration: 0.46)) { turned = leaf }
+              try await Task.sleep(for: .milliseconds(170))
+            }
+            try await Task.sleep(for: .milliseconds(340))
+            withAnimation(.easeOut(duration: 0.25)) { faded = true }
+            try await Task.sleep(for: .milliseconds(260))
+          } catch { return }
+          done = true
+        }
       }
     }
+  }
+
+  private var book: some View {
+    ZStack {
+      BookPage()
+      ForEach((1...Self.pages).reversed(), id: \.self) { number in
+        swung(BookPage(), leaf: number)
+      }
+      swung(item.artwork(), leaf: 0)
+    }
+  }
+
+  /// Leaf 0 is the cover. A leaf that has landed lies on top of the ones before it.
+  private func swung(_ view: some View, leaf: Int) -> some View {
+    let open = turned > leaf, manga = item.kind == .manga
+    return view
+      .rotation3DEffect(.degrees(open ? (manga ? 168 : -168) : 0), axis: (x: 0, y: 1, z: 0),
+                        anchor: manga ? .trailing : .leading, perspective: 0.45)
+      .zIndex(open ? Double(leaf + 10) : Double(Self.pages + 1 - leaf))
+  }
+}
+
+/// Lines of text, so that a turning page is seen as one.
+private struct BookPage: View {
+  var body: some View {
+    Canvas { context, size in
+      context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.965, green: 0.945, blue: 0.894)))
+      for line in stride(from: size.height * 0.1, to: size.height * 0.9, by: 8) {
+        context.fill(Path(CGRect(x: size.width * 0.14, y: line, width: size.width * 0.72, height: 1)),
+                     with: .color(Color(red: 0.79, green: 0.75, blue: 0.67)))
+      }
+    }
+    .clipShape(.rect(cornerRadius: 5)).shadow(color: .black.opacity(0.25), radius: 1)
   }
 }
 

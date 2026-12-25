@@ -4,7 +4,7 @@ import covers
 import chapters
 import series
 from urllib.parse import urlsplit
-import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releases,folders
+import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releases,folders,titles
 import server
 import profiles
 import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile,qbt
@@ -635,12 +635,23 @@ def search():
     localized=[]
     for code in languages.SUPPORTED.get(lang,())[:2]:
         localized.extend((target or {}).get('localizedTitles',{}).get(code,[]))
+    # Books and audiobooks are sold under a title of their own in other languages.
+    foreign=titles.localized(q,(target or {}).get('author'),lang) if kind in ('','audio','ebook') and not selected else []
+    localized=list(dict.fromkeys(foreign+localized))
     if target:
-        first,second=matching.queries(q,kind,target.get('author'),localized,target.get('aliases') or [])
+        if foreign:
+            known=dict(target.get('localizedTitles') or {})
+            code=languages.SUPPORTED[lang][1]
+            known[code]=list(dict.fromkeys(foreign+known.get(code,[])))
+            target=dict(target,localizedTitles=known)
+        first,second=matching.queries(q,kind,target.get('author'),localized,target.get('aliases') or [],bool(localized))
     else:
         typed=matching.transliterate(matching.plain(q)) or q
         parts=typed.split()
         first=[typed]
+        if foreign:
+            first.insert(0,matching.transliterate(matching.plain(matching.main_title(foreign[0]))))
+            first=list(dict.fromkeys(first))
         second=[' '.join(parts[1:])] if len(parts)>1 and parts[0].casefold() in matching.ARTICLES else []
     if selected:
         # Bound external requests on large ranges and filter the full series results locally.
@@ -648,7 +659,10 @@ def search():
         first=[series+' c'+n.zfill(3) for n in selected[:3]]+[series]
         if len(selected)==1:first.insert(0,series+' Chapter '+selected[0])
         second=[]
-    title_words={w.casefold() for t in [q,*(target or {}).get('aliases',[])] for w in matching.plain(t).split()}
+    title_words={w.casefold() for t in [q,*(target or {}).get('aliases',[]),*localized] for w in matching.plain(t).split()}
+    def torrent_terms(term):
+        # A German title finds German posts by itself. Only a shared title needs the language tag.
+        return [term,term+' German'] if lang=='de' and not foreign and term==first[0] else [term]
     def sources(term,broad,libraries):
         """(name, key, work) for every source that can answer this term."""
         jobs=[]
@@ -669,15 +683,13 @@ def search():
             # Private torrent trackers are profile-scoped through each user's Prowlarr connection.
             for src in own:
                 if src.get('type')=='prowlarr':
-                    torrent_terms=[term]+([term+' GER',term+' Deutsch'] if lang=='de' else [])
-                    for torrent_term in torrent_terms:
+                    for torrent_term in torrent_terms(term):
                         add('Torrent · '+src['name'],('own-torrent',request.profile,src['id'],k,broad,torrent_term.casefold()),
                             lambda q=torrent_term,k=k,src=src:connections.direct(src,q,k,broad,'torrent'))
             if (os.getenv('NEWZNAB_URL') and os.getenv('NEWZNAB_API_KEY')
                     and not any(s['url']==os.environ['NEWZNAB_URL'].rstrip('/') for s in own)):
                 host_indexer=dict(type='prowlarr',name='Host Prowlarr',url=os.environ['NEWZNAB_URL'].rstrip('/'),key=os.environ['NEWZNAB_API_KEY'],shared=True)
-                torrent_terms=[term]+([term+' GER',term+' Deutsch'] if lang=='de' else [])
-                for torrent_term in torrent_terms:
+                for torrent_term in torrent_terms(term):
                     add('Host torrents',('host-torrent',request.profile,k,broad,torrent_term.casefold()),
                         lambda q=torrent_term,k=k:connections.direct(host_indexer,q,k,broad,'torrent'))
         return jobs
@@ -725,11 +737,16 @@ def search():
     def good(rows):
         if not target:return len(rows)>=3
         return any(x['match']['status']!='possible' for x in rows)
-    ask(first,bool(target),True,22)
+    # One spelling at a time, so that indexers are only asked again when nothing convincing came back.
+    ask(first[:1],bool(target),True,22)
     found=judge()
+    for term in first[1:]:
+        if good(found) or time.monotonic()>=deadline:break
+        ask([term],bool(target),True,12)
+        found=judge()
     if not good(found):
-        # Nothing convincing yet: broader spellings, and the parent categories some indexers file under.
-        ask(second[:2]+first[:1],True,False,15)
+        # Broader spellings, and the parent categories some indexers file under.
+        ask(second[:2] or first[:1],True,False,15)
         found=judge()
     for future,name in lookups.items():
         try:books.extend(future.result(timeout=max(1,deadline-time.monotonic())))
@@ -890,54 +907,6 @@ def repair(directory):
         j=jobs[key]=dict(id=key,user=profiles.key(),active=True,repair=True,title=title,kind='audio',progress=None,detail='Parts are missing on Usenet',status='Queued')
         worker.submit(repair_run,directory,j)
 streaming.on_broken=repair
-
-def stream_run(x,b,j,alternatives=()):
-    """Add a title to the library without downloading its files."""
-    try:
-        def check():
-            if j.get('cancel'):raise p.Cancelled('Canceled')
-        check()
-        j.update(status='Preparing stream',detail='Fetching NZB')
-        def update(percent,detail):
-            check()
-            j.update(progress=percent,detail=detail)
-        update.check=check
-        found,nzbs=stream_sources(x,list(alternatives),update)
-        if b and len(found['files'])==1:
-            found['files'][0]['name']=j['title']+Path(found['files'][0]['name']).suffix.lower()
-        update(95,'Adding to library')
-        root=download_root()
-        root.mkdir(exist_ok=True)
-        if root.is_symlink():raise RuntimeError('Invalid library location.')
-        dest=root/j['title']
-        if dest.exists():raise RuntimeError('Already exists')
-        stage=root/('.import-'+secrets.token_hex(8))
-        try:
-            stage.mkdir()
-            (stage/streaming.MANIFEST).write_text(json.dumps(found))
-            for n,data in enumerate(nzbs[:streaming.BACKUPS]):(stage/(streaming.BACKUP%n)).write_bytes(data)
-            if b or x['requested']:
-                (stage/'metadata.json').write_text(json.dumps(import_metadata(b,x.get('chapterLang') or x['requested']),ensure_ascii=False))
-            if b:add_cover(b,stage)
-            if j.get('user'):profiles.set_owners(stage,[j['user']])
-            with gate:
-                check()
-                if dest.exists():raise RuntimeError('Already exists')
-                stage.rename(dest)
-                j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
-        finally:shutil.rmtree(stage,ignore_errors=True)
-        j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was downloaded')
-        pool.submit(contextvars.copy_context().run,library_tools.enrich,dest,x.get('chapterLang') or x['requested'])
-        threading.Thread(target=contextvars.copy_context().run,args=(warm,dest),daemon=True).start()
-    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Stopped')
-    except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
-    except Exception as e:
-        print('stream',type(e).__name__,flush=True)
-        j.update(status='Error',progress=0,detail='Streaming setup failed during: '+j.get('detail','start'))
-    finally:
-        with gate:
-            j['active']=False
-            persist()
 
 def run(x,b,j,alternatives=()):
     try:
@@ -1334,21 +1303,17 @@ def download():
         ticket=u.get('reviews',{}).pop(review_id,None) if isinstance(review_id,str) else None
         if not ticket or ticket[0]<time.monotonic() or ticket[1]!=binding:
             return jsonify(error='Review this release again before downloading.'),409
-    stream=request.json.get('stream') is True
-    if stream and (not x['source'].startswith('Usenet') or x['kind']=='manga'):return jsonify(error='This source cannot be streamed.'),400
-    if stream and request.path=='/download' and not streaming.servers():
-        return jsonify(error='Streaming needs your Usenet password once: open Connections, edit the download server, enter the password and save.'),400
     if not another and b and owns(x['kind'],b):
         return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
     dest=download_root()/title if title else None
     if not title:return jsonify(error='This release has no title.'),409
     if dest.exists():return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
-    if not stream and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
+    if shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
     with gate:
         if another:title=free_version(title,True)
         if any(v['title']==title and v.get('active') and v.get('user','')==profiles.key() for v in jobs.values()):return jsonify(error='Already started. Try again when it is done.'),409
         key=secrets.token_hex(16)
-        j=dict(id=key,user=profiles.key(),active=True,title=title,kind=x['kind'],stream=stream,progress=None,detail='Waiting for download',status='Queued')
+        j=dict(id=key,user=profiles.key(),active=True,title=title,kind=x['kind'],stream=False,progress=None,detail='Waiting for download',status='Queued')
         jobs[key]=j
         alternatives=[]
         if request.json.get('allowFallback') is True and x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):
@@ -1364,7 +1329,7 @@ def download():
                     and (not years or not other or bool(years & other))):
                     alternatives.append(candidate);seen.add(key)
                     if len(alternatives)==2:break
-        (torrent_worker if x.get('_torrentUrl') else worker).submit(stream_run if stream else run,x,b,j,alternatives)
+        (torrent_worker if x.get('_torrentUrl') else worker).submit(run,x,b,j,alternatives)
     return jsonify(ok=True,jobId=j['id'])
 @app.post('/jobs')
 def status():

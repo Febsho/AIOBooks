@@ -96,7 +96,7 @@ extension AppModel {
   }
 
   var recentlyAdded: [LibraryItem] {
-    titles.sorted { $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt > $1.addedAt }
+    grouped(titles.sorted { $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt > $1.addedAt })
   }
 
   var continuing: [LibraryItem] {
@@ -141,7 +141,7 @@ extension AppModel {
     case .continuing: return continuing.map { TitleEntry($0) }
     case .upNext: return upNext.map { TitleEntry($0) }
     case .downloads: return downloadedTitles.map { TitleEntry($0) }
-    case .author(let name): return titles(by: name).map { TitleEntry($0) }
+    case .author(let name): return grouped(titles(by: name)).map { TitleEntry($0) }
     case .collection(let id):
       guard let collection = settings.values.collections.first(where: { $0.id == id }) else { return [] }
       return items(in: collection).map { TitleEntry($0) }
@@ -182,15 +182,17 @@ struct EntryTile: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      if let book = entry.book, !entry.current {
-        CatalogTile(book: book, source: source, rank: rank, shortTitle: true, showsOwnership: true, portrait: portrait)
-      } else if let item = entry.item, !entry.current {
-        LibraryTile(item: item, source: source, state: state)
-      } else {
-        Button { model.router.search(entry.title) } label: { named }
-          .buttonStyle(.plain).allowsHitTesting(!entry.current)
-          .accessibilityHint(entry.current ? "" : "Searches the catalog")
-      }
+      // The title of this page looks like its neighbours; it only does not open itself again.
+      Group {
+        if let book = entry.book {
+          CatalogTile(book: book, source: source, rank: rank, shortTitle: true, showsOwnership: true, portrait: portrait)
+        } else if let item = entry.item {
+          LibraryTile(item: item, source: source, state: state)
+        } else {
+          Button { model.router.search(entry.title) } label: { named }
+            .buttonStyle(.plain).accessibilityHint("Searches the catalog")
+        }
+      }.allowsHitTesting(!entry.current)
       if !caption.isEmpty { Text(caption).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(2) }
     }
   }
@@ -216,18 +218,9 @@ struct EntryTile: View {
           }
         }
       }
-      .overlay {
-        if entry.current { RoundedRectangle(cornerRadius: 10).strokeBorder(accent, lineWidth: 3) }
-      }
       Text(entry.title).font(.bookCaption).lineLimit(2, reservesSpace: true)
-      if entry.current {
-        Label("This title", systemImage: "location.fill").font(.caption.weight(.semibold)).foregroundStyle(accent)
-        // As tall as the tiles with a rating.
-        if entry.book != nil { Text(" ").font(.caption).accessibilityHidden(true) }
-      } else {
-        Text(entry.author.isEmpty ? "Search catalog" : entry.author)
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-      }
+      Text(entry.author.isEmpty ? "Search catalog" : entry.author)
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
     }
     .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     .accessibilityElement(children: .combine)

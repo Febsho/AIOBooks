@@ -15,6 +15,16 @@ extension AppModel {
     }
   }
 
+  /// Manga chapters stand as their series, once, wherever single titles are listed.
+  func grouped(_ items: [LibraryItem]) -> [LibraryItem] {
+    var seen = Set<String>()
+    return items.compactMap { item in
+      let folder = chapterFolders[item.id].flatMap { id in mangaSeries.first { $0.id == id } }
+      let shown = folder.map { $0.tile(added: item.added) } ?? item
+      return seen.insert(shown.id).inserted ? shown : nil
+    }
+  }
+
   func continuation(in folder: MangaSeries, chapters: [LibraryItem]) -> LibraryItem? {
     guard let id = folder.continuation(positions: positions, available: Set(chapters.map(\.id))) else { return nil }
     return chapters.first { $0.id == id }
@@ -32,6 +42,7 @@ struct MangaSeriesView: View {
   @State private var confirmDelete = false
   @State private var deleting = false
   @State private var actions = LibraryActionState()
+  @AppStorage("aio.seriesLargeCovers") private var largeCovers = false
 
   var body: some View {
     if let folder = model.mangaSeries.first(where: { $0.id == id }) {
@@ -46,12 +57,19 @@ struct MangaSeriesView: View {
           header(folder, chapters: available, wide: wide)
             .frame(width: wide ? 225 : nil)
           VStack(alignment: .leading, spacing: 16) {
-            Text(folder.isOwnFolder ? "Titles" : "Chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
+            HStack {
+              Text(folder.isOwnFolder ? "Titles" : "Chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
+              Spacer()
+              Button(largeCovers ? "Show as list" : "Show large covers",
+                     systemImage: largeCovers ? "list.bullet" : "square.grid.2x2") { largeCovers.toggle() }
+                .labelStyle(.iconOnly).buttonStyle(.glass)
+            }
             if available.isEmpty { Text("No chapters downloaded to this device.").foregroundStyle(.secondary) }
-            LazyVGrid(columns: wide ? [GridItem(.adaptive(minimum: 210, maximum: 310), alignment: .leading)]
+            LazyVGrid(columns: largeCovers ? [GridItem(.adaptive(minimum: wide ? 170 : 150), alignment: .top)]
+                      : wide ? [GridItem(.adaptive(minimum: 210, maximum: 310), alignment: .leading)]
                       : [GridItem(.flexible(), alignment: .leading)], spacing: 16) {
               ForEach(available) { chapter in
-                LibraryTile(item: chapter, source: "series/" + chapter.id, list: true)
+                LibraryTile(item: chapter, source: "series/" + chapter.id, list: !largeCovers)
                   .contextMenu { chapterMenu(chapter) }
               }
             }
@@ -66,6 +84,8 @@ struct MangaSeriesView: View {
           }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(16).frame(maxWidth: 1120).frame(maxWidth: .infinity)
       }
+      // The page takes the colours of the series cover, like the page of a single title.
+      .livingCanvas()
       .navigationTitle(folder.title).navigationBarTitleDisplayMode(.inline)
       .navigationSubtitle(model.offline ? "Offline" : "")
       .refreshable { await model.refreshLibrary(); await loadGaps() }
@@ -117,7 +137,7 @@ struct MangaSeriesView: View {
 
   private func header(_ folder: MangaSeries, chapters: [LibraryItem], wide: Bool) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      folder.tile().artwork().frame(width: wide ? 190 : 130)
+      folder.tile().artwork("series/header/" + folder.id, illuminate: true).frame(width: wide ? 190 : 130)
       Text(folder.title).font(.bookHeading).accessibilityAddTraits(.isHeader)
       if !folder.author.isEmpty { Text(folder.author).foregroundStyle(.secondary) }
       let read = chapters.filter { MangaSeries.isRead(model.positions[$0.id]) }.count

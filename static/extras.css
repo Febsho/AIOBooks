@@ -16,11 +16,16 @@
 .togetherLine{position:relative;height:24px;margin:2px 24px}
 .togetherDot{position:absolute;translate:-50% 0;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#171319;
  font:700 11px/22px system-ui;text-align:center;transition:left .6s}
-.bookOpen{position:fixed;inset:0;z-index:50;pointer-events:none;perspective:1600px}
+.bookOpen{position:fixed;inset:0;z-index:50;pointer-events:none;perspective:1800px;background:#0b0b10}
 .bookLeaf{position:absolute;transform-style:preserve-3d}
-.bookLeaf>*{position:absolute;inset:0;width:100%;height:100%;border-radius:4px 10px 10px 4px}
-.bookLeaf img{object-fit:cover;transform-origin:left center;box-shadow:0 20px 60px #0008}
-.bookPaper{background:linear-gradient(90deg,#d8cfbd,#f6f1e4 12%)}
+.bookLeaf>*{position:absolute;inset:0;width:100%;height:100%;border-radius:2px 6px 6px 2px;transform-origin:left center}
+.bookLeaf img{object-fit:cover;box-shadow:0 20px 60px #0008;z-index:6}
+.bookLeaf .page{z-index:var(--z,1)}
+.bookLeaf .page:nth-child(5){z-index:5}.bookLeaf .page:nth-child(4){z-index:4}.bookLeaf .page:nth-child(3){z-index:3}.bookLeaf .page:nth-child(2){z-index:2}
+/* Lines of text, so that a turning page is seen as one. */
+.bookPaper{background:linear-gradient(90deg,#f6f1e4 0 14%,#0000 14% 86%,#f6f1e4 86%),repeating-linear-gradient(#f6f1e4 0 5px,#c9bfaa 5px 6px);box-shadow:inset 8px 0 10px -8px #0006,0 0 2px #0005}
+.bookLeaf.rtl>*{transform-origin:right center;border-radius:6px 2px 2px 6px}
+.bookLeaf.rtl .bookPaper{box-shadow:inset -8px 0 10px -8px #0006,0 0 2px #0005}
 .soundWave{display:flex;align-items:center;justify-content:center;gap:3px;height:28px;flex:none}
 .soundWave i{width:3px;height:calc(28px*var(--high));border-radius:3px;background:currentColor;opacity:.45;transform:scaleY(.15);transition:transform .3s}
 #toggleAudio.sleeping{position:relative}

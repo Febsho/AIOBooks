@@ -185,7 +185,7 @@ struct Shell: View {
     .miniPlayer(enabled: model.playback.accessory != nil)
     .environment(\.effectsPaused, router.media != nil || model.failure != nil)
     .sheet(item: presentation(audio: true), onDismiss: openPendingMedia) { media in
-      AudioPlayerView(item: media.item, initialBookmark: media.bookmark).bookZoom(media.source, in: zoom, reduce: reduce)
+      AudioPlayerView(item: media.item, initialBookmark: media.bookmark)
         .presentationSizing(AdaptiveSheetSizing(wide: layout.isWide))
         .presentationDragIndicator(.visible)
         .presentationBackground(.clear)

@@ -303,6 +303,7 @@ struct CatalogSourcePanel: View {
   @Environment(Theme.self) private var theme
   @Environment(\.reducedMotion) private var reduce
   @State private var state = CatalogSourceState()
+  @State private var origin = ""
   @State private var format = ""
   @State private var quality = ""
   @State private var showUncertain = false
@@ -314,6 +315,7 @@ struct CatalogSourcePanel: View {
 
   private var formats: [String] { options(\.format) }
   private var qualities: [String] { options(\.quality) }
+  private var origins: [String] { options(\.origin) }
   private var owned: Bool { model.ownedBook(book)?.kind == book.kind }
   private var trusted: Int { state.rows.count(where: \.trusted) }
 
@@ -356,6 +358,7 @@ struct CatalogSourcePanel: View {
       if book.kind == .manga { await state.browse(book: book, language: theme.language, model: model) }
     }
     .onChange(of: formats) { reconcileFilters(final: !state.searching) }
+    .onChange(of: origins) { reconcileFilters(final: !state.searching) }
     .onChange(of: qualities) { reconcileFilters(final: !state.searching) }
     .onChange(of: returnFocus) { _, origin in
       guard let origin else {
@@ -394,6 +397,13 @@ struct CatalogSourcePanel: View {
 
   @ViewBuilder private var filterMenus: some View {
     filterField("Language") { CatalogLanguagePicker(title: "Language") }
+    filterField("Source") {
+      Picker("Source", selection: $origin) {
+        Text("All sources").tag("")
+        if !origin.isEmpty, !origins.contains(origin) { Text(origin).tag(origin) }
+        ForEach(origins, id: \.self) { Text($0).tag($0) }
+      }
+    }
     filterField("Format") {
       Picker("Format", selection: $format) {
         Text("All formats").tag("")
@@ -420,7 +430,7 @@ struct CatalogSourcePanel: View {
   @ViewBuilder private var releaseList: some View {
     let all = showUncertain || (!state.busy && trusted == 0)
     let rows = state.rows.filter {
-      (all || $0.trusted) && (format.isEmpty || $0.format == format) && (quality.isEmpty || $0.quality == quality)
+      (all || $0.trusted) && (origin.isEmpty || $0.origin == origin) && (format.isEmpty || $0.format == format) && (quality.isEmpty || $0.quality == quality)
     }
     if rows.isEmpty {
       if state.busy {
@@ -442,11 +452,14 @@ struct CatalogSourcePanel: View {
       Text(row.displayTitle).font(.headline)
       if let description = row.release?.display?.description {
         Text(description).font(.caption).foregroundStyle(.secondary)
+        if !["confirmed", "plausible", "title", "chapter"].contains(row.status) {
+          Text(row.evidence).font(.caption.weight(.medium))
+        }
       } else {
         Text(row.summary).font(.caption).foregroundStyle(.secondary)
         Text(row.evidence).font(.caption.weight(.medium))
       }
-      if let years = row.match?.sourceYears, !years.isEmpty {
+      if row.release?.display?.description == nil, let years = row.match?.sourceYears, !years.isEmpty {
         Text("Source year " + years.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
       }
       if let release = row.release {
@@ -488,6 +501,7 @@ struct CatalogSourcePanel: View {
     guard final, !Task.isCancelled else { return }
     if !formats.contains(format) { format = "" }
     if !qualities.contains(quality) { quality = "" }
+    if !origins.contains(origin) { origin = "" }
   }
 }
 

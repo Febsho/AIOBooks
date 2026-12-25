@@ -26,6 +26,8 @@ struct CatalogReleaseRow: Identifiable {
     release?.display?.name ?? [title, release?.label ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
   }
   var source: String { release?.source ?? orbit?.source ?? "" }
+  /// Where the post comes from, as the filter and the card name it.
+  var origin: String { release?.display?.source ?? source }
   var language: String? { release?.lang ?? orbit?.lang }
   var number: String? { release?.chapterNumber ?? orbit?.chapterNumber }
   var size: Int64 { release?.size ?? orbit?.size ?? 0 }
@@ -59,7 +61,7 @@ struct CatalogReleaseRow: Identifiable {
 
   var summary: String {
     [source, CatalogLanguages.name(language) ?? "", format, quality,
-     size > 0 ? String(format: "%.1f MB", Double(size) / 1_048_576) : ""]
+     size > 0 ? String(format: "%.2f GB", Double(size) / 1_073_741_824) : ""]
       .filter { !$0.isEmpty }.joined(separator: " · ")
   }
 

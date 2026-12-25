@@ -1,4 +1,5 @@
 """Public catalog metadata. Download sources are resolved separately by AIOBooks."""
+import functools
 import json, copy
 from typing import Any
 from pathlib import Path
@@ -18,7 +19,9 @@ _fetching: dict[tuple, Future[Any]]={}
 _lock=threading.Lock()
 _apple_lock=threading.BoundedSemaphore(3)
 _regions_pool=ThreadPoolExecutor(4)
-_detail_pool=ThreadPoolExecutor(4)
+# Details wait on the network only, and hovering a shelf asks for many at once.
+_detail_pool=ThreadPoolExecutor(16)
+_parts_pool=ThreadPoolExecutor(24)
 _detail_futures={}
 _pool=ThreadPoolExecutor(6)
 _fields='key,title,author_name,cover_i,cover_edition_key,isbn,first_publish_year,subject,language,ratings_average,ratings_count'
@@ -500,6 +503,51 @@ def shelves(kind,lang,wait=True):
     rows=_ranked_shelves(kind,lang,wait)
     return daily_popular(rows,kind) if rows else rows
 
+# The books everybody knows. Charts only show what sells this week.
+_CLASSICS=(('Dune','Frank Herbert'),('The Hobbit','Tolkien'),('The Fellowship of the Ring','Tolkien'),
+    ('The Two Towers','Tolkien'),('The Return of the King','Tolkien'),('A Game of Thrones','George R. R. Martin'),
+    ('A Clash of Kings','George R. R. Martin'),("Harry Potter and the Sorcerer's Stone",'Rowling'),
+    ('The Name of the Wind','Rothfuss'),('The Way of Kings','Sanderson'),('Mistborn','Sanderson'),
+    ('The Eye of the World','Robert Jordan'),('The Last Wish','Sapkowski'),("The Hitchhiker's Guide to the Galaxy",'Douglas Adams'),
+    ('Nineteen Eighty-Four','Orwell'),('Pride and Prejudice','Jane Austen'),('It','Stephen King'),
+    ('Project Hail Mary','Andy Weir'),('The Hunger Games','Suzanne Collins'),('Foundation','Asimov'))
+_classics={}
+
+def _classic(kind,title,author):
+    wanted=set(matching.words(title));surname=matching.words(matching.surname(author))
+    if kind=='audio':rows=apple(title+' '+author,country='US')
+    else:rows=[ol_doc(d,kind) for d in get('https://openlibrary.org/search.json',dict(title=title,author=author,limit=3,fields=_fields)).get('docs',[])]
+    hits=[b for b in rows if b.get('cover') and wanted<=set(matching.words(b['title']))
+          and set(surname)&set(matching.words(b.get('author')))
+          and not re.search(r'\b(summary|analysis|study guide|companion|abridged)\b',b['title'],re.I)]
+    # The plain title before box sets and dramatisations.
+    head=matching.words(title)
+    return min(hits,key=lambda b:(matching.words(b['title'])[:len(head)]!=head,len(b['title'])),default=None)
+
+def _load_classics(kind,path):
+    def one(pair):
+        try:return _classic(kind,*pair)
+        except Exception:return None
+    rows=[b for b in _pool.map(one,_CLASSICS) if b]
+    if len(rows)<5:raise RuntimeError('Classics unavailable')
+    try:path.write_text(json.dumps(rows))
+    except OSError:pass
+    with _lock:_classics[kind]=(time.time()+7*86400,rows)
+
+def classics(kind):
+    """The shelf from the last load; a stale or missing one is fetched in the background."""
+    if kind not in ('audio','ebook'):return []
+    path=_directory/f'classics-v1-{kind}.json'
+    with _lock:
+        if kind not in _classics:
+            try:_classics[kind]=(path.stat().st_mtime+7*86400,json.loads(path.read_text()))
+            except (OSError,ValueError):_classics[kind]=(0,[])
+        until,rows=_classics[kind]
+        future,started=_pending.get('classics-'+kind,(None,0))
+        if until<time.time() and (future is None or future.done() and time.monotonic()-started>300):
+            _pending['classics-'+kind]=(_refresh.submit(_load_classics,kind,path),time.monotonic())
+    return rows
+
 def _ranked_shelves(kind,lang,wait=True):
     if kind=='manga':
         rows=_base_shelves(kind,lang,wait)
@@ -524,7 +572,8 @@ def _ranked_shelves(kind,lang,wait=True):
     if top and kind=='audio':
         ranked={b['id']:b for _,books in top for b in books}
         groups=[(name,[ranked.get(b['id'],b) for b in rows]) for name,rows in groups]
-    return top+groups
+    known=classics(kind)
+    return ([('Everyone Knows These',copy.deepcopy(known))] if known else [])+top+groups
 
 def _base_shelves(kind,lang,wait=True):
     path=_directory/('daily-v7-comic.json' if kind=='comic' else f'daily-v6-{kind}.json')
@@ -581,9 +630,20 @@ def _shelves(kind,lang):
     month,annual=charts(kind+'-global-v1','global',trend)
     return [('Trending',trend),('Top 10 · This Month',month),('Top 10 · This Year',annual),('Popular titles',popular[:60]),(f'Popular · New in {year}',recent[:60])]
 
+@functools.lru_cache(maxsize=1024)
+def _audio_description(ident):
+    # Asked directly: the shared Apple queue can be busy rebuilding the catalog for a long time.
+    r=requests.get('https://itunes.apple.com/lookup',params=dict(id=ident),timeout=6,headers={'User-Agent':'AIOBooks/1.0'})
+    r.raise_for_status()
+    rows=r.json().get('results') or []
+    return html.unescape(re.sub('<[^>]+>',' ',(rows[0].get('description') or '') if rows else ''))[:6000]
+
 def detail(b):
+    if b['kind']=='audio' and not b.get('description') and re.fullmatch(r'apple:[0-9]+',b['id']):
+        try:return dict(b,description=_audio_description(b['id'][6:]))
+        except (requests.RequestException,ValueError,AttributeError):return b
     if b['kind'] in ('audio','manga'):return b
-    key=(b['id'],b['kind'],b.get('title',''),int(time.time()//1800))
+    key=(b['id'],b['kind'],b.get('title',''),int(time.time()//86400))
     with _lock:
         if len(_detail_futures)>1200:_detail_futures.clear()
         future=_detail_futures.get(key)
@@ -599,8 +659,8 @@ def detail(b):
 def _detail(b):
     if b['kind']=='audio' or not re.fullmatch(r'/works/OL[0-9]+W',b['id']):return b
     out=dict(b)
-    work=_regions_pool.submit(get,'https://openlibrary.org'+b['id']+'.json')
-    editions_future=_regions_pool.submit(get,'https://openlibrary.org'+b['id']+'/editions.json',dict(limit=30))
+    work=_parts_pool.submit(get,'https://openlibrary.org'+b['id']+'.json')
+    editions_future=_parts_pool.submit(get,'https://openlibrary.org'+b['id']+'/editions.json',dict(limit=30))
     try:
         d=work.result()
         if not out.get('author'):
@@ -609,7 +669,7 @@ def _detail(b):
                 if not re.fullmatch(r'/authors/OL[0-9]+A',key or ''):return ''
                 try:return get('https://openlibrary.org'+key+'.json').get('name') or ''
                 except requests.RequestException:return ''
-            names=list(_regions_pool.map(resolve,keys[:3]))
+            names=list(_parts_pool.map(resolve,keys[:3]))
             if any(names):out['author']=', '.join(dict.fromkeys(filter(None,names)))
         desc=d.get('description') or ''
         if isinstance(desc,dict):desc=desc.get('value','')

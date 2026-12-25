@@ -84,6 +84,8 @@ data class ReleaseRow(val release: Release?, val orbit: Orbit?, val isChapter: B
     val displayTitle get() = release?.display?.name?.takeIf { it.isNotEmpty() }
         ?: listOf(title, release?.label.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
     val source get() = release?.source ?: orbit?.source.orEmpty()
+    /** Where the post comes from, as the filter and the card name it. */
+    val origin get() = release?.display?.source?.takeIf { it.isNotEmpty() } ?: source
     val language get() = release?.lang ?: orbit?.lang
     val number get() = release?.chapterNumber ?: orbit?.chapterNumber
     val size get() = release?.size ?: orbit?.size ?: 0L
@@ -112,7 +114,7 @@ data class ReleaseRow(val release: Release?, val orbit: Orbit?, val isChapter: B
     }
 
     val summary get() = listOf(source, languageName(language).orEmpty(), format, quality,
-        if (size > 0) String.format(Locale.US, "%.1f MB", size / 1_048_576.0) else "")
+        if (size > 0) String.format(Locale.US, "%.2f GB", size / 1_073_741_824.0) else "")
         .filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
@@ -348,6 +350,7 @@ private fun Modifier.card() = fillMaxWidth().clip(cardShape).background(Color.Wh
 /** Chapter grid (manga) followed by the filtered release list. */
 fun LazyListScope.sourcePanel(
     model: AppModel, book: Book, state: SourceState,
+    origin: String, setOrigin: (String) -> Unit,
     format: String, setFormat: (String) -> Unit,
     quality: String, setQuality: (String) -> Unit,
     uncertain: Boolean, setUncertain: (Boolean) -> Unit,
@@ -374,6 +377,8 @@ fun LazyListScope.sourcePanel(
             .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 MenuPicker("Language", model.theme.language, catalogLanguages) { model.theme.language = it }
+                val origins = state.rows.map { it.origin }.filter { it.isNotEmpty() }.distinct()
+                MenuPicker("Source", origin, listOf("" to "All sources") + origins.map { it to it }, select = setOrigin)
                 MenuPicker("Format", format, listOf("" to "All formats") + formats.map { it to it }, select = setFormat)
                 MenuPicker("Quality", quality, listOf("" to "All quality levels") + qualities.map { it to it }, select = setQuality)
             }
@@ -390,7 +395,7 @@ fun LazyListScope.sourcePanel(
     }
     val all = uncertain || (!state.busy && trusted == 0)
     val rows = state.rows.filter {
-        (all || it.trusted) && (format.isEmpty() || it.format == format) && (quality.isEmpty() || it.quality == quality)
+        (all || it.trusted) && (origin.isEmpty() || it.origin == origin) && (format.isEmpty() || it.format == format) && (quality.isEmpty() || it.quality == quality)
     }
     if (rows.isEmpty()) item("sources-empty") {
         if (state.busy) LoadingView("Searching connected sources …")
@@ -408,12 +413,15 @@ private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -
     Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(row.displayTitle, fontWeight = FontWeight.SemiBold)
         val description = row.release?.display?.description.orEmpty()
-        if (description.isNotEmpty()) Text(description, style = Theme.caption, color = Theme.secondary)
-        else {
+        if (description.isNotEmpty()) {
+            Text(description, style = Theme.caption, color = Theme.secondary)
+            if (row.status !in listOf("confirmed", "plausible", "title", "chapter"))
+                Text(row.evidence, style = Theme.caption, fontWeight = FontWeight.Medium)
+        } else {
             Text(row.summary, style = Theme.caption, color = Theme.secondary)
             Text(row.evidence, style = Theme.caption, fontWeight = FontWeight.Medium)
         }
-        row.match?.sourceYears?.takeIf { it.isNotEmpty() }?.let {
+        row.match?.sourceYears?.takeIf { description.isEmpty() && it.isNotEmpty() }?.let {
             Text("Source year " + it.joinToString(", "), style = Theme.caption, color = Theme.secondary)
         }
         val release = row.release

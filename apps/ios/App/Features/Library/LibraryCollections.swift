@@ -83,8 +83,8 @@ extension AppModel {
   func items(in collection: BookCollection) -> [LibraryItem] {
     let byID = Dictionary(library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var seen = Set<String>()
-    return (collection.items.compactMap { byID[$0] }.map(current) + (collection.rule.map(matches) ?? []))
-      .filter { seen.insert($0.id).inserted }
+    return grouped((collection.items.compactMap { byID[$0] }.map(current) + (collection.rule.map(matches) ?? []))
+      .filter { seen.insert($0.id).inserted })
   }
 }
 

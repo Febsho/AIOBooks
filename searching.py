@@ -9,7 +9,7 @@ import profiles
 _pool = profiles.Pool(32)
 _lock = threading.Lock()
 _tasks = {}
-KEEP = 600
+KEEP = 1800
 LIMIT = 500
 
 
