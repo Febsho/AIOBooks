@@ -312,6 +312,8 @@ document.addEventListener('savedBooksChanged',()=>{
 function chapterRead(item){
  return (saved(item).done||0)>=1
 }
+// Collections list a series once too; lists.js runs outside this closure.
+window.groupChapters=groupChapters;
 function groupChapters(items){
  const groups=new Map(),output=[];
  for(const item of items){

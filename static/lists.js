@@ -92,7 +92,7 @@ const smartCollections=(()=>{
  const library=()=>window.libraryItems?.()||[];
  function titles(collection){
    const manual=new Set(collection.items||[]);
-   return groupChapters(titleVersions.single(library().filter(item=>manual.has(item.id)||collection.rule&&matches(collection.rule,item))))
+   return window.groupChapters(titleVersions.single(library().filter(item=>manual.has(item.id)||collection.rule&&matches(collection.rule,item))))
  }
  const icons={
    bolt:'M13 2 4 14h7l-1 8 9-12h-7z',shield:'M12 3 4 6v6c0 5 4 8 8 9 4-1 8-4 8-9V6z',star:'m12 3 2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3.1 1.2-6.2L3 9.6l6.3-.8z',
