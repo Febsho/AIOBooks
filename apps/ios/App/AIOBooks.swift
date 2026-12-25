@@ -295,7 +295,7 @@ struct Shell: View {
             case .serverUsers: ServerUsersView()
             case .editor(let id): MetadataEditorView(itemID: id)
             case .detail(let selection):
-              DetailView(book: selection.book).bookZoom(selection.source, in: zoom, reduce: reduce)
+              DetailView(book: selection.book, chapter: selection.chapter).bookZoom(selection.source, in: zoom, reduce: reduce)
             }
           }.tracksViewport().topFade().pauseEffects(router.paths[tab]?.last != route)
         }

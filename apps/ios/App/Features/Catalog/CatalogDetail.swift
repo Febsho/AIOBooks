@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DetailView: View {
   let book: Book
+  var chapter = ""
   @Environment(AppModel.self) private var model
   @Environment(Theme.self) private var theme
   @Environment(\.reducedMotion) private var reduce
@@ -38,6 +39,12 @@ struct DetailView: View {
         }
         .padding(16).frame(maxWidth: 1050).frame(maxWidth: .infinity)
       }
+      .task {
+        // Straight to the releases of the chapter that was asked for.
+        guard !chapter.isEmpty else { return }
+        try? await Task.sleep(for: .milliseconds(450))
+        proxy.scrollTo("catalog-source-heading", anchor: .top)
+      }
     }
     .coordinateSpace(name: "detailScroll")
     .preference(key: ArtworkLight.self, value: palette.map(\.color))
@@ -64,7 +71,7 @@ struct DetailView: View {
   }
 
   private func sourcePanel(_ proxy: ScrollViewProxy) -> some View {
-    CatalogSourcePanel(book: book, review: $review, returnFocus: returnFocus) {
+    CatalogSourcePanel(book: book, review: $review, returnFocus: returnFocus, chapter: chapter) {
       withAnimation(reduce ? nil : .smooth(duration: 0.35)) {
         proxy.scrollTo("catalog-source-heading", anchor: .top)
       }
@@ -293,6 +300,15 @@ struct CatalogSourcePanel: View {
   let returnFocus: String?
   let scrollToSources: () -> Void
 
+  init(book: Book, review: Binding<CatalogReviewRequest?>, returnFocus: String?, chapter: String = "",
+       scrollToSources: @escaping () -> Void) {
+    self.book = book
+    _review = review
+    self.returnFocus = returnFocus
+    self.scrollToSources = scrollToSources
+    _selectedChapter = State(initialValue: chapter)
+  }
+
   private struct SearchKey: Equatable {
     let language: String
     let chapter: String
@@ -307,7 +323,7 @@ struct CatalogSourcePanel: View {
   @State private var format = ""
   @State private var quality = ""
   @State private var showUncertain = false
-  @State private var selectedChapter = ""
+  @State private var selectedChapter: String
   @State private var reload = 0
   @State private var moreRequest: UUID?
   @AccessibilityFocusState private var accessibleRelease: String?
@@ -372,7 +388,7 @@ struct CatalogSourcePanel: View {
   }
 
   private var sourceHeading: some View {
-    Text("Sources").font(.shelfHeading).accessibilityAddTraits(.isHeader)
+    Text(selectedChapter.isEmpty ? "Sources" : "Sources · Chapter \(selectedChapter)").font(.shelfHeading).accessibilityAddTraits(.isHeader)
   }
 
   private var rescan: some View {

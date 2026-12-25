@@ -358,7 +358,7 @@ private fun Screen(model: AppModel, entry: Entry, insets: PaddingValues) {
         is Route.editor -> MetadataEditorView(model, route.itemID, insets)
         is Route.mangaSeries -> MangaSeriesView(model, route.folder, insets)
         is Route.libraryDetail -> LibraryDetailsPage(model, route.fallback, insets)
-        is Route.detail -> DetailView(model, route.book, route.source, insets)
+        is Route.detail -> DetailView(model, route.book, route.source, insets, route.chapter)
         is Route.Page -> route.content(insets)
     }
 }

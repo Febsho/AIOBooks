@@ -359,7 +359,7 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
 }
 
 @Composable
-fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingValues) {
+fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingValues, startChapter: String = "") {
     var book by remember(start.id) { mutableStateOf(start) }
     var lookedUp by remember(start.id) { mutableStateOf(false) }
     var catalogReady by remember(start.id, source) { mutableStateOf(source?.startsWith("wishlist/") != true) }
@@ -369,7 +369,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     var format by remember(start.id) { mutableStateOf("") }
     var quality by remember(start.id) { mutableStateOf("") }
     var uncertain by remember(start.id) { mutableStateOf(false) }
-    var chapter by remember(start.id) { mutableStateOf("") }
+    var chapter by remember(start.id, startChapter) { mutableStateOf(startChapter) }
     var reload by remember(start.id) { mutableIntStateOf(0) }
     var review by remember(start.id) { mutableStateOf<ReleaseRow?>(null) }
     var club by remember { mutableStateOf(false) }

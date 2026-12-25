@@ -25,6 +25,8 @@ enum Route: Hashable {
     let id = UUID()
     let book: Book
     let source: String?
+    /// A manga chapter the page starts with, as when a missing one is fetched.
+    var chapter = ""
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
   }
@@ -66,8 +68,8 @@ struct MediaPresentation: Identifiable {
   func push(_ route: Route) { paths[tab, default: []].append(route) }
   /// Opens on top of the page in front, so that going back returns to it.
   func search(_ title: String) { push(.search(title)) }
-  func detail(_ book: Book, source: String? = nil) {
-    push(.detail(.init(book: book, source: source)))
+  func detail(_ book: Book, source: String? = nil, chapter: String = "") {
+    push(.detail(.init(book: book, source: source, chapter: chapter)))
   }
 }
 

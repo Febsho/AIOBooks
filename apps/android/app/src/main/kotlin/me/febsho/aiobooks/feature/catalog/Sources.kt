@@ -362,7 +362,7 @@ fun LazyListScope.sourcePanel(
     }
     item("sources-heading") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Heading("Sources", Modifier.weight(1f))
+            Heading(if (selected.isEmpty()) "Sources" else "Sources · Chapter $selected", Modifier.weight(1f))
             GlassButton(rescan, enabled = !state.busy) {
                 Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))

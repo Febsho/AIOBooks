@@ -36,7 +36,6 @@ struct MangaSeriesView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.adaptiveLayout) private var viewport
   @Environment(\.dynamicTypeSize) private var type
-  @State private var missing: MissingChapter?
   @State private var matching = false
   @State private var choosingCover = false
   @State private var confirmDelete = false
@@ -77,7 +76,7 @@ struct MangaSeriesView: View {
               Text("Missing chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
               SearchPicker(title: "Get a missing chapter · \(gaps.count)", options: gaps,
                            label: { "Chapter \($0)" }) { number in
-                missing = MissingChapter(id: number)
+                Task { await findMissing(number) }
               }.disabled(model.offline).frame(maxWidth: 440)
               if model.offline { Text("Connect to download missing chapters.").font(.footnote).foregroundStyle(.secondary) }
             }
@@ -111,7 +110,6 @@ struct MangaSeriesView: View {
           }.disabled(deleting || !available.contains { MangaSeries.isRead(model.positions[$0.id]) })
         }
       }
-      .sheet(item: $missing) { chapter in SeriesGapView(seriesID: id, number: chapter.id) }
       .sheet(isPresented: $matching) { SeriesMatchView(folder: folder) }
       .sheet(isPresented: $choosingCover) { SeriesCoverView(folder: folder) }
       .alert(model.offline ? "Remove read downloads?" : "Delete read chapters?", isPresented: $confirmDelete) {
@@ -132,8 +130,14 @@ struct MangaSeriesView: View {
     }
   }
 
-  private struct MissingChapter: Identifiable { let id: String }
   private struct GapRequest: Equatable { let offline: Bool; let chapters: [String] }
+
+  private func findMissing(_ number: String) async {
+    do {
+      let found = try await model.client.findSeriesChapter(id: id, number: number)
+      model.router.detail(found.book, chapter: found.number)
+    } catch { model.report(error) }
+  }
 
   private func header(_ folder: MangaSeries, chapters: [LibraryItem], wide: Bool) -> some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -210,83 +214,6 @@ struct MangaSeriesView: View {
       await model.refreshLibrary()
       if !result.failed.isEmpty { model.failure = result.failed.values.sorted().joined(separator: "\n") }
     } catch { model.report(error) }
-  }
-}
-
-private struct SeriesGapView: View {
-  let seriesID: String
-  let number: String
-  @Environment(AppModel.self) private var model
-  @Environment(Theme.self) private var theme
-  @Environment(\.dismiss) private var dismiss
-  @State private var found: SeriesChapterSearch?
-  @State private var releases: [Release] = []
-  @State private var warnings: [String] = []
-  @State private var review: CatalogReviewRequest?
-  @State private var returnFocus: String?
-  @State private var message: String?
-  @State private var busy = true
-  @State private var offset = 0
-  @State private var more = false
-
-  var body: some View {
-    NavigationStack {
-      Group {
-        if let found {
-          List {
-            ForEach(releases, id: \.id) { release in
-              Button {
-                review = CatalogReviewRequest(release: release, isChapter: true, language: theme.language, origin: release.id)
-              } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(release.title)
-                  Text(CatalogReleaseRow(chapter: release).summary).font(.caption).foregroundStyle(.secondary)
-                }
-              }.disabled(model.catalog.transferBusy(release) || model.catalog.job(for: release)?.committed == true)
-            }
-            if more { Button("More releases") { Task { await load() } }.disabled(busy) }
-            ForEach(warnings, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
-            if let message { SettingsStatus(message: message, isError: false) }
-            if busy { ProgressView("Finding chapter …") }
-          }.catalogReview($review, book: found.book, returnFocus: $returnFocus)
-        } else if let message {
-          ErrorView(message: message) { Task { await load() } }
-        } else {
-          ProgressView("Finding chapter …")
-        }
-      }
-      .navigationTitle("Download chapter \(number)").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Close", systemImage: "xmark") { dismiss() } }
-      .task { await load() }
-    }
-  }
-
-  private func load() async {
-    busy = true
-    defer { busy = false }
-    message = nil
-    do {
-      let search: SeriesChapterSearch
-      if let found { search = found }
-      else { search = try await model.client.findSeriesChapter(id: seriesID, number: number) }
-      let response = try await model.client.chapters(id: search.book.id, language: theme.language,
-                                                     offset: offset, selection: search.number)
-      try Task.checkCancellation()
-      found = search
-      var seen = Set(releases.map(\.id))
-      releases += response.rows.compactMap {
-        if case .chapter(let release) = $0, seen.insert(release.id).inserted { return release }
-        return nil
-      }
-      warnings = Array(Set(warnings + response.warnings)).sorted()
-      offset += 100
-      more = response.more && offset < 10000
-      if releases.isEmpty && !more {
-        message = response.configured ? "No releases found for this chapter." : "Connect a manga source to look for chapters."
-      }
-    } catch {
-      if !Task.isCancelled, !model.expired(error) { message = errorMessage(error) }
-    }
   }
 }
 

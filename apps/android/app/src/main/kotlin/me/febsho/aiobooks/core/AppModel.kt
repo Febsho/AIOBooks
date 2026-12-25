@@ -32,7 +32,7 @@ sealed class Route(val title: String, val source: String? = null) {
     class editor(val itemID: String) : Route("Edit metadata")
     class mangaSeries(val folder: MangaSeries) : Route(folder.title)
     class libraryDetail(val itemID: String, val fallback: LibraryItem) : Route("")
-    class detail(val book: Book, source: String? = null) : Route(book.title, source)
+    class detail(val book: Book, source: String? = null, val chapter: String = "") : Route(book.title, source)
     class Page(title: String, source: String? = null, val content: @Composable (PaddingValues) -> Unit) :
         Route(title, source)
 }
@@ -92,7 +92,7 @@ class Router(initial: AppTab) {
         searchVisit = previous.searchVisit
     }
 
-    fun detail(book: Book, source: String? = null) = push(Route.detail(book, source))
+    fun detail(book: Book, source: String? = null, chapter: String = "") = push(Route.detail(book, source, chapter))
 
     fun select(next: AppTab) {
         if (tab == next) {

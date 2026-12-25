@@ -44,7 +44,6 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
     }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var gap by remember { mutableStateOf<String?>(null) }
     var pageCover by remember { mutableStateOf<LibraryItem?>(null) }
     var cover by remember { mutableStateOf(false) }
     var matching by remember { mutableStateOf(false) }
@@ -178,7 +177,16 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                     Heading("Missing chapters")
                     if (gaps.isEmpty()) Secondary("No gaps found.")
                     else SearchPicker("Get a missing chapter · ${gaps.size}", gaps, label = { "Chapter $it" },
-                        enabled = online) { gap = it }
+                        enabled = online) { number ->
+                        // The same title page, filters and all, as for any other download.
+                        model.scope.launch {
+                            try {
+                                val found = model.client.findChapter(series.id, number)
+                                model.router.detail(found.book, chapter = found.number)
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { if (!model.expired(e)) model.report(e) }
+                        }
+                    }
                     if (online) GlassButton({
                         runAction { saveGaps(model.client.seriesGaps(series.id).gaps) }
                     }, enabled = !busy) { Text("Check catalog for gaps") }
@@ -206,52 +214,10 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                 } else read.forEach { model.removeDownload(it.id) }
             }
         }), { deleting = false })
-    gap?.let { number -> GapDownloads(model, series.id, number) { gap = null } }
     pageCover?.let { item -> ChapterCoverPicker(model, item) { pageCover = null } }
     if (cover) CoverChoices(model, series.id, series.title, series.author, BookKind.manga, series.cover,
         series = true, affected = owned.map { it.cover }) { cover = false }
     if (matching) SeriesMatchPicker(model, series) { matching = false }
-}
-
-@Composable
-private fun GapDownloads(model: AppModel, series: String, number: String, close: () -> Unit) {
-    var book by remember { mutableStateOf<Book?>(null) }
-    var releases by remember { mutableStateOf<List<Release>?>(null) }
-    var review by remember { mutableStateOf<Release?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    val language = model.theme.language
-    LaunchedEffect(series, number, language) {
-        try {
-            val found = model.client.findChapter(series, number)
-            book = found.book
-            val result = model.client.chapters(found.book.id, language, offset = 0, selection = found.number)
-            releases = result.rows.filterIsInstance<ChapterRow.Chapter>().map { it.item }
-                .filter { it.id.isNotBlank() }.distinctBy { it.id }
-            if (releases.isNullOrEmpty()) {
-                message = result.warnings.takeIf { it.isNotEmpty() }?.joinToString("\n")
-                    ?: "No download sources returned this chapter."
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (!model.expired(e)) message = errorMessage(e) }
-    }
-    val selected = review
-    val current = book
-    if (selected != null && current != null) {
-        ReviewView(model, current, ReleaseRow(selected, null, true), selected.lang.orEmpty().ifBlank { language }) { review = null }
-    } else BookSheet(close) {
-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                Heading("Download chapter $number")
-                message?.let { Secondary(it) }
-                if (releases == null && message == null) LoadingView()
-            }
-            items(releases.orEmpty(), key = { it.id }) { release ->
-                FormRow(release.display?.name ?: release.title, subtitle = release.display?.description
-                    ?: listOfNotNull(release.source, release.group).filter { it.isNotBlank() }.joinToString(" · "),
-                    onClick = { review = release })
-            }
-        }
-    }
 }
 
 @Composable
