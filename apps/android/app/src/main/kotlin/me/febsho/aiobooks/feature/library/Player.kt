@@ -263,7 +263,7 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                             "Sleep timer", listOf("Off" to 0, "10 min" to 10, "15 min" to 15, "20 min" to 20, "30 min" to 30, "45 min" to 45, "60 min" to 60,
                                 "End of chapter" to -1).map { (label, minutes) -> BookAction(label) { p.sleep(minutes) } })
                         if (sleep != PlayerState.SleepTimer.off) Text(
-                            "${clock(p.timer.toDouble())} · Extend", Modifier.clickable { p.extendSleep() }.padding(6.dp),
+                            clock(p.timer.toDouble()), Modifier.padding(6.dp),
                             style = Theme.caption, color = LocalAccent.current)
 
                     }

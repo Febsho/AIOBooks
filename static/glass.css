@@ -174,8 +174,6 @@ body{--accent:var(--automatic-accent);transition:--automatic-accent .42s ease,pa
 #chapterSheetList textarea{width:100%;min-height:80px;color:#fff;background:#12121a;border:1px solid #ffffff25;border-radius:10px;padding:8px}
 #listenSheet .sleepTools{min-height:28px;justify-content:center;flex-wrap:wrap;font-size:12px}
 #listenSheet .sleepTools button{min-height:32px}
-#listenSheet .sleepTools:not(:has(#sleepCountdown:not(:empty))) #sleepExtend{display:none}
-#listenSheet:has(#sleepRecovery:not([hidden])) #sleepExtend{display:block!important}
 #sleepRecovery{border-radius:16px;padding:9px 12px;text-align:center}
 #sleepRecovery .actions{justify-content:center;margin-top:6px}
 

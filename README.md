@@ -130,7 +130,7 @@ Under **Settings → Server**:
 4. Put the Prowlarr address into `INDEXER_ORIGINS` if it starts with `http://`, then run `docker compose up -d`.
 5. Forward port 52341 (TCP and UDP) to this server, so other peers can reach you.
 
-A torrent keeps seeding after the download. It uploads only while someone else is downloading it. **Settings → Server → Seeding** allows removal after 72 hours during which data was actually uploaded. Removing keeps the downloaded files in `data/torrents`.
+A torrent keeps seeding after the download. It uploads only while someone else is downloading it. **Settings → Server → Seeding** lists the torrents with their seeding time and can pause or remove them at any time. Removing keeps the downloaded files in `data/torrents`. Check your tracker's rules on minimum seeding time before you remove one.
 
 ### Updating from an older version
 

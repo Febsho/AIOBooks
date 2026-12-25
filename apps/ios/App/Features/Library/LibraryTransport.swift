@@ -223,9 +223,6 @@ struct AudioPlayerView: View {
           case .endOfTrack: Text(libraryTime(p.sleepRemaining))
           }
         }.font(.caption2.monospacedDigit())
-        if p.timer != 0 || p.recovery != nil {
-          Button("Extend 5 min", action: p.extendSleep).font(.caption2).buttonStyle(.glass)
-        }
       }.frame(maxWidth: .infinity)
       Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
         .labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 44)

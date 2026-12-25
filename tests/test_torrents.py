@@ -1,11 +1,8 @@
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import connections
 import qbt
-import seeding
 
 
 class QBittorrentTests(unittest.TestCase):
@@ -27,15 +24,6 @@ class QBittorrentTests(unittest.TestCase):
         session.get.return_value.json.return_value = [row]
         with patch.object(qbt, '_session', return_value=(session, 'http://qbt')):
             self.assertEqual(qbt.request('list')[0]['completion_on'], 0)
-        with tempfile.TemporaryDirectory() as folder, \
-                patch.object(seeding, 'DB', Path(folder) / 'seeding.sqlite3'), \
-                patch.object(qbt, 'request', return_value=[row]):
-            seeding._poll()
-            with patch.object(seeding, 'MINIMUM', 10):
-                self.assertEqual(seeding.remaining('a'), 10)
-            db = seeding._db()
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM torrents').fetchone()[0], 0)
-            db.close()
 
 
 class ProwlarrTests(unittest.TestCase):

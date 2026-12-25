@@ -378,11 +378,11 @@ function serverSettings(){
        const result=await api('/seed',{action:'list'});seedRows.replaceChildren();
        for(const torrent of result.torrents){
          const line=text('div','','connectionRow'),info=text('div','','info');
-         const remaining=torrent.minimumSeedRemaining||0;
-         const seedNote=torrent.completion_on?(remaining?`72h actual upload time: ${Math.floor(remaining/3600)}h ${Math.floor(remaining%3600/60)}m left`:'72h upload time reached · seeding continues'):'72h upload time starts after download completes';
+         const seeded=torrent.seeding_time||0;
+         const seedNote=torrent.completion_on?`Seeding for ${Math.floor(seeded/3600)}h ${Math.floor(seeded%3600/60)}m`:'Seeding starts after the download';
          info.append(text('strong',torrent.name),text('div',Math.round(torrent.progress*100)+'% · ↑ '+formatBytes(torrent.upspeed)+'/s · '+torrent.state,'small'),text('div',seedNote,'small'));
          line.append(info);
-         const action=(label,name)=>{const locked=name==='delete'&&remaining>0,control=button(locked?label+' (upload time remaining)':label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}});control.disabled=locked;if(locked)control.title='Available after 72 hours of actual uploads. Pause remains available.';line.append(control)};
+         const action=(label,name)=>line.append(button(label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}}));
          if(torrent.state==='stoppedDL'||torrent.state==='stoppedUP')action('Resume','resume');else action('Pause','pause');
          action('Remove','delete');seedRows.append(line)
        }

@@ -860,7 +860,6 @@ function extendSleep(){
  }
  if(deadline||by('sleepTimer').value==='-1'){setTimer(true);by('playerStatus').textContent='Sleep timer extended by 5 minutes'}
 }
-by('sleepExtend').onclick=extendSleep;
 by('sleepRewind').onclick=()=>{jumpTo(sleepPosition);by('sleepRecovery').hidden=true;play()};
 by('sleepKeep').onclick=()=>{by('sleepRecovery').hidden=true;endedSleep=0};
 for(const button of by('sleepRecovery').querySelectorAll('[data-rewind]'))button.onclick=()=>{

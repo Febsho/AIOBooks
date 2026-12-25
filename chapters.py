@@ -293,6 +293,32 @@ def known_numbers(book):
     return sorted(found,key=float)
 
 
+def volume_map(book):
+    """{volume: chapter numbers} as MangaDex lists them. Empty when nothing is known."""
+    def load():
+        series=cached(('id',book['id']),lambda:dex_id(book),86400)
+        if not series:return {}
+        volumes=cached(('aggregate',series),lambda:dex('/manga/'+series+'/aggregate'),3600).get('volumes') or {}
+        found={}
+        for volume in (volumes.values() if isinstance(volumes,dict) else volumes):
+            n=number(volume.get('volume'))
+            if n is None:continue
+            chapters=volume.get('chapters') or {}
+            rows=chapters.values() if isinstance(chapters,dict) else chapters
+            found[n]={c for c in (number(row.get('chapter')) for row in rows) if c is not None}
+        return found
+    try:return load()
+    except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):return {}
+
+
+def holds(volume,selected,mapping):
+    """Whether a volume can contain one of the selected chapters."""
+    if mapping.get(volume):return bool(mapping[volume]&set(selected))
+    known=set().union(*mapping.values()) if mapping else set()
+    # A chapter listed in another volume is not in this one. A volume holds at least one chapter.
+    return any(c not in known and float(volume)<=max(float(c),1) for c in selected)
+
+
 def number(value):
     raw=str(value)
     if not re.fullmatch(r'\d{1,6}(?:\.\d{1,3})?',raw):return None
@@ -322,10 +348,23 @@ CHAPTER=re.compile(r'(?<![^\W_])(?:chapters?|chap|ch|kapitel|kap|c)[\s._#-]*(\d{
 
 def matching_rows(rows,book,selected):
     if not selected and book.get('kind')!='manga':return matching.select(rows,book)
-    checked=[]
+    checked=[];volumes=[]
+    mapping=volume_map(book) if selected else {}
     for row in rows:
         title=row['title']
         hits=list(CHAPTER.finditer(title))
+        if selected and not hits:
+            found=list(matching.VOLUME.finditer(title))
+            if len(found)!=1 or re.match(r'\s*(?:[-–+&]|to\b)\s*v?\d',title[found[0].end():],re.I):continue
+            volume=str(int(found[0][1]))
+            if not holds(volume,selected,mapping):continue
+            result=matching.match(dict(row,title=title[:found[0].start()]+' '+title[found[0].end():]),book)
+            if result:
+                result['status']='edition'
+                certain=bool(mapping.get(volume))
+                result['issues'].insert(0,'Volume '+volume+(' holds the chapter' if certain else ' · may hold the chapter'))
+                volumes.append(dict(row,match=result,chapterVolume=volume))
+            continue
         if len(hits)!=1:continue
         hit=hits[0]
         if selected and number(hit[1]) not in selected:continue
@@ -338,7 +377,10 @@ def matching_rows(rows,book,selected):
             checked.append(dict(row,match=result,chapterNumber=number(hit[1])))
     unique={(x['source'],x['title'],x['size']):x for x in checked}
     singles=sorted(unique.values(),key=lambda x:(float(x['chapterNumber']),-x['match']['score']))[:100]
-    if selected:return singles
+    if selected:
+        # Volumes nobody can vouch for are offered only when no single chapter turned up.
+        if singles:volumes=[x for x in volumes if mapping.get(x['chapterVolume'])]
+        return singles+sorted(volumes,key=lambda x:(float(x['chapterVolume']),-x['match']['score']))[:50]
     # Keep volumes and bundles in the unrestricted search without duplicating single chapters.
     other=[x for x in rows if (x['source'],x['title'],x['size']) not in unique]
     return singles+matching.select(other,book)
@@ -365,14 +407,15 @@ def feed(entry,book,lang,offset,selected=()):
             if not n:
                 match=CHAPTER.search(ch.get('title') or '')
                 n=number(match[1]) if match else None
-            if selected and n not in selected:continue
+            volume=number(ch.get('volume_number'))
+            if volume=='0':volume=None
+            if selected and n not in selected and not (n is None and volume and holds(volume,selected,volume_map(book))):continue
             languages=entry.get('languages') or []
             code=ch.get('language') or (languages[0] if len(languages)==1 else '')
             code=code.lower().split('-')[0]
             if code and lang and code!=lang:continue
             label=ch.get('title') or ''
-            volume=number(ch.get('volume_number'))
-            if volume:label='Vol. '+volume+' · '+label
+            if volume:label=' · '.join(filter(None,['Vol. '+volume,label]))
             ref=('wasm',(int(ch['id']),code,volume))
             rows.append((n or 'Special',label,', '.join(ch.get('scanlators') or []),ch.get('pageCount') or 0,ref))
         rows.sort(key=lambda r:float(r[0]) if number(r[0]) else float('inf'))
@@ -420,7 +463,8 @@ def opds_feed(entry,book,lang,offset,selected,normalize):
     for title,address,kind in found:
         chapter,volume=opds.numbers(title,CHAPTER)
         n=number(chapter) if chapter else None
-        if selected and n not in selected:continue
+        held=number(volume) if volume else None
+        if selected and n not in selected and not (n is None and held and holds(held,selected,volume_map(book))):continue
         label='Vol. '+volume+' · '+title if volume and not n else title
         rows.append((n or 'Special',label,'',0,('opds',(entry.get('id'),address,kind))))
     rows.sort(key=lambda r:float(r[0]) if number(r[0]) else float('inf'))

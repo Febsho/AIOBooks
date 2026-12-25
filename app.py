@@ -1385,25 +1385,14 @@ def seed_api():
             return jsonify(ok=True)
         if not profiles.is_host():return jsonify(error='Only server admins can manage seeding.'),403
         if action=='list':
-            torrents=qbt.request('list')
-            for torrent in torrents:
-                torrent['minimumSeedRemaining']=seeding.remaining(torrent['hash'],bool(torrent.get('completion_on')))
-            return jsonify(torrents=torrents)
+            return jsonify(torrents=qbt.request('list'))
         if action=='add-magnet':
             link=string_field(d,'url')
             if not link.startswith('magnet:?xt=urn:btih:') or len(link)>4096:return jsonify(error='Enter a valid magnet link.'),400
             qbt.request('add-url',url=link);return jsonify(ok=True)
         if action in ('pause','resume','delete'):
             torrent_hash=string_field(d,'hash')
-            if action=='delete':
-                torrent=next((x for x in qbt.request('list') if x['hash']==torrent_hash),None)
-                if torrent and torrent.get('completion_on'):
-                    remaining=seeding.remaining(torrent_hash)
-                    if remaining>0:
-                        hours=remaining//3600;minutes=(remaining%3600)//60
-                        return jsonify(error=f'This torrent needs 72 hours of actual uploads before removal. {hours}h {minutes}m remain.'),409
             qbt.request(action,hash=torrent_hash)
-            if action=='delete':seeding.forget(torrent_hash)
             return jsonify(ok=True)
         return jsonify(error='Unknown seeding action.'),400
     except Exception as e:
@@ -1473,7 +1462,5 @@ import together
 together.install(app)
 import preferences
 preferences.install(app)
-import seeding
-seeding.start()
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
     threading.Thread(target=catalog.daily_refresh,daemon=True).start()
