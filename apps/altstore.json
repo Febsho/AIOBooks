@@ -8,6 +8,11 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
+      "version": "1.8.0",
+      "versionDate": "2026-12-25",
+      "versionDescription": "Same version as the web app and server: 1.8.0. Update your server for the new features.\n\n**New**\n- Releases show source, size, year, language and author; new source filter\n- German search looks for the German book title\n- Profile picture for every account\n- Everyone Knows These shelf in Discovery\n- Manga series folders with list or large covers\n- Books open with turning pages, mirrored for manga\n\n**Better and fixed**\n- Search puts the original book first\n- Faster audiobook descriptions\n- Smoother player pull-down on iPhone\n- No This title badge in series, centered Details button",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.8.0/AIOBooks-iOS.ipa",
+      "size": 7021504,
       "versions": [
         {
           "version": "1.8.0",

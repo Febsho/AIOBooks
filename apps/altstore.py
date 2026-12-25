@@ -14,6 +14,9 @@ path.write_text(json.dumps({
         "name": "AIOBooks", "bundleIdentifier": "me.febsho.aiobooks", "developerName": "Febsho",
         "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
         "iconURL": f"{raw}/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
+        # Many installers (and AltStore's rules for sources) still read the newest release from the app itself.
+        "version": version, "versionDate": entry["date"], "versionDescription": notes,
+        "downloadURL": entry["downloadURL"], "size": size,
         "versions": [entry] + [v for v in versions if v["version"] != version],
         "appPermissions": {"entitlements": [], "privacy": {
             "NSPhotoLibraryAddUsageDescription": "Save comic and manga panels to your photo library."}},
