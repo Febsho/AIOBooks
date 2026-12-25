@@ -387,7 +387,7 @@ function seedingCard(){
        const line=text('div','','torrentRow'),info=text('div','','info'),actions=text('div','','actions');
        const done=torrent.completion_on>0;
        const details=[TORRENT_STATES[torrent.state]||torrent.state,done?'seeded for '+formatSpan(torrent.seeding_time||0):Math.round(torrent.progress*100)+'%',
-         '↑ '+formatSpeed(torrent.upspeed)].join(' · ');
+         torrent.upspeed>0?'↑ '+formatSpeed(torrent.upspeed):''].filter(Boolean).join(' · ');
        info.append(text('strong',torrent.name),text('small',details));
        if(!done){const bar=text('progress','','libProgress');bar.max=1;bar.value=torrent.progress;bar.setAttribute('aria-label',torrent.name);info.append(bar)}
        const act=(label,name,cls)=>button(label,async()=>{

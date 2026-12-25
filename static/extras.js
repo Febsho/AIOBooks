@@ -36,10 +36,11 @@ function celebrate(message){
 }
 
 // ---- Achievements ----
-let badges=[],checking=false;
-async function check(){
- const user=owner();if(!user||checking||!navigator.onLine)return badges;
- checking=true;
+let badges=[],pending=null;
+// A second caller waits for the request that is already running.
+const check=()=>pending||=look().finally(()=>pending=null);
+async function look(){
+ const user=owner();if(!user||!navigator.onLine)return badges;
  try{
    const data=await api('/achievements');if(user!==owner())return badges;
    badges=data.achievements;
@@ -49,7 +50,7 @@ async function check(){
    if(seen&&data.finished>seen.finished)celebrate('Finished. Well done!');
    else if(fresh.length)celebrate('New achievement: '+fresh[0].name);
    store('badges',{ids:earned,finished:data.finished});
- }catch{}finally{checking=false}
+ }catch{}
  return badges
 }
 function goal(seconds,minutes){
@@ -66,8 +67,8 @@ function badgeCard(streak){
  const draw=()=>{
    grid.replaceChildren(...badges.map(b=>{
      const tile=node('div','achievement'+(b.earned?' earned':''));
-     tile.style.setProperty('--done',b.value/b.goal*100+'%');
-     tile.append(node('strong','',b.name),node('small','',b.about),node('span','achievementValue',b.earned?'Earned':b.value+' / '+b.goal));
+     const bar=node('progress','achievementBar');bar.max=b.goal;bar.value=b.earned?b.goal:b.value;bar.setAttribute('aria-label',b.name);
+     tile.append(node('strong','',b.name),node('small','',b.about),bar,node('span','achievementValue',b.earned?'Earned':b.value+' / '+b.goal));
      return tile
    }));
    if(!badges.length)grid.append(node('p','dNote','Achievements appear when the server is reachable.'))
@@ -75,17 +76,7 @@ function badgeCard(streak){
  draw();check().then(draw);
  return box
 }
-function countUp(element){
- const final=element.textContent,start=performance.now();
- const step=now=>{
-   const t=Math.min(1,(now-start)/900);
-   element.textContent=t<1?final.replace(/\d+/g,n=>String(Math.round(n*(1-(1-t)**3)))):final;
-   if(t<1&&element.isConnected)requestAnimationFrame(step)
- };
- requestAnimationFrame(step)
-}
 function statistics(root,streak){
- if(!still())root.querySelectorAll('.dTile strong').forEach(countUp);
  const actions=node('div','actions extraActions');
  actions.append(press('Quotes ('+bookmarks.quotes().length+')',()=>showQuotes()));
  const share=press('',async()=>{try{together((await api('/together',{share:!sharing})).share)}catch(e){notify(e.message)}});

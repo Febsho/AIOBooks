@@ -67,7 +67,8 @@ struct SeedingView: View {
       Text(torrent.name)
       Text([torrent.stateName,
             torrent.done ? "seeded for \(span(torrent.seedingTime))" : "\(Int(torrent.progress * 100))%",
-            "↑ \(ByteCountFormatter.string(fromByteCount: torrent.upspeed, countStyle: .file))/s"].joined(separator: " · "))
+            torrent.upspeed > 0 ? "↑ \(ByteCountFormatter.string(fromByteCount: torrent.upspeed, countStyle: .file))/s" : ""]
+        .filter { !$0.isEmpty }.joined(separator: " · "))
         .font(.caption).foregroundStyle(.secondary)
       if !torrent.done { ProgressView(value: min(1, max(0, torrent.progress))) }
       HStack {

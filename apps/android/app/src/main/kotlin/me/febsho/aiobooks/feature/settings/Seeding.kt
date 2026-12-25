@@ -57,7 +57,8 @@ fun SeedingView(model: AppModel, insets: PaddingValues) {
                         Text(torrent.name)
                         Secondary(listOf(torrent.stateName,
                             if (torrent.done) "seeded for ${span(torrent.seedingTime)}" else "${(torrent.progress * 100).toInt()}%",
-                            "↑ ${android.text.format.Formatter.formatShortFileSize(context, torrent.upspeed)}/s").joinToString(" · "))
+                            if (torrent.upspeed > 0) "↑ ${android.text.format.Formatter.formatShortFileSize(context, torrent.upspeed)}/s" else null)
+                            .filterNotNull().joinToString(" · "))
                         if (!torrent.done) LinearProgressIndicator({ torrent.progress.toFloat().coerceIn(0f, 1f) },
                             Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
