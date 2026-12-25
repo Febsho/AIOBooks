@@ -10,6 +10,14 @@
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
       "versions": [
         {
+          "version": "1.8.0",
+          "date": "2026-12-25",
+          "localizedDescription": "Same version as the web app and server: 1.8.0. Update your server for the new features.\n\n**New**\n- Releases show source, size, year, language and author; new source filter\n- German search looks for the German book title\n- Profile picture for every account\n- Everyone Knows These shelf in Discovery\n- Manga series folders with list or large covers\n- Books open with turning pages, mirrored for manga\n\n**Better and fixed**\n- Search puts the original book first\n- Faster audiobook descriptions\n- Smoother player pull-down on iPhone\n- No This title badge in series, centered Details button",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.8.0/AIOBooks-iOS.ipa",
+          "size": 7021504,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "1.7.0",
           "date": "2026-12-25",
           "localizedDescription": "- Torrent seeding screen for server hosts: pause, resume, remove, add magnet links or torrent files\n- Readers are dark around the page by default; change it under Reading\n- Opening a book and the player animate, with a sound wave and a sleep ring\n- Achievements, saved quotes, reading together and download progress on the lock screen or in notifications\n- Manga: a selected chapter also finds the volume that contains it\n- Better statistics on Android tablets\n- Removed the Extend 5 min button of the sleep timer\n- Self-hosted servers need to be updated to get all new features",
