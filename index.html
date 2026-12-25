@@ -1629,7 +1629,7 @@ function accountBadge(count=0){
  const hint=document.querySelector('#prefsDialog [data-page="account"] small');
  if(hint)hint.textContent=count?count+' registrations pending':'Username, password and server';
 }
-function signedIn(j,offline=false){++authRevision;window.activeProfileKey=j.profileKey||j.username;accountBadge(j.pendingCount);for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=false;detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('badge').textContent=(j.username||'').slice(0,1);$('overlay').classList.add('hidden');$('loginError').textContent='';$('leaveLogin').hidden=true;offlineTitles.start(window.activeProfileKey,offline,j.username);profilePrefs.start(window.activeProfileKey);window.startSavedBooks?.();
+function signedIn(j,offline=false){++authRevision;window.activeProfileKey=j.profileKey||j.username;accountBadge(j.pendingCount);for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=false;detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('badge').textContent=(j.username||'').slice(0,1);if(!offline)window.loadAvatar?.();$('overlay').classList.add('hidden');$('loginError').textContent='';$('leaveLogin').hidden=true;offlineTitles.start(window.activeProfileKey,offline,j.username);profilePrefs.start(window.activeProfileKey);window.startSavedBooks?.();
  if(!offline)bookmarks.sync().catch(()=>{});window.mediaHome?.(offline);if(offline)return;
  refreshJobs();setTimeout(()=>{if($('overlay').classList.contains('hidden'))for(let category of searchKinds)cachedShelves(category).catch(()=>{})},1200)}
 let firstRun=false,registering=false;

@@ -1,5 +1,8 @@
 package me.febsho.aiobooks.shell
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import me.febsho.aiobooks.feature.extras.Celebrations
 import me.febsho.aiobooks.feature.extras.BookOpening
 import me.febsho.aiobooks.feature.club.readUpTo
@@ -222,11 +225,19 @@ private fun Shell(model: AppModel) {
                         GlassIconButton(Icons.Default.Tune, "Edit Overview", { model.editingOverview = true })
                     if (entry.tab == AppTab.library && entry.route == null)
                         GlassIconButton(Icons.Default.ArrowCircleDown, "Activity", { router.push(Route.activity) })
-                    GlassMenuButton(Icons.Default.AccountCircle, "Account",
-                        listOf(
+                    val accountActions = listOf(
                             BookAction(model.username, Icons.Default.Person) { router.push(Route.profiles) },
                             BookAction("Settings", Icons.Default.Settings) { router.push(Route.settings) },
-                            BookAction("Sign out", Icons.Default.Logout, destructive = true) { model.signOut() }))
+                            BookAction("Sign out", Icons.Default.Logout, destructive = true) { model.signOut() })
+                    val picture = model.avatar
+                    if (picture == null) GlassMenuButton(Icons.Default.AccountCircle, "Account", accountActions)
+                    else {
+                        var open by remember { mutableStateOf(false) }
+                        GlassMenu(open, { open = false }, accountActions) {
+                            AvatarImage(picture, 38.dp, Modifier.clip(CircleShape)
+                                .clickable(onClickLabel = "Account") { open = true })
+                        }
+                    }
                     if (entry.route == null && entry.tab == AppTab.statistics)
                         GlassIconButton(Icons.Default.History, "History", { router.push(Route.history) })
                 }

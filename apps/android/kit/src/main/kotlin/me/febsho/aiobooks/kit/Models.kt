@@ -452,3 +452,6 @@ data class ConnectionsOverview(
     val builtins: List<BuiltinSource> = emptyList(),
 )
 
+
+@Serializable
+data class AvatarResponse(val image: String = "")

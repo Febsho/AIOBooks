@@ -74,7 +74,7 @@ struct SettingsView: View {
               Text(model.username).font(.headline)
               Text("Account settings").font(.footnote).foregroundStyle(.secondary)
             }
-          } icon: { Image(systemName: "person.crop.circle.fill").font(.title2) }
+          } icon: { ProfileBadge(name: model.username, size: 36) }
             .padding(.vertical, 4)
         }
       }

@@ -497,3 +497,8 @@ select.valuePicker{flex:0 1 auto;width:auto!important;max-width:58%;color:#fffff
 .serverPage .insetGroup.groupBody>input{width:calc(100% - 32px)}
 .serverPage .insetGroup.groupBody>.btn{justify-self:start}
 .serverPage .insetGroup>div:not([class]){padding-block:12px}
+
+/* The own picture, wherever the first letter of the name stands for the person. */
+.avatarRow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:0 16px}
+.avatarPreview{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#3a3a44;font-weight:700;font-size:24px}
+.hasAvatar :is(#badge,.avatarPreview,.profileCard .badge){background:var(--avatar) center/cover no-repeat!important;color:transparent!important}

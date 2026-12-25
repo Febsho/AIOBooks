@@ -102,6 +102,7 @@ fun ProfilesView(model: AppModel, insets: PaddingValues, management: Boolean = f
                 FormRow(model.username, icon = Icons.Default.Person, subtitle = model.profile.server, chevron = false)
                 FormRow("Change username", onClick = { name = model.username; editing = "username" })
                 FormRow("Change password", onClick = { editing = "password" })
+                AvatarRows(model)
                 if (online && snapshot?.host == true) {
                     FormRow("Server users", subtitle = "${snapshot.pending.size} pending requests",
                         onClick = { model.router.push(Route.serverUsers) })

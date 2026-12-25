@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releases,folders,titles
 import server
 import profiles
-import requests,providers as p,os,time,secrets,re,shutil,tempfile,json,html,socket,zipfile,qbt
+import requests,providers as p,os,hashlib,base64,time,secrets,re,shutil,tempfile,json,html,socket,zipfile,qbt
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
@@ -165,6 +165,27 @@ def check():
     if request.path == '/server' and request.json.get('action') in ('password', 'rename'):
         if not auth_limits.allow('account', [(request.profile, 10)], 300):
             return rate_limited()
+
+
+def avatar_file(account):
+    return profiles.FOLDER/(hashlib.sha256(('avatar\0'+account).encode()).hexdigest()[:32]+'.avatar')
+
+
+@app.post('/profile/avatar')
+def profile_avatar():
+    """Everyone's own picture: read it, replace it with a small JPEG or PNG, or remove it."""
+    path=avatar_file(request.user['account']);action=request.json.get('action')
+    if action=='set':
+        try:image=base64.b64decode(request.json.get('image') or '',validate=True)
+        except (ValueError,TypeError):image=b''
+        if not image.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n')) or len(image)>45000:
+            return jsonify(error='Choose a JPEG or PNG picture.'),400
+        path.parent.mkdir(parents=True,exist_ok=True)
+        part=path.with_suffix('.part');part.write_bytes(image);part.replace(path)
+    elif action=='clear':path.unlink(missing_ok=True)
+    try:image=base64.b64encode(path.read_bytes()).decode()
+    except FileNotFoundError:image=''
+    return jsonify(image=image)
 
 
 @app.teardown_request

@@ -84,6 +84,8 @@ func errorMessage(_ error: Error) -> String {
 @MainActor @Observable final class AppModel {
   let client: AIOBooksClient
   var username: String
+  /// The own profile picture, also kept for offline starts.
+  var avatar: UIImage?
   let profileKey: String
   let router: Router
   let progress: ProgressSync

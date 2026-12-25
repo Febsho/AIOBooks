@@ -83,6 +83,11 @@ public extension AIOBooksClient {
         try await post("/detail", fields(["id": id]))
     }
 
+    /// The own profile picture as base64; empty without one. `action` is nil to read, "set" or "clear".
+    func avatar(action: String? = nil, image: String? = nil) async throws -> AvatarResponse {
+        try await post("/profile/avatar", fields(["action": action, "image": image]))
+    }
+
     func ratings(ids: [String] = []) async throws -> RatingsResponse {
         try await post("/ratings", ["ids": .array(ids.map(JSONValue.string))])
     }

@@ -263,7 +263,11 @@ struct Shell: View {
                 "Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive
               ) { model.signOut() }
             } label: {
-              Label("Account", systemImage: "person.crop.circle")
+              if let icon = model.avatarIcon(30) {
+                Image(uiImage: icon).accessibilityLabel("Account")
+              } else {
+                Label("Account", systemImage: "person.crop.circle")
+              }
             }
           }
         }

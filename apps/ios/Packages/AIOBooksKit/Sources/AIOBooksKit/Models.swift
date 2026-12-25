@@ -924,3 +924,7 @@ public enum ChapterRow: Codable, Sendable, Equatable {
 
     private enum Keys: String, CodingKey { case id }
 }
+
+public struct AvatarResponse: Codable, Sendable {
+    public let image: String
+}

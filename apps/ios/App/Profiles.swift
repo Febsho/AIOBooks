@@ -4,10 +4,21 @@ import SwiftUI
 struct ProfileBadge: View {
   let name: String
   var size: CGFloat = 32
+  @Environment(AppModel.self) private var model: AppModel?
+
   var body: some View {
+    if let model, model.username == name, let avatar = model.avatar {
+      Image(uiImage: avatar).resizable().scaledToFill().frame(width: size, height: size).clipShape(.circle)
+        .accessibilityHidden(true)
+    } else {
+      letter
+    }
+  }
+
+  private var letter: some View {
     // A stable colour per name. `hashValue` changes with every launch.
     let hue = Double(name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360
-    Text(name.prefix(1).uppercased())
+    return Text(name.prefix(1).uppercased())
       .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
       .foregroundStyle(.white)
       .frame(width: size, height: size)
@@ -31,6 +42,7 @@ struct ProfilesView: View {
     Form {
       Section {
         Label { Text(model.username) } icon: { ProfileBadge(name: model.username) }
+        AvatarButtons()
         Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
           model.signOut()
         }

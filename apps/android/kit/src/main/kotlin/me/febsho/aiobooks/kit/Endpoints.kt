@@ -166,6 +166,10 @@ suspend fun AIOBooksClient.catalog(kind: BookKind? = null, query: String? = null
 suspend fun AIOBooksClient.detail(id: String): BookDetail =
     post("/detail", fields("id" to id))
 
+/** The own profile picture as base64; empty without one. `action` is null to read, "set" or "clear". */
+suspend fun AIOBooksClient.avatar(action: String? = null, image: String? = null): AvatarResponse =
+    post("/profile/avatar", fields("action" to action, "image" to image))
+
 suspend fun AIOBooksClient.ratings(ids: List<String> = emptyList()): RatingsResponse =
     post("/ratings", fields("ids" to JsonArray(ids.map { JsonPrimitive(it) })))
 

@@ -182,6 +182,15 @@ class AppModel internal constructor(
     }
     val workLibrary by derivedStateOf { works.collapse(library) }
     var overviewCover by mutableStateOf<String?>(null)
+    private val avatarKey = "avatar.$accountID"
+    /** The own profile picture, also kept for offline starts. */
+    var avatar by mutableStateOf(decodeAvatar(app.storage.getString(avatarKey, null).orEmpty()))
+        private set
+
+    internal fun showAvatar(encoded: String) {
+        app.storage.edit().putString(avatarKey, encoded).apply()
+        avatar = decodeAvatar(encoded)
+    }
     var lastOpenedCover by mutableStateOf<String?>(null)
 
     fun workStatus(item: LibraryItem): WorkStatus = workStatus(positions[item.id], saved.isSetAside(item))
@@ -301,6 +310,11 @@ class AppModel internal constructor(
         if (!active || needsSignIn || !session.connected) return
         val request = ++revision
         loadingLibrary = true
+        scope.launch {
+            try { showAvatar(client.avatar().image) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) {} // An older server has no pictures.
+        }
         libraryError = null
         try {
             val response = withTimeoutOrNull(60_000) { client.library() }

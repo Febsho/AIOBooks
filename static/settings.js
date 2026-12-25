@@ -333,6 +333,33 @@ function card(title,hint,...content){
  if(hint)body.append(text('p',hint,'prefLabel'));
  body.append(...content);return box
 }
+// Everyone's own picture stands where the first letter of the name stood.
+function showAvatar(image){
+ document.body.classList.toggle('hasAvatar',!!image);
+ if(image)document.body.style.setProperty('--avatar','url(data:image/'+(image.startsWith('iVBOR')?'png':'jpeg')+';base64,'+image+')');
+ else document.body.style.removeProperty('--avatar')
+}
+window.loadAvatar=()=>{showAvatar('');api('/profile/avatar',{}).then(d=>showAvatar(d.image)).catch(()=>{})};
+function avatarForm(message){
+ const box=text('div','','avatarRow'),preview=text('span','','avatarPreview'),pick=text('input'),choose=text('button','Choose picture','btn'),clear=text('button','Remove','btn');
+ pick.type='file';pick.accept='image/*';pick.hidden=true;choose.type=clear.type='button';
+ preview.textContent=(by('user').textContent||'').slice(0,1).toUpperCase();
+ const send=async(body,done)=>{
+   try{showAvatar((await api('/profile/avatar',body)).image);message.textContent=done}
+   catch(error){message.textContent=error.message}
+ };
+ choose.onclick=()=>pick.click();clear.onclick=()=>send({action:'clear'},'Picture removed.');
+ pick.onchange=async()=>{
+   const file=pick.files[0];pick.value='';if(!file)return;
+   try{
+     const bitmap=await createImageBitmap(file),side=Math.min(bitmap.width,bitmap.height),canvas=document.createElement('canvas');
+     canvas.width=canvas.height=192;
+     canvas.getContext('2d').drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,192,192);
+     await send({action:'set',image:canvas.toDataURL('image/jpeg',.82).split(',')[1]},'Picture saved.')
+   }catch{message.textContent='This picture could not be read.'}
+ };
+ box.append(preview,choose,clear,pick);return box
+}
 // Forms that are used rarely stay closed until asked for.
 function fold(title,...content){
  const box=text('details','','fold'),body=text('div','','foldBody');
@@ -344,7 +371,7 @@ function serverSettings(){
    accountBadge(serverData.pendingCount);
    const message=text('p','','prefLabel');
    if(!serverData.host){
-     content.replaceChildren(card('Your account','Your library, connections and progress are your own.',
+     content.replaceChildren(card('Your account','Your library, connections and progress are your own.',avatarForm(message),
        fold('Change username',renameForm(message,fill)),fold('Change password',passwordForm(message,fill)),message));return
    }
    const s=serverData.settings,form=text('form','','serverPage'),saved=text('p','','prefLabel');
@@ -495,7 +522,7 @@ function accounts(redraw,message){
  add.onsubmit=e=>{e.preventDefault();send({action:'adduser',username:name.value,password:pass.value,share:share.checked},'Profile added.')};
  const adding=text('div','','groupBody');adding.append(text('p','Each profile has its own library, progress, trackers and connections.','prefLabel'),fold('Add a profile',add));
  inside(profiles).append(adding);
- cards.push(profiles,card('Your account','',fold('Change username',renameForm(message,redraw)),fold('Change password',passwordForm(message,redraw)),message));
+ cards.push(profiles,card('Your account','',avatarForm(message),fold('Change username',renameForm(message,redraw)),fold('Change password',passwordForm(message,redraw)),message));
  return cards
 }
 // One page for each topic. Wide windows show the topics beside the page, phones open them from a list.
