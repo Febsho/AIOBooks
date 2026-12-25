@@ -268,7 +268,20 @@ public actor AIOBooksClient {
         return try decode(Response.self, result.data)
     }
 
-    func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    public func addTorrentFile(_ data: Data) async throws {
+    guard data.count <= 32 << 20 else { throw ClientError.bodyTooLarge }
+    var request = try makeRequest("/seed/upload")
+    let boundary = UUID().uuidString
+    var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"torrent\"; filename=\"upload.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n".utf8)
+    body.append(data)
+    body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+    request.httpMethod = "POST"
+    request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+    request.httpBody = body
+    _ = try await execute(request)
+  }
+
+  func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do { return try JSONDecoder().decode(type, from: data) }
         catch { throw ClientError.invalidResponse }
     }

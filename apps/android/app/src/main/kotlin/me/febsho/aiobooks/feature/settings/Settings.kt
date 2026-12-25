@@ -105,6 +105,8 @@ fun ProfilesView(model: AppModel, insets: PaddingValues, management: Boolean = f
                 if (online && snapshot?.host == true) {
                     FormRow("Server users", subtitle = "${snapshot.pending.size} pending requests",
                         onClick = { model.router.push(Route.serverUsers) })
+                    FormRow("Seeding", subtitle = "Torrents on your server",
+                        onClick = { model.router.push(Route.Page("Seeding") { SeedingView(model, it) }) })
                 }
                 FormRow("Sign out", icon = Icons.Default.Logout, divider = false, onClick = model::signOut)
             }

@@ -52,6 +52,7 @@ struct ProfilesView: View {
       }.disabled(busy || model.offline)
       if accounts?.host == true && !model.offline {
         NavigationLink("Server users", value: Route.serverUsers)
+        NavigationLink("Seeding") { SeedingView() }
       }
     }
     .settingsPage("Account settings")
