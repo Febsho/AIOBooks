@@ -1,6 +1,6 @@
 /* Profile-scoped saved catalog state. Device preferences stay local. */
 const savedBooks=(()=>{
- const empty=()=>({wishlist:[],authors:[],hidden:[],yearGoal:0,finished:[]});
+ const empty=()=>({wishlist:[],authors:[],hidden:[],yearGoal:0,goals:{},mangaUnit:'chapter',finished:[]});
  let state=empty(),available=false,session=0,queue=Promise.resolve(),newsRequest;
  let owner='',outbox=[];
  const store=()=>{if(owner)try{localStorage.setItem('aio.saved.'+owner,JSON.stringify({state,outbox}))}catch{}};
@@ -129,41 +129,56 @@ const savedBooks=(()=>{
    for(const book of state.wishlist.slice(0,12))rail.append(tile(book,null,false,true));
    section.append(head,rail);root.append(section)
  }
- let draft=12;
- const presets=[6,12,24,52],goalForm=$('yearGoalForm');
+ let draft=12,goalKind='';
+ const goalForm=$('yearGoalForm'),goalNames={audio:'Audiobooks',ebook:'Books',comic:'Comics',manga:'Manga'};
+ const goalOf=kind=>(kind?state.goals?.[kind]:state.yearGoal)||0;
+ const chapters=()=>goalKind==='manga'&&state.mangaUnit!=='series';
+ const unit=kind=>kind==='manga'?(state.mangaUnit==='series'?'series':'chapter'):'book';
+ const amount=(value,kind)=>unit(kind)==='series'?value+' series':quantity(value,unit(kind));
+ const seriesName=title=>String(title||'').replace(/[\s·,:-]+(?:chapter|ch\.?|vol\.?|volume|band|kapitel)\s*\d.*$/i,'').trim().toLowerCase();
+ // A whole manga counts once nothing of it in the library is left unread.
+ function countFor(kind){
+   const year=new Date().getFullYear(),rows=state.finished.filter(row=>new Date(row.at).getFullYear()===year&&(!kind||row.kind===kind));
+   if(kind!=='manga'||state.mangaUnit!=='series')return rows.length;
+   const open=new Set((window.libraryTitles?.()||[]).filter(item=>item.kind==='manga'&&!isFinished(item)).map(item=>seriesName(item.title)));
+   return new Set(rows.map(row=>seriesName(row.title)).filter(name=>!open.has(name))).size
+ }
  function paintGoal(){
-   $('yearGoalBooks').value=quantity(draft,'book');
-   $('goalLess').disabled=draft<=1;$('goalMore').disabled=draft>=1000;
-   for(const option of goalForm.querySelector('.goalPresets').children)
-     option.setAttribute('aria-pressed',String(Number(option.textContent)===draft))
+   $('yearGoalBooks').value=amount(draft,goalKind);
+   $('goalLess').disabled=draft<=1;$('goalMore').disabled=draft>=(chapters()?20000:1000);
+   $('mangaUnit').hidden=goalKind!=='manga';$('mangaUnit').value=state.mangaUnit||'chapter';
+   goalForm.querySelector('.goalPresets').replaceChildren(...(chapters()?[100,250,500,1000]:[6,12,24,52]).map(value=>{
+     const option=button(String(value),()=>{draft=value;paintGoal()});option.setAttribute('aria-pressed',String(value===draft));return option
+   }))
  }
- function editGoal(){
-   draft=state.yearGoal||12;paintGoal();$('clearYearGoal').hidden=!state.yearGoal;
-   $('yearGoalDialog').showModal()
+ function editGoal(kind){
+   goalKind=typeof kind==='string'?kind:'';$('goalKind').value=goalKind;
+   draft=goalOf(goalKind)||(chapters()?250:12);paintGoal();$('clearYearGoal').hidden=!goalOf(goalKind);
+   if(!$('yearGoalDialog').open)$('yearGoalDialog').showModal()
  }
- goalForm.querySelector('.goalPresets').replaceChildren(...presets.map(value=>button(String(value),()=>{
-   draft=value;paintGoal()
- })));
- $('goalLess').onclick=()=>{draft--;paintGoal()};
- $('goalMore').onclick=()=>{draft++;paintGoal()};
+ $('goalKind').onchange=()=>editGoal($('goalKind').value);
+ $('mangaUnit').onchange=async()=>{if(await apply($('mangaUnit'),'mangaunit',{unit:$('mangaUnit').value}))editGoal('manga')};
+ $('goalLess').onclick=()=>{draft=Math.max(1,draft-(chapters()?10:1));paintGoal()};
+ $('goalMore').onclick=()=>{draft+=chapters()?10:1;paintGoal()};
  async function saveGoal(control,books){
    if($('saveYearGoal').disabled||$('clearYearGoal').disabled)return;
    const other=control===$('saveYearGoal')?$('clearYearGoal'):$('saveYearGoal');
    other.disabled=true;
-   try{if(await apply(control,'goal',{books}))$('yearGoalDialog').close()}
+   try{if(await apply(control,'goal',goalKind?{books,kind:goalKind}:{books}))$('yearGoalDialog').close()}
    finally{other.disabled=false}
  }
  $('clearYearGoal').onclick=()=>saveGoal($('clearYearGoal'),0);
  goalForm.onsubmit=e=>{e.preventDefault();saveGoal($('saveYearGoal'),draft)};
  function goal(){
-   const year=new Date().getFullYear(),count=state.finished.filter(({at})=>new Date(at).getFullYear()===year).length;
+   const count=countFor(''),own=Object.keys(goalNames).filter(kind=>goalOf(kind));
    const box=button('',finishedList),ring=text('span','','dRing');
    box.className='dCard yearGoal';
    ring.style.setProperty('--done',state.yearGoal?Math.min(100,count/state.yearGoal*100):0);
    ring.append(text('strong',String(count)));ring.setAttribute('aria-hidden','true');
    const copy=text('span','','goalCopy');
    copy.append(text('strong',state.yearGoal?count+' of '+state.yearGoal+' this year':quantity(count,'book')+' this year'),
-     text('span',state.yearGoal?'View finished titles':'View finished titles and set a goal'));
+     text('span',state.yearGoal||own.length?'View finished titles':'View finished titles and set a goal'));
+   for(const kind of own)copy.append(text('span',goalNames[kind]+' · '+countFor(kind)+' of '+amount(goalOf(kind),kind),'goalLine'));
    box.append(ring,copy);return box
  }
  function settings(root,year){
@@ -197,7 +212,7 @@ const savedBooks=(()=>{
  function finishedList(){
    const {dialog,body}=libraryFeatures.sheet('Finished this year');
    function draw(){
-     body.replaceChildren(button(state.yearGoal?'Edit yearly goal':'Set yearly goal',editGoal));
+     body.replaceChildren(button(state.yearGoal||Object.keys(state.goals||{}).length?'Edit goals':'Set a goal',()=>editGoal('')));
      const rows=finished();
      if(!rows.length)body.append(text('p','No titles finished this year.','notice'));
      for(const row of [...rows].sort((a,b)=>b.at-a.at)){

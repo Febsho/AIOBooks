@@ -314,6 +314,7 @@ function chapterRead(item){
 }
 // Collections list a series once too; lists.js runs outside this closure.
 window.groupChapters=groupChapters;
+window.libraryTitles=()=>collection;
 function groupChapters(items){
  const groups=new Map(),output=[];
  for(const item of items){
@@ -699,7 +700,7 @@ function openItem(item,cover){
    if(active?.id!==item.id){startTrack(item,part,mark.value||0);catchUp()}
    else{catchUp();play()}
  }else{
-   audio.pause();activateAccent(item);openReader(item);window.extras?.openBook(cover,item.kind==='manga')
+   audio.pause();activateAccent(item);openReader(item);window.extras?.openBook(cover,item.kind==='manga',item.kind)
  }
 }
 async function catchUp(){
@@ -2277,6 +2278,39 @@ function progressText(item){
 function startedItems(){
  return titleVersions.single(collection).filter(i=>saved(i).at).sort((a,b)=>saved(b).at-saved(a).at)
 }
+// What comes after a started title but is not in the library yet: tapping it opens its download page.
+const upcoming=new Map();
+async function missingNext(item){
+  if(!navigator.onLine||offlineTitles.locked())return;
+  const chapter=item.chapter;
+  if(chapter){
+    if(chapter.number==null)return;
+    const number=Math.floor(Number(chapter.number))+1;
+    if(collection.some(entry=>entry.chapter?.id===chapter.id&&Math.floor(Number(entry.chapter.number))===number))return;
+    return {key:chapter.id+':'+number,title:chapter.title,note:'Chapter '+number,cover:'/library/series/'+chapter.id+'/cover',
+      open:async()=>{try{const found=await seriesAction(chapter.id,{action:'find-chapter',number});openDetail(found.book,null,null,false,found.number)}catch(error){notify(error.message)}}}
+  }
+  if(libraryFeatures.next(item,collection))return;
+  if(!upcoming.has(item.id))upcoming.set(item.id,libraryFeatures.catalogNext(item));
+  const book=await upcoming.get(item.id);
+  if(book)return {key:book.id,title:book.title,note:'Not downloaded',cover:book.cover,open:()=>openDetail(book)}
+}
+async function missingShelf(root){
+  const holder=text('div','');root.append(holder);
+  const found=new Map();
+  for(const item of startedItems().slice(0,6)){
+    const next=await missingNext(item);
+    if(next)found.set(next.key,next)
+  }
+  if(!found.size||!holder.isConnected)return;
+  let rail=[...root.querySelectorAll('.dShelf')].pop();
+  if(!rail){rail=text('div','','dShelf');holder.append(shelfHeading('Next up'),rail)}
+  for(const next of found.values()){
+    const b=text('button','','dBook missing'),slot=text('span','','dCover'),image=text('img');
+    image.alt='';image.src=next.cover||'';slot.append(image);
+    b.append(slot,text('strong',next.title),text('small',next.note));b.onclick=next.open;rail.prepend(b)
+  }
+}
 function itemsInProgress(){
  return startedItems().filter(i=>!savedBooks.setAside(i,saved(i)))
 }
@@ -2348,7 +2382,10 @@ function overviewView(root){
    },
    next(box){
      const next=[...new Set(startedItems().map(item=>libraryFeatures.next(item,titles())).filter(i=>i&&!savedBooks.isFinished(i)))];
-     shelf(box,'Next up',next,item=>libraryFeatures.series(item)||item.author||kinds[item.kind])
+     // A later chapter does not count while the one in between is still missing.
+     const owned=next.filter(i=>!i.chapter||startedItems().some(s=>s.chapter?.id===i.chapter.id&&Number(i.chapter.number)<Math.floor(Number(s.chapter.number))+2));
+     shelf(box,'Next up',owned,item=>libraryFeatures.series(item)||item.author||kinds[item.kind]);
+     missingShelf(box)
    },
    downloads(box){
      const title=text('div','','featureTitle'),open=text('button','Manage','btn');open.onclick=offlineTitles.manager;

@@ -24,6 +24,7 @@
 .bookLeaf .page:nth-child(5){z-index:5}.bookLeaf .page:nth-child(4){z-index:4}.bookLeaf .page:nth-child(3){z-index:3}.bookLeaf .page:nth-child(2){z-index:2}
 /* Lines of text, so that a turning page is seen as one. */
 .bookPaper{background:linear-gradient(90deg,#f6f1e4 0 14%,#0000 14% 86%,#f6f1e4 86%),repeating-linear-gradient(#f6f1e4 0 5px,#c9bfaa 5px 6px);box-shadow:inset 8px 0 10px -8px #0006,0 0 2px #0005}
+.bookPaper.drawn{background:#fbfaf6 center/100% 100% no-repeat}
 .bookLeaf.rtl>*{transform-origin:right center;border-radius:6px 2px 2px 6px}
 .bookLeaf.rtl .bookPaper{box-shadow:inset -8px 0 10px -8px #0006,0 0 2px #0005}
 .soundWave{display:flex;align-items:center;justify-content:center;gap:3px;height:28px;flex:none}

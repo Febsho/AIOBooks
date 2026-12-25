@@ -243,7 +243,7 @@ const libraryFeatures=(()=>{
    return actions
  }
  function review(stats,items){
-   const {body}=sheet('Year in review'),year=new Date().getFullYear(),months=Array(12).fill(0),authors=new Map(),days=[];
+   const {dialog,body}=sheet('Year in review'),year=new Date().getFullYear(),months=Array(12).fill(0),authors=new Map(),days=[];
    let seconds=0;
    for(const [day,rows] of Object.entries(stats)){
      const [y,m,d]=day.split('-').map(Number);if(y!==year)continue;
@@ -286,7 +286,27 @@ const libraryFeatures=(()=>{
      });
      canvas.setAttribute('aria-label',label+(value?' '+value:index===0?' '+cards.slice(1,5).map(card=>card.join(' ')).join(', ')+', monthly rhythm':' '+months.map((s,i)=>'Month '+(i+1)+' '+Math.round(s/60)+' minutes').join(', ')))
    }
-   select.onchange=draw;body.append(select,canvas,exportButtons(canvas,'AIOBooks '+year+'.png',status),status);draw()
+   // Story: one card at a time, tap right for the next, left to go back, hold to pause.
+   dialog.classList.add('storySheet');
+   const bars=text('div','','storyBars'),stage=text('div','','storyStage'),order=[1,2,3,4,5,0];
+   let at=0,timer=0,pressed=0;
+   for(let i=0;i<order.length;i++)bars.append(text('i'));
+   function show(index){
+     at=Math.max(0,Math.min(order.length-1,index));select.value=String(order[at]);draw();
+     [...bars.children].forEach((bar,i)=>bar.className=i<at?'seen':i===at?'now':'');
+     clearTimeout(timer);
+     if(at<order.length-1)timer=setTimeout(()=>show(at+1),5000);
+     canvas.classList.remove('arrive');void canvas.offsetWidth;canvas.classList.add('arrive')
+   }
+   stage.onpointerdown=()=>{pressed=Date.now();clearTimeout(timer);bars.classList.add('held')};
+   stage.onpointerup=e=>{
+     bars.classList.remove('held');
+     if(Date.now()-pressed>350)return show(at);
+     const box=stage.getBoundingClientRect();show(at+(e.clientX-box.left<box.width/3?-1:1))
+   };
+   stage.tabIndex=0;stage.onkeydown=e=>{if(e.key==='ArrowRight')show(at+1);else if(e.key==='ArrowLeft')show(at-1)};
+   dialog.addEventListener('close',()=>clearTimeout(timer),{once:true});
+   stage.append(canvas);body.append(bars,stage,exportButtons(canvas,'AIOBooks '+year+'.png',status),status);show(0)
  }
  return {labels,sheet,editHome,series,next,catalogNext,collectionRow,collectionPicker,authorButton,author,exportButtons,review}
 })();

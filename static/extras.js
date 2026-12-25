@@ -172,32 +172,33 @@ async function companions(){
 
 // ---- A book that opens ----
 // The cover swings open, a few pages turn, and only then the reader shows. Manga turns the other way.
-let opened=null;
+// Pages show what is inside: black and white panels for manga, colored ones for comics, lines for books.
+const svg=body=>'url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 150" preserveAspectRatio="none">'+body+'</svg>')+'")';
+const panel=(x,y,w,h,fill)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+fill+'" stroke="#151515" stroke-width="1.4"/>';
+const figure=(x,y,r,fill)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+fill+'" stroke="#151515"/><path d="M'+(x-r*1.7)+' '+(y+r*3)+'q'+r*1.7+' -'+r*3+' '+r*3.4+' 0z" fill="'+fill+'" stroke="#151515"/>';
+const bubble=(x,y)=>'<ellipse cx="'+x+'" cy="'+y+'" rx="13" ry="8" fill="#fff" stroke="#151515"/><path d="M'+(x-7)+' '+(y-3)+'h14M'+(x-9)+' '+y+'h18M'+(x-6)+' '+(y+3)+'h12" stroke="#555" stroke-width=".8"/>';
+const speed=(x,y,w)=>Array.from({length:9},(_,i)=>'<path d="M'+x+' '+(y+i*4)+'l'+(w-i%3*7)+' '+(i%2)+'" stroke="#333" stroke-width=".5"/>').join('');
+const art={
+ manga:svg(panel(6,6,88,52,'#fff')+speed(8,12,62)+figure(72,28,9,'#fff')+bubble(30,24)+panel(6,62,40,40,'#d8d8d8')+figure(26,78,7,'#fff')+panel(50,62,44,40,'#fff')+bubble(72,74)+figure(70,88,4,'#222')+panel(6,106,88,38,'#fff')+figure(24,118,8,'#444')+speed(40,110,50)+bubble(72,126)),
+ comic:svg(panel(6,6,88,52,'#4ea3e8')+'<path d="M50 10l7 14 15-6-6 14 14 8-15 3 4 15-13-9-9 12-2-15-15 2 10-11-11-11 15 2z" fill="#ffd33d" stroke="#151515"/>'+figure(50,28,7,'#e8483f')+bubble(20,16)+panel(6,62,40,40,'#ef5b4c')+figure(26,78,7,'#2f66c9')+panel(50,62,44,40,'#ffd33d')+figure(72,78,7,'#3f9b57')+bubble(70,95)+panel(6,106,88,38,'#8c5bc7')+figure(28,118,8,'#ffb03a')+bubble(66,120))
+};
 function leaves(from){
- const {rect,image,rtl}=from,stage=node('div','bookOpen'),book=node('div','bookLeaf'+(rtl?' rtl':''));
- const paper=node('div','bookPaper'),pages=[0,1,2,3].map(()=>node('div','bookPaper page')),front=image.cloneNode();
+ const {rect,image,rtl,kind}=from,stage=node('div','bookOpen'),book=node('div','bookLeaf'+(rtl?' rtl':''));
+ const sheets=()=>node('div','bookPaper page'+(art[kind]?' drawn':''));
+ const paper=sheets(),pages=[0,1,2,3].map(sheets),front=image.cloneNode();
+ paper.classList.remove('page');
+ if(art[kind])for(const sheet of [paper,...pages])sheet.style.backgroundImage=art[kind];
  stage.setAttribute('aria-hidden','true');book.append(paper,...pages.reverse(),front);pages.reverse();stage.append(book);
  Object.assign(book.style,{left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
- const scale=Math.min(innerWidth*(innerWidth<700?.62:.34)/rect.width,innerHeight*.66/rect.height);
- // The spine sits in the middle, so that both halves of the open book stay on screen.
- const x=innerWidth/2-rect.left-rect.width/2+(rtl?-1:1)*rect.width*scale*(innerWidth<700?.18:.5),y=innerHeight/2-rect.top-rect.height/2;
+ // The open book is two pages wide with the spine in the middle: all of it stays on the screen.
+ const scale=Math.min(innerWidth*(innerWidth<700?.46:.3)/rect.width,innerHeight*.66/rect.height);
+ const x=innerWidth/2-rect.left-rect.width/2+(rtl?-1:1)*rect.width*scale/2,y=innerHeight/2-rect.top-rect.height/2;
  return {stage,book,pages,front,middle:'translate('+x+'px,'+y+'px) scale('+scale+')',turned:'rotateY('+(rtl?'':'-')+'168deg)'}
 }
-function closeBook(){
- const from=opened;opened=null;
- if(!from||still())return;
- const {stage,book,pages,front,middle,turned}=leaves(from);
- document.body.append(stage);pages.forEach(p=>p.remove());
- front.animate([{transform:turned},{transform:'rotateY(0)'}],{duration:380,easing:'ease-in-out',fill:'both'});
- book.animate([{transform:middle},{transform:'none'}],{delay:340,duration:300,easing:'cubic-bezier(.2,.7,.2,1)',fill:'both'});
- stage.animate([{opacity:1},{opacity:1,offset:.85},{opacity:0}],{duration:720,fill:'forwards'}).onfinish=()=>stage.remove();
- setTimeout(()=>stage.remove(),1100)
-}
-function openBook(cover,rtl){
+function openBook(cover,rtl,kind){
  const rect=cover?.getBoundingClientRect?.(),image=cover?.querySelector?.('img');
  if(still()||!rect?.width||!image)return;
- opened={rect,image,rtl};
- const {stage,book,pages,front,middle,turned}=leaves(opened);
+ const {stage,book,pages,front,middle,turned}=leaves({rect,image,rtl,kind});
  reader.append(stage);
  book.animate([{transform:'none'},{transform:middle}],{duration:320,easing:'cubic-bezier(.2,.7,.2,1)',fill:'forwards'});
  [front,...pages].forEach((leaf,n)=>leaf.animate([{transform:'rotateY(0)'},{transform:turned}],
@@ -250,7 +251,7 @@ document.addEventListener('click',e=>{
 });
 
 setInterval(()=>{if(!document.hidden&&owner()){companions();ring()}},1000);
-reader.addEventListener('close',()=>{closeBook();saveSelection.hidden=true;setTimeout(check,1500)});
+reader.addEventListener('close',()=>{saveSelection.hidden=true;setTimeout(check,1500)});
 player.addEventListener('close',()=>setTimeout(check,1500));
 addEventListener('mediaLogout',()=>{badges=[];sharing=false;shownItem=''});
 return {downloaded(){toast('Download finished');buzz([15,40,15])},statistics,goal,openBook,showQuotes,readerMark,check}

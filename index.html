@@ -319,7 +319,7 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 <section hidden id="searchDialog" class="shell" aria-labelledby="searchPageTitle"><h1 id="searchPageTitle" class="pageTitle">Search</h1><form class="searchbar" id="searchForm"><input id="query" type="search" aria-label="Title or author" placeholder="Title or author" autocomplete="off" enterkeyhint="search" minlength="2" required><button class="visuallyHidden" tabindex="-1">Search</button></form><div class="searchFilters"><div class="filters" id="searchTabs" aria-label="Search categories"></div><span class="languageMenu"><select id="searchLang" aria-label="Search language"><option value="">All languages</option><option value="de">German</option><option value="en">English</option><option value="fr">French</option></select></span></div><div id="searchResults"></div></section>
 <dialog id="yearGoalDialog" aria-labelledby="yearGoalTitle"><form id="yearGoalForm">
 <div class="top"><h2 id="yearGoalTitle">Yearly goal</h2><button type="button" class="btn" aria-label="Close" data-close="yearGoalDialog">×</button></div>
-<div class="goalPresets actions" aria-label="Goal presets"></div><div class="goalStep"><button type="button" class="btn" id="goalLess" aria-label="Decrease goal">−</button><output id="yearGoalBooks" aria-live="polite"></output><button type="button" class="btn" id="goalMore" aria-label="Increase goal">+</button></div><button type="button" class="btn" id="clearYearGoal">Clear goal</button><button class="btn primary" id="saveYearGoal">Save goal</button>
+<select class="field" id="goalKind" aria-label="Goal for"><option value="">Everything together</option><option value="ebook">Books</option><option value="audio">Audiobooks</option><option value="comic">Comics</option><option value="manga">Manga</option></select><select class="field" id="mangaUnit" aria-label="Manga count" hidden><option value="chapter">Count chapters</option><option value="series">Count whole series</option></select><div class="goalPresets actions" aria-label="Goal presets"></div><div class="goalStep"><button type="button" class="btn" id="goalLess" aria-label="Decrease goal">−</button><output id="yearGoalBooks" aria-live="polite"></output><button type="button" class="btn" id="goalMore" aria-label="Increase goal">+</button></div><button type="button" class="btn" id="clearYearGoal">Clear goal</button><button class="btn primary" id="saveYearGoal">Save goal</button>
 </form></dialog>
 <dialog id="detailDialog" aria-label="Title details"><div id="detailPanel"><div class="top"><button class="btn" type="button" id="detailBack" aria-label="Previous title" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><button class="btn" aria-label="Close" data-close="detailDialog">×</button></div><div id="detailBody"></div>
 <section id="chapterSection" hidden>
@@ -1689,8 +1689,9 @@ const openProfiles=async()=>{let d;try{d=await api('/session')}catch(e){if(!navi
   list.append(b)}
  $('profileDialog').showModal()};
 $('profileBtn').onclick=openProfiles;
-$('profileAccount').onclick=()=>{$('profileDialog').close();window.openAccountSettings()};
-$('profileSettings').onclick=()=>{$('profileDialog').close();$('prefsBtn').click()};
+// The dialog stands further down the page, so the clicks are caught here.
+addEventListener('click',e=>{const id=e.target.closest?.('#profileAccount,#profileSettings')?.id;if(!id)return;$('profileDialog').close();
+ if(id==='profileAccount')window.openAccountSettings();else $('prefsBtn').click()});
 addEventListener('focus',async()=>{const shown=$('user').textContent;if(!shown)return;try{const d=await api('/session');if($('user').textContent===shown&&d.username!==shown)location.reload();else accountBadge(d.pendingCount)}catch(e){}});
 $('logout').onclick=async()=>{
  if(!$('user').textContent)return;
