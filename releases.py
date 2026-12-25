@@ -148,7 +148,13 @@ def describe(row, book, best):
     year = (info['year'] or str(row.get('sourceYear') or '')[:4]
             or str(((row.get('match') or {}).get('sourceYears') or [''])[0]) or (named[0] if len(named) == 1 else ''))
     language = '' if row.get('assumed') else _LANGUAGES.get(row.get('lang') or '', '')
-    first = [source_name(row), readable_size(info['size']) if info['size'] else 'Size unknown', year or 'Year unknown',
+    # The release's own count, else what the book usually has (editions differ, so "about").
+    pages = str(row.get('pages') or '')
+    if not pages.isdigit() or pages == '0':
+        usual = str((book or {}).get('pages') or ((book or {}).get('metadata') or {}).get('Pages') or '')
+        pages = 'about ' + usual if usual.isdigit() and usual != '0' and (book or {}).get('kind') == 'ebook' else ''
+    first = [source_name(row), readable_size(info['size']) if info['size'] else 'Size unknown',
+             pages + ' pages' if pages else '', year or 'Year unknown',
              language or 'Language not stated']
     second = [info['format'], info['bitrate'],
               {'Ungek\u00fcrzt': 'Unabridged', 'Gek\u00fcrzt': 'Abridged'}.get(info['edition'], ''),

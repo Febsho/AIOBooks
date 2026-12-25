@@ -587,7 +587,7 @@ class StoreChartTests(unittest.TestCase):
             return dict(id=str(n),title='Story '+str(n),author='Creator',metadata={'Publisher':'Marvel Entertainment'})
         feeds={'us':[row(i) for i in range(6)],'gb':[row(0),row(10)]}
         featured=storecharts.selections(feeds,'comic')[0][1]
-        self.assertEqual([x['id'] for x in featured],['0','10','1','2'])
+        self.assertEqual([x['id'] for x in featured],['0','1','10'])
         with patch.object(catalog,'_daily',{'comic':(1,[('Marvel',[row(12)])])}), \
              patch('catalog._base_shelves',return_value=[('Marvel',[row(12)])]),patch('storecharts.snapshot',return_value=feeds):
             self.assertEqual(len(dict(catalog.shelves('comic','global'))['Marvel']),8)

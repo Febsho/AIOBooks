@@ -6,11 +6,10 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from itertools import zip_longest
 
 import requests
 
-MARKETS = {'us': 'US', 'gb': 'UK', 'de': 'Germany', 'fr': 'France'}
+MARKETS = {'us': 'US', 'gb': 'UK', 'fr': 'France', 'de': 'Germany'}
 FEEDS = {'comic': 'toppaidebooks/limit=100/genre=10015',
          'audio': 'topaudiobooks/limit=50', 'ebook': 'toppaidebooks/limit=50'}
 _pool = ThreadPoolExecutor(3)
@@ -129,29 +128,29 @@ def snapshot(directory, kind, wait):
 
 
 def selections(charts, kind):
-    groups, seen, batches = [], set(), []
+    groups, scores, books = [], {}, {}
     for market, name in MARKETS.items():
         rows = charts.get(market, [])
         if not rows:
             continue
         groups.append(('Apple Books · '+name, rows))
-        # Keep each market visible and limit repeats by author or comics imprint.
-        counts = {}
-        batch = []
-        for book in rows:
+        for rank, book in enumerate(rows):
             title = re.sub(r'\b(?:vol(?:ume)?\.?|book|tome)\s*\d+.*', '', book['title'].casefold()).strip(' ,:')
-            key = book['metadata'].get('Publisher') if kind == 'comic' else book['author']
-            if title in seen or counts.get(key, 0) >= 3:
-                continue
-            batch.append(book)
-            seen.add(title)
-            counts[key] = counts.get(key, 0)+1
-            if len(batch) == 10:
-                break
-        batches.append(batch)
-    featured = [b for pair in zip_longest(*batches) for b in pair if b]
+            # A title high in several stores is the more popular one.
+            scores[title] = scores.get(title, 0)+100-rank
+            books.setdefault(title, book)
+    featured, counts = [], {}
+    for title in sorted(scores, key=scores.get, reverse=True):
+        book = books[title]
+        key = book['metadata'].get('Publisher') if kind == 'comic' else book['author']
+        if counts.get(key, 0) >= 3:
+            continue
+        counts[key] = counts.get(key, 0)+1
+        featured.append(book)
+        if len(featured) == 30:
+            break
     if featured:
-        groups.insert(0, ('Across the Charts · Apple Books', featured))
+        groups.insert(0, ('Most Popular · Apple Books', featured))
     return groups
 
 

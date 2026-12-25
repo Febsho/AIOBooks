@@ -24,7 +24,7 @@ _detail_pool=ThreadPoolExecutor(16)
 _parts_pool=ThreadPoolExecutor(24)
 _detail_futures={}
 _pool=ThreadPoolExecutor(6)
-_fields='key,title,author_name,cover_i,cover_edition_key,isbn,first_publish_year,subject,language,ratings_average,ratings_count,edition_count'
+_fields='key,title,author_name,cover_i,cover_edition_key,isbn,first_publish_year,subject,language,ratings_average,ratings_count,edition_count,number_of_pages_median'
 
 def get(url,params=None):
     key=(url,tuple(sorted((params or {}).items())))
@@ -76,7 +76,7 @@ def ol_doc(d,kind):
                 cover=art,
                 year=d.get('first_publish_year'),description='',subjects=(d.get('subject') or [])[:8],
                 rating=ratings.ol_score(d.get('ratings_average'),d.get('ratings_count'),key) if key else None,
-                popularity=d.get('edition_count') or 0)
+                popularity=d.get('edition_count') or 0,pages=d.get('number_of_pages_median') or 0)
 
 def audio_doc(d):
     return dict(id='apple:'+str(d.get('collectionId','')),kind='audio',title=d.get('collectionName',''),
@@ -497,7 +497,7 @@ def english_groups(groups):
         yield _LEGACY_LABELS.get(title,title.replace('Beliebt · Neu aus','Popular · New in')),rows
 
 
-_POPULAR=('Across the Charts','Trending','Voices Around the World')
+_POPULAR=('Most Popular','Trending','Voices Around the World')
 
 def daily_popular(groups,kind,day=None):
     """Reorder the most popular titles once per UTC day, so the featured picks change daily."""

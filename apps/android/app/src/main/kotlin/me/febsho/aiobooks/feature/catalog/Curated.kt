@@ -110,7 +110,7 @@ private val genres = listOf(
 private fun year(book: Book) = runCatching { book.year?.let { it.toString().trim('"').toInt() } }.getOrNull() ?: 0
 private fun titles(n: Int) = "$n ${if (n == 1) "title" else "titles"}"
 
-private val chartPrefixes = listOf("Across the Charts", "Trending", "Voices Around the World", "Top 10", "Popular")
+private val chartPrefixes = listOf("Most Popular", "Trending", "Voices Around the World", "Top 10", "Popular")
 private val randomPrefixes = chartPrefixes + listOf("Apple Books", "Masterpieces")
 
 private fun popular(groups: List<CatalogGroup>): List<Book> =
@@ -431,7 +431,7 @@ fun CuratedDecks(model: AppModel, kind: BookKind, groups: List<CatalogGroup>) {
         add(list("The Shortlist", "Highest scores among titles with at least ten ratings.",
             books.filter { (it.rating?.count ?: 0) >= 10 }.sortedByDescending { it.rating?.average ?: 0.0 }.take(30)))
         groups.filter { it !in houses }.take(8).forEach { group ->
-            if (group.title == "Across the Charts · Apple Books")
+            if (group.title == "Most Popular · Apple Books")
                 add(0, list(group.title, "A mix of bestsellers from the US, UK, Germany and France.", group.items))
             else add(list(group.title, if (group.title.startsWith("Top 10")) "Follow the latest shifts in your catalog."
                 else "Explore the full selection.", group.items))

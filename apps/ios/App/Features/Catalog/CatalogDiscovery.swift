@@ -14,7 +14,7 @@ struct DiscoveryView: View {
   @Environment(Theme.self) private var theme
   private var language: String { theme.prefs.discoveryLanguage }
 
-  fileprivate static let charts = ["Across the Charts", "Trending", "Voices Around the World", "Top 10", "Popular"]
+  fileprivate static let charts = ["Most Popular", "Trending", "Voices Around the World", "Top 10", "Popular"]
 
   private var visibleGroups: [CatalogGroup] {
     guard loadedKind == kind, case .value(let groups) = state else { return [] }
@@ -265,7 +265,7 @@ private struct CatalogDiscoveryContent: View {
       list("The Shortlist", "Highest scores among titles with at least ten ratings.", Array(rated.prefix(30))),
     ]
     for group in groups.filter({ !publishers.contains($0) }).prefix(8) {
-      if group.title == "Across the Charts · Apple Books" {
+      if group.title == "Most Popular · Apple Books" {
         lists.insert(list(group.title, "A mix of bestsellers from the US, UK, Germany and France.", group.items), at: 0)
       } else {
         let description = group.title.hasPrefix("Top 10") ? "Follow the latest shifts in your catalog."

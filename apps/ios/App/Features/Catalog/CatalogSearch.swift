@@ -190,7 +190,7 @@ struct SearchView: View {
     do {
       let groups = try await model.catalog.groups(category, client: model.client)
       guard !Task.isCancelled else { return }
-      let popular = groups.filter { ["Popular", "Top 10", "Across the Charts"].contains($0.title) }
+      let popular = groups.filter { ["Popular", "Top 10", "Most Popular"].contains($0.title) }
       suggestions = .value(catalogUnique((popular.isEmpty ? groups : popular).flatMap(\.items)))
     } catch {
       guard !Task.isCancelled else { return }

@@ -47,7 +47,7 @@ def write(data):
 
 
 def state():
-    return dict(wishlist=[], authors=[], hidden=[], yearGoal=0, finished=[], ratings=[])
+    return dict(wishlist=[], authors=[], hidden=[], yearGoal=0, goals={}, mangaUnit='chapter', finished=[], ratings=[])
 
 
 def field(data, name, limit, required=True, *, strip=False):
@@ -123,10 +123,27 @@ def change(account, action, data):
         name = field(data, 'author', 300, strip=True)
         entry = dict(name=name, since=int(time.time() * 1000)) if action == 'follow' else None
         return update(account['authors'], normal(name), lambda row: normal(row['name']), entry, 100)
-    elif action == 'goal':
-        books = data.get('books')
-        if type(books) is not int or not 0 <= books <= 1000:
+    elif action == 'mangaunit':
+        unit = data.get('unit')
+        if unit not in ('chapter', 'series'):
             abort(400)
+        changed = account['mangaUnit'] != unit
+        account['mangaUnit'] = unit
+        return changed
+    elif action == 'goal':
+        books, kind = data.get('books'), data.get('kind')
+        # One goal for everything, or one of its own for a format (manga chapters add up fast).
+        if type(books) is not int or not 0 <= books <= (20000 if kind == 'manga' else 1000):
+            abort(400)
+        if kind is not None:
+            if kind not in KINDS:
+                abort(400)
+            goals = dict(account['goals'])
+            if goals.get(kind, 0) == books:
+                return False
+            goals[kind] = books
+            account['goals'] = {key: value for key, value in goals.items() if value}
+            return True
         if account['yearGoal'] == books:
             return False
         account['yearGoal'] = books

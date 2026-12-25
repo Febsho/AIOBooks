@@ -639,7 +639,7 @@ function discovery(groups,books,category){
  ['The Shortlist','Highest scores among titles with at least ten ratings.',books.filter(b=>b.rating?.count>=10).sort((a,b)=>b.rating.average-a.rating.average).slice(0,30)]
  ];
  for(const g of groups.filter(g=>!publishers.includes(g)).slice(0,8))picks.push([g.title,g.title.startsWith('Top 10')?'Follow the latest shifts in your catalog.':'Explore the full selection of '+names[category].toLowerCase()+'.',g.items]);
- const featured=picks.findIndex(([title])=>title==='Across the Charts · Apple Books');
+ const featured=picks.findIndex(([title])=>title==='Most Popular · Apple Books');
  if(featured>=0){
    const [card]=picks.splice(featured,1);
    card[1]='A mix of bestsellers from the US, UK, Germany and France.';
@@ -704,7 +704,7 @@ function pickCell(book,prompt){
  };
  cell.append(tile(book,null,false,true),button);return cell
 }
-const chartPrefixes=['Across the Charts','Trending','Voices Around the World','Top 10','Popular'];
+const chartPrefixes=['Most Popular','Trending','Voices Around the World','Top 10','Popular'];
 const uniqueBooks=items=>[...new Map(items.map(b=>[b.id,b])).values()];
 function popular(groups){
  return chartPrefixes.map(prefix=>groups.find(g=>g.title.startsWith(prefix))).find(Boolean)?.items||groups[0]?.items||[]
