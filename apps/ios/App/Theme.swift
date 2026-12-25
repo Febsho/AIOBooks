@@ -10,6 +10,8 @@ struct Preferences: Encodable {
   var homeStats = true, homeGoal = true, homeRecent = true, homeWishlist = true
   var hideOwned = false, awake = true, notifyAuthors = true, wifiOnly = false
   var skipSilence = false, onlineChapters = true
+  /// What lies around a page: "dark" or the "paper" colour.
+  var readerSurround = "dark"
 
   var coverScale: Double { covers == "small" ? 0.78 : covers == "large" ? 1.28 : 1 }
   var readerFont: Int { textSize == "small" ? 14 : textSize == "large" ? 20 : 17 }
@@ -56,6 +58,7 @@ struct Preferences: Encodable {
     result.speed = option("speed", ["0.8", "1", "1.15", "1.25", "1.5", "1.75", "2"], result.speed)
     result.rewind = option("rewind", ["0", "5", "10", "30"], result.rewind)
     result.turn = option("turn", ["flip", "fade", "none"], result.turn)
+    result.readerSurround = option("readerSurround", ["dark", "paper"], result.readerSurround)
     result.covers = option("covers", ["small", "medium", "large"], result.covers)
     result.textSize = option("textSize", ["small", "medium", "large"], result.textSize)
     result.sleep = option("sleep", ["0", "15", "30", "45", "60"], result.sleep)

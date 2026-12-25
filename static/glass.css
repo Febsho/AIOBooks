@@ -305,6 +305,9 @@ html{overflow-x:clip}
 }
 #libGrid .libArt.square,.libGroupGrid .libArt.square{margin-top:0!important}
 #readSheet[data-look=art]{background:#000}
+/* In the dark reader a text page keeps its own paper. */
+#readSheet[data-look=art] #paper:not([data-tone=warm]) article{background:#fff;color:#1d1d22}
+#readSheet[data-look=art] #paper article{border-radius:10px}
 /* Books fill the whole reader with their paper, as in the apps. */
 #readSheet[data-look=original]{--page:#fff;--ink:#1d1d22}
 #readSheet[data-look=warm]{--page:#f4ead5;--ink:#3a3022}

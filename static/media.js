@@ -1270,6 +1270,8 @@ if('mediaSession' in navigator){
  }
 }
 
+// Around the page it is dark unless the reader chose the page colour.
+const look=(kind,tone)=>kind==='ebook'&&window.prefs?.readerSurround==='paper'?tone:'art';
 const paper=by('paper'),position=by('pageSlider'),status=by('readerStatus');
 let reading,part,page,total,data,revision=0;
 const rtl=()=>by('readDirection').value==='rtl';
@@ -1334,7 +1336,7 @@ function applyReaderSettings(item,remote=false){
  size.oninput=()=>profilePrefs.title(item,{font:Number(size.value)});
  paper.style.setProperty('--reading-font',size.value+'px');
  paper.dataset.zoom=by('readZoom').value;paper.dataset.tone=by('paperTone').value;
- reader.dataset.look=item.kind==='ebook'?by('paperTone').value:'art';
+ reader.dataset.look=look(item.kind,by('paperTone').value);
  syncSettings();if(remote)readerExtras.configure(item)
 }
 const cachedReader=()=>reading&&offlineTitles.has(reading.id)&&(!navigator.onLine||offlineTitles.locked());
@@ -1618,7 +1620,7 @@ by('spread').onchange=()=>{const old=screenFit.w+screenFit.layout;measure();if(o
 by('readDirection').onchange=()=>loadPage(page);
 by('textSize').addEventListener('change',()=>{paper.style.setProperty('--reading-font',by('textSize').value+'px');relayout()});
 by('preload').addEventListener('change',prerender);
-by('paperTone').onchange=e=>{paper.dataset.tone=e.target.value;if(reading?.kind==='ebook')reader.dataset.look=e.target.value};
+by('paperTone').onchange=e=>{paper.dataset.tone=e.target.value;if(reading?.kind==='ebook')reader.dataset.look=look(reading.kind,e.target.value)};
 by('readZoom').onchange=e=>{paper.dataset.zoom=e.target.value;resetZoom();relayout()};
 // The sidebar shows the hidden selects as segmented controls and switches.
 const settings=by('readSettings');

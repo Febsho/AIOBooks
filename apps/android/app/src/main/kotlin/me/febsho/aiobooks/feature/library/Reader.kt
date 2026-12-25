@@ -1,5 +1,7 @@
 package me.febsho.aiobooks.feature.library
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.graphics.BitmapFactory
 import java.io.File
 import android.content.Intent
@@ -301,7 +303,8 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, window: BookWindow
     val view = LocalView.current
     val awake = model.theme.prefs.awake
     // Books fill the whole screen with paper, so the clock has to be readable on a light page.
-    val lightPaper = !visual && paper.tone != "Night"
+    val darkSurround = model.theme.prefs.readerSurround == "dark"
+    val lightPaper = !visual && !darkSurround && paper.tone != "Night"
     DisposableEffect(view, lightPaper) {
         val window = generateSequence(view.context) { (it as? android.content.ContextWrapper)?.baseContext }
             .filterIsInstance<android.app.Activity>().firstOrNull()?.window
@@ -577,17 +580,21 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, window: BookWindow
                                     }
                                 }
                                 else -> SelectionContainer {
-                                    Box(Modifier.fillMaxSize().background(when (paper.tone) {
+                                    val sheet = when (paper.tone) {
                                         "Night" -> Color(0xff181818)
                                         "Warm" -> Color(0xfffaedd1)
                                         else -> Color.White
-                                    }).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-                                        Row(Modifier.adaptiveWidth(ReadingWidth * spread.size).fillMaxSize(),
+                                    }
+                                    Box(Modifier.fillMaxSize().background(if (darkSurround) Color.Black else sheet).statusBarsPadding(),
+                                        contentAlignment = Alignment.TopCenter) {
+                                        Row(Modifier.adaptiveWidth(ReadingWidth * spread.size).fillMaxSize()
+                                            .then(if (darkSurround) Modifier.padding(horizontal = 8.dp, vertical = 64.dp)
+                                                .clip(RoundedCornerShape(12.dp)).background(sheet) else Modifier),
                                             horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                             val leaves = if (window.wide && paper.rtl) spread.reversed() else spread
                                             leaves.forEach { page ->
                                                 Text(page.text, Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
-                                                    .padding(horizontal = if (spread.size > 1) 12.dp else 24.dp, vertical = 72.dp),
+                                                    .padding(horizontal = if (spread.size > 1) 12.dp else 24.dp, vertical = if (darkSurround) 20.dp else 72.dp),
                                                     fontFamily = FontFamily.Serif, fontSize = paper.font.sp, lineHeight = (paper.font * 1.55f).sp,
                                                     color = if (paper.tone == "Night") Color(0xffdddddd) else Color(0xff171717))
                                             }

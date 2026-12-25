@@ -51,16 +51,17 @@ struct ReaderView: View {
   private var paper: LibraryPaper { r.displayPaper }
   private var style: String { reduce ? "none" : paper.turn ?? theme.prefs.turn }
   private var art: Bool { r.book.kind != .ebook }
+  private var dark: Bool { art || theme.prefs.readerSurround == "dark" }
   private var sign: Int { paper.rtl ? -1 : 1 }
   var body: some View {
     GeometryReader { geo in
       let viewport = AdaptiveLayout(size: geo.size)
       let space = CGSize(width: geo.size.width, height: max(100, geo.size.height - 112))
       ZStack {
-        (art ? Color.black : paper.color).ignoresSafeArea()
+        (dark ? Color.black : paper.color).ignoresSafeArea()
         canvas(focus ? geo.size : space)
         if !focus {
-          if !art && paper.tone != "Night" {
+          if !dark && paper.tone != "Night" {
             LinearGradient(colors: [.black.opacity(0.82), .black.opacity(0.52), .clear],
                            startPoint: .top, endPoint: .bottom)
               .frame(height: 76 + geo.safeAreaInsets.top)

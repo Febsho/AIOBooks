@@ -240,6 +240,9 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
                 FormSection(header = "Reader") {
                     PickerRow("Page turn", p.turn, listOf("flip" to "Curl", "fade" to "Fade", "none" to "Instant"),
                         "For titles you have not set yourself") { theme.prefs = p.copy(turn = it) }
+                    PickerRow("Around the page", p.readerSurround, listOf("dark" to "Dark", "paper" to "Page colour")) {
+                        theme.prefs = p.copy(readerSurround = it)
+                    }
                     PreferenceSwitch("Keep screen on while reading", p.awake) { theme.prefs = p.copy(awake = it) }
                     PickerRow("Default text size", p.textSize, sizeOptions, divider = false) { theme.prefs = p.copy(textSize = it) }
                 }

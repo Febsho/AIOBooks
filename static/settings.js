@@ -3,12 +3,12 @@
 const by=id=>document.getElementById(id);
 const DEFAULTS={accent:'',theme:'ambient',themeChosen:false,motion:'full',start:'Overview',covers:'medium',shortTitles:true,
  homeStats:true,homeGoal:true,homeRecent:true,homeWishlist:true,discoveryKind:'audio',hideOwned:false,
- skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium'};
+ skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium',readerSurround:'dark'};
 const VALUES={theme:['ambient','graphite','black','midnight','forest','plum'],motion:['full','reduced'],
  start:['Overview','My Library','Discovery','Statistics'],covers:['small','medium','large'],
  discoveryKind:['audio','ebook','comic','manga'],skip:['10','15','30','45'],
  speed:['0.8','1','1.15','1.25','1.5','1.75','2'],rewind:['0','5','10','30'],
- turn:['flip','fade','none'],sleep:['0','15','30','45','60'],textSize:['small','medium','large']};
+ turn:['flip','fade','none'],sleep:['0','15','30','45','60'],textSize:['small','medium','large'],readerSurround:['dark','paper']};
 let stored={};try{stored=JSON.parse(localStorage.getItem('aio.prefs'))||{}}catch{}
 const prefs=window.prefs={...DEFAULTS};
 for(const [key,fallback] of Object.entries(DEFAULTS)){
@@ -131,6 +131,7 @@ const listening=()=>[group('Playback',
  ...(window.AudioContext||window.webkitAudioContext?[flag('Skip silence','skipSilence')]:[])),
  group('Night',pref('Default sleep timer','sleep',[['0','Off'],...[15,30,45,60].map(n=>[String(n),n+' min'])],'Starts with playback between 22:00 and 05:00'))];
 const reading=()=>group('Reader',pref('Page turn','turn',[['flip','Curl'],['fade','Fade'],['none','Instant']]),
+ pref('Around the page','readerSurround',[['dark','Dark'],['paper','Page colour']]),
  ...('wakeLock' in navigator?[flag('Keep screen on while reading','awake')]:[]),pref('Default text size','textSize',sizes));
 function storage(){
  const usage=text('p',quantity(previews.size,'cover preview')+' in memory','prefLabel');

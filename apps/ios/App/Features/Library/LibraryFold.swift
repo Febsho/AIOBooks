@@ -40,7 +40,11 @@ struct LibrarySpread: View {
                 alignment: .topLeading)
               .frame(maxWidth: .infinity)
           }.foregroundStyle(paper.tone == "Night" ? Color.white : .black)
-            .frame(width: width, height: size.height).background(paper.color)
+            // On a wide screen the sheet of text is only as wide as its column.
+            .frame(width: AdaptiveLayout(size: size).isWide ? min(width, AdaptiveLayout.pageWidth) : width,
+                   height: size.height)
+            .background(paper.color)
+            .frame(width: width)
         }
       }
     }.environment(\.layoutDirection, .leftToRight)

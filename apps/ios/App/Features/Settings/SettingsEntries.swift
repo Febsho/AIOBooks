@@ -234,6 +234,7 @@ struct SettingsTopicView: View {
     Section("Reader") {
       picker("Page turn", $theme.prefs.turn, [("flip", "Curl"), ("fade", "Fade"), ("none", "Instant")],
              hint: "For titles you have not set yourself")
+      picker("Around the page", $theme.prefs.readerSurround, [("dark", "Dark"), ("paper", "Page colour")])
       Toggle("Keep screen on while reading", isOn: $theme.prefs.awake)
       picker("Default text size", $theme.prefs.textSize, Self.sizes)
     }
