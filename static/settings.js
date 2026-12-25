@@ -326,76 +326,98 @@ function servers(){
 // Downloader, folders, the optional Audiobookshelf server and user accounts.
 let serverData=null;
 const stacked=line=>{line.classList.add('stack');return line};
+// A card for free content, with the same heading as the other groups.
+function card(title,hint,...content){
+ const box=group(title),body=inside(box);body.classList.add('groupBody');
+ if(hint)body.append(text('p',hint,'prefLabel'));
+ body.append(...content);return box
+}
+// Forms that are used rarely stay closed until asked for.
+function fold(title,...content){
+ const box=text('details','','fold'),body=text('div','','foldBody');
+ body.append(...content);box.append(text('summary',title),body);return box
+}
 function serverSettings(){
- const box=group('Server',text('p','Applies to everyone on this server.','prefLabel')),content=text('div');inside(box).append(content);
+ const box=text('div'),content=text('div','','serverPage');box.append(content);
  const fill=()=>{
    accountBadge(serverData.pendingCount);
+   const message=text('p','','prefLabel');
    if(!serverData.host){
-     box.querySelector('h3').textContent='Your account';box.querySelector('p').textContent='Your library, connections and progress are your own.';
-     const message=text('p','','prefLabel');content.replaceChildren(renameForm(message,fill),passwordForm(message,fill),message);return
+     content.replaceChildren(card('Your account','Your library, connections and progress are your own.',
+       fold('Change username',renameForm(message,fill)),fold('Change password',passwordForm(message,fill)),message));return
    }
-   const s=serverData.settings,form=text('form','','serverForm'),message=text('p','','prefLabel');
+   const s=serverData.settings,form=text('form','','serverPage'),saved=text('p','','prefLabel');
    const downloader=choose([['builtin','Built in'],['sabnzbd','SABnzbd']],s.downloader,()=>show());
    const folder=field('Download folder','text',s.download_dir);
    const sabUrl=field('SABnzbd address','url',s.sab_url),sabKey=field(s.sab_key_set?'SABnzbd API key (saved)':'SABnzbd API key','password');
    const absUrl=field('Audiobookshelf address (empty: not used)','url',s.abs_url),absKey=field(s.abs_key_set?'API key (saved)':'Audiobookshelf API key','password');
    const absLib=field('Library ID (empty: first book library)','text',s.abs_library);
-   const sab=text('div');sab.append(sabUrl,sabKey);
+   const sab=text('div','','groupBody serverForm');sab.append(sabUrl,sabKey);
    const show=()=>{sab.hidden=downloader.value!=='sabnzbd'};show();
-   const save=text('button','Save','primary');
-   form.append(row('Downloader',downloader,'Built in needs your Usenet server under Connections'),
-     stacked(row('Download folder',folder,'A folder inside the container')),sab,
-     text('p','Audiobookshelf (optional)','prefLabel'),absUrl,absKey,absLib,save,message);
+   const save=text('button','Save changes','btn primary');
+   const downloads=group('Downloads',row('Downloader',downloader,'Built in needs your Usenet server under Connections'),
+     stacked(row('Download folder',folder,'A folder inside the container')),sab);
+   const abs=card('Audiobookshelf','Optional. The library there is updated after each download.',absUrl,absKey,absLib);
+   abs.querySelector('.insetGroup').classList.add('serverForm');
+   form.append(downloads,abs,save,saved);
    form.onsubmit=async e=>{
-     e.preventDefault();save.disabled=true;message.textContent='Checking …';
+     e.preventDefault();save.disabled=true;saved.textContent='Checking …';
      try{serverData=await api('/server',{action:'save',downloader:downloader.value,download_dir:folder.value,sab_url:sabUrl.value,sab_key:sabKey.value,abs_url:absUrl.value,abs_key:absKey.value,abs_library:absLib.value});fill();notify('Server settings saved.')}
-     catch(err){message.textContent=err.message;save.disabled=false}
+     catch(err){saved.textContent=err.message;save.disabled=false}
    };
-   const seeding=group('Seeding',text('p','Torrents added from search stay in qBittorrent. Admins can pause, resume, or remove them here.','prefLabel'));
-   const seedBody=inside(seeding),magnet=field('Add magnet link','text'),seedMessage=text('p','','prefLabel'),seedRows=text('div');
-   const addMagnet=button('Add to qBittorrent',async()=>{
-     addMagnet.disabled=true;seedMessage.textContent='Adding …';
-     try{await api('/seed',{action:'add-magnet',url:magnet.value.trim()});magnet.value='';seedMessage.textContent='Added.';await refreshSeeds()}
-     catch(error){seedMessage.textContent=error.message}
-     finally{addMagnet.disabled=false}
-   });
-   const torrentFile=text('input');torrentFile.type='file';torrentFile.accept='.torrent,application/x-bittorrent';torrentFile.setAttribute('aria-label','Torrent file');
-   const addFile=button('Add torrent file',async()=>{
-     const file=torrentFile.files?.[0];if(!file){seedMessage.textContent='Choose a .torrent file.';return}
-     addFile.disabled=true;seedMessage.textContent='Adding …';
-     try{
-       const body=new FormData();body.append('torrent',file);
-       const response=await fetch('/seed/upload',{method:'POST',body});
-       const result=await response.json().catch(()=>({error:'Invalid server response'}));
-       if(!response.ok||result.error)throw Error(result.error||'Upload failed');
-       torrentFile.value='';seedMessage.textContent='Added.';await refreshSeeds()
-     }catch(error){seedMessage.textContent=error.message}
-     finally{addFile.disabled=false}
-   });
-   const refreshSeeds=async()=>{
-     seedMessage.textContent='Refreshing torrents …';
-     try{
-       const result=await api('/seed',{action:'list'});seedRows.replaceChildren();
-       for(const torrent of result.torrents){
-         const line=text('div','','connectionRow'),info=text('div','','info');
-         const seeded=torrent.seeding_time||0;
-         const seedNote=torrent.completion_on?`Seeding for ${Math.floor(seeded/3600)}h ${Math.floor(seeded%3600/60)}m`:'Seeding starts after the download';
-         info.append(text('strong',torrent.name),text('div',Math.round(torrent.progress*100)+'% · ↑ '+formatBytes(torrent.upspeed)+'/s · '+torrent.state,'small'),text('div',seedNote,'small'));
-         line.append(info);
-         const action=(label,name)=>line.append(button(label,async()=>{try{await api('/seed',{action:name,hash:torrent.hash});await refreshSeeds()}catch(error){seedMessage.textContent=error.message}}));
-         if(torrent.state==='stoppedDL'||torrent.state==='stoppedUP')action('Resume','resume');else action('Pause','pause');
-         action('Remove','delete');seedRows.append(line)
-       }
-       if(!result.torrents.length)seedRows.append(text('p','No active torrents.','prefLabel'));
-       seedMessage.textContent=`Refreshed ${result.torrents.length} torrent${result.torrents.length===1?'':'s'} just now.`
-     }catch(error){seedRows.replaceChildren(text('p',error.message,'prefLabel'));seedMessage.textContent=error.message}
-   };
-   function formatBytes(value){return value>=1048576?(value/1048576).toFixed(1)+' MiB':Math.round(value/1024)+' KiB'}
-   const refresh=button('Refresh',refreshSeeds);seedBody.append(magnet,addMagnet,text('label','Torrent file'),torrentFile,addFile,seedMessage,refresh,seedRows);
-   content.replaceChildren(form,accounts(fill),seeding);refreshSeeds()
+   content.replaceChildren(form,...accounts(fill,message),seedingCard())
  };
  content.append(text('p','Loading …','prefLabel'));
  return {box,load:()=>api('/server').then(r=>{serverData=r;fill()}).catch(e=>content.replaceChildren(text('p',e.message,'prefLabel')))}
+}
+const formatSpeed=value=>(value>=1048576?(value/1048576).toFixed(1)+' MiB':Math.round(value/1024)+' KiB')+'/s';
+const formatSpan=seconds=>{const d=Math.floor(seconds/86400),h=Math.floor(seconds%86400/3600),m=Math.floor(seconds%3600/60);return d?d+'d '+h+'h':h?h+'h '+m+'m':m+'m'};
+const TORRENT_STATES={downloading:'Downloading',forcedDL:'Downloading',metaDL:'Reading metadata',stalledDL:'Waiting for seeders',uploading:'Uploading',forcedUP:'Uploading',
+ stalledUP:'Seeding · nobody is downloading',stoppedDL:'Paused',stoppedUP:'Paused',queuedDL:'Queued',queuedUP:'Queued',checkingDL:'Checking',checkingUP:'Checking',
+ moving:'Moving',error:'Error',missingFiles:'Files are missing'};
+function seedingCard(){
+ const rows=text('div','','seedRows'),message=text('p','','prefLabel');
+ const magnet=field('Magnet link','text'),file=text('input');file.type='file';file.accept='.torrent,application/x-bittorrent';file.setAttribute('aria-label','Torrent file');
+ const refresh=async()=>{
+   message.textContent='Refreshing …';
+   try{
+     const {torrents}=await api('/seed',{action:'list'});rows.replaceChildren();
+     for(const torrent of torrents){
+       const line=text('div','','torrentRow'),info=text('div','','info'),actions=text('div','','actions');
+       const done=torrent.completion_on>0;
+       const details=[TORRENT_STATES[torrent.state]||torrent.state,done?'seeded for '+formatSpan(torrent.seeding_time||0):Math.round(torrent.progress*100)+'%',
+         '↑ '+formatSpeed(torrent.upspeed)].join(' · ');
+       info.append(text('strong',torrent.name),text('small',details));
+       if(!done){const bar=text('progress','','libProgress');bar.max=1;bar.value=torrent.progress;bar.setAttribute('aria-label',torrent.name);info.append(bar)}
+       const act=(label,name,cls)=>button(label,async()=>{
+         if(name==='delete'&&!await ask('Remove torrent?',torrent.name+' stops seeding. The downloaded files are kept.','Remove'))return;
+         try{await api('/seed',{action:name,hash:torrent.hash});await refresh()}catch(error){message.textContent=error.message}
+       },cls);
+       const paused=torrent.state==='stoppedDL'||torrent.state==='stoppedUP';
+       actions.append(act(paused?'Resume':'Pause',paused?'resume':'pause','btn'),act('Remove','delete','btn danger'));
+       line.append(info,actions);rows.append(line)
+     }
+     if(!torrents.length)rows.append(text('p','No torrents yet.','prefLabel'));
+     message.textContent=''
+   }catch(error){rows.replaceChildren();message.textContent=error.message}
+ };
+ const add=async(control,send)=>{
+   control.disabled=true;message.textContent='Adding …';
+   try{await send();await refresh()}catch(error){message.textContent=error.message}
+   finally{control.disabled=false}
+ };
+ const addMagnet=button('Add magnet link',()=>add(addMagnet,async()=>{await api('/seed',{action:'add-magnet',url:magnet.value.trim()});magnet.value=''}),'btn');
+ const addFile=button('Add torrent file',()=>add(addFile,async()=>{
+   const chosen=file.files?.[0];if(!chosen)throw Error('Choose a .torrent file.');
+   const body=new FormData();body.append('torrent',chosen);
+   const response=await fetch('/seed/upload',{method:'POST',body});
+   const result=await response.json().catch(()=>({error:'Invalid server response'}));
+   if(!response.ok||result.error)throw Error(result.error||'Upload failed');
+   file.value=''
+ }),'btn');
+ const forms=text('div','','serverForm');forms.append(magnet,addMagnet,file,addFile);
+ const box=card('Seeding','Torrents from your search stay in qBittorrent and keep seeding.',rows,message,button('Refresh',refresh,'btn'),fold('Add a torrent',forms));
+ refresh();return box
 }
 function sender(message,redraw){
  return async(data,done)=>{
@@ -432,26 +454,26 @@ function statusBox(status){
    if(share!=null){const bar=text('progress','','libProgress');bar.max=1;bar.value=share;bar.setAttribute('aria-label',label);row.append(bar)}
    box.append(row)
  };
- box.append(text('h3','Server'));
  for(const disk of status.disks)line('Storage · '+disk.name,size(disk.free)+' free of '+size(disk.total),disk.used/disk.total);
  if(status.memory)line('Memory',size(status.memory.used)+' of '+size(status.memory.total),status.memory.used/status.memory.total);
  if(status.load!=null)line('Processor',status.load+' load on '+status.cpus+' cores',Math.min(1,status.load/status.cpus));
  if(status.uptime)line('Running for',Math.floor(status.uptime/86400)+' d '+Math.floor(status.uptime%86400/3600)+' h');
  return box
 }
-function accounts(redraw){
- const box=text('div'),message=text('p','','prefLabel'),send=sender(message,redraw);
- box.append(statusBox(serverData.status));
- const registrations=text('div');
- registrations.append(text('h3','Pending registrations · '+serverData.pendingCount));
- if(!serverData.pendingCount)registrations.append(text('p','No pending requests.','prefLabel'));
- for(const entry of serverData.pending){
-   const line=text('div','','prefRow'),actions=text('div','','actions');
-   actions.append(button('Approve',()=>send({action:'approve',username:entry.name},'Registration approved.')),
-     button('Reject',()=>send({action:'reject',username:entry.name},'Registration rejected.'),'danger'));
-   line.append(text('strong',entry.name),actions);registrations.append(line)
+function accounts(redraw,message){
+ const send=sender(message,redraw),cards=[];
+ if(serverData.status){const status=group('Status');inside(status).append(statusBox(serverData.status));cards.push(status)}
+ if(serverData.pendingCount){
+   const waiting=group('Waiting for approval · '+serverData.pendingCount);
+   for(const entry of serverData.pending){
+     const line=text('div','','prefRow'),actions=text('div','','actions');
+     actions.append(button('Approve',()=>send({action:'approve',username:entry.name},'Registration approved.')),
+       button('Reject',()=>send({action:'reject',username:entry.name},'Registration rejected.'),'danger'));
+     line.append(text('strong',entry.name),actions);inside(waiting).append(line)
+   }
+   cards.push(waiting)
  }
- box.append(registrations,text('p','Profiles','prefLabel'),text('p','Each profile has its own library, progress, trackers and connections.','prefLabel'));
+ const profiles=group('Profiles');
  for(const profile of serverData.profiles){
    const name=profile.name,own=name===serverData.me,control=text('span','','profileControls');
    if(!own){
@@ -464,15 +486,16 @@ function accounts(redraw){
      },'danger'))
    }
    // Not a label: clicking the name must not toggle anything.
-   const line=text('div','','prefRow profileRow'),who=text('strong',name+(own?' · You':profile.host?' · Owner':''));line.append(who,control);box.append(line)
+   const line=text('div','','prefRow profileRow'),who=text('strong',name+(own?' · You':profile.host?' · Owner':''));line.append(who,control);inside(profiles).append(line)
  }
  const add=text('form','','serverForm'),name=field('New profile name','text'),pass=field('Password (8+ characters)','password');
  const [shareLine,share]=toggle(false,'Uses my Usenet, indexers and sources');
- add.append(name,pass,shareLine,text('button','Add profile','primary'));
+ add.append(name,pass,shareLine,text('button','Add profile','btn primary'));
  add.onsubmit=e=>{e.preventDefault();send({action:'adduser',username:name.value,password:pass.value,share:share.checked},'Profile added.')};
- box.append(add);
- box.append(renameForm(message,redraw),passwordForm(message,redraw));
- box.append(message);return box
+ const adding=text('div','','groupBody');adding.append(text('p','Each profile has its own library, progress, trackers and connections.','prefLabel'),fold('Add a profile',add));
+ inside(profiles).append(adding);
+ cards.push(profiles,card('Your account','',fold('Change username',renameForm(message,redraw)),fold('Change password',passwordForm(message,redraw)),message));
+ return cards
 }
 // One page for each topic. Wide windows show the topics beside the page, phones open them from a list.
 const PAGES=[

@@ -473,3 +473,28 @@ select.valuePicker{flex:0 1 auto;width:auto!important;max-width:58%;color:#fffff
  :root.scrolled body::after{opacity:1}
 }
 #libGrid .libShelf .libItem .mKicker{white-space:normal;line-height:1.25}
+
+/* Server settings: one card for each topic. */
+.serverPage{display:grid;gap:18px;min-width:0}
+.serverPage>.prefGroup,.serverPage form.serverPage>.prefGroup{margin:0}
+.serverPage .groupBody{display:grid;gap:10px;padding:14px 0;min-width:0}
+.serverPage .groupBody[hidden]{display:none}
+.serverPage .groupBody>.prefLabel{margin:0}
+.serverPage .prefLabel:empty{display:none}
+.serverPage .serverForm{display:grid;gap:10px}
+.serverPage>form>.btn{justify-self:start;min-height:44px;padding-inline:22px;border-radius:24px}
+.serverPage .fold>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;justify-content:space-between;font-weight:600;list-style:none}
+.serverPage .fold>summary::-webkit-details-marker{display:none}
+.serverPage .fold>summary::after{content:'+';font-size:20px;color:#ffffff80}
+.serverPage .fold[open]>summary::after{content:'−'}
+.serverPage .foldBody{display:grid;gap:10px;padding-bottom:6px}
+.seedRows{display:grid;gap:8px}
+.torrentRow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px;border-radius:14px;background:#ffffff0a}
+.torrentRow .info{flex:1 1 220px;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+.torrentRow small{color:var(--muted)}
+.torrentRow .btn{min-height:40px;border-radius:22px}
+.btn.danger{color:#ffb4b4}
+/* Cards already give their children a side margin. */
+.serverPage .insetGroup.groupBody>input{width:calc(100% - 32px)}
+.serverPage .insetGroup.groupBody>.btn{justify-self:start}
+.serverPage .insetGroup>div:not([class]){padding-block:12px}
