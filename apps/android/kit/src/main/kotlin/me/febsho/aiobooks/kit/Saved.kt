@@ -23,9 +23,28 @@ data class SavedState(
     val authors: List<SavedAuthor> = emptyList(),
     val hidden: List<HiddenTitle> = emptyList(),
     val yearGoal: Int = 0,
+    val goals: Map<String, Int> = emptyMap(),
+    val mangaUnit: String = "chapter",
     val finished: List<FinishedTitle> = emptyList(),
     val ratings: List<UserRating> = emptyList(),
 )
+
+private val chapterSuffix = Regex("""(?i)[\s·,:-]+(?:chapter|ch\.?|vol\.?|volume|band|kapitel)\s*\d.*$""")
+private fun seriesName(title: String) = title.replace(chapterSuffix, "").trim().lowercase()
+
+/**
+ * Titles finished in a year, of one format or of all. Manga can count whole series instead of chapters:
+ * a series counts once nothing of it among [unread] is left.
+ */
+fun SavedState.finishedCount(year: Int, kind: BookKind?, unread: List<LibraryItem> = emptyList(),
+                             zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Int {
+    val rows = finished.filter {
+        (kind == null || it.kind == kind) && java.time.Instant.ofEpochMilli(it.at).atZone(zone).year == year
+    }
+    if (kind != BookKind.manga || mangaUnit != "series") return rows.size
+    val open = unread.filter { it.kind == BookKind.manga }.map { seriesName(it.title) }.toSet()
+    return rows.map { seriesName(it.title) }.filterNot(open::contains).toSet().size
+}
 
 @Serializable
 private data class AuthorNews(val books: List<Book> = emptyList())

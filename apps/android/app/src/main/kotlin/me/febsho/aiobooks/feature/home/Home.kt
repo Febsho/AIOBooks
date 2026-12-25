@@ -231,7 +231,14 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
                     .firstOrNull { !model.saved.isFinished(it) }
             }
                 .filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) }.distinctBy { it.id }
-            if (next.isNotEmpty()) item("next") { OverviewShelf(model, "Next up", next) }
+            // A later chapter does not count while the one in between is still missing.
+            val owned = next.filter { item ->
+                val number = item.chapter?.number?.toDoubleOrNull() ?: return@filter true
+                continuing.none { it.chapter?.id == item.chapter?.id &&
+                    number >= (it.chapter?.number?.toDoubleOrNull()?.toInt() ?: Int.MAX_VALUE - 2) + 2 }
+            }
+            if (owned.isNotEmpty()) item("next") { OverviewShelf(model, "Next up", owned) }
+            item("upcoming") { UpcomingShelf(model, continuing, owned.isEmpty()) }
         }
         "downloads" -> item("downloads") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

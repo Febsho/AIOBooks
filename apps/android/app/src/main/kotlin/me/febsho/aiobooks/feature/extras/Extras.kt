@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -390,13 +391,15 @@ fun BookOpening(model: AppModel, item: LibraryItem, content: @Composable () -> U
     fun turn(leaf: Int) = FastOutSlowInEasing.transform(((time.value - leaf * 170f) / 460f).coerceIn(0f, 1f))
     Box(Modifier.fillMaxSize()) {
         content()
-        if (!calm && time.value < OPENING_MS) Box(Modifier.fillMaxSize()
+        if (!calm && time.value < OPENING_MS) BoxWithConstraints(Modifier.fillMaxSize()
             .graphicsLayer { alpha = ((OPENING_MS - time.value) / 250f).coerceIn(0f, 1f) }
             .background(Color(0xFF0B0B10)).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-            Box(Modifier.offset(x = if (manga) (-48).dp else 48.dp).width(210.dp).height(IntrinsicSize.Min)) {
+            // Open, the book is two pages wide with the spine in the middle: all of it stays on the screen.
+            val width = minOf(maxWidth * .46f, maxHeight * .4f, 320.dp)
+            Box(Modifier.offset(x = width / (if (manga) -2 else 2)).width(width).height(IntrinsicSize.Min)) {
                 // Sized by the cover, which also lies on top until it has turned.
                 Box(Modifier.alpha(0f)) { model.Cover(item.cover, item.title, item.author, item.kind, Modifier.fillMaxWidth()) }
-                BookPage(Modifier.matchParentSize())
+                BookPage(Modifier.matchParentSize(), item.kind)
                 for (leaf in 0..OPENING_PAGES) {
                     val turned = turn(leaf)
                     val face = Modifier.matchParentSize()
@@ -408,7 +411,7 @@ fun BookOpening(model: AppModel, item: LibraryItem, content: @Composable () -> U
                             cameraDistance = 16 * density
                         }
                     if (leaf == 0) Box(face) { model.Cover(item.cover, item.title, item.author, item.kind, Modifier.fillMaxSize()) }
-                    else BookPage(face)
+                    else BookPage(face, item.kind)
                 }
             }
         }
@@ -418,13 +421,71 @@ fun BookOpening(model: AppModel, item: LibraryItem, content: @Composable () -> U
 private const val OPENING_PAGES = 4
 private const val OPENING_MS = 1750f
 
-/** Lines of text, so that a turning page is seen as one. */
+/** Pages show what is inside: black and white panels for manga, colored ones for comics, lines for books. */
 @Composable
-private fun BookPage(modifier: Modifier) = Canvas(modifier.clip(RoundedCornerShape(5.dp))) {
-    drawRect(Color(0xFFF6F1E4))
-    var line = size.height * .1f
-    while (line < size.height * .9f) {
-        drawRect(Color(0xFFC9BFAA), Offset(size.width * .14f, line), Size(size.width * .72f, 1.dp.toPx()))
-        line += 8.dp.toPx()
+private fun BookPage(modifier: Modifier, kind: BookKind) = Canvas(modifier.clip(RoundedCornerShape(5.dp))) {
+    val drawn = kind == BookKind.manga || kind == BookKind.comic
+    drawRect(if (drawn) Color(0xFFFBFAF6) else Color(0xFFF6F1E4))
+    if (!drawn) {
+        var line = size.height * .1f
+        while (line < size.height * .9f) {
+            drawRect(Color(0xFFC9BFAA), Offset(size.width * .14f, line), Size(size.width * .72f, 1.dp.toPx()))
+            line += 8.dp.toPx()
+        }
+        return@Canvas
     }
+    val color = kind == BookKind.comic
+    val unit = size.width / 100f
+    val tall = size.height / 150f
+    val ink = Color(0xFF151515)
+    fun at(x: Float, y: Float) = Offset(x * unit, y * tall)
+    fun panel(x: Float, y: Float, w: Float, h: Float, fill: Color) {
+        drawRect(fill, at(x, y), Size(w * unit, h * tall))
+        drawRect(ink, at(x, y), Size(w * unit, h * tall), style = Stroke(1.4f * unit))
+    }
+    fun figure(x: Float, y: Float, r: Float, fill: Color) {
+        val body = Path().apply {
+            moveTo((x - r * 1.7f) * unit, (y + r * 3) * tall)
+            quadraticTo(x * unit, y * tall, (x + r * 1.7f) * unit, (y + r * 3) * tall)
+            close()
+        }
+        drawPath(body, fill)
+        drawPath(body, ink, style = Stroke(unit))
+        drawCircle(fill, r * unit, at(x, y))
+        drawCircle(ink, r * unit, at(x, y), style = Stroke(unit))
+    }
+    fun bubble(x: Float, y: Float) {
+        drawOval(Color.White, at(x - 13, y - 8), Size(26 * unit, 16 * tall))
+        drawOval(ink, at(x - 13, y - 8), Size(26 * unit, 16 * tall), style = Stroke(unit))
+        for (row in -1..1) drawLine(Color.Gray, at(x - 8, y + row * 3), at(x + 8, y + row * 3), .8f * unit)
+    }
+    fun speed(x: Float, y: Float, w: Float) {
+        for (row in 0..8) drawLine(Color.DarkGray, at(x, y + row * 4), at(x + w - row % 3 * 7, y + row * 4), .5f * unit)
+    }
+    panel(6f, 6f, 88f, 52f, if (color) Color(0xFF4EA3E8) else Color.White)
+    if (color) {
+        val burst = Path().apply {
+            listOf(50f to 8f, 57f to 22f, 74f to 16f, 67f to 30f, 82f to 40f, 64f to 42f, 68f to 56f, 52f to 46f, 42f to 56f,
+                40f to 42f, 24f to 44f, 36f to 32f, 24f to 20f, 40f to 22f).forEachIndexed { index, (x, y) ->
+                if (index == 0) moveTo(x * unit, y * tall) else lineTo(x * unit, y * tall)
+            }
+            close()
+        }
+        drawPath(burst, Color(0xFFFFD33D))
+        drawPath(burst, ink, style = Stroke(unit))
+        figure(50f, 28f, 7f, Color(0xFFE8483F))
+        bubble(20f, 16f)
+    } else {
+        speed(8f, 12f, 62f)
+        figure(72f, 28f, 9f, Color.White)
+        bubble(30f, 24f)
+    }
+    panel(6f, 62f, 40f, 40f, if (color) Color(0xFFEF5B4C) else Color(0xFFD8D8D8))
+    figure(26f, 78f, 7f, if (color) Color(0xFF2F66C9) else Color.White)
+    panel(50f, 62f, 44f, 40f, if (color) Color(0xFFFFD33D) else Color.White)
+    if (color) { figure(72f, 78f, 7f, Color(0xFF3F9B57)); bubble(70f, 93f) }
+    else { bubble(72f, 74f); figure(70f, 88f, 4f, Color(0xFF222222)) }
+    panel(6f, 106f, 88f, 38f, if (color) Color(0xFF8C5BC7) else Color.White)
+    figure(if (color) 28f else 24f, 118f, 8f, if (color) Color(0xFFFFB03A) else Color(0xFF444444))
+    if (color) bubble(66f, 120f) else { speed(40f, 110f, 50f); bubble(72f, 126f) }
 }

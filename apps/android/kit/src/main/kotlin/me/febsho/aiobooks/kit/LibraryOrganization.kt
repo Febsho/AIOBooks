@@ -14,7 +14,7 @@ fun libraryGroup(item: LibraryItem, group: String): String = when (group) {
     else -> ""
 }.substringBefore(',').trim()
 
-private fun seriesLabel(item: LibraryItem): String {
+fun seriesLabel(item: LibraryItem): String {
     val facet = item.facets["series"].orEmpty()
     val facetIndex = numberedTitle.find(facet)?.range?.first
     if (facetIndex != null) return seriesName(facet.take(facetIndex))

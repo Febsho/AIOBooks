@@ -160,7 +160,8 @@ class SavedController(private val model: AppModel) {
         put("author", book.author)
     }) }
     fun restore(id: String) = mutate("unhide") { put("id", id) }
-    fun goal(books: Int) = mutate("goal") { put("books", books) }
+    fun goal(books: Int, kind: String? = null) = mutate("goal") { put("books", books); kind?.let { put("kind", it) } }
+    fun mangaUnit(unit: String) = mutate("mangaunit") { put("unit", unit) }
 
     private fun mutate(action: String, fields: JsonObjectBuilder.() -> Unit) {
         model.scope.launch { lock.withLock { update(action, interactive = true, fields = fields) } }
