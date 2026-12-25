@@ -234,8 +234,9 @@ private fun Shell(model: AppModel) {
                     else {
                         var open by remember { mutableStateOf(false) }
                         GlassMenu(open, { open = false }, accountActions) {
-                            AvatarImage(picture, 38.dp, Modifier.clip(CircleShape)
-                                .clickable(onClickLabel = "Account") { open = true })
+                            // As large as an icon button, so the bar stays level.
+                            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Account") { open = true },
+                                contentAlignment = Alignment.Center) { AvatarImage(picture, 34.dp) }
                         }
                     }
                     if (entry.route == null && entry.tab == AppTab.statistics)
@@ -265,7 +266,8 @@ private fun Shell(model: AppModel) {
         val zoomCover = opened
         val start = origin
         if (!calm && !window.wide && zoomCover != null && start != null &&
-            (media == null || zoom.value < .995f)) {
+            // A reader opens as a book of its own; a second flying cover would lie on top of it.
+            (media == null || zoomCover.item.kind == BookKind.audio && zoom.value < .995f)) {
             BoxWithConstraints(Modifier.fillMaxSize().zIndex(2f)) {
                 val density = LocalDensity.current
                 val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding().value

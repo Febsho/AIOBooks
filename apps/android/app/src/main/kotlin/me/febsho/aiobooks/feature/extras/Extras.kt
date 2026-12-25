@@ -382,7 +382,7 @@ fun BookOpening(model: AppModel, item: LibraryItem, content: @Composable () -> U
     val calm = LocalReducedMotion.current
     val time = remember(item.id) { Animatable(0f) }
     LaunchedEffect(item.id) {
-        delay(450) // the cover first finishes flying in from the shelf
+        delay(250) // the closed book is seen before it opens
         time.animateTo(OPENING_MS, tween(OPENING_MS.toInt(), easing = LinearEasing))
     }
     val manga = item.kind == BookKind.manga

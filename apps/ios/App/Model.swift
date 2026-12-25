@@ -249,6 +249,7 @@ func errorMessage(_ error: Error) -> String {
     let request = revision
     loadingLibrary = true
     libraryError = nil
+    Task { await loadAvatar() }
     defer {
       if active, request == revision {
         loadingLibrary = false
