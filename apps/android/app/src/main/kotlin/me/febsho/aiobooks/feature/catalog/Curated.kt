@@ -221,7 +221,8 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean, pla
     val source = "discovery/hero/${book.id}"
     val info by produceState(book, book.id) {
         if (book.description.isBlank() && !book.id.startsWith("apple-") &&
-            (book.kind == BookKind.ebook || book.kind == BookKind.comic)) {
+            (book.kind == BookKind.ebook || book.kind == BookKind.comic ||
+                book.kind == BookKind.audio && book.id.startsWith("apple:"))) {
             try { value = model.client.detail(book.id).book ?: book }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { model.expired(e) }

@@ -284,7 +284,7 @@ header{background:#0e0e11e8}
 #profileList button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;margin-bottom:8px}
 #profileList .check{margin-left:auto}
 #profileForm label{display:block;margin-bottom:10px}
-#profileLogout{width:100%;margin-top:8px}
+#profileLogout,#profileAccount,#profileSettings{width:100%;margin-top:8px}
 label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input{width:auto;margin:0;flex:none}
 @media(max-width:520px){#logout{display:none}}
 </style><link rel="stylesheet" href="/static/media.css"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/glass.css"><link rel="stylesheet" href="/static/ui.css"><link rel="stylesheet" href="/static/extras.css"></head><body>
@@ -537,7 +537,7 @@ const retiredCards=new MutationObserver(records=>{
 retiredCards.observe(document.body,{childList:true,subtree:true});
 const detailRequests=new Map();
 function prepareDetail(b){
- if(b.id?.startsWith('apple-')||!['comic','ebook'].includes(b.kind))return Promise.resolve(b);
+ if(b.id?.startsWith('apple-')||!['comic','ebook'].includes(b.kind)&&!(b.kind==='audio'&&!b.description&&b.id?.startsWith('apple:')))return Promise.resolve(b);
  const old=detailRequests.get(b.id);
  if(old&&old.until>Date.now())return old.pending;
  const pending=api('/detail',{id:b.id}).then(d=>d.book?{...b,...d.book}:b).catch(()=>{detailRequests.delete(b.id);return b});
@@ -1626,8 +1626,8 @@ function accountBadge(count=0){
  if(!badge){badge=text('span','','pendingBadge');badge.setAttribute('aria-hidden','true');settings.append(badge)}
  badge.hidden=!count;badge.textContent=count||'';
  settings.setAttribute('aria-label',count?'Settings · '+count+' registrations pending':'Settings');
- const hint=document.querySelector('#prefsDialog [data-page="account"] small');
- if(hint)hint.textContent=count?count+' registrations pending':'Username, password and server';
+ const hint=document.querySelector('#prefsDialog .profileCard small');
+ if(hint)hint.textContent=count?count+' registrations pending':'Account settings';
 }
 function signedIn(j,offline=false){++authRevision;window.activeProfileKey=j.profileKey||j.username;accountBadge(j.pendingCount);for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=false;detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('badge').textContent=(j.username||'').slice(0,1);if(!offline)window.loadAvatar?.();$('overlay').classList.add('hidden');$('loginError').textContent='';$('leaveLogin').hidden=true;offlineTitles.start(window.activeProfileKey,offline,j.username);profilePrefs.start(window.activeProfileKey);window.startSavedBooks?.();
  if(!offline)bookmarks.sync().catch(()=>{});window.mediaHome?.(offline);if(offline)return;
@@ -1682,13 +1682,15 @@ const openProfiles=async()=>{let d;try{d=await api('/session')}catch(e){if(!navi
  const list=$('profileList'),form=$('profileForm');form.hidden=true;list.replaceChildren();
  $('profileDialog').querySelector('h2').textContent=d.host?'Profiles':'Account';
  if(!d.host)list.append(text('p',d.username));
- for(const p of d.profiles){const b=text('button','','btn'),current=p.name===d.username;b.type='button';b.append(text('span',p.name.slice(0,1),'badge'),text('span',p.name),text('span',current?'✓':p.signedIn?'':'Password needed','check small'));
+ for(const p of d.profiles){const b=text('button','','btn'),current=p.name===d.username;b.type='button';b.append(text('span',p.name.slice(0,1),current?'badge own':'badge'),text('span',p.name),text('span',current?'✓':p.signedIn?'':'Password needed','check small'));
   b.onclick=async()=>{if(current)return $('profileDialog').close();
    if(p.signedIn){try{await api('/switch',{username:p.name});return location.reload()}catch(e){}}
    form.hidden=false;form.dataset.name=p.name;$('profileTitle').textContent='Password for '+p.name;$('profilePassword').value='';$('profileError').textContent='';$('profilePassword').focus()};
   list.append(b)}
  $('profileDialog').showModal()};
 $('profileBtn').onclick=openProfiles;
+$('profileAccount').onclick=()=>{$('profileDialog').close();window.openAccountSettings()};
+$('profileSettings').onclick=()=>{$('profileDialog').close();$('prefsBtn').click()};
 addEventListener('focus',async()=>{const shown=$('user').textContent;if(!shown)return;try{const d=await api('/session');if($('user').textContent===shown&&d.username!==shown)location.reload();else accountBadge(d.pendingCount)}catch(e){}});
 $('logout').onclick=async()=>{
  if(!$('user').textContent)return;
@@ -1703,7 +1705,7 @@ $('logout').onclick=async()=>{
 </script>
 <dialog id="profileDialog" aria-label="Profiles"><div class="top"><h2>Profiles</h2><button class="ghost btn" id="profileClose" type="button" aria-label="Close">×</button></div>
 <div id="profileList"></div>
-<form id="profileForm" hidden><label><span id="profileTitle">Password</span><input type="password" id="profilePassword" required autocomplete="current-password"></label><button class="btn primary">Switch</button><p class="error" id="profileError" role="status"></p></form><button class="btn ghost" id="profileLogout" type="button">Sign out</button></dialog>
+<form id="profileForm" hidden><label><span id="profileTitle">Password</span><input type="password" id="profilePassword" required autocomplete="current-password"></label><button class="btn primary">Switch</button><p class="error" id="profileError" role="status"></p></form><button class="btn" id="profileAccount" type="button">Account settings</button><button class="btn" id="profileSettings" type="button">Settings</button><button class="btn ghost" id="profileLogout" type="button">Sign out</button></dialog>
 <script>
 document.getElementById('profileClose').onclick=()=>document.getElementById('profileDialog').close();
 document.getElementById('profileLogout').onclick=()=>{document.getElementById('profileDialog').close();document.getElementById('logout').click()};

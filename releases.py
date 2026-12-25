@@ -30,9 +30,6 @@ def _denoise(text):
 _BITRATE = re.compile(r'(?<!\d)(32|48|56|62|64|80|96|112|128|160|192|224|256|320)\s?k(?:bps|bit)?(?![a-z])', re.I)
 _YEAR = re.compile(r'(?<!\d)(19\d\d|20\d\d)(?!\d)')
 _NARRATOR = re.compile(r'\b(?:gelesen von|gesprochen von|read by|narrated by)\s+([^-–()\[\]{}|,]{3,40}?)(?=\s*(?:[-–()\[\]{}|,]|$|\b(?:19|20)\d\d\b))', re.I)
-_LANGUAGES = {'de': ('🇩🇪', 'Deutsch'), 'en': ('🇬🇧', 'English'), 'fr': ('🇫🇷', 'Français'), 'es': ('🇪🇸', 'Español'),
-              'it': ('🇮🇹', 'Italiano'), 'nl': ('🇳🇱', 'Nederlands'), 'ja': ('🇯🇵', '日本語'), 'pl': ('🇵🇱', 'Polski'),
-              'pt': ('🇵🇹', 'Português')}
 
 
 def parse(title):

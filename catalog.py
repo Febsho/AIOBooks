@@ -24,7 +24,7 @@ _detail_pool=ThreadPoolExecutor(16)
 _parts_pool=ThreadPoolExecutor(24)
 _detail_futures={}
 _pool=ThreadPoolExecutor(6)
-_fields='key,title,author_name,cover_i,cover_edition_key,isbn,first_publish_year,subject,language,ratings_average,ratings_count'
+_fields='key,title,author_name,cover_i,cover_edition_key,isbn,first_publish_year,subject,language,ratings_average,ratings_count,edition_count'
 
 def get(url,params=None):
     key=(url,tuple(sorted((params or {}).items())))
@@ -75,7 +75,8 @@ def ol_doc(d,kind):
                 authorNames=(d.get('author_name') or [])[:3], language=d['language'][0] if len(d.get('language') or [])==1 else '',
                 cover=art,
                 year=d.get('first_publish_year'),description='',subjects=(d.get('subject') or [])[:8],
-                rating=ratings.ol_score(d.get('ratings_average'),d.get('ratings_count'),key) if key else None)
+                rating=ratings.ol_score(d.get('ratings_average'),d.get('ratings_count'),key) if key else None,
+                popularity=d.get('edition_count') or 0)
 
 def audio_doc(d):
     return dict(id='apple:'+str(d.get('collectionId','')),kind='audio',title=d.get('collectionName',''),
@@ -105,7 +106,7 @@ def apple(q,lang=None,country=None):
 def unique(rows):
     seen=set();out=[]
     for x in sorted(rows,key=lambda x:not x.get('cover')):
-        k=((x.get('title') or '').casefold(),(x.get('author') or '').casefold())
+        k=((x.get('title') or '').casefold(),''.join(matching.tokens(x.get('author') or '')))
         if k not in seen and x['title'] and x.get('id'):
             seen.add(k);out.append(x)
     return out
@@ -292,13 +293,24 @@ def _search(q,kind,lang):
             if rows:return rows
             raise
     rows=apple(q,lang) if kind=='audio' else olsearch(q,kind)
-    words=matching.tokens(q)
+    # "A Game of Thrones" is what "game of thrones" asks for; among equal titles the much
+    # published original stands before the companion books that borrow its name.
+    def core(tokens):return tokens[1:] if len(tokens)>1 and tokens[0] in ('the','a','an','der','die','das') else tokens
+    words=core(matching.tokens(q))
     def score(book):
-        title=matching.tokens(book['title'])
+        title=core(matching.tokens(book['title']))
         combined=set(title+matching.tokens(book['author']))
-        return (title==words,len(combined.intersection(words)),title[:len(words)]==words,
+        return (title==words,len(combined.intersection(words)),book.get('popularity',0),title[:len(words)]==words,
                 len(set(title).intersection(words)))
-    return sorted(rows,key=score,reverse=True)
+    rows=sorted(rows,key=score,reverse=True)
+    # A search for a famous title starts with that book, whatever the source calls it.
+    for name,writer in _CLASSICS:
+        if core(matching.tokens(name))!=words:continue
+        surname=set(matching.words(matching.surname(writer)))
+        known=next((b for b in classics(kind) if set(words)<=set(matching.tokens(b['title']))
+                    and surname&set(matching.words(b.get('author')))),None)
+        if known:return [known]+[b for b in rows if b['id']!=known['id']]
+    return rows
 
 def audio_from_books(rows,lang):
     def match(b):

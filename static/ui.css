@@ -501,4 +501,8 @@ select.valuePicker{flex:0 1 auto;width:auto!important;max-width:58%;color:#fffff
 /* The own picture, wherever the first letter of the name stands for the person. */
 .avatarRow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:0 16px}
 .avatarPreview{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#3a3a44;font-weight:700;font-size:24px}
-.hasAvatar :is(#badge,.avatarPreview,.profileCard .badge){background:var(--avatar) center/cover no-repeat!important;color:transparent!important}
+.hasAvatar :is(#badge,.avatarPreview,.profileCard .badge,.badge.own){background:var(--avatar) center/cover no-repeat!important;color:transparent!important}
+.profileCard[aria-current=page]{background:color-mix(in srgb,var(--accent) 22%,#1d1d24)}
+@media(max-width:700px){.profileCard[aria-current=page]{background:#1d1d24}}
+/* Sections that load later must not push the start of a page out of sight. */
+.prefPages{overflow-anchor:none}

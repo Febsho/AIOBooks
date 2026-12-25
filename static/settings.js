@@ -540,7 +540,8 @@ const PAGES=[
 ];
 // The tiles and groups of the Settings in the iOS app.
 const TILES={appearance:'#a45ee8',home:'#f08c2e',reading:'#a2764a',listening:'#ee5a92',goals:'#e5484d',sync:'#34a853',downloads:'#2f7ef6',data:'#7d7d87',account:'#1f9fb5',about:'#5b5bd6'};
-const GROUPS=[['appearance','home'],['reading','listening','goals'],['sync','downloads','data'],['account','about']];
+// The account has its own row on top, as in the apps.
+const GROUPS=[['appearance','home'],['reading','listening','goals'],['sync','downloads','data'],['about']];
 let chosenPage='appearance',listed=false;
 function draw(){
  const top=dialog.querySelector('.prefPages')?.scrollTop||0,track=trackers(),sync=servers(),host=serverSettings();
@@ -555,12 +556,12 @@ function draw(){
    data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
      group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
    account:[host.box],
-   about:[group('AIOBooks',text('p','Version 1.7.0','prefLabel'),Object.assign(link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'),{className:'prefRow groupRow'}))]
+   about:[group('AIOBooks',text('p','Version 1.8.0','prefLabel'),Object.assign(link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'),{className:'prefRow groupRow'}))]
  };
  const nav=text('nav','','prefNav'),pages=text('div','','prefPages'),pageHead=text('div','','prefHead'),title=text('h2');
  nav.setAttribute('aria-label','Settings topics');
- const heading=text('div','','prefHead'),profile=button('',()=>{dialog.close();by('profileBtn').click()},'insetGroup profileCard'),who=text('span','','rowWords');
- who.append(text('strong',by('user').textContent),text('small','Profiles'));profile.append(by('badge').cloneNode(true),who,glyph('right'));profile.querySelector('.badge').removeAttribute('id');
+ const heading=text('div','','prefHead'),profile=button('',()=>{chosenPage='account';listed=false;place();dialog.querySelector('.prefPages').scrollTop=0},'insetGroup profileCard'),who=text('span','','rowWords');
+ who.append(text('strong',by('user').textContent),text('small','Account settings'));profile.append(by('badge').cloneNode(true),who,glyph('right'));profile.querySelector('.badge').removeAttribute('id');
  const back=button('‹',()=>{listed=true;place();nav.querySelector('[aria-current=page]')?.focus()},'prefBack');back.setAttribute('aria-label','All settings');
  const shut=()=>{const b=button('×',()=>dialog.close(),'prefClose');b.setAttribute('aria-label','Close');return b};
  pageHead.append(back,title,shut());pages.append(pageHead);heading.append(text('h2','Settings'),shut());nav.append(heading,profile);
@@ -569,13 +570,14 @@ function draw(){
  for(const [key,name,hint,path] of PAGES){
    const b=button('',()=>{chosenPage=key;listed=false;place();pages.scrollTop=0},'prefTopic groupRow'),mark=glyph('link'),label=text('span','','rowWords'),tile=text('span','','iconTile');
    mark.firstChild.setAttribute('d',path);label.append(text('strong',name),text('small',hint));
-   tile.style.setProperty('--tile',TILES[key]);tile.append(mark);b.append(tile,label,glyph('right'));b.dataset.page=key;cards[GROUPS.findIndex(keys=>keys.includes(key))].append(b);
+   tile.style.setProperty('--tile',TILES[key]);tile.append(mark);b.append(tile,label,glyph('right'));b.dataset.page=key;cards[GROUPS.findIndex(keys=>keys.includes(key))]?.append(b);
    const section=text('div','','prefPage');section.append(...content[key]);sections[key]=section;pages.append(section)
  }
  function place(){
    dialog.classList.toggle('listed',listed);
    title.textContent=PAGES.find(([key])=>key===chosenPage)[1];
    for(const [key,section] of Object.entries(sections))section.hidden=key!==chosenPage;
+   profile.setAttribute('aria-current',chosenPage==='account'?'page':'false');
    for(const b of nav.querySelectorAll('.prefTopic'))b.setAttribute('aria-current',b.dataset.page===chosenPage?'page':'false')
  }
  dialog.replaceChildren(nav,pages);place();pages.scrollTop=top;
@@ -584,6 +586,8 @@ function draw(){
 document.addEventListener('savedBooksChanged',()=>{
  const root=by('savedSettings');if(dialog.open&&root)savedBooks.settings(root,by('savedGoals'))
 });
+// The account menu leads to the same two places as in the apps.
+window.openAccountSettings=()=>{by('prefsBtn').click();dialog.querySelector('.profileCard').click()};
 by('prefsBtn').onclick=()=>{listed=innerWidth<=700;const track=draw();dialog.showModal();dialog.querySelector('.prefPages').scrollTop=0;track.load()};
 
 // Send progress a few seconds after it changes; a title is not sent again until it moves on.

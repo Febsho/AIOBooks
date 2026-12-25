@@ -144,7 +144,8 @@ enum CatalogLoad<Value> {
   }
 
   static func enriches(_ book: Book) -> Bool {
-    !book.id.hasPrefix("apple-") && (book.kind == .ebook || book.kind == .comic)
+    !book.id.hasPrefix("apple-") && (book.kind == .ebook || book.kind == .comic
+      || book.kind == .audio && book.description.isEmpty && book.id.hasPrefix("apple:"))
   }
 
   func rating(_ book: Book) -> Rating? { book.rating ?? ratings[book.id] ?? nil }
