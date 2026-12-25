@@ -449,7 +449,6 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
     val total = report.totals
     Page(insets, maxWidth = DetailWidth) {
         item { SegmentedControl(listOf("7 days", "30 days", "12 months", "All time"), range, { range = it }) }
-        item("achievements") { AchievementsCard(model, report.streak.current) }
         item("kinds") {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassButton({ choose(emptySet()) }, prominent = kinds.isEmpty()) { Text("All") }
@@ -479,14 +478,20 @@ fun StatisticsView(model: AppModel, insets: PaddingValues) {
                 Triple("Current streak", "${report.streak.current}", if (report.streak.current == 1) "day in a row" else "days in a row"),
                 Triple("Best streak", "${report.streak.best}", if (report.streak.best == 1) "day" else "days"),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                tiles.chunked(2).forEach { pair ->
-                    Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { Tile(it.first, it.second, it.third, Modifier.weight(1f).fillMaxHeight()) }
+            BoxWithConstraints {
+                // As many columns as fit, so a tablet does not stretch two across.
+                val columns = (maxWidth / 150.dp).toInt().coerceIn(2, 6)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    tiles.chunked(columns).forEach { row ->
+                        Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { Tile(it.first, it.second, it.third, Modifier.weight(1f).fillMaxHeight()) }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
             }
         }
+        item("achievements") { AchievementsCard(model, report.streak.current) }
         item("periods") {
             val unit = if (report.days.size <= 31) "day" else if (report.days.size <= 92) "week" else "month"
             val axis = if (unit == "month") "MMM" else "MMM d"

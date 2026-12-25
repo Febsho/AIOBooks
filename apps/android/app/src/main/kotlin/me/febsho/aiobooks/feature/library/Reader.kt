@@ -555,7 +555,10 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, window: BookWindow
                                     val moveX by animateFloatAsState(if (focus == null) 0f else w * (.5f - (focus.x + focus.width / 2).toFloat()), Motion.smooth(.32f), label = "x")
                                     val moveY by animateFloatAsState(if (focus == null) 0f else h * (.5f - (focus.y + focus.height / 2).toFloat()), Motion.smooth(.32f), label = "y")
                                     val whole = guided || paper.size == "Fit page"
-                                    val frame = if (!visual) Modifier.adaptiveWidth(ReadingWidth * pictures.size) else Modifier
+                                    // A dark surround keeps the sheet between the header and the dock while they show.
+                                    val inset = if (darkSurround && chrome) Modifier.statusBarsPadding()
+                                        .navigationBarsPadding().padding(top = 64.dp, bottom = 96.dp) else Modifier
+                                    val frame = if (!visual) inset.adaptiveWidth(ReadingWidth * pictures.size) else Modifier
                                     val gestures = frame.fillMaxSize().onSizeChanged { box = it }
                                         .transformable(transform, canPan = { zoom > 1f })
                                         .graphicsLayer(scaleX = zoom * scale, scaleY = zoom * scale,

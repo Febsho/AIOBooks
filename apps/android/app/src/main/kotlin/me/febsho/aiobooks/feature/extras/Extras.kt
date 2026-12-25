@@ -190,20 +190,25 @@ fun AchievementsCard(model: AppModel, streak: Int) {
             Text("Achievements", Modifier.weight(1f), style = Theme.shelfHeading)
             if (streak > 0) Flame(streak)
         }
-        achievements.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEach { badge ->
-                    Column(Modifier.weight(1f).fillMaxHeight()
-                        .background(Color.White.copy(alpha = if (badge.earned) .14f else .05f), RoundedCornerShape(12.dp))
-                        .padding(10.dp).semantics(mergeDescendants = true) {},
-                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(badge.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Secondary(badge.about)
-                        LinearProgressIndicator({ badge.value.toFloat() / badge.goal }, Modifier.fillMaxWidth(), color = spark)
-                        Secondary(if (badge.earned) "Earned" else "${badge.value} / ${badge.goal}")
+        BoxWithConstraints {
+            val columns = (maxWidth / 150.dp).toInt().coerceIn(2, 6)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                achievements.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { badge ->
+                            Column(Modifier.weight(1f).fillMaxHeight()
+                                .background(Color.White.copy(alpha = if (badge.earned) .14f else .05f), RoundedCornerShape(12.dp))
+                                .padding(10.dp).semantics(mergeDescendants = true) {},
+                                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(badge.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Secondary(badge.about)
+                                LinearProgressIndicator({ badge.value.toFloat() / badge.goal }, Modifier.fillMaxWidth(), color = spark)
+                                Secondary(if (badge.earned) "Earned" else "${badge.value} / ${badge.goal}")
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         if (achievements.isEmpty()) Secondary("Achievements appear when the server is reachable.")
