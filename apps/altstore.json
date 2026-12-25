@@ -8,12 +8,20 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "versionDate": "2026-12-25",
-      "versionDescription": "Same version as the web app and server: 1.8.0. Update your server for the new features.\n\n**New**\n- Releases show source, size, year, language and author; new source filter\n- German search looks for the German book title\n- Profile picture for every account\n- Everyone Knows These shelf in Discovery\n- Manga series folders with list or large covers\n- Books open with turning pages, mirrored for manga\n\n**Better and fixed**\n- Search puts the original book first\n- Faster audiobook descriptions\n- Smoother player pull-down on iPhone\n- No This title badge in series, centered Details button",
-      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.8.0/AIOBooks-iOS.ipa",
-      "size": 7021504,
+      "versionDescription": "**New**\n- Next up also shows the next chapter or volume you do not have yet; tapping it opens its download page\n- Year in review as a story: tap through the cards, hold to pause, share any of them\n- Yearly goals per format (books, audiobooks, comics, manga) or all together; manga count chapters or whole series\n- Releases show their page count before you download, where the source states it\n\n**Better**\n- Discovery leads with the most popular titles across Apple Books US, UK, France and Germany\n- The opening book stays on screen; manga shows black and white panels, comics colored ones, books lines of text\n\n**Fixed**\n- Web: the account buttons added in 1.8.0 stopped part of the page script",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.9.0/AIOBooks-iOS.ipa",
+      "size": 7067404,
       "versions": [
+        {
+          "version": "1.9.0",
+          "date": "2026-12-25",
+          "localizedDescription": "**New**\n- Next up also shows the next chapter or volume you do not have yet; tapping it opens its download page\n- Year in review as a story: tap through the cards, hold to pause, share any of them\n- Yearly goals per format (books, audiobooks, comics, manga) or all together; manga count chapters or whole series\n- Releases show their page count before you download, where the source states it\n\n**Better**\n- Discovery leads with the most popular titles across Apple Books US, UK, France and Germany\n- The opening book stays on screen; manga shows black and white panels, comics colored ones, books lines of text\n\n**Fixed**\n- Web: the account buttons added in 1.8.0 stopped part of the page script",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.9.0/AIOBooks-iOS.ipa",
+          "size": 7067404,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.8.0",
           "date": "2026-12-25",
