@@ -32,7 +32,7 @@ For supported audiobooks, qBittorrent downloads the entire torrent sequentially 
 
 ## Streaming from Usenet
 
-On iOS and Android, tap **Listen** or **Read** for a new title, then choose a source. The server prepares that release, adds it to the library when ready and serves audio ranges or reader pages. Offline copies stay in the app. Direct file downloads are available on the web.
+On iOS and Android, tap **Listen** or **Read**, then choose a source. The last used source is listed first when it appears again. The server prepares that release, adds it to the library when ready and serves audio ranges or reader pages. The apps do not show a download. Offline copies stay in the app. Direct file downloads are available on the web.
 
 On the web, press **Play** or **Read** on a title page: AIOBooks searches, takes the best clearly matching release and opens it without requiring an offline copy on your device. When no release is a clear match, pick one from the list and choose **Stream**. The title is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
 

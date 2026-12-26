@@ -392,11 +392,13 @@ public struct DownloadReview: Codable, Sendable, Equatable {
 public struct DownloadJob: Codable, Sendable, Equatable {
     public let ok: Bool
     public let jobId: String
+    public let itemId: String
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         ok = try values.decodeIfPresent(Bool.self, forKey: .ok) ?? false
         jobId = try values.decodeIfPresent(String.self, forKey: .jobId) ?? ""
+        itemId = try values.decodeIfPresent(String.self, forKey: .itemId) ?? ""
     }
 }
 

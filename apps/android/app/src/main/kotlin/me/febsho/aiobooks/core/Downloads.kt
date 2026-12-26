@@ -204,12 +204,12 @@ fun AppModel.removeDownload(id: String, keepCurrent: Boolean = false) {
 
 fun AppModel.downloadActions(item: LibraryItem, options: ReaderOptions = ReaderOptions()): List<BookAction> = buildList {
     val id = item.id
-    if (local(id) != null) add(BookAction("Remove download", Icons.Default.RemoveCircleOutline) { removeDownload(id) })
+    if (local(id) != null) add(BookAction("Remove offline copy", Icons.Default.RemoveCircleOutline) { removeDownload(id) })
     else {
         downloadErrors[id]?.let { add(BookAction(it, enabled = false) {}) }
-        if (id !in fractions) add(BookAction(if (id in titles) "Resume download" else "Download",
+        if (id !in fractions) add(BookAction(if (id in titles) "Resume offline copy" else "Save offline",
             Icons.Default.ArrowCircleDown) { download(item, options) })
-        if (id in fractions) add(BookAction("Pause download", Icons.Default.Pause) { pauseDownload(id) })
-        if (id in fractions || id in titles) add(BookAction("Cancel download", Icons.Default.Cancel) { removeDownload(id) })
+        if (id in fractions) add(BookAction("Pause offline copy", Icons.Default.Pause) { pauseDownload(id) })
+        if (id in fractions || id in titles) add(BookAction("Cancel offline copy", Icons.Default.Cancel) { removeDownload(id) })
     }
 }

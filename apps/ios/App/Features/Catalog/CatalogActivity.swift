@@ -2,14 +2,10 @@ import AIOBooksKit
 import SwiftUI
 
 @MainActor func catalogTransferLabel(_ release: Release, catalog: CatalogController) -> String {
-  if let job = catalog.job(for: release) {
-    if job.active {
-      if let progress = job.progress { return catalogPercent(progress) + " % ↓" }
-      return job.detail.hasPrefix("NZB") ? "Fetching NZB …" : "Connecting …"
-    }
-    return job.committed == true ? "Ready ✓" : "Try again"
-  }
-  return catalog.transferBusy(release) ? "Connecting …" : "Open"
+  if catalog.transferBusy(release) { return "Opening…" }
+  if catalog.job(for: release)?.committed == true { return "Play" }
+  if catalog.job(for: release) != nil { return "Try again" }
+  return "Play"
 }
 
 private func catalogPercent(_ value: Double) -> String {

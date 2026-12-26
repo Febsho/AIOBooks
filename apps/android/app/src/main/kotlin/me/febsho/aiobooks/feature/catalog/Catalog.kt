@@ -63,17 +63,28 @@ class CatalogController {
 
     fun submit(release: Release, selection: ReleaseSelection, reviewId: String, fallback: Boolean, model: AppModel,
                finished: (Exception?) -> Unit) {
-        if (transferBusy(release) || (job(release)?.committed == true && !selection.another)) {
-            finished(IllegalStateException("This release has already been submitted."))
+        if (transferBusy(release)) {
+            finished(IllegalStateException("This release is already opening."))
             return
         }
         transfers = transfers + (release.id to "")
+        selection.catalogID?.let { saveLastCatalogSource(model, it, release) }
         model.scope.launch {
             try {
                 val response = model.client.startDownload(selection, reviewId, fallback, stream = true)
-                check(response.ok && response.jobId.isNotEmpty()) { "Invalid server response" }
+                check(response.ok) { "Invalid server response" }
+                if (response.itemId.isNotEmpty()) {
+                    transfers = transfers - release.id
+                    model.refreshLibrary()
+                    val item = model.library.find { it.id == response.itemId }
+                    if (item != null) model.open(item) else model.toast = model.libraryError ?: "Title not found in My Library."
+                    finished(null)
+                    return@launch
+                }
+                check(response.jobId.isNotEmpty()) { "Invalid server response" }
                 transfers = transfers + (release.id to response.jobId)
                 openWhenCommitted.add(response.jobId)
+                model.toast = "Opening stream…"
                 finished(null)
                 model.scope.launch {
                     while (response.jobId in openWhenCommitted) {
@@ -394,6 +405,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     var reload by remember(start.id) { mutableIntStateOf(0) }
     var review by remember(start.id) { mutableStateOf<ReleaseRow?>(null) }
     var club by remember { mutableStateOf(false) }
+    var sourcesOpen by remember(start.id) { mutableStateOf(false) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -466,12 +478,8 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                 }, side = facts.takeIf { wide && book.metadata.isNotEmpty() }) {
                 Secondary(book.kind.label() + (catalogText(book.year)?.let { " · $it" } ?: ""))
                 Text(model.catalogTitle(book), style = Theme.bookHeading)
-                if (owned != null) GlassButton({ model.open(owned, source) }, prominent = true) {
-                    Text(if (book.kind == BookKind.audio) "Listen" else "Read")
-                }
-                if (owned == null && !model.offline) {
-                    GlassButton({ scope.launch { listState.animateScrollToItem(if (related.isEmpty) 1 else 2) } },
-                        prominent = true, enabled = catalogReady) {
+                if (!model.offline) {
+                    GlassButton({ sourcesOpen = true }, prominent = true, enabled = catalogReady) {
                         Text(if (book.kind == BookKind.audio) "Listen" else "Read")
                     }
                 }
@@ -525,7 +533,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
             }
         }
         if (!related.isEmpty) item("explore") { ExploreLinks(model, related) }
-        if (model.offline) item("offline-sources") { Secondary("Download sources are available online.") }
+        if (model.offline) item("offline-sources") { Secondary("Sources are available online.") }
         else sourcePanel(model, book, state, origin, { origin = it }, format, { format = it }, quality, { quality = it }, uncertain,
             { uncertain = it }, chapter, { chapter = if (chapter == it) "" else it },
             rescan = { reload++ },
@@ -533,6 +541,18 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
             review = { review = it })
     }
     if (club) ClubSheet(model, ClubTitle(book.title, book.author, book.kind), null) { club = false }
+    if (sourcesOpen) BookSheet({ sourcesOpen = false }) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item("sheet-title") { Heading("Sources") }
+            sourcePanel(model, book, state, origin, { origin = it }, format, { format = it }, quality, { quality = it }, uncertain,
+                { uncertain = it }, chapter, { chapter = if (chapter == it) "" else it },
+                rescan = { reload++ },
+                more = { scope.launch { state.more(start, model.theme.language, chapter, model) } },
+                review = { review = it; sourcesOpen = false })
+        }
+    }
+    LaunchedEffect(model.router.media) { if (model.router.media != null) sourcesOpen = false }
     review?.let { row ->
         ReviewView(model, book, row, if (row.isChapter) row.release?.lang.orEmpty() else model.theme.language) {
             review = null

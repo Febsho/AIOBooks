@@ -471,7 +471,7 @@ class AppModel internal constructor(
         if (!active || router.media != null) return
         mangaFolders.firstOrNull { it.id == item.id }?.let { router.push(Route.mangaSeries(it)); return }
         if (offline && local(item.id) == null) {
-            toast = "This title isn’t downloaded. Connect to download it."
+            toast = "This title isn’t saved offline. Connect to stream it."
             return
         }
         category = item.kind

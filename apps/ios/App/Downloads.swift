@@ -122,15 +122,15 @@ struct DownloadActions: View {
 
   var body: some View {
     if model.local(item.id) != nil {
-      Button("Remove download", systemImage: "minus.circle") { model.removeDownload(item.id) }
+      Button("Remove offline copy", systemImage: "minus.circle") { model.removeDownload(item.id) }
     } else {
       if let error = model.downloadErrors[item.id] { Text(error) }
       if model.fractions[item.id] == nil {
-        Button(model.downloads.titles[item.id] == nil ? "Download" : "Resume download",
+        Button(model.downloads.titles[item.id] == nil ? "Save offline" : "Resume offline copy",
                systemImage: "arrow.down.circle") { model.download(item, options: options) }
       }
       if model.fractions[item.id] != nil || model.downloads.titles[item.id] != nil {
-        Button("Cancel download", systemImage: "xmark.circle") { model.removeDownload(item.id) }
+        Button("Cancel offline copy", systemImage: "xmark.circle") { model.removeDownload(item.id) }
       }
     }
   }

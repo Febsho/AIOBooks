@@ -248,11 +248,6 @@ struct Shell: View {
         .pauseEffects(!(router.paths[tab] ?? []).isEmpty)
         .navigationTitle(tab == .overview ? "" : tab.rawValue)
         .toolbar {
-          if tab == .library {
-            ToolbarItem(placement: .topBarTrailing) {
-              Button("Activity", systemImage: "arrow.down.circle") { router.push(.activity) }
-            }
-          }
           ToolbarItem(placement: .topBarTrailing) {
             Menu {
               Section(model.username) {

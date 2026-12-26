@@ -188,7 +188,7 @@ body{--accent:var(--automatic-accent);transition:--automatic-accent .42s ease,pa
  #sections{width:calc(100% - 22px);max-width:510px;bottom:calc(8px + var(--system-inset));--glass-fill:#292934bd}
  #sections button{min-height:49px;min-width:0;font-size:clamp(9px,2.62vw,12px);line-height:1.18}
  #sections button[aria-current=page]{background:color-mix(in srgb,var(--accent) 13%,#0c0c14b8)}
- #dashboard,#discovery,#mediaLibrary,#searchDialog{padding:64px 16px calc(92px + var(--system-inset))}
+ #dashboard,#discovery,#mediaLibrary,#searchDialog,#adminPanel{padding:64px 16px calc(92px + var(--system-inset))}
  #dashboard .featureTitle:has(.greeting){align-items:flex-start}
  #dashboard .featureTitle:has(.greeting) .btn{font-size:11px;min-height:34px;padding-inline:9px}
  #dashboard .top:has(h1){align-items:flex-start}
@@ -224,7 +224,7 @@ body{--accent:var(--automatic-accent);transition:--automatic-accent .42s ease,pa
  #offlineBanner{position:relative;top:52px;margin-bottom:-44px}
 }
 @media(max-width:390px){
- #dashboard,#discovery,#mediaLibrary,#searchDialog{padding-inline:14px}
+ #dashboard,#discovery,#mediaLibrary,#searchDialog,#adminPanel{padding-inline:14px}
  .libToolbar{gap:4px}.libToolbar #libStatus{width:100%}
  
  .overviewStats .dTile{padding:10px}
@@ -239,7 +239,7 @@ body{--accent:var(--automatic-accent);transition:--automatic-accent .42s ease,pa
 html.calm *,html.calm *::before,html.calm *::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 @media(max-width:700px){
  #libFilters{margin-inline-end:0;max-width:100%}
- #dashboard,#discovery,#mediaLibrary,#searchDialog{padding-top:calc(64px + env(safe-area-inset-top))}
+ #dashboard,#discovery,#mediaLibrary,#searchDialog,#adminPanel{padding-top:calc(64px + env(safe-area-inset-top))}
  #appChrome .tools #profileBtn{height:36px!important;padding:0!important}
 }
 @media(max-width:700px){

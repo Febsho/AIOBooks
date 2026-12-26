@@ -107,6 +107,10 @@ class PlayTests(Case):
             self.assertEqual(response.data, audio[8192:12288])
         self.assertFalse(self.downloads.seen)
         self.assertFalse(list(self.books.rglob('*.mp3')))
+        again = self.ask(self.host, '/download/review', **selection)
+        opened = self.ask(self.host, '/download', **selection, reviewId=again['reviewId'], stream=True)
+        self.assertEqual(opened, {'ok': True, 'itemId': job['itemId']})
+        self.assertEqual(len(self.ask(self.host, '/library')['items']), 1)
 
     def test_play_streams_the_best_release_then_names_the_copy(self):
         self.nzbs['a'] = self.usenet.post([('01.mp3', os.urandom(30000))])

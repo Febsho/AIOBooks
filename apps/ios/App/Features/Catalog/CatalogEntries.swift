@@ -288,21 +288,31 @@ enum CatalogLoad<Value> {
     _ release: Release, selection: ReleaseSelection, reviewID: String,
     fallback: Bool, model: AppModel
   ) {
-    guard !transferBusy(release), job(for: release)?.committed != true else { return }
+    guard !transferBusy(release) else { return }
     transfers[release.id] = ""
+    if let catalogID = selection.catalogID {
+      LastCatalogSource.save(LastCatalogSource.fingerprint(release), account: model.accountID, catalogID: catalogID)
+    }
     Task {
       do {
         let response = try await model.client.startDownload(
           selection, reviewID: reviewID, allowFallback: fallback, stream: true)
-        guard response.ok, !response.jobId.isEmpty else { throw ClientError.invalidResponse }
+        guard response.ok else { throw ClientError.invalidResponse }
+        if !response.itemId.isEmpty {
+          transfers.removeValue(forKey: release.id)
+          await model.refreshLibrary()
+          if let item = model.libraryByID[response.itemId] { model.open(item) }
+          else { model.toast = model.libraryError ?? "Title not found in My Library." }
+          return
+        }
+        guard !response.jobId.isEmpty else { throw ClientError.invalidResponse }
         transfers[release.id] = response.jobId
         playWhenReady.insert(response.jobId)
-        model.toast = "Preparing · it opens automatically"
+        model.toast = "Opening stream…"
         await refreshJobs(model)
       } catch ClientError.exists(let message) {
         transfers.removeValue(forKey: release.id)
         conflict = release.id
-        // The page of the title takes it from here, unless it was closed.
         try? await Task.sleep(for: .seconds(1))
         if conflict == release.id {
           conflict = nil

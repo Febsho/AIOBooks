@@ -250,7 +250,7 @@ struct ReviewView: View {
           .font(.subheadline).disabled(submitted)
       }
       if another {
-        Text("This title is in your library. The release is added next to it.")
+        Text("This title is in your library. The new source is added next to it.")
           .font(.subheadline).foregroundStyle(.secondary)
       }
       switch response {
@@ -259,7 +259,7 @@ struct ReviewView: View {
       case .failed:
         Button("Retry check") { retry += 1 }.buttonStyle(.glassProminent)
       case .value(let result):
-        Button(another ? "Open another version" : verdict.risky ? "Open anyway" : "Open") { confirm(result) }
+        Button(book.kind == .audio ? (verdict.risky ? "Listen anyway" : "Listen") : (verdict.risky ? "Read anyway" : "Read")) { confirm(result) }
           .buttonStyle(.glassProminent)
           .disabled(submitted || binding == nil || result.reviewId.isEmpty || model.catalog.transferBusy(release))
       }
@@ -271,7 +271,10 @@ struct ReviewView: View {
   }
 
   private func check() async {
-    if request?.another == true || (!chapter && model.ownedBook(book)?.kind == book.kind) { another = true }
+    let owned = !chapter && model.ownedBook(book)?.kind == book.kind
+    if request?.another == true || LastCatalogSource.switching(account: model.accountID, catalogID: book.id, release: release, owned: owned) {
+      another = true
+    }
     fallback = false
     response = .loading
     position.scrollTo(edge: .top)

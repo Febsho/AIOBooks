@@ -161,8 +161,8 @@ body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
  #appChrome .tools button{width:34px;height:34px;padding:0;color:var(--accent)}
  #appChrome .tools svg{width:18px;height:18px}
  #appChrome .tools .username{display:none}
- #dashboard,#searchDialog,#mediaLibrary,#discovery{padding-inline:16px;padding-top:calc(68px + env(safe-area-inset-top));padding-bottom:calc(var(--nav-space) + 32px)}
- body:has(#miniAudio:not([hidden]),#miniReader:not([hidden])) :is(#dashboard,#searchDialog,#mediaLibrary,#discovery){padding-bottom:calc(var(--nav-space) + var(--mini,76px) + 48px)}
+ #dashboard,#searchDialog,#mediaLibrary,#discovery,#adminPanel{padding-inline:16px;padding-top:calc(68px + env(safe-area-inset-top));padding-bottom:calc(var(--nav-space) + 32px)}
+ body:has(#miniAudio:not([hidden]),#miniReader:not([hidden])) :is(#dashboard,#searchDialog,#mediaLibrary,#discovery,#adminPanel){padding-bottom:calc(var(--nav-space) + var(--mini,76px) + 48px)}
  #miniAudio,#miniReader{bottom:var(--nav-space);z-index:9}
  body:has(#miniAudio:not([hidden])) #miniReader{bottom:calc(var(--nav-space) + var(--mini,76px) + 8px)}
  #appChrome .badge{width:21px;height:21px;font-size:12px}

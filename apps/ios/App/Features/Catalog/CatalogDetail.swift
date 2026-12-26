@@ -16,6 +16,7 @@ struct DetailView: View {
   @State private var review: CatalogReviewRequest?
   @State private var returnFocus: String?
   @State private var actions = LibraryActionState()
+  @State private var pickingSources = false
 
   var body: some View {
     let details = enriched ?? book
@@ -52,6 +53,19 @@ struct DetailView: View {
     .navigationTitle(details.title)
     .navigationBarTitleDisplayMode(.inline)
     .sheet(item: $club) { ClubView(book: $0) }
+    .sheet(isPresented: $pickingSources) {
+      NavigationStack {
+        SourcesView(book: book, chapter: chapter)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Close") { pickingSources = false }
+            }
+          }
+      }
+    }
+    .onChange(of: model.router.media != nil) { _, playing in
+      if playing { pickingSources = false }
+    }
     .libraryActions(actions)
     .catalogReview($review, book: details, returnFocus: $returnFocus)
     .onAppear { model.category = book.kind }
@@ -109,13 +123,16 @@ struct DetailView: View {
   }
 
   @ViewBuilder private func summary(_ details: Book, proxy: ScrollViewProxy) -> some View {
-    // The same title in another format has its own button below.
-    if let item = model.ownedBook(details), item.kind == details.kind { LibraryPrimaryActions(item: item) }
-    else {
-      Button(details.kind == .audio ? "Listen" : "Read", systemImage: details.kind == .audio ? "play.fill" : "book") {
-        withAnimation(reduce ? nil : .smooth(duration: 0.35)) { proxy.scrollTo("catalog-source-heading", anchor: .top) }
-      }.buttonStyle(.glass).disabled(model.offline || model.catalog.playingCatalogIDs.contains(book.id))
+    Button {
+      pickingSources = true
+    } label: {
+      Label(details.kind == .audio ? "Listen" : "Read",
+            systemImage: details.kind == .audio ? "play.fill" : "book.fill")
+        .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 34)
     }
+    .buttonStyle(.glassProminent).frame(maxWidth: 440)
+    .disabled(model.offline)
+    .accessibilityHint("Choose a source to stream")
     metadata(details).rise(2)
     Button("Book club", systemImage: "person.2") {
       club = ClubTitle(details.title, details.author, details.kind)
@@ -231,6 +248,7 @@ struct CatalogDescription: View {
 
 struct SourcesView: View {
   let book: Book
+  var chapter = ""
   @Environment(\.canvasColor) private var canvas
   @Environment(\.reducedMotion) private var reduce
   @State private var review: CatalogReviewRequest?
@@ -239,7 +257,7 @@ struct SourcesView: View {
   var body: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        CatalogSourcePanel(book: book, review: $review, returnFocus: returnFocus) {
+        CatalogSourcePanel(book: book, review: $review, returnFocus: returnFocus, chapter: chapter) {
           withAnimation(reduce ? nil : .smooth(duration: 0.35)) {
             proxy.scrollTo("catalog-source-heading", anchor: .top)
           }
@@ -337,7 +355,6 @@ struct CatalogSourcePanel: View {
   private var formats: [String] { options(\.format) }
   private var qualities: [String] { options(\.quality) }
   private var origins: [String] { options(\.origin) }
-  private var owned: Bool { model.ownedBook(book)?.kind == book.kind }
   private var trusted: Int { state.rows.count(where: \.trusted) }
 
   var body: some View {
@@ -448,11 +465,20 @@ struct CatalogSourcePanel: View {
     }.fixedSize(horizontal: true, vertical: false)
   }
 
-  @ViewBuilder private var releaseList: some View {
+  private var visibleRows: [CatalogReleaseRow] {
     let all = showUncertain || (!state.busy && trusted == 0)
-    let rows = state.rows.filter {
+    var rows = state.rows.filter {
       (all || $0.trusted) && (origin.isEmpty || $0.origin == origin) && (format.isEmpty || $0.format == format) && (quality.isEmpty || $0.quality == quality)
     }
+    if let last = LastCatalogSource.load(account: model.accountID, catalogID: book.id),
+       let index = rows.firstIndex(where: { $0.release.map(LastCatalogSource.fingerprint) == last }) {
+      rows.insert(rows.remove(at: index), at: 0)
+    }
+    return rows
+  }
+
+  @ViewBuilder private var releaseList: some View {
+    let rows = visibleRows
     if rows.isEmpty {
       if state.busy {
         ProgressView("Searching connected sources …")
@@ -470,7 +496,13 @@ struct CatalogSourcePanel: View {
 
   private func releaseCard(_ row: CatalogReleaseRow) -> some View {
     VStack(alignment: .leading, spacing: 9) {
-      Text(row.displayTitle).font(.headline)
+      HStack {
+        Text(row.displayTitle).font(.headline)
+        if let release = row.release,
+           LastCatalogSource.load(account: model.accountID, catalogID: book.id) == LastCatalogSource.fingerprint(release) {
+          Text("Last used").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        }
+      }
       if let description = row.release?.display?.description {
         Text(description).font(.caption).foregroundStyle(.secondary)
         if !["confirmed", "plausible", "title", "chapter"].contains(row.status) {
@@ -484,16 +516,12 @@ struct CatalogSourcePanel: View {
         Text("Source year " + years.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
       }
       if let release = row.release {
-        let job = model.catalog.job(for: release)
-        if let job {
-          Text([job.status, job.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-            .font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
-          if job.active { CatalogJobProgress(job: job) }
+        if model.catalog.transferBusy(release) {
+          Text("Opening stream…").font(.caption).foregroundStyle(.secondary)
         }
-        let label = catalogTransferLabel(release, catalog: model.catalog)
-        Button(label) { openReview(row, origin: row.id) }
+        Button(model.catalog.transferBusy(release) ? "Opening…" : (book.kind == .audio ? "Listen" : "Read")) { openReview(row, origin: row.id) }
           .buttonStyle(.glassProminent).foregroundStyle(.black)
-          .disabled(model.catalog.transferBusy(release) || job?.committed == true)
+          .disabled(model.catalog.transferBusy(release))
           .accessibilityHint(row.displayTitle)
           .accessibilityFocused($accessibleRelease, equals: row.id)
           .focused($keyboardRelease, equals: row.id)
@@ -557,12 +585,12 @@ private struct CatalogChaptersView: View {
             reviewSpecial(row)
           } label: {
             ViewThatFits(in: .horizontal) {
-              HStack { Text(row.title); Spacer(); Text(catalogTransferLabel(release, catalog: model.catalog)) }
-              VStack(alignment: .leading) { Text(row.title); Text(catalogTransferLabel(release, catalog: model.catalog)) }
+              HStack { Text(row.title); Spacer(); Text("Read") }
+              VStack(alignment: .leading) { Text(row.title); Text("Read") }
             }
           }
           .buttonStyle(.glass)
-          .disabled(model.catalog.transferBusy(release) || model.catalog.job(for: release)?.committed == true)
+          .disabled(model.catalog.transferBusy(release))
           .accessibilityFocused(accessibleRelease, equals: "chapter/" + row.id)
           .focused(keyboardRelease, equals: "chapter/" + row.id)
         }

@@ -312,14 +312,28 @@ class SourceState {
     }
 }
 
-fun transferLabel(release: Release, catalog: CatalogController, another: Boolean = false): String {
-    val job = catalog.job(release)
-    if (catalog.transferBusy(release) && job == null) return "Connecting …"
-    if (another && job?.active != true) return "Add as another version"
-    if (job == null) return "Open"
-    if (!job.active) return if (job.committed == true) "Saved ✓" else "Try again"
-    job.progress?.let { return "${Math.round(it)} % ↓" }
-    return if (job.detail.startsWith("NZB")) "Fetching NZB …" else "Connecting …"
+fun catalogSourceKey(release: Release) =
+    listOf(release.source, release.title, release.size.toString(), release.lang.orEmpty(), release.chapterNumber.orEmpty())
+        .joinToString("\u001e")
+
+fun lastCatalogSource(model: AppModel, catalogId: String) =
+    model.app.storage.getString("aio.lastSource.${model.accountID}.$catalogId", null)
+
+fun saveLastCatalogSource(model: AppModel, catalogId: String, release: Release) {
+    model.app.storage.edit().putString("aio.lastSource.${model.accountID}.$catalogId", catalogSourceKey(release)).apply()
+}
+
+fun switchingCatalogSource(model: AppModel, book: Book, release: Release, owned: Boolean): Boolean {
+    if (!owned) return false
+    val last = lastCatalogSource(model, book.id) ?: return false
+    return last != catalogSourceKey(release)
+}
+
+fun transferLabel(release: Release, catalog: CatalogController, another: Boolean = false, audio: Boolean = false): String {
+    if (catalog.transferBusy(release)) return "Opening…"
+    if (catalog.job(release) != null && catalog.job(release)?.committed != true && catalog.job(release)?.active != true)
+        return "Try again"
+    return if (audio) "Listen" else "Read"
 }
 
 @Composable
@@ -394,24 +408,29 @@ fun LazyListScope.sourcePanel(
             state.warnings).filter { it.isNotEmpty() }.joinToString(" · "))
     }
     val all = uncertain || (!state.busy && trusted == 0)
+    val last = lastCatalogSource(model, book.id)
     val rows = state.rows.filter {
         (all || it.trusted) && (origin.isEmpty() || it.origin == origin) && (format.isEmpty() || it.format == format) && (quality.isEmpty() || it.quality == quality)
-    }
+    }.sortedByDescending { row -> row.release?.let(::catalogSourceKey) == last }
     if (rows.isEmpty()) item("sources-empty") {
         if (state.busy) LoadingView("Searching connected sources …")
         else Secondary(if (state.rows.isEmpty()) "No matching releases. Try another search."
             else "Check filters or show uncertain matches.")
     }
-    items(rows, key = { it.id }) { row -> ReleaseCard(model, row, review, model.owned(book) != null) }
+    items(rows, key = { it.id }) { row -> ReleaseCard(model, book, row, review) }
     if (state.hasMore || state.loadingMore) item("sources-more") {
         GlassButton(more, enabled = !state.busy) { Text("Load more chapters") }
     }
 }
 
 @Composable
-private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -> Unit, another: Boolean) {
+private fun ReleaseCard(model: AppModel, book: Book, row: ReleaseRow, review: (ReleaseRow) -> Unit) {
     Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text(row.displayTitle, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(row.displayTitle, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            if (row.release?.let(::catalogSourceKey) == lastCatalogSource(model, book.id))
+                Secondary("Last used")
+        }
         val description = row.release?.display?.description.orEmpty()
         if (description.isNotEmpty()) {
             Text(description, style = Theme.caption, color = Theme.secondary)
@@ -426,15 +445,9 @@ private fun ReleaseCard(model: AppModel, row: ReleaseRow, review: (ReleaseRow) -
         }
         val release = row.release
         if (release != null) {
-            val job = model.catalog.job(release)
-            if (job != null) {
-                Text(listOf(job.status, job.detail).filter { it.isNotEmpty() }.joinToString(" · "),
-                    style = Theme.caption, color = Theme.secondary)
-                if (job.active) JobProgress(job)
-            }
-            GlassButton({ review(row) }, prominent = true,
-                enabled = !model.catalog.transferBusy(release) && (another || job?.committed != true)) {
-                Text(transferLabel(release, model.catalog, another))
+            if (model.catalog.transferBusy(release)) Secondary("Opening stream…")
+            GlassButton({ review(row) }, prominent = true, enabled = !model.catalog.transferBusy(release)) {
+                Text(transferLabel(release, model.catalog, audio = book.kind == BookKind.audio))
             }
         }
     }
@@ -461,9 +474,8 @@ private fun ChapterMenuGrid(model: AppModel, state: SourceState, selected: Strin
             val release = row.release ?: return@forEach
             Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(row.title)
-                GlassButton({ review(row) },
-                    enabled = !model.catalog.transferBusy(release) && (another || model.catalog.job(release)?.committed != true)) {
-                    Text(transferLabel(release, model.catalog, another))
+                GlassButton({ review(row) }, enabled = !model.catalog.transferBusy(release)) {
+                    Text(transferLabel(release, model.catalog))
                 }
             }
         }
@@ -491,7 +503,7 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
     val allowsFallback = book.kind != BookKind.manga && release.source.startsWith("Usenet")
     val owned = model.owned(book) != null
     var alreadyExists by remember(release.id) { mutableStateOf(false) }
-    val another = owned || alreadyExists
+    val another = alreadyExists || switchingCatalogSource(model, book, release, owned)
     val selection = ReleaseSelection(release.id, book.id, language, another = another)
 
     LaunchedEffect(retry, selection) {
@@ -654,9 +666,10 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
                         }, prominent = true, enabled = !submitted && !model.catalog.transferBusy(release)) {
                             Text(when {
                                 submitted -> "Submitting…"
-                                selection.another -> "Add as another version"
-                                verdict.risky -> "Open anyway"
-                                else -> "Open"
+                                verdict.risky && book.kind == BookKind.audio -> "Listen anyway"
+                                verdict.risky -> "Read anyway"
+                                book.kind == BookKind.audio -> "Listen"
+                                else -> "Read"
                             })
                         }
                     }

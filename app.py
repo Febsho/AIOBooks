@@ -1690,10 +1690,16 @@ def download():
     # Torrent sources add their own way of streaming.
     stream=request.json.get('stream') is True
     streamed=stream and x['source'].startswith('Usenet')
-    if not another and b and owns(x['kind'],b):
-        return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
     dest=download_root()/title if title else None
     if not title:return jsonify(error='This release has no title.'),409
+    # Mobile apps pick a source every time. An existing copy is opened instead of downloaded again.
+    if stream and not another:
+        if dest.exists() and profiles.visible(dest):
+            return jsonify(ok=True,itemId=library._item_id(dest))
+        owned=owned_item(b.get('kind') or x['kind'], b) if b else None
+        if owned:return jsonify(ok=True,itemId=owned['id'])
+    if not another and b and owns(x['kind'],b):
+        return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
     if dest.exists():return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
     if not streamed and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
     with gate:

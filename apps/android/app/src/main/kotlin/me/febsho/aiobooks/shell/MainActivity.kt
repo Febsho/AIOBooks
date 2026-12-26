@@ -223,8 +223,6 @@ private fun Shell(model: AppModel) {
                 actions = {
                     if (entry.route == null && entry.tab == AppTab.overview)
                         GlassIconButton(Icons.Default.Tune, "Edit Overview", { model.editingOverview = true })
-                    if (entry.tab == AppTab.library && entry.route == null)
-                        GlassIconButton(Icons.Default.ArrowCircleDown, "Activity", { router.push(Route.activity) })
                     val accountActions = listOf(
                             BookAction(model.username, Icons.Default.Person) { router.push(Route.profiles) },
                             BookAction("Settings", Icons.Default.Settings) { router.push(Route.settings) },

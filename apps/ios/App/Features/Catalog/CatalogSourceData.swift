@@ -71,6 +71,30 @@ struct CatalogReleaseRow: Identifiable {
   }
 }
 
+enum LastCatalogSource {
+  static func fingerprint(_ release: Release) -> String {
+    [release.source, release.title, String(release.size), release.lang ?? "", release.chapterNumber ?? ""]
+      .joined(separator: "\u{1e}")
+  }
+
+  static func load(account: String, catalogID: String) -> String? {
+    UserDefaults.standard.string(forKey: key(account, catalogID))
+  }
+
+  static func save(_ fingerprint: String, account: String, catalogID: String) {
+    UserDefaults.standard.set(fingerprint, forKey: key(account, catalogID))
+  }
+
+  static func switching(account: String, catalogID: String, release: Release, owned: Bool) -> Bool {
+    guard owned, let last = load(account: account, catalogID: catalogID) else { return false }
+    return last != fingerprint(release)
+  }
+
+  private static func key(_ account: String, _ catalogID: String) -> String {
+    "aio.lastSource." + account + "." + catalogID
+  }
+}
+
 struct CatalogReviewRequest: Identifiable {
   let release: Release
   let isChapter: Bool

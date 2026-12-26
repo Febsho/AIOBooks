@@ -215,6 +215,7 @@ data class DownloadReview(
 data class DownloadJob(
     val ok: Boolean = false,
     val jobId: String = "",
+    val itemId: String = "",
 )
 
 @Serializable

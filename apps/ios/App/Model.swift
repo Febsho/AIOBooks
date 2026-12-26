@@ -446,7 +446,7 @@ func errorMessage(_ error: Error) -> String {
   func open(_ item: LibraryItem, source: String? = nil, bookmark: Bookmark? = nil) {
     guard active, router.media == nil else { return }
     if offline && local(item.id) == nil {
-      toast = "This title isn’t downloaded. Connect to download it."
+      toast = "This title isn’t saved offline. Connect to stream it."
       return
     }
     category = item.kind
