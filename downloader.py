@@ -1,5 +1,4 @@
 """The built-in Usenet downloader: fetch an NZB, repair it with PAR2 and unpack it."""
-import os
 import re
 import shutil
 import subprocess
@@ -15,8 +14,10 @@ import streaming
 
 WORKERS = 10
 _RECOVERY = re.compile(r'\.vol\d+[+-]\d+\.par2', re.I)
+_PAR2 = re.compile(r'\.par2(?:\.|$)', re.I)
 _ARCHIVE = re.compile(r'\.(?:rar|zip|7z|7z\.001|zip\.001)$', re.I)
 _LATER_PART = re.compile(r'\.part0*(?:[2-9]|[1-9]\d+)\.rar$', re.I)
+_SUBJECT = re.compile(r'"([^"]+)"')
 
 
 class DownloadError(RuntimeError):
@@ -39,24 +40,51 @@ def _name(posted, index):
     return name or 'file-%d' % index
 
 
+def _subject_name(entry, index):
+    subject = entry.get('subject') or ''
+    found = _SUBJECT.search(subject)
+    return _name(found[1] if found else subject, index)
+
+
+def _placeholder(folder, entry, index):
+    """PAR2 can rebuild a file only when the posted name is present."""
+    path = folder / _subject_name(entry, index)
+    if path.exists():
+        path = folder / ('%d-%s' % (index, path.name))
+    path.write_bytes(b'')
+    return path
+
+
+def _article(message_id):
+    """Fetch one article, retrying a miss once so a second connection can fill it."""
+    try:
+        return streaming._download(message_id)
+    except streaming.Missing:
+        return streaming._download(message_id)
+
+
 def _fetch(entry, index, folder, pool, progress):
     """Write one posted file. Returns the number of missing articles."""
     ids = iter(entry['ids'])
-    pending, missing, written, expected = set(), 0, {}, 0
+    pending, missing, written, expected = {}, 0, {}, 0
     handle = path = None
     try:
         while True:
             for message_id in ids:
-                pending.add(pool.submit(streaming._download, message_id))
+                pending[pool.submit(_article, message_id)] = message_id
                 if len(pending) >= WORKERS * 2:
                     break
             if not pending:
-                if not handle:
-                    return len(entry['ids'])
+                if handle and expected:
+                    handle.truncate(expected)
+                elif not handle:
+                    _placeholder(folder, entry, index)
+                    return missing or len(entry['ids'])
                 # An NZB can lack an article without listing it, so compare with the posted size too.
                 return missing or int(sum(written.values()) < expected)
-            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
+                pending.pop(future, None)
                 try:
                     data, offset, size, posted = future.result()
                 except streaming.Missing:
@@ -81,9 +109,12 @@ def _fetch(entry, index, folder, pool, progress):
 
 
 def _run(command, folder, update):
-    """Run a tool while still honouring Cancel."""
+    """Run a tool while still honouring Cancel. Returns the exit code and the tool output."""
     with tempfile.TemporaryFile() as log:
-        process = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        try:
+            process = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        except FileNotFoundError:
+            raise DownloadError(command[0] + ' is not installed') from None
         deadline = time.monotonic() + 3600
         try:
             while process.poll() is None:
@@ -95,16 +126,23 @@ def _run(command, folder, update):
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        return process.returncode
+        log.seek(0)
+        return process.returncode, log.read().decode('utf-8', 'replace')[-1500:]
 
 
 def _repair(raw, update):
-    sets = sorted((p for p in raw.iterdir() if p.suffix.lower() == '.par2'), key=lambda p: p.stat().st_size)
+    files = [p for p in raw.iterdir() if p.is_file()]
+    sets = sorted((p for p in files if p.suffix.lower() == '.par2'), key=lambda p: (_RECOVERY.search(p.name) is not None, p.stat().st_size))
     if not sets:
-        return False
+        return False, 'No PAR2 files were posted with this release'
     update(90, 'Repairing with PAR2')
-    files = ['./' + p.name for p in raw.iterdir() if p.is_file()]
-    return _run(['par2', 'repair', '-q', './' + sets[0].name, *files], raw, update) == 0
+    names = ['./' + p.name for p in files]
+    last = ''
+    for par in sets:
+        code, last = _run(['par2', 'repair', './' + par.name, *names], raw, update)
+        if code == 0:
+            return True, last
+    return False, last or 'PAR2 could not repair the missing articles'
 
 
 def _archives(raw, extensions):
@@ -142,23 +180,35 @@ def download(nzb, folder, extensions, update):
         raw.mkdir()
         out.mkdir()
         with profiles.Pool(WORKERS) as pool:
-            missing = sum(_fetch(e, i, raw, pool, progress) for i, e in enumerate(main))
+            missing = 0
+            for i, entry in enumerate(main):
+                missing += _fetch(entry, i, raw, pool, progress)
             if missing:
-                if not recovery:
-                    repaired = _repair(raw, update)
-                else:
+                update(89, 'Fetching PAR2 recovery files')
+                if recovery:
                     total += sum(len(e['ids']) for e in recovery)
-                    for i, e in enumerate(recovery, len(main)):
-                        _fetch(e, i, raw, pool, progress)
-                    repaired = _repair(raw, update)
+                    for i, entry in enumerate(recovery, len(main)):
+                        _fetch(entry, i, raw, pool, progress)
+                repaired, detail = _repair(raw, update)
                 if not repaired:
-                    raise DownloadError('%d articles missing on Usenet and PAR2 could not repair them' % missing)
+                    extra = [e for e in entries if _PAR2.search(e['subject']) and e not in recovery and e not in main]
+                    for i, entry in enumerate(extra, len(main) + len(recovery)):
+                        _fetch(entry, i, raw, pool, progress)
+                    if extra:
+                        repaired, detail = _repair(raw, update)
+                if not repaired:
+                    reason = '%d articles missing on Usenet and PAR2 could not repair them' % missing
+                    if detail:
+                        reason += ' · ' + ' '.join(detail.split())[:180]
+                    raise DownloadError(reason)
         archives = _archives(raw, extensions)
         for archive in archives:
             update(92, 'Extracting archive')
-            if _run(['unar', '-quiet', '-force-rename', '-password', password(nzb),
-                     '-output-directory', str(out), str(archive)], raw, update):
-                raise DownloadError('Archive is damaged or password protected')
+            code, detail = _run(['unar', '-quiet', '-force-rename', '-password', password(nzb),
+                                 '-output-directory', str(out), str(archive)], raw, update)
+            if code:
+                later = next((p.name for p in raw.iterdir() if _LATER_PART.search(p.name)), archive.name)
+                raise DownloadError((later + ' could not be repaired') if missing else 'Archive is damaged or password protected')
         found = 0
         root = Path(work).resolve()
         for path in sorted([*raw.rglob('*'), *out.rglob('*')]):

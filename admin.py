@@ -279,7 +279,12 @@ def overview():
     failed = telemetry.rows(
         "SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND outcome IN ('error', 'Error')",
         (int(time.time()) - 86400,))
-    return dict(engine=streaming.engine_stats(), streams=live, jobs=jobs, library=library_counts(), machine=machine(),
+    try:
+        import torrentstream
+        torrents = torrentstream.engine_stats()
+    except Exception:
+        torrents = dict(available=False, torrents=0, download=0, upload=0, downloaded=0, size=0, items=[])
+    return dict(engine=streaming.engine_stats(), torrent=torrents, streams=live, jobs=jobs, library=library_counts(), machine=machine(),
                 eventsToday=(recent[0]['n'] if recent else 0),
                 errorsToday=(failed[0]['n'] if failed else 0),
                 users=len(server.users()), pending=len(server.pending()))
@@ -333,7 +338,12 @@ def install(app, jobs=None):
         mounts = [dict(path=p, writable=os.path.isdir(p) and os.access(p, os.W_OK))
                   for p in ('/settings','/local','/downloads','/seed','/tmp')]
         import connections
-        return jsonify(engine=streaming.engine_stats(), mounts=mounts, userAgent=connections.user_agent())
+        try:
+            import torrentstream
+            torrents = torrentstream.engine_stats()
+        except Exception:
+            torrents = dict(available=False)
+        return jsonify(engine=streaming.engine_stats(), torrent=torrents, mounts=mounts, userAgent=connections.user_agent())
 
     @app.post('/admin/overview')
     @guard

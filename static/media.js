@@ -278,6 +278,8 @@ const titles=()=>groupChapters(titleVersions.single(collection));
 window.libraryItems=()=>collection;
 window.titleProgress=saved;
 window.libraryArt=art;
+let seriesFolders=[];
+function rememberSeries(rows){seriesFolders=Array.isArray(rows)?rows:[]}
 function setCollection(items){
  offlineTitles.setCatalog(items);collection=offlineTitles.merged(items);
  titleVersions.index(collection);
@@ -296,7 +298,7 @@ window.playLibraryItem=(item,cover)=>window.openLibrarySources?window.openLibrar
 window.refreshLibraryFromJobs=async()=>{
  if(!by('user').textContent||offlineTitles.locked()||!navigator.onLine)return;
  const owner=by('user').textContent;
- try{const response=await api('/library');if(owner===by('user').textContent){setCollection(response.items);redraw()}}catch{}
+ try{const response=await api('/library');if(owner===by('user').textContent){rememberSeries(response.series);setCollection(response.items);redraw()}}catch{}
 };
 document.addEventListener('downloadsChanged',()=>{
  if(!navigator.onLine||offlineTitles.locked()){setCollection([]);redraw()}
@@ -323,11 +325,13 @@ function groupChapters(items){
    const info=item.chapter;
    if(!info){output.push(item);continue}
    if(groups.has(info.id))continue;
+   const rank=new Map((seriesFolders.find(row=>row.id===info.id)?.chapters||[]).map((id,index)=>[id,index]));
    const chapters=collection.filter(entry=>entry.chapter?.id===info.id).sort((a,b)=>
+     (rank.has(a.id)?rank.get(a.id):1e9)-(rank.has(b.id)?rank.get(b.id):1e9)||
      (Number(a.chapter.number??Infinity)-Number(b.chapter.number??Infinity))||
      (Number(a.chapter.volume??Infinity)-Number(b.chapter.volume??Infinity))||
      a.title.localeCompare(b.title,undefined,{numeric:true}));
-   const folder={...item,id:info.id,title:info.title,author:info.author,seriesFolder:true,chapters,
+   const folder={...item,id:info.id,title:info.title,author:info.author,seriesFolder:true,chapters,auto:!!info.auto,custom:!!info.custom,
      cover:navigator.onLine&&!offlineTitles.locked()?'/library/series/'+info.id+'/cover':item.cover};
    groups.set(info.id,folder);output.push(folder)
  }
@@ -367,13 +371,13 @@ async function openSeries(folder){
        if(chapters.length)await update();else dialog.close()
      }catch(error){notify(error.message)}
    }));
-   const own=chapters[0]?.chapter.custom;
+   const own=chapters[0]?.chapter.custom,grouped=own||chapters[0]?.chapter.auto;
    dialog.classList.toggle('bigCovers',large);
    controls.append(action(large?'Show as list':'Large covers',()=>{large=!large;localStorage.setItem('aio.seriesLargeCovers',large?'1':'0');render()}));
    if(online)controls.append(action('Choose cover',()=>coverPicker(folder,render)));
-   if(online&&!own)controls.append(action('AniList match',()=>seriesMatch(folder)),action('Series details',()=>seriesDetails(folder,dialog)));
+   if(online&&!grouped)controls.append(action('AniList match',()=>seriesMatch(folder)),action('Series details',()=>seriesDetails(folder,dialog)));
    body.replaceChildren(controls);
-   if(online&&gaps.length){
+   if(online&&gaps.length&&!grouped){
      const missing=text('button','Get a missing chapter · '+gaps.length,'pickerButton');missing.type='button';missing.setAttribute('aria-haspopup','menu');
      missing.onclick=()=>glassMenu.open(missing,[{items:[...gaps].sort((a,b)=>a-b).map(number=>({label:'Chapter '+number,action:()=>openGap(number)}))}],{label:'Missing chapters',search:true});
      body.append(missing)
@@ -382,10 +386,10 @@ async function openSeries(folder){
    for(const item of chapters){
      const number=item.chapter.number,row=text('div','','featureRow seriesChapter');row.dataset.item=item.id;
      {
-       const details=text('span','','rowWords'),title=item.chapter.custom?item.title:item.chapter.label||(number?'Chapter '+number:item.title);
+       const details=text('span','','rowWords'),title=grouped?item.title:item.chapter.label||(number?'Chapter '+number:item.title);
        const read=finished(item),mark=saved(item);
        details.append(text('strong',title),text('small',read?'Read':mark.done>0||item.progress?.done>0?'In progress':'Unread'));
-       const start=action(read?'Read again':(mark.done||item.progress?.done)>0?'Continue':'Read',()=>open(item));
+       const start=action(read?(item.kind==='audio'?'Listen again':'Read again'):(mark.done||item.progress?.done)>0?'Continue':item.kind==='audio'?'Listen':'Read',()=>open(item));
        const controls=text('div','','actions');
        controls.append(start);
        if(online){
@@ -397,7 +401,12 @@ async function openSeries(folder){
              await update();redraw()
            }catch(error){notify(error.message)}
          }),action('Cover',()=>coverPicker(item,render)));
-         if(item.chapter.custom)controls.append(action('Remove from folder',()=>placeInFolder([item],'').then(()=>{chapters=chapters.filter(c=>c.id!==item.id);chapters.length?render():dialog.close()}).catch(error=>notify(error.message))));
+         if(grouped){
+           const index=chapters.indexOf(item);
+           if(index>0)controls.append(action('Move up',()=>moveInFolder(folder,chapters,index,-1).then(rows=>{chapters=rows;render()}).catch(error=>notify(error.message))));
+           if(index<chapters.length-1)controls.append(action('Move down',()=>moveInFolder(folder,chapters,index,1).then(rows=>{chapters=rows;render()}).catch(error=>notify(error.message))));
+           controls.append(action('Remove from folder',()=>placeInFolder([item],'').then(()=>{chapters=chapters.filter(c=>c.id!==item.id);chapters.length?render():dialog.close()}).catch(error=>notify(error.message))));
+         }
        }
        const cover=art(item);cover.onclick=()=>open(item);
        row.append(cover,details,controls)
@@ -417,8 +426,10 @@ async function openSeries(folder){
  if(navigator.onLine&&!offlineTitles.locked()){
    try{
      await update();
-     const remote=await seriesAction(folder.id,{action:'gaps'});
-     gaps=[...new Set([...gaps,...remote.gaps])];render()
+     if(!folder.chapters?.[0]?.chapter?.custom&&!folder.chapters?.[0]?.chapter?.auto){
+       const remote=await seriesAction(folder.id,{action:'gaps'});
+       gaps=[...new Set([...gaps,...remote.gaps])];render()
+     }
    }catch(error){if(dialog.open)body.append(text('p',error.message,'notice'))}
  }
 }
@@ -427,7 +438,7 @@ async function seriesDetails(folder,dialog){
  catch(error){notify(error.message)}
 }
 function seriesMenu(folder,at){
- const own=folder.chapters[0]?.chapter.custom;
+ const own=folder.chapters[0]?.chapter.custom,grouped=own||folder.chapters[0]?.chapter.auto;
  const online=navigator.onLine&&!offlineTitles.locked(),unread=folder.chapters.filter(item=>!chapterRead(item));
  const resume=unread.find(item=>saved(item).at)||unread[0];
  const remove=async()=>{
@@ -448,15 +459,15 @@ function seriesMenu(folder,at){
  glassMenu.open(at,[
    {title:folder.title,items:[
      ...(resume?[{label:'Continue reading',icon:'book',action:()=>openItem(resume)}]:[]),
-     {label:own?'Show titles':'Show chapters',icon:'folder',action:()=>openSeries(folder)},
-     ...(online&&!own?[{label:'Series details',icon:'search',action:()=>seriesDetails(folder)}]:[]),
-     ...(online&&own?[{label:'Rename folder',icon:'pencil',action:()=>renameFolder(folder)},
+     {label:grouped?'Show titles':'Show chapters',icon:'folder',action:()=>openSeries(folder)},
+     ...(online&&!grouped?[{label:'Series details',icon:'search',action:()=>seriesDetails(folder)}]:[]),
+     ...(online&&grouped?[{label:'Rename folder',icon:'pencil',action:()=>renameFolder(folder)},
        {label:'Remove folder',hint:'The titles stay in your library',icon:'folder',action:()=>placeInFolder(folder.chapters,'').catch(error=>notify(error.message))}]:[])]},
    {items:online?[
      ...(unread.length?[{label:'Mark all as read',icon:'check',action:markAll}]:[]),
      {label:'Choose cover',icon:'image',action:()=>coverPicker(folder,redraw)},
-     ...(own?[]:[{label:'AniList match',icon:'pencil',action:()=>seriesMatch(folder)}])]:[]},
-   {items:online?[{label:own?'Delete folder and titles':'Delete series',icon:'trash',danger:true,action:remove}]:[]}
+     ...(grouped?[]:[{label:'AniList match',icon:'pencil',action:()=>seriesMatch(folder)}])]:[]},
+   {items:online?[{label:grouped?'Delete folder and titles':'Delete series',icon:'trash',danger:true,action:remove}]:[]}
  ],{label:'Options for '+folder.title})
 }
 async function seriesMatch(folder){
@@ -499,7 +510,7 @@ async function coverPicker(item,redrawSheet){
    }
    catch(error){status.textContent=error.message}
  };
- if(item.chapter){
+ if(item.chapter&&!item.seriesFolder){
    const pick=text('form','','actions'),pageInput=text('input');
    pageInput.type='number';pageInput.min=1;pageInput.value=1;pageInput.required=true;pageInput.setAttribute('aria-label','Page number');
    const file=text('select');file.setAttribute('aria-label','Chapter file');item.files.forEach((f,i)=>file.add(new Option(f.name,i)));
@@ -510,6 +521,32 @@ async function coverPicker(item,redrawSheet){
    const reset=text('button','Reset page cover','btn');reset.onclick=()=>confirm('/library/'+item.id+'/chapter-cover',{action:'reset'});actions.append(reset)
  }
  const reset=text('button','Clear cover choice','btn');reset.onclick=()=>confirm(endpoint,{action:'reset'});actions.append(reset);
+ if(item.seriesFolder){
+   const members=text('div','','coverChoices');
+   for(const title of item.chapters||[]){
+     if(!title.cover)continue;
+     const button=text('button','','btn'),img=new Image();
+     img.alt='';img.src=title.cover;button.append(img,text('span',title.title));
+     button.onclick=()=>confirm(endpoint,{action:'member',item:title.id});members.append(button)
+   }
+   const upload=text('input');upload.type='file';upload.accept='image/png,image/jpeg,image/webp';
+   upload.setAttribute('aria-label','Choose a logo or picture from this device');
+   upload.onchange=async()=>{
+     const file=upload.files[0];if(!file)return;
+     try{
+       if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>16000000)throw Error();
+       const src=await createImageBitmap(file),canvas=document.createElement('canvas');
+       let scale=Math.min(1,900/Math.max(src.width,src.height)),chosen='';
+       do{
+         canvas.width=Math.round(src.width*scale);canvas.height=Math.round(src.height*scale);
+         canvas.getContext('2d').drawImage(src,0,0,canvas.width,canvas.height);
+         chosen=canvas.toDataURL('image/jpeg',.86);scale*=.8
+       }while(chosen.length>45000);
+       src.close();await confirm(endpoint,{action:'upload',image:chosen})
+     }catch{status.textContent='Choose a JPEG, PNG or WebP under 16 MB.'}
+   };
+   body.insertBefore(members,status);actions.append(upload)
+ }
  try{
    let found;
    do {
@@ -531,7 +568,7 @@ function libraryCard(item,stack=[]){
   const b=text('button'),cover=art(item),mark=saved(item);paint(b,item);
   if(item.seriesFolder){
     const wrapper=text('div','','libItem seriesStack'),copy=text('div','','libCopy');
-    copy.append(text('strong',item.title),text('small',item.author),text('span',quantity(item.chapters.length,item.chapters[0]?.chapter.custom?'title':'chapter'),'mKicker'));
+    copy.append(text('strong',item.title),text('small',item.author),text('span',quantity(item.chapters.length,item.chapters[0]?.chapter.custom||item.chapters[0]?.chapter.auto?'title':'chapter'),'mKicker'));
     cover.append(text('span',String(item.chapters.length),'stackCount glass'));
     const more=text('button','⋯','editItem glass');more.setAttribute('aria-label','Options for '+item.title);
     wrapper.dataset.series=item.id;more.onclick=e=>{e.stopPropagation();seriesMenu(item,more)};more.onpointerdown=e=>e.stopPropagation();
@@ -665,7 +702,7 @@ window.openLibrary=async function(folder){
  try{
    const result=await api('/library');
    if(loadId!==id||library.hidden)return;
-   setCollection(result.items);
+   rememberSeries(result.series);setCollection(result.items);
    if(folder){
      const item=collection.find(b=>b.folder===folder||b.id===folder);
      if(item){drawLibrary();openItem(item.chapter?groupChapters([item])[0]:item);return}
@@ -2127,7 +2164,7 @@ window.mediaHome=async(offline=false)=>{
  try{
    const result=await api('/library');
    if(loadId===id){
-     setCollection(result.items);dashboard();refresh();
+     rememberSeries(result.series);setCollection(result.items);dashboard();refresh();
    // On a new device nothing was opened yet, but the positions of the profile say what was last.
    const latest=startedItems()[0];if(latest&&latest.cover!==accentItem)activateAccent(latest);
      if(view==='Discovery')loadShelves();
@@ -2696,7 +2733,7 @@ function itemMenu(item,cover,at){
      ...(item.author?[{label:'View author',icon:'user',hint:item.author,action:()=>libraryFeatures.author(item.author.split(',')[0].trim(),item.language,item.kind)}]:[])]},
    {items:[
      {label:'Add to collection',icon:'folder',action:()=>libraryFeatures.collectionPicker(item)},
-     ...(item.chapter&&!item.chapter.custom?[]:[{label:item.chapter?.custom?'Change folder':'Move to folder',icon:'folder',action:()=>folderPicker([item],item.chapter?.title)}]),
+     ...(item.chapter&&!item.chapter.custom&&!item.chapter.auto?[]:[{label:item.chapter?.custom||item.chapter?.auto?'Change folder':'Move to folder',icon:'folder',action:()=>folderPicker([item],item.chapter?.title)}]),
      {label:'Rate',icon:'check',hint:savedBooks.rating(item)?'★'.repeat(savedBooks.rating(item)):'',action:()=>ratingMenu(item,at)},
      {label:'Bookmarks',icon:'bookmark',action:()=>openTitleBookmarks(item)},
      {label:finished?'Mark as not finished':'Mark as finished',icon:'check',action:finish},
@@ -2728,6 +2765,14 @@ async function placeInFolder(items,name){
  await api('/folders',{action:'place',items:items.map(item=>item.id),name});
  await window.refreshLibraryFromJobs?.();redraw()
 }
+async function moveInFolder(folder,chapters,index,step){
+ const next=chapters.map(item=>item.id),swap=index+step;
+ [next[index],next[swap]]=[next[swap],next[index]];
+ await api('/folders',{action:'order',series:folder.id,items:next});
+ await window.refreshLibraryFromJobs?.();
+ const order=new Map(next.map((id,i)=>[id,i]));
+ return [...chapters].sort((a,b)=>order.get(a.id)-order.get(b.id))
+}
 async function folderPicker(items,chosen){
  const {dialog,body}=libraryFeatures.sheet('Folder');
  const give=async name=>{try{await placeInFolder(items,name);dialog.close()}catch(error){notify(error.message)}};
@@ -2735,7 +2780,8 @@ async function folderPicker(items,chosen){
  form.append(field,text('button','Create','btn primary'));form.onsubmit=event=>{event.preventDefault();give(field.value.trim())};
  try{
    const {folders}=await api('/folders',{});
-   for(const name of folders){
+   const names=[...new Set([...folders,...collection.filter(item=>item.chapter?.custom||item.chapter?.auto).map(item=>item.chapter.title)])].sort((a,b)=>a.localeCompare(b));
+   for(const name of names){
      const choice=text('button',name,'featureChoice');choice.type='button';choice.setAttribute('aria-pressed',String(name===chosen));choice.onclick=()=>give(name);body.append(choice)
    }
    if(chosen){const out=text('button','Remove from folder','featureChoice');out.type='button';out.onclick=()=>give('');body.append(out)}

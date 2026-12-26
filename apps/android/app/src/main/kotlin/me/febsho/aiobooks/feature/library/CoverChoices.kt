@@ -1,5 +1,7 @@
 package me.febsho.aiobooks.feature.library
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,8 +32,10 @@ import me.febsho.aiobooks.shell.*
 
 @Composable
 internal fun CoverChoices(model: AppModel, id: String, title: String, author: String, kind: BookKind, path: String,
-                          series: Boolean = false, affected: List<String> = emptyList(), close: () -> Unit) {
+                          series: Boolean = false, affected: List<String> = emptyList(),
+                          members: List<LibraryItem> = emptyList(), close: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var candidates by remember { mutableStateOf<List<CoverCandidate>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableIntStateOf(0) }
@@ -55,6 +60,27 @@ internal fun CoverChoices(model: AppModel, id: String, title: String, author: St
             finally { saving = false }
         }
     }
+    fun saveCover(block: suspend () -> Unit) {
+        if (saving || model.offline || model.needsSignIn) return
+        saving = true
+        scope.launch {
+            try {
+                block()
+                (listOf(path) + affected).distinct().forEach { model.covers.invalidate(it) }
+                close()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (!model.expired(e)) error = errorMessage(e) }
+            finally { saving = false }
+        }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        saveCover {
+            val encoded = withContext(Dispatchers.IO) { compress(context, uri)?.first }
+                ?: error("Choose a JPEG, PNG or WebP under 16 MB.")
+            model.client.uploadSeriesCover(id, encoded)
+        }
+    }
     BookSheet({ if (!saving) close() }) {
         LazyVerticalGrid(GridCells.Adaptive(116.dp), contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -62,12 +88,25 @@ internal fun CoverChoices(model: AppModel, id: String, title: String, author: St
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Heading("Choose a cover")
                     GlassButton({ choose(null) }, enabled = !saving && !model.offline) { Text("Reset cover") }
+                    if (series) GlassButton({ pick.launch("image/*") }, enabled = !saving && !model.offline) {
+                        Text("Choose a logo or picture")
+                    }
                     error?.let {
                         Secondary(it)
                         GlassButton({ candidates = null; search++ }, enabled = !saving) { Text("Retry search") }
                     }
                     if (candidates == null && error == null) LoadingView("Searching for covers…")
                     if (candidates?.isEmpty() == true) Secondary("No matching covers found.")
+                    if (members.isNotEmpty()) Secondary("From a title in this folder")
+                }
+            }
+            items(members, key = { "member-" + it.id }) { member ->
+                Column(Modifier.clickable(enabled = !saving && !model.offline) {
+                    saveCover { model.client.chooseSeriesMemberCover(id, member.id) }
+                }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    model.Cover(member.cover, member.title, member.author, member.kind, Modifier.fillMaxWidth(),
+                        ratio = .70f, pixelLimit = 450)
+                    Text(member.title, style = Theme.bookCaption, maxLines = 2)
                 }
             }
             items(candidates.orEmpty(), key = { it.id }) { candidate ->

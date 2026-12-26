@@ -50,7 +50,10 @@
 .adminEngine small{color:#aac2bd}
 .adminEngine .adminGrid,.adminEngine .adminActions{margin:18px 0 0}
 .adminEngine .adminCard{background:#090f1166;min-width:0}
-.adminEngine strong{color:var(--live);font-variant-numeric:tabular-nums;font-size:clamp(18px,2vw,24px)}
+.adminEngine .adminCard strong{color:var(--live);font-variant-numeric:tabular-nums;font-size:clamp(18px,2vw,24px)}
+.adminEngine .adminList{margin-top:14px}
+.adminEngine .adminRow strong{font-size:15px;color:inherit;font-weight:700}
+.adminEngine .adminEmpty{margin-top:14px}
 .adminEngine input[type=number],.adminEngine input[type=text]{color:inherit;background:#0004;border:1px solid #ffffff36;border-radius:10px;min-width:5rem;padding:9px}
 .adminEngine label{display:grid;gap:6px;min-width:min(100%,16rem)}
 .adminJob progress{display:block;width:96%;height:5px;margin:-4px auto 0;accent-color:var(--live)}

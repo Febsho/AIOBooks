@@ -9,6 +9,8 @@ public struct MangaChapter: Codable, Equatable, Sendable {
     public let label: String?
     /// A folder the reader made, not a series of a catalog.
     public var custom: Bool?
+    /// A series of books, comics or audiobooks grouped from metadata.
+    public var auto: Bool?
 }
 
 public struct MangaSeries: Codable, Equatable, Identifiable, Sendable {
@@ -17,9 +19,12 @@ public struct MangaSeries: Codable, Equatable, Identifiable, Sendable {
     public let author: String
     public let cover: String
     public let chapters: [String]
-    public var custom: Bool?
+    public var custom: Bool? = nil
+    public var auto: Bool? = nil
+    public var kind: String? = nil
 
     public var isOwnFolder: Bool { custom == true }
+    public var isTitleFolder: Bool { custom == true || auto == true }
 
     public static func folders(in items: [LibraryItem], summaries: [Self] = []) -> [Self] {
         let series = Dictionary(summaries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -41,7 +46,9 @@ public struct MangaSeries: Codable, Equatable, Identifiable, Sendable {
             return Self(id: id, title: summary?.title ?? chapter?.title ?? "",
                         author: summary?.author ?? chapter?.author ?? "",
                         cover: summary?.cover ?? endpoint(["library", "series", id, "cover"]),
-                        chapters: ordered.map(\.id), custom: summary?.custom ?? chapter?.custom)
+                        chapters: ordered.map(\.id), custom: summary?.custom ?? chapter?.custom,
+                        auto: summary?.auto ?? chapter?.auto,
+                        kind: summary?.kind ?? chapters.first?.kind.rawValue)
         }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }
 
@@ -155,5 +162,20 @@ public extension AIOBooksClient {
         var body: JSONObject = ["action": .string(candidate == nil ? "reset" : "choose")]
         body["candidate"] = candidate.map(JSONValue.string)
         return try await post(endpoint(["library", "series", id, "covers"]), body)
+    }
+
+    func chooseSeriesCover(id: String, item: String) async throws -> Success {
+        try await post(endpoint(["library", "series", id, "covers"]),
+                       ["action": .string("member"), "item": .string(item)])
+    }
+
+    func uploadSeriesCover(id: String, image: String) async throws -> Success {
+        try await post(endpoint(["library", "series", id, "covers"]),
+                       ["action": .string("upload"), "image": .string(image)])
+    }
+
+    func orderFolder(id: String, items: [String]) async throws -> OwnFolders {
+        try await post("/folders", ["action": .string("order"), "series": .string(id),
+                                    "items": .array(items.map { .string($0) })])
     }
 }

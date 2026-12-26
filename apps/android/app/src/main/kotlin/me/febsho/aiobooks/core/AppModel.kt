@@ -201,7 +201,8 @@ class AppModel internal constructor(
         val folders = mangaFolders.flatMap { folder -> folder.chapters.map { it to folder } }.toMap()
         return items.map { item ->
             val folder = folders[item.id] ?: return@map item
-            LibraryItem(id = folder.id, title = folder.title, author = folder.author, kind = BookKind.manga,
+            LibraryItem(id = folder.id, title = folder.title, author = folder.author,
+                kind = folder.kind.takeIf { it.isNotBlank() }?.let(::BookKind) ?: item.kind,
                 added = item.added, cover = folder.cover)
         }.distinctBy { it.id }
     }

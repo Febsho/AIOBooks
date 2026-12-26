@@ -255,17 +255,69 @@ _streamed_bytes = _downloaded_bytes = _total_bytes = _total_articles = 0
 _servers = {}
 
 
+def _server_name(server):
+    server = server or {}
+    return server.get('name') or server.get('host') or 'Usenet'
+
+
+def _pool_name(pool):
+    return _server_name(getattr(pool, 'server', None))
+
+
+def _server_traffic(name):
+    row = _servers.setdefault(name, [0, 0, 0])
+    while len(row) < 3:
+        row.append(0)
+    return row
+
+
+def provider_stats():
+    """Configured download servers, including those that have not transferred yet."""
+    with _cache_lock:
+        traffic = {name: list(row) + [0] * max(0, 3 - len(row)) for name, row in _servers.items()}
+    idle = {}
+    with _pool_lock:
+        pools_now = list(_pools.values())
+    for pool in pools_now:
+        name = _pool_name(pool)
+        lock = getattr(pool, 'lock', None)
+        idle_rows = getattr(pool, 'idle', None)
+        if lock is not None and idle_rows is not None:
+            with lock:
+                idle[name] = idle.get(name, 0) + len(idle_rows)
+        else:
+            idle[name] = idle.get(name, 0)
+    rows, seen = [], set()
+    try:
+        configured = servers()
+    except Exception:
+        configured = []
+    for server in configured:
+        name = _server_name(server)
+        seen.add(name)
+        stats = traffic.get(name, [0, 0, 0])
+        rows.append(dict(name=name, host=server.get('host') or '', port=int(server.get('port') or 563),
+                         connections=int(server.get('connections') or 0), priority=int(server.get('priority') or 0),
+                         idle=idle.get(name, 0), bytes=stats[0], articles=stats[1], failed=stats[2]))
+    for name, stats in sorted(traffic.items()):
+        if name not in seen and any(stats[:3]):
+            rows.append(dict(name=name, host='', port=0, connections=0, priority=len(rows),
+                             idle=idle.get(name, 0), bytes=stats[0], articles=stats[1], failed=stats[2]))
+    return rows
+
+
 def engine_stats():
     now = int(time.monotonic())
     with _cache_lock:
         recent = [row for second, row in _traffic.items() if now - second < 60]
         recent_bytes = sum(row[1] for row in recent)
-        return dict(cache=_cached, limit=CACHE_LIMIT, ahead=READ_AHEAD, pending=len(_inflight),
-                    hits=_hits, misses=_misses, failed=_failed,
-                    articles=sum(row[0] for row in recent), bytes=recent_bytes,
-                    speed=recent_bytes, totalBytes=_total_bytes, totalArticles=_total_articles,
-                    streamedBytes=_streamed_bytes, downloadedBytes=_downloaded_bytes,
-                    servers=[dict(name=name, bytes=row[0], articles=row[1]) for name, row in sorted(_servers.items())])
+        stats = dict(cache=_cached, limit=CACHE_LIMIT, ahead=READ_AHEAD, pending=len(_inflight),
+                     hits=_hits, misses=_misses, failed=_failed,
+                     articles=sum(row[0] for row in recent), bytes=recent_bytes,
+                     speed=recent_bytes, totalBytes=_total_bytes, totalArticles=_total_articles,
+                     streamedBytes=_streamed_bytes, downloadedBytes=_downloaded_bytes)
+    stats['servers'] = provider_stats()
+    return stats
 
 
 def tune(cache_mb, ahead):
@@ -284,7 +336,7 @@ def _download(message_id, streamed=False):
         try:
             value = ydecode(pool.run(lambda c: c.body(message_id)))
             size = len(value[0]) if value and value[0] is not None else 0
-            name = (pool.server.get('name') or pool.server.get('host') or 'Usenet')
+            name = _pool_name(pool)
             with _cache_lock:
                 _total_bytes += size
                 _total_articles += 1
@@ -292,14 +344,18 @@ def _download(message_id, streamed=False):
                     _streamed_bytes += size
                 else:
                     _downloaded_bytes += size
-                row = _servers.setdefault(name, [0, 0])
+                row = _server_traffic(name)
                 row[0] += size
                 row[1] += 1
             return value
         except Missing as e:
             missing = e
+            with _cache_lock:
+                _server_traffic(_pool_name(pool))[2] += 1
         except StreamError as e:
             failed = e
+            with _cache_lock:
+                _server_traffic(_pool_name(pool))[2] += 1
     # A server that could not be asked may still have it, so that is no missing article.
     raise failed or missing or Missing('Article missing on Usenet server')
 
@@ -633,16 +689,13 @@ def healthy(volumes):
     sample = ids[::step] + ids[-1:]
 
     def present(message_id):
-        failed = None
-        for pool in pools():
-            try:
-                if pool.run(lambda c: c.exists(message_id)):
-                    return True
-            except StreamError as e:
-                failed = e
-        if failed:
-            raise failed
-        return False
+        # STAT is cheap, but some servers answer it before the article can be read.
+        # A body fetch is the check that playback will actually make.
+        try:
+            article(message_id)
+            return True
+        except Missing:
+            return False
 
     with profiles.Pool(8) as workers:
         missing = sum(not ok for ok in workers.map(present, sample))
@@ -1038,10 +1091,7 @@ class ProbePath:
                                st_mtime_ns=(self.directory / MANIFEST).stat().st_mtime_ns)
 
     def local(self):
-        if self.value.get('type') == 'torrent':
-            import torrentstream
-            info = torrentstream.qbt.request('info', hash=self.value['hash'])
-            return torrentstream._path(info, self.record)
+        # An unfinished torrent file can still be sparse on disk, so wait for the verified bytes.
         return local_copy(self.value, self.record)
 
 

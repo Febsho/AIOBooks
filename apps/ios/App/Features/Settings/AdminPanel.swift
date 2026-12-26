@@ -40,14 +40,16 @@ struct AdminPanel: View {
         streamsSection
         jobsSection
       case "engine":
-        engineSection
         providersSection
+        engineSection
+        torrentSection
       default:
         overviewSection
+        providersSection
         engineSection
+        torrentSection
         streamsSection
         jobsSection
-        providersSection
       }
     }
     .navigationTitle("Admin")
@@ -59,7 +61,9 @@ struct AdminPanel: View {
     Section("Server") {
       labeled("Live streams", String(streams.filter { int($0["active"]) == 1 }.count))
       labeled("Jobs", String(jobs.count))
-      labeled("Library", number(library["total"]))
+      labeled("Library", number(library["total"]) + " · " + number(library["streamed"]) + " streamed")
+      labeled("CPU load", metric(machine["load"]))
+      labeled("Memory", bytes(memory["used"]) + " / " + bytes(memory["total"]))
     }
   }
 
@@ -75,6 +79,16 @@ struct AdminPanel: View {
       labeled("Cache hits", hitRate)
       labeled("RAM cache", bytes(engine["cache"]) + " / " + bytes(engine["limit"]))
       labeled("Failed articles", number(engine["failed"]))
+    }
+  }
+
+  private var torrentSection: some View {
+    Section("Torrent engine") {
+      labeled("Status", int(torrent["available"]) == 1 ? "qBittorrent connected" : "qBittorrent is not reachable")
+      labeled("Torrents", number(torrent["torrents"]))
+      labeled("Download", bytes(torrent["download"]) + "/s")
+      labeled("Upload", bytes(torrent["upload"]) + "/s")
+      labeled("Fetched", bytes(torrent["downloaded"]) + " / " + bytes(torrent["size"]))
     }
   }
 
@@ -111,10 +125,10 @@ struct AdminPanel: View {
   }
 
   private var providersSection: some View {
-    Section("Usenet providers") {
-      if servers.isEmpty { Text("No provider traffic yet.").foregroundStyle(.secondary) }
+    Section("Download servers") {
+      if servers.isEmpty { Text("No download server is configured.").foregroundStyle(.secondary) }
       ForEach(Array(servers.enumerated()), id: \.offset) { _, row in
-        labeled(text(row["name"]), bytes(row["bytes"]) + " · " + number(row["articles"]) + " articles")
+        labeled(text(row["name"]).isEmpty ? "Download server" : text(row["name"]), providerDetail(row))
       }
     }
   }
@@ -197,8 +211,20 @@ struct AdminPanel: View {
     if case let .object(value) = overview["engine"] { return value }
     return [:]
   }
+  private var torrent: JSONObject {
+    if case let .object(value) = overview["torrent"] { return value }
+    return [:]
+  }
   private var library: JSONObject {
     if case let .object(value) = overview["library"] { return value }
+    return [:]
+  }
+  private var machine: JSONObject {
+    if case let .object(value) = overview["machine"] { return value }
+    return [:]
+  }
+  private var memory: JSONObject {
+    if case let .object(value) = machine["memory"] { return value }
     return [:]
   }
   private var streams: [JSONObject] { objects(overview["streams"]) }
@@ -222,6 +248,14 @@ struct AdminPanel: View {
   private func number(_ value: JSONValue?) -> String {
     int(value).map(String.init) ?? "—"
   }
+  private func metric(_ value: JSONValue?) -> String {
+    switch value {
+    case .integer(let n): String(n)
+    case .number(let n): n.rounded() == n ? String(Int(n)) : String(format: "%.2f", n)
+    case .string(let text): text
+    default: "—"
+    }
+  }
   private func text(_ value: JSONValue?) -> String {
     if case let .string(text) = value { return text }
     return ""
@@ -242,6 +276,17 @@ struct AdminPanel: View {
     default: return "—"
     }
     return ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
+  }
+  private func providerDetail(_ row: JSONObject) -> String {
+    let role = (int(row["priority"]) ?? 0) == 0 ? "Primary" : "Backup \(int(row["priority"]) ?? 0)"
+    let host = text(row["host"])
+    let port = int(row["port"]) ?? 0
+    let address = host.isEmpty ? "" : host + (port > 0 ? ":\(port)" : "")
+    let connections = int(row["connections"]).map { "\($0) connections" } ?? ""
+    let idle = "\(int(row["idle"]) ?? 0) idle"
+    let traffic = bytes(row["bytes"]) + " · " + number(row["articles"]) + " articles"
+    let failed = (int(row["failed"]) ?? 0) > 0 ? "\(int(row["failed"]) ?? 0) failed" : ""
+    return [role, address, connections, idle, traffic, failed].filter { !$0.isEmpty }.joined(separator: " · ")
   }
   private func duration(_ value: JSONValue?) -> String {
     let seconds = max(0, int(value) ?? 0)

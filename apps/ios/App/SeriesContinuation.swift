@@ -11,7 +11,7 @@ extension AppModel {
       }
     }
     // In a folder of the reader's own the order of the folder counts.
-    if let folder = mangaSeries.first(where: { $0.id == chapterFolders[item.id] }), folder.isOwnFolder {
+    if let folder = mangaSeries.first(where: { $0.id == chapterFolders[item.id] }), folder.isTitleFolder {
       guard let index = folder.chapters.firstIndex(of: item.id) else { return nil }
       return folder.chapters.dropFirst(index + 1).compactMap { libraryByID[$0] }
         .first { !saved.isFinished($0) && (!offline || local($0.id) != nil) }

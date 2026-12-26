@@ -1076,7 +1076,7 @@ def repair(directory):
 streaming.on_broken=repair
 
 def run_torrent_stream(x,b,j):
-    """Publish audio metadata early, then replace the manifest when seeding is ready."""
+    """Add a torrent title as a stream. Pieces are fetched while it is played or read."""
     dest=None
     try:
         def check():
@@ -1087,6 +1087,7 @@ def run_torrent_stream(x,b,j):
         update.check=check
         update.torrent_stats=lambda stats: j.update(transfer=stats)
         check()
+        j.update(status='Preparing stream',detail='Opening torrent')
         with telemetry.pull(x.get('source','Torrent'), j['title']):
             digest=x.get('_torrentHash') or ''
             info=qbt.request('info',hash=digest) if re.fullmatch('[a-f0-9]{40}',digest) else None
@@ -1106,6 +1107,7 @@ def run_torrent_stream(x,b,j):
                 time.sleep(1)
             torrentstream.enable(digest,info)
             value=torrentstream.prepare(raw,digest,rows,p.extensions(x['kind'] if x['kind']!='manga' else 'comic'))
+            if value['files']: torrentstream.prefer(value, value['files'][0])
         root=download_root(); root.mkdir(exist_ok=True)
         if root.is_symlink():raise RuntimeError('Invalid library location.')
         dest=root/j['title']; stage=root/('.import-'+secrets.token_hex(8))
@@ -1121,17 +1123,13 @@ def run_torrent_stream(x,b,j):
                 check()
                 if dest.exists():raise RuntimeError('Already exists')
                 stage.rename(dest)
-                j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest),status='Streaming',detail='Available in My Library')
+                j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
                 persist_started()
         finally:shutil.rmtree(stage,ignore_errors=True)
-        with tempfile.TemporaryDirectory(dir=server.download_dir(),prefix='.aio-job-') as tmp:
-            p.torrent_download(x['id'],Path(tmp),p.extensions(x['kind'] if x['kind']!='manga' else 'comic'),update,torrent_hash=digest)
-            check()
-            with gate:
-                if not dest.is_dir() or dest.stat().st_ino!=j['ino']:raise RuntimeError('Library item was removed.')
-                place(tmp,dest,value)
-        j.update(status='Saved',progress=100,detail='Available in My Library')
-    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Download stopped')
+        j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was copied')
+        pool.submit(contextvars.copy_context().run,library_tools.enrich,dest,x.get('chapterLang') or x['requested'])
+        threading.Thread(target=contextvars.copy_context().run,args=(warm,dest),daemon=True).start()
+    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Stopped')
     except Exception as e:
         print('torrent stream',type(e).__name__,flush=True)
         j.update(status='Error',progress=0,detail=str(e) if isinstance(e,RuntimeError) else 'Torrent streaming failed')
@@ -1605,7 +1603,7 @@ def start_job(x,b,j,alternatives,stream):
     if stream and x['source'].startswith('Usenet'):
         j['stream']=True
         stream_worker.submit(stream_run,x,b,j,alternatives)
-    elif stream and x.get('_torrentUrl') and x['kind'] in ('audio','ebook','comic'):
+    elif stream and x.get('_torrentUrl') and x['kind'] in ('audio','ebook','comic','manga'):
         j.update(stream=True,torrent=True)
         torrent_worker(j['user']).submit(run_torrent_stream,x,b,j)
     else:(torrent_worker(j['user']) if x.get('_torrentUrl') else worker).submit(run,x,b,j,alternatives)
@@ -1671,7 +1669,7 @@ def play_catalog(data, usenet_only=False):
             return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
         busy=next((v for v in jobs.values() if v['title']==title and v.get('active') and v.get('user','')==profiles.key()),None)
         if busy:return jsonify(ok=True,jobId=busy['id'])
-        if not x['source'].startswith('Usenet') and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:
+        if not x['source'].startswith('Usenet') and not x.get('_torrentUrl') and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:
             return jsonify(error='There is not enough free space.'),409
         key=secrets.token_hex(16)
         j=dict(id=key,user=profiles.key(),active=True,title=title,kind=x['kind'],stream=False,playing=[catalog_id,lang],progress=None,detail='Waiting to start',status='Queued')
@@ -1747,7 +1745,7 @@ def download():
             return jsonify(error='Review this release again before downloading.'),409
     # Torrent sources add their own way of streaming.
     stream=request.json.get('stream') is True
-    streamed=stream and x['source'].startswith('Usenet')
+    streamed=stream and (x['source'].startswith('Usenet') or bool(x.get('_torrentUrl')))
     dest=download_root()/title if title else None
     if not title:return jsonify(error='This release has no title.'),409
     # The same chosen source reopens. A different source already became another version above.

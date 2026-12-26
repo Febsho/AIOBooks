@@ -68,6 +68,21 @@ function tabs(){
  }
  return nav
 }
+function providersView(engine){
+ const box=text('section','','adminEngine'),list=text('div','','adminList');
+ box.append(text('h2','Download servers'),text('small','Configured Usenet servers stay listed even before the first article.'));
+ if(engine.servers?.length){
+   for(const server of engine.servers){
+     const role=server.priority?'Backup '+server.priority:'Primary';
+     const host=server.host?(server.host+(server.port?':'+server.port:'')):'';
+     const detail=[role,host,server.connections?server.connections+' connections':'',
+       (server.idle||0)+' idle',bytes(server.bytes)+' · '+(server.articles||0)+' articles',
+       server.failed?(server.failed+' failed'):null].filter(Boolean).join(' · ');
+     list.append(row(server.name||'Download server',detail))
+   }
+ } else list.append(empty('No download server is configured.'));
+ box.append(list);return box
+}
 function overviewView(data){
  const root=text('div'),grid=text('div','','adminGrid'),machine=data.machine||{},memory=machine.memory||{};
  const disk=(machine.disks||[])[0];
@@ -88,12 +103,22 @@ function overviewView(data){
    card('Articles · 1 min',String(e.articles||0)),card('In flight',String(e.pending||0)),
    card('Cache hits',total?Math.round(e.hits/total*100)+'%':'—'),card('RAM cache',bytes(e.cache),bytes(e.limit)+' limit'),card('Failed articles',String(e.failed||0)));
  engine.append(metrics);
- if(e.servers?.length){
-   const providers=text('div','','adminList');
-   for(const server of e.servers)providers.append(row(server.name,bytes(server.bytes)+' · '+server.articles+' articles'));
-   engine.append(text('h3','Usenet providers'),providers)
+ const t=data.torrent||{},torrent=text('section','','adminEngine'),torrentMetrics=text('div','','adminGrid');
+ torrent.append(text('h2','Torrent engine'),text('small',t.available?'qBittorrent streams pieces while a title is played or read':'qBittorrent is not reachable'));
+ torrentMetrics.append(card('Torrents',String(t.torrents||0),t.available?'In the engine':'Unavailable'),
+   card('Download',bytes(t.download)+'/s','Current'),card('Upload',bytes(t.upload)+'/s','Current'),
+   card('Fetched',bytes(t.downloaded),bytes(t.size)+' total'));
+ torrent.append(torrentMetrics);
+ if(t.items?.length){
+   const list=text('div','','adminList');
+   for(const item of t.items){
+     const wrap=text('div','','adminJob');
+     wrap.append(row(item.name||'Torrent',[item.state,Math.round((item.progress||0)*100)+'%',bytes(item.downloaded)+' / '+bytes(item.size)].filter(Boolean).join(' · '),bytes(item.dlspeed)+'/s'));
+     const bar=text('progress');bar.max=1;bar.value=item.progress||0;wrap.append(bar);list.append(wrap)
+   }
+   torrent.append(list)
  }
- root.append(grid,engine);
+ root.append(grid,providersView(e),engine,torrent);
  if(disk){
    const meter=text('div','','adminCard'),used=disk.total?Math.round(disk.used/disk.total*100):0;
    meter.append(text('h3',disk.name+' storage'),text('strong',bytes(disk.free)+' free'),text('small',bytes(disk.used)+' used of '+bytes(disk.total)));
@@ -275,7 +300,8 @@ async function draw(){
      const data=await load('/admin/overview');
      if(tab==='engine'){
        const wrap=text('div');
-       wrap.append(overviewView(data).querySelector('.adminEngine')||empty('Engine statistics are unavailable.'));
+       const engines=[...overviewView(data).querySelectorAll('.adminEngine')];
+       wrap.append(...(engines.length?engines:[empty('Engine statistics are unavailable.')]));
        body.append(wrap)
      } else {
        const live=text('section','','adminSection');live.append(text('h2','Live streams'));

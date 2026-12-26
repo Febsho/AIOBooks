@@ -110,6 +110,8 @@ class AdminPermissionTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         telemetry._ready = False
         telemetry._live.clear()
+        import streaming
+        streaming._servers.clear()
         self.addCleanup(profiles.current.set, None)
         server.add_user('host', PASSWORD)
         self.host = self.sign_in('host')
@@ -174,6 +176,8 @@ class AdminPermissionTests(unittest.TestCase):
         self.assertEqual(data['userAgent'], 'IndexerBot/2')
         self.assertIn('streamedBytes', data['engine'])
         self.assertIn('downloadedBytes', data['engine'])
+        self.assertIn('available', data['torrent'])
+        self.assertIsInstance(data['engine'].get('servers'), list)
         self.assertEqual(server._load(server.SETTINGS.with_name('stream-engine.json'))['ahead'], 2)
         with patch.object(telemetry, '_profile', return_value='kid'):
             response = telemetry.transfer(Response(iter([b'ab', b'c'])), 'id', 'Dune', 'Usenet')
@@ -182,3 +186,26 @@ class AdminPermissionTests(unittest.TestCase):
             self.assertEqual((row['active'],row['sent'],row['name']), (1,2,'kid'))
             response.close()
             self.assertEqual(telemetry.streams()[0]['active'], 0)
+
+    def test_overview_lists_configured_download_servers_without_secrets(self):
+        connections.cfg.write_text(json.dumps({'nntp': [
+            dict(name='Easynews', host='news.easynews.com', port=563, username='easy-user',
+                 password='easy-secret', connections=8, priority=0),
+            dict(name='Eweka', host='news.eweka.nl', port=563, username='eweka-user',
+                 password='eweka-secret', connections=20, priority=1)
+        ]}))
+        data = self.ask(self.host, '/admin/overview')
+        servers = data['engine']['servers']
+        self.assertEqual([row['name'] for row in servers], ['Easynews', 'Eweka'])
+        self.assertEqual(servers[0]['host'], 'news.easynews.com')
+        self.assertEqual(servers[0]['connections'], 8)
+        self.assertEqual(servers[0]['priority'], 0)
+        self.assertEqual(servers[1]['host'], 'news.eweka.nl')
+        self.assertEqual(servers[1]['priority'], 1)
+        self.assertEqual(servers[0]['articles'], 0)
+        dumped = json.dumps(servers)
+        self.assertNotIn('easy-secret', dumped)
+        self.assertNotIn('eweka-secret', dumped)
+        self.assertNotIn('easy-user', dumped)
+        self.assertNotIn('password', dumped)
+        self.assertNotIn('username', dumped)

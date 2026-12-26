@@ -282,6 +282,7 @@ def _library_items(kind='', query=''):
         if isinstance(language, str) and language.strip():
             item['language'] = language.strip()[:32]
         items.append(item)
+    folders.attach(items)
     items.sort(key=lambda x: (natural_key(x['title']), natural_key(x['folder']), x['folder']))
     return items
 
@@ -620,6 +621,22 @@ def _ocr(image, language):
     if result.returncode:
         abort(503, description='Text recognition could not read this page.')
     return result.stdout.decode('utf-8', errors='replace').strip()
+
+
+def stored_cover_bytes(item_id):
+    """The saved picture of a title, or None when only a generated cover exists."""
+    directory, files, cover = _locate(item_id)
+    metadata = _metadata(directory)
+    kind = _kind(directory.name, files, metadata)
+    manual = library_tools.manual_cover(directory)
+    if manual:
+        return manual.read_bytes()
+    if cover:
+        path = directory / cover.name
+        if path.is_file() and not path.is_symlink():
+            return path.read_bytes()
+    image, _ = own_cover(directory, kind)
+    return image
 
 
 def cover_file(path):

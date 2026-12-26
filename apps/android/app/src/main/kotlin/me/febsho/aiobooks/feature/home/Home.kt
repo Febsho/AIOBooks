@@ -220,7 +220,7 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
         }
         "wishlist" -> if (!model.saved.state?.wishlist.isNullOrEmpty()) item("wishlist") { WishlistShelf(model) }
         "next" -> {
-            val own = model.mangaFolders.filter { it.custom }
+            val own = model.mangaFolders.filter { it.titles }
             val candidates = model.works.collapse(model.library.filter { !model.saved.isFinished(it) && (!model.offline || model.local(it.id) != null) })
             val byID = model.library.associateBy { it.id }
             val next = (continuing + model.workLibrary.filter(model.saved::isFinished)).mapNotNull { item ->

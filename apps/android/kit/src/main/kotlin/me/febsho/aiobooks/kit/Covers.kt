@@ -36,3 +36,9 @@ suspend fun AIOBooksClient.searchCovers(id: String, series: Boolean = false): Li
 suspend fun AIOBooksClient.chooseCover(id: String, candidate: String?, series: Boolean = false): Success =
     post(coverChoices(id, series), fields("action" to if (candidate == null) "reset" else "choose",
         "candidate" to candidate))
+
+suspend fun AIOBooksClient.chooseSeriesMemberCover(id: String, item: String): Success =
+    post(coverChoices(id, true), fields("action" to "member", "item" to item))
+
+suspend fun AIOBooksClient.uploadSeriesCover(id: String, image: String): Success =
+    post(coverChoices(id, true), fields("action" to "upload", "image" to image))

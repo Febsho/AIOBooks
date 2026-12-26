@@ -92,13 +92,22 @@ def group(items):
         if chapter:
             folder = result.setdefault(chapter['id'], dict(id=chapter['id'], title=chapter['title'],
                                                            author=chapter['author'], cover='', chapters=[],
-                                                           custom=bool(chapter.get('custom'))))
+                                                           custom=bool(chapter.get('custom')),
+                                                           auto=bool(chapter.get('auto')),
+                                                           kind=item.get('kind') or 'manga'))
             folder['chapters'].append(item)
+    import folders
     for folder in result.values():
         folder['chapters'].sort(key=lambda i: (
             float(i['chapter']['number']) if i['chapter']['number'] is not None else float('inf'),
             float(i['chapter']['volume']) if i['chapter']['volume'] is not None else float('inf'),
             natural_key(i['title'])))
+        rank = {ident: index for index, ident in enumerate(folders.sequence(folder['id']))}
+        if rank:
+            folder['chapters'].sort(key=lambda i: rank.get(i['id'], len(rank)))
+        kinds = [item.get('kind') for item in folder['chapters'] if item.get('kind')]
+        if kinds:
+            folder['kind'] = max(set(kinds), key=kinds.count)
         folder['cover'] = url_for('aio_series_cover', series_id=folder['id'])
     return result
 
@@ -137,10 +146,19 @@ def book_for(folder):
         book = metadata.get('chapterSeries')
         if isinstance(book, dict) and book.get('id'):
             return book
-    return dict(id=folder['id'], kind='manga', title=folder['title'], author=folder['author'], aliases=[], metadata={})
+    kind = folder.get('kind') or (folder['chapters'][0].get('kind') if folder['chapters'] else 'manga')
+    first = folder['chapters'][0] if folder['chapters'] else {}
+    return dict(id=folder['id'], kind=kind or 'manga', title=folder['title'] or first.get('title') or '',
+                author=folder['author'] or first.get('author') or '', aliases=[], metadata={})
+
+
+def title_folder(folder):
+    return bool(folder.get('custom') or folder.get('auto') or folder.get('kind') not in (None, 'manga'))
 
 
 def visible_gaps(folder, book):
+    if title_folder(folder):
+        return []
     owned = {entry['chapter']['number'] for entry in folder['chapters']}
     whole = [int(n) for n in owned if n and n.isdigit() and int(n) <= 5000]
     observed = max(whole, default=0)
@@ -259,16 +277,21 @@ def install(app, remove, listing):
         if action not in ('load', 'find-chapter', 'gaps', 'details'):
             abort(400)
         book = book_for(folder)
+        titles = title_folder(folder)
         if action == 'details':
             request.user.setdefault('catalog', {})[book['id']] = book
             return jsonify(book=book)
         if action == 'find-chapter':
+            if titles:
+                abort(400)
             number = chapters.number(request.json.get('number'))
             if number is None:
                 abort(400, description='Enter a chapter number.')
             request.user.setdefault('catalog', {})[book['id']] = book
             return jsonify(book=book, number=number)
         if action == 'gaps':
+            if titles:
+                return jsonify(gaps=[])
             gaps = set(visible_gaps(folder, book))
             if book['id'].startswith(('AniList:', 'MyAnimeList:')):
                 owned = {entry['chapter']['number'] for entry in folder['chapters']}
@@ -295,12 +318,43 @@ def install(app, remove, listing):
         try:
             return library.chapter_image(first['id'])
         except (HTTPException, OSError, ValueError, RuntimeError):
-            return library.automatic_cover(directory, library._metadata(directory), 'manga')
+            return library.automatic_cover(directory, library._metadata(directory), folder.get('kind') or 'manga')
 
     @app.post('/library/series/<series_id>/covers')
     def aio_series_cover_choices(series_id):
         folder = locate(series_id)
         endpoint = '/library/series/'+series_id
+        data = request.json if isinstance(request.json, dict) else {}
+        action = data.get('action', 'search')
+        if action in ('upload', 'member'):
+            key = library_tools.private_item_path(series_id, '.cover')
+            try:
+                if action == 'member':
+                    item_id = str(data.get('item') or '')
+                    if item_id not in {chapter['id'] for chapter in folder['chapters']}:
+                        abort(400)
+                    image = library.stored_cover_bytes(item_id)
+                    if not image:
+                        raise ValueError()
+                else:
+                    raw = data.get('image')
+                    if not isinstance(raw, str) or not raw.startswith(('data:image/jpeg;base64,', 'data:image/png;base64,', 'data:image/webp;base64,')):
+                        abort(400)
+                    import base64
+                    image = base64.b64decode(raw.split(',', 1)[1], validate=True)
+                if not image or len(image) > 5 << 20:
+                    raise ValueError()
+                import covers
+                covers.dimensions(image)
+                if not image.startswith((b'\xff\xd8\xff', b'\x89PNG\r\n\x1a\n', b'RIFF')):
+                    raise ValueError()
+                key.parent.mkdir(parents=True, exist_ok=True)
+                library_tools.atomic(key, image)
+            except HTTPException:
+                raise
+            except Exception:
+                return jsonify(error='Choose a JPEG, PNG or WebP cover.'), 400
+            return jsonify(ok=True, cover=endpoint+'/cover')
         return library_tools.cover_action(request.user,series_id,book_for(folder),endpoint,endpoint+'/cover')
 
     @app.get('/library/series/<series_id>/covers/<candidate>')

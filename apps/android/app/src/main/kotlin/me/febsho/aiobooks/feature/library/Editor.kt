@@ -40,7 +40,7 @@ private val fields = listOf(
 private val providers = listOf("Auto", "Audible", "Audible DE", "Open Library", "Apple Books", "AniList")
 
 /** A picked cover as a data URL small enough for the server, at most 45,000 characters. */
-private fun compress(context: android.content.Context, uri: Uri): Pair<String, ImageBitmap>? = runCatching {
+internal fun compress(context: android.content.Context, uri: Uri): Pair<String, ImageBitmap>? = runCatching {
     val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1
     require(size <= 16_000_000)
     require(context.contentResolver.getType(uri) in listOf("image/jpeg", "image/png", "image/webp"))

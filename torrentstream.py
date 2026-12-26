@@ -9,7 +9,7 @@ from flask import Response, request
 import profiles
 import qbt
 
-TIMEOUT = 4
+TIMEOUT = 60
 POLL = .5
 SEED = Path('/seed')
 
@@ -70,8 +70,62 @@ def prepare(raw, digest, rows, extensions):
 
 
 def enable(digest, info):
-    if not info.get('seq_dl'): qbt.request('sequential', hash=digest)
-    if not info.get('f_l_piece_prio'): qbt.request('firstlast', hash=digest)
+    current = qbt.request('info', hash=digest) or info or {}
+    for flag, action in (('seq_dl', 'sequential'), ('f_l_piece_prio', 'firstlast')):
+        for _ in range(3):
+            if current.get(flag):
+                break
+            qbt.request(action, hash=digest)
+            current = qbt.request('info', hash=digest) or current
+
+
+def _wanted(value, name):
+    for record in value.get('files') or []:
+        source = record.get('source') or ''
+        if name == source or name.endswith('/' + source) or source.endswith('/' + name):
+            return True
+    return False
+
+
+def prefer(value, record):
+    """Ask qBittorrent for the file being read, and skip files the library will not open."""
+    try:
+        rows = qbt.request('files', hash=value['hash'])
+        chosen, skipped = [], []
+        source = record.get('source') or ''
+        for index, row in enumerate(rows):
+            name = row.get('name') or ''
+            ident = str(row.get('index', index))
+            if name == source or name.endswith('/' + source):
+                chosen.append(ident)
+            elif not _wanted(value, name):
+                skipped.append(ident)
+        if skipped:
+            qbt.request('fileprio', hash=value['hash'], id='|'.join(skipped), priority=0)
+        if chosen:
+            qbt.request('fileprio', hash=value['hash'], id='|'.join(chosen), priority=7)
+    except Exception:
+        pass
+
+
+def engine_stats():
+    """Live torrent engine totals for Admin. qBittorrent is the swarm client."""
+    try:
+        rows = qbt.request('list')
+    except Exception:
+        return dict(available=False, torrents=0, download=0, upload=0, downloaded=0, size=0, items=[])
+    items = []
+    download = upload = downloaded = size = 0
+    for row in rows:
+        speed_down, speed_up = int(row.get('dlspeed') or 0), int(row.get('upspeed') or 0)
+        have, total = int(float(row.get('progress') or 0) * int(row.get('size') or 0)), int(row.get('size') or 0)
+        download += speed_down
+        upload += speed_up
+        downloaded += have
+        size += total
+        items.append(dict(name=row.get('name') or '', state=row.get('state') or '', progress=float(row.get('progress') or 0),
+                          size=total, downloaded=have, dlspeed=speed_down, upspeed=speed_up))
+    return dict(available=True, torrents=len(rows), download=download, upload=upload, downloaded=downloaded, size=size, items=items)
 
 
 def _path(info, record):
@@ -91,6 +145,7 @@ def chunks(value, record, start, stop):
     """Yield the requested bytes once qBittorrent has verified those pieces."""
     if not profiles.uses_host():
         raise FileNotFoundError('Torrent streaming is not shared')
+    prefer(value, record)
     deadline = time.monotonic() + 60
     position = start
     piece = value['piece_length']
@@ -125,6 +180,7 @@ def chunks(value, record, start, stop):
 
 def respond(value, record, mime=None):
     if not profiles.uses_host(): return Response(status=403)
+    prefer(value, record)
     size = record['size']; start, stop, status = 0, size, 200
     if request.range and request.range.units == 'bytes' and len(request.range.ranges) == 1:
         span = request.range.range_for_length(size)

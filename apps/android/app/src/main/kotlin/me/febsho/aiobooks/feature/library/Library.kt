@@ -85,7 +85,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
     }.toMap()
     val seriesTiles = model.mangaFolders.filter { it.id in series }.map { folder ->
         val chapters = series.getValue(folder.id)
-        LibraryItem(id = folder.id, title = folder.title, author = folder.author, kind = BookKind.manga,
+        LibraryItem(id = folder.id, title = folder.title, author = folder.author, kind = chapters.first().kind,
             cover = folder.cover, added = chapters.maxOf { it.added },
             facets = chapters.first().facets + ("series" to folder.title))
     }
@@ -302,10 +302,10 @@ internal fun SeriesFolderTile(model: AppModel, folder: MangaSeries, chapters: Li
                               modifier: Modifier = Modifier, list: Boolean = false, rename: () -> Unit = {}) {
     val open = { model.router.push(Route.mangaSeries(folder)) }
     val first = orderedChapters(chapters).firstOrNull()
-    val word = if (folder.custom) "title" else "chapter"
+    val word = if (folder.titles) "title" else "chapter"
     val count = "${chapters.size} $word${if (chapters.size == 1) "" else "s"}"
     @Composable fun artwork(frame: Modifier) {
-        model.Cover(folder.cover, folder.title, folder.author, BookKind.manga, frame, source,
+        model.Cover(folder.cover, folder.title, folder.author, chapters.firstOrNull()?.kind ?: BookKind.manga, frame, source,
             ratio = .70f, pixelLimit = 520, fallback = first?.cover.orEmpty(), chapter = first)
     }
     @Composable fun label() {

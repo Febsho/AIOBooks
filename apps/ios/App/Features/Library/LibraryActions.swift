@@ -207,7 +207,7 @@ struct LibraryTile: View {
           Text(item.title).font(.headline).lineLimit(2, reservesSpace: !list)
           Text(item.author.isEmpty ? "Unknown author" : item.author).foregroundStyle(.secondary)
             .lineLimit(1).truncationMode(.tail)
-          Text(folder.map { "\($0.chapters.count) \($0.isOwnFolder ? "titles" : "chapters")" } ?? [item.medium, detail].filter { !$0.isEmpty }.joined(separator: " · "))
+          Text(folder.map { "\($0.chapters.count) \($0.isTitleFolder ? "titles" : "chapters")" } ?? [item.medium, detail].filter { !$0.isEmpty }.joined(separator: " · "))
             .foregroundStyle(.tint).lineLimit(1)
           if let fraction = model.fractions[item.id] {
             ProgressView(value: fraction).accessibilityLabel("Downloading")

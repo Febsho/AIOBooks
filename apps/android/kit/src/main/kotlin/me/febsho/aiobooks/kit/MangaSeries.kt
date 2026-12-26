@@ -12,6 +12,8 @@ data class MangaChapter(
     val label: String = "",
     /** A folder the reader made, not a series of a catalog. */
     val custom: Boolean = false,
+    /** A series of books, comics or audiobooks grouped from metadata. */
+    val auto: Boolean = false,
 )
 
 @Serializable
@@ -22,7 +24,11 @@ data class MangaSeries(
     val cover: String = "",
     val chapters: List<String> = emptyList(),
     val custom: Boolean = false,
+    val auto: Boolean = false,
+    val kind: String = "",
 )
+
+val MangaSeries.titles: Boolean get() = custom || auto
 
 @Serializable
 data class MangaSeriesResponse(
@@ -54,7 +60,8 @@ fun mangaFolders(items: List<LibraryItem>, folders: List<MangaSeries> = emptyLis
         if (summary != null) summary.copy(chapters = visible)
         else {
             val chapter = grouped.getValue(id).first().chapter!!
-            MangaSeries(id, chapter.title, chapter.author, endpoint("library", "series", id, "cover"), visible, chapter.custom)
+            MangaSeries(id, chapter.title, chapter.author, endpoint("library", "series", id, "cover"), visible,
+                chapter.custom, chapter.auto, grouped.getValue(id).first().kind.rawValue)
         }
     }
 }
@@ -115,6 +122,13 @@ suspend fun AIOBooksClient.place(items: List<String>, name: String): OwnFolders 
         put("action", kotlinx.serialization.json.JsonPrimitive("place"))
         put("items", kotlinx.serialization.json.JsonArray(items.map { kotlinx.serialization.json.JsonPrimitive(it) }))
         put("name", kotlinx.serialization.json.JsonPrimitive(name))
+    })
+
+suspend fun AIOBooksClient.orderFolder(id: String, items: List<String>): OwnFolders =
+    post("/folders", kotlinx.serialization.json.buildJsonObject {
+        put("action", kotlinx.serialization.json.JsonPrimitive("order"))
+        put("series", kotlinx.serialization.json.JsonPrimitive(id))
+        put("items", kotlinx.serialization.json.JsonArray(items.map { kotlinx.serialization.json.JsonPrimitive(it) }))
     })
 
 suspend fun AIOBooksClient.seriesDetails(id: String): Book =

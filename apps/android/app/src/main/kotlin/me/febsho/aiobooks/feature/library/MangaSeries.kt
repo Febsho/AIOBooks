@@ -61,7 +61,7 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
     val read = chapters.filter { position(it).chapterRead() }
     val gaps = mangaGaps(owned, knownGaps + detail?.gaps.orEmpty())
     LaunchedEffect(series.id, series.chapters, online) {
-        if (online && owned.isNotEmpty() && !series.custom) {
+        if (online && owned.isNotEmpty() && !series.titles) {
             try {
                 detail = model.client.mangaSeries(series.id)
                 saveGaps((knownGaps + detail?.gaps.orEmpty()).distinct())
@@ -95,12 +95,12 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
             item("series", span = { GridItemSpan(maxLineSpan) }) {
                 DetailColumns(spacing = 10.dp, cover = { modifier ->
                     // The page takes the colours of the series cover, like the page of a single title.
-                    model.Cover(series.cover, series.title, series.author, BookKind.manga, modifier.width(170.dp),
+                    model.Cover(series.cover, series.title, series.author, chapters.firstOrNull()?.kind ?: BookKind.manga, modifier.width(170.dp),
                         illuminate = true, fallback = chapters.firstOrNull()?.cover.orEmpty(), chapter = chapters.firstOrNull())
                 }) {
                     Heading(series.title)
                     if (series.author.isNotBlank()) Secondary(series.author)
-                    Secondary("${chapters.size} ${if (series.custom) "titles" else "chapters"} · ${read.size} read")
+                    Secondary("${chapters.size} ${if (series.titles) "titles" else "chapters"} · ${read.size} read")
                     if (!online) Secondary("Offline chapters are available on this device.")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassButton({
@@ -110,12 +110,12 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                         resume?.let { next ->
                             GlassButton({ model.open(next) }, prominent = true) { Text("Continue") }
                         }
-                        if (online && series.custom) {
+                        if (online) GlassButton({ cover = true }) { Text("Series cover") }
+                        if (online && series.titles) {
                             GlassButton({ renaming = true }) { Text("Rename folder") }
                             GlassButton({ model.placeInFolder(series.chapters, "") }) { Text("Remove folder") }
                         } else if (online && owned.isNotEmpty()) {
                             GlassButton({ model.showSeriesDetails(series) }) { Text("Series details") }
-                            GlassButton({ cover = true }) { Text("Series cover") }
                             GlassButton({ matching = true }) { Text("AniList match") }
                         }
                         if (read.isNotEmpty()) GlassButton({ deleting = true }, enabled = !busy) {
@@ -129,7 +129,7 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
             items(chapters, key = { it.id }) { chapter ->
                 val isRead = position(chapter).chapterRead()
                 val open = { model.open(chapter) }
-                val actions = listOf(
+                val actions = listOfNotNull(
                     BookAction(if (isRead) "Mark unread" else "Mark read") {
                         model.scope.launch {
                             try {
@@ -143,12 +143,21 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                             catch (e: Exception) { model.report(e) }
                         }
                     },
-                    BookAction("Pick cover page", Icons.Default.Image, enabled = online || model.local(chapter.id) != null) { pageCover = chapter },
+                    BookAction("Pick cover page", Icons.Default.Image, enabled = online || model.local(chapter.id) != null) { pageCover = chapter }.takeIf { !series.titles },
                     BookAction("Details", Icons.Default.Info) { model.router.push(Route.libraryDetail(chapter.id, chapter)) },
                     BookAction("Rate", Icons.Default.Star) { rating = chapter },
                     BookAction("Move to folder", Icons.Default.Folder, enabled = online) { foldering = chapter },
+                    BookAction("Move up", Icons.Default.KeyboardArrowUp, enabled = online) {
+                        model.moveInFolder(series, series.chapters.indexOf(chapter.id), -1)
+                    }.takeIf { series.titles && series.chapters.indexOf(chapter.id) > 0 },
+                    BookAction("Move down", Icons.Default.KeyboardArrowDown, enabled = online) {
+                        model.moveInFolder(series, series.chapters.indexOf(chapter.id), 1)
+                    }.takeIf { series.titles && series.chapters.indexOf(chapter.id) in 0 until series.chapters.lastIndex },
+                    BookAction("Remove from folder", Icons.Default.FolderOff, enabled = online) {
+                        model.placeInFolder(listOf(chapter.id), "")
+                    }.takeIf { series.titles },
                 ) + model.downloadActions(chapter)
-                val title = chapter.chapter?.number?.takeIf { !series.custom }?.let { "Chapter $it" } ?: chapter.title
+                val title = chapter.chapter?.number?.takeIf { !series.titles }?.let { "Chapter $it" } ?: chapter.title
                 if (largeCovers) Column(Modifier.fillMaxWidth().clickable(onClick = open), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     model.Cover(chapter.cover, chapter.title, chapter.author, chapter.kind, Modifier.fillMaxWidth(),
                         pixelLimit = 520, fallback = series.cover, chapter = chapter)
@@ -172,7 +181,7 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
                     GlassMenuButton(Icons.Default.MoreHoriz, "Chapter actions", actions)
                 }
             }
-            if (owned.isNotEmpty() && !series.custom) item("missing", span = { GridItemSpan(maxLineSpan) }) {
+            if (owned.isNotEmpty() && !series.titles) item("missing", span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Heading("Missing chapters")
                     if (gaps.isEmpty()) Secondary("No gaps found.")
@@ -215,8 +224,8 @@ internal fun MangaSeriesView(model: AppModel, folder: MangaSeries, insets: Paddi
             }
         }), { deleting = false })
     pageCover?.let { item -> ChapterCoverPicker(model, item) { pageCover = null } }
-    if (cover) CoverChoices(model, series.id, series.title, series.author, BookKind.manga, series.cover,
-        series = true, affected = owned.map { it.cover }) { cover = false }
+    if (cover) CoverChoices(model, series.id, series.title, series.author, chapters.firstOrNull()?.kind ?: BookKind.manga, series.cover,
+        series = true, affected = owned.map { it.cover }, members = if (series.titles) owned else emptyList()) { cover = false }
     if (matching) SeriesMatchPicker(model, series) { matching = false }
 }
 

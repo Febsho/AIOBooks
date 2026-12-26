@@ -24,6 +24,18 @@ extension AppModel {
     } catch { report(error) }
   }
 
+  func moveInFolder(_ folder: MangaSeries, from index: Int, by step: Int) async {
+    var items = folder.chapters
+    let next = index + step
+    guard items.indices.contains(index), items.indices.contains(next) else { return }
+    items.swapAt(index, next)
+    do {
+      _ = try await client.orderFolder(id: folder.id, items: items)
+      guard active else { return }
+      await refreshLibrary()
+    } catch { report(error) }
+  }
+
   func markRead(_ chapters: [LibraryItem]) async {
     do {
       for chapter in chapters where !MangaSeries.isRead(positions[chapter.id]) {
@@ -95,8 +107,8 @@ struct FolderMenu: View {
 
   var body: some View {
     let current = model.mangaSeries.first { $0.id == model.chapterFolders[item.id] }
-    let own = model.mangaSeries.filter { $0.isOwnFolder }
-    if current == nil || current?.isOwnFolder == true {
+    let own = model.mangaSeries.filter { $0.isTitleFolder }
+    if current == nil || current?.isTitleFolder == true {
       Menu(current == nil ? "Move to folder" : "Change folder", systemImage: "folder") {
         ForEach(own) { folder in
           Button(folder.title, systemImage: folder.id == current?.id ? "checkmark" : "folder") {
@@ -125,14 +137,14 @@ struct SeriesMenu: View {
     if let next = model.continuation(in: folder, chapters: chapters) {
       Button("Continue reading", systemImage: "book") { model.open(next) }
     }
-    Button(folder.isOwnFolder ? "Show titles" : "Show chapters", systemImage: "list.bullet") {
+    Button(folder.isTitleFolder ? "Show titles" : "Show chapters", systemImage: "list.bullet") {
       model.router.push(.mangaSeries(folder.id))
     }
-    if !folder.isOwnFolder && !model.offline {
+    if !folder.isTitleFolder && !model.offline {
       Button("Series details", systemImage: "info.circle") { model.showSeriesDetails(folder) }
     }
     Button("Mark all read", systemImage: "checkmark.circle") { Task { await model.markRead(chapters) } }
-    if folder.isOwnFolder && !model.offline {
+    if folder.isTitleFolder && !model.offline {
       Button("Rename folder", systemImage: "pencil") { state.renaming = folder }
       Button("Remove folder", systemImage: "folder.badge.minus", role: .destructive) {
         Task { await model.place(folder.chapters, inFolder: "") }

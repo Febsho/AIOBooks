@@ -192,10 +192,28 @@ fun AdminPanel(model: AppModel, insets: PaddingValues) {
                 val jobs = overview?.arr("jobs").orEmpty()
                 val servers = engine?.arr("servers").orEmpty()
                 if (tab == "overview") item {
+                    val library = overview?.obj("library")
+                    val machine = overview?.obj("machine")
+                    val memory = machine?.obj("memory")
                     FormSection(header = "Server") {
                         FormRow("Live streams", subtitle = streams.count { it.jsonObject.flag("active") }.toString(), chevron = false)
                         FormRow("Active jobs", subtitle = jobs.size.toString(), chevron = false)
-                        FormRow("Library", subtitle = (overview?.obj("library")?.int("total") ?: 0).toString() + " titles", chevron = false, divider = false)
+                        FormRow("Library", subtitle = (library?.int("total") ?: 0).toString() + " titles · " + (library?.int("streamed") ?: 0) + " streamed", chevron = false)
+                        FormRow("CPU load", subtitle = machine?.get("load")?.jsonPrimitive?.contentOrNull ?: "—", chevron = false)
+                        FormRow("Memory", subtitle = bytes(context, memory?.get("used")) + " / " + bytes(context, memory?.get("total")), chevron = false, divider = false)
+                    }
+                }
+                if (tab != "streams") {
+                    item {
+                        FormSection(header = "Download servers") {
+                            if (servers.isEmpty()) FormRow("No download server is configured.", chevron = false, divider = false)
+                            servers.forEachIndexed { index, row ->
+                                val item = row.jsonObject
+                                FormRow(item.text("name").ifEmpty { "Download server" },
+                                    subtitle = providerDetail(context, item),
+                                    chevron = false, divider = index != servers.lastIndex)
+                            }
+                        }
                     }
                 }
                 if (tab != "streams") item {
@@ -206,6 +224,16 @@ fun AdminPanel(model: AppModel, insets: PaddingValues) {
                         FormRow("Received · total", subtitle = bytes(context, engine?.get("totalBytes")), chevron = false)
                         FormRow("RAM cache", subtitle = bytes(context, engine?.get("cache")), chevron = false)
                         FormRow("Failed articles", subtitle = engine?.int("failed")?.toString() ?: "—", chevron = false, divider = false)
+                    }
+                }
+                if (tab != "streams") item {
+                    val torrent = overview?.obj("torrent")
+                    FormSection(header = "Torrent engine") {
+                        FormRow("Status", subtitle = if (torrent?.flag("available") == true) "qBittorrent connected" else "qBittorrent is not reachable", chevron = false)
+                        FormRow("Torrents", subtitle = torrent?.int("torrents")?.toString() ?: "0", chevron = false)
+                        FormRow("Download", subtitle = bytes(context, torrent?.get("download")) + "/s", chevron = false)
+                        FormRow("Upload", subtitle = bytes(context, torrent?.get("upload")) + "/s", chevron = false)
+                        FormRow("Fetched", subtitle = bytes(context, torrent?.get("downloaded")) + " / " + bytes(context, torrent?.get("size")), chevron = false, divider = false)
                     }
                 }
                 if (tab != "engine") {
@@ -240,18 +268,6 @@ fun AdminPanel(model: AppModel, insets: PaddingValues) {
                         }
                     }
                 }
-                if (tab != "streams") {
-                    item { Heading("Usenet providers") }
-                    if (servers.isEmpty()) item { Secondary("No provider traffic yet.") }
-                    servers.forEach { row ->
-                        val item = row.jsonObject
-                        item {
-                            FormRow(item.text("name").ifEmpty { "Usenet" },
-                                subtitle = bytes(context, item["bytes"]) + " · " + (item.int("articles") ?: 0) + " articles",
-                                chevron = false, divider = false)
-                        }
-                    }
-                }
             }
         }
     }
@@ -267,6 +283,18 @@ private fun JsonObject.flag(key: String) = this[key]?.jsonPrimitive?.booleanOrNu
 private fun bytes(context: android.content.Context, value: JsonElement?): String {
     val n = value?.jsonPrimitive?.longOrNull ?: value?.jsonPrimitive?.doubleOrNull?.toLong() ?: return "—"
     return android.text.format.Formatter.formatFileSize(context, n)
+}
+
+private fun providerDetail(context: android.content.Context, item: JsonObject): String {
+    val role = if ((item.int("priority") ?: 0) == 0) "Primary" else "Backup " + item.int("priority")
+    val host = item.text("host")
+    val port = item.int("port") ?: 0
+    val address = if (host.isEmpty()) "" else host + if (port > 0) ":$port" else ""
+    val connections = item.int("connections")?.let { "$it connections" }.orEmpty()
+    val failed = (item.int("failed") ?: 0).takeIf { it > 0 }?.let { "$it failed" }
+    return listOf(role, address, connections, (item.int("idle") ?: 0).toString() + " idle",
+        bytes(context, item["bytes"]) + " · " + (item.int("articles") ?: 0) + " articles", failed)
+        .filter { !it.isNullOrEmpty() }.joinToString(" · ")
 }
 
 private fun duration(seconds: Long?): String {

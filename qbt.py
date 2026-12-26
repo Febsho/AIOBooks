@@ -42,6 +42,8 @@ def request(action,**data):
     if action in ('sequential','firstlast'):
         endpoint={'sequential':'toggleSequentialDownload','firstlast':'toggleFirstLastPiecePrio'}[action]
         r=s.post(base+'/api/v2/torrents/'+endpoint,data={'hashes':data['hash']},timeout=15)
+    elif action=='fileprio':
+        r=s.post(base+'/api/v2/torrents/filePrio',data={'hash':data['hash'],'id':data['id'],'priority':str(data['priority'])},timeout=15)
     elif action=='add-url':
         r=s.post(base+'/api/v2/torrents/add',data={'urls':data['url'],'category':'aiobooks','savepath':'/seed'},timeout=20)
     elif action in ('pause','resume','delete'):

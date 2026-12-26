@@ -31,7 +31,10 @@ class TorrentStreamTests(unittest.TestCase):
 
     def response(self, states, header, index=1):
         def fake(action, **kw):
-            return {'content_path':str(self.root/'book')} if action=='info' else states
+            if action=='info': return {'content_path':str(self.root/'book')}
+            if action=='files': return [{'name':'book/a.mp3','index':0},{'name':'book/.pad/5','index':1},{'name':'book/b.mp3','index':2}]
+            if action=='fileprio': return {'ok':True}
+            return states
         with patch.object(torrentstream.qbt,'request',side_effect=fake), self.app.test_request_context(headers={'Range':header}):
             response=torrentstream.respond(self.value,self.value['files'][index]); response.direct_passthrough=False
             return response.status_code, response.get_data(), dict(response.headers)
@@ -48,15 +51,33 @@ class TorrentStreamTests(unittest.TestCase):
         self.assertEqual(self.response([2,2,2,2],'bytes=20-30')[0],416)
 
     def test_flags_are_only_toggled_when_disabled(self):
-        with patch.object(torrentstream.qbt,'request') as call:
+        with patch.object(torrentstream.qbt,'request',side_effect=[
+                {'seq_dl':True,'f_l_piece_prio':False}, {'ok':True},
+                {'seq_dl':True,'f_l_piece_prio':True}]) as call:
             torrentstream.enable('hash',{'seq_dl':True,'f_l_piece_prio':False})
-            call.assert_called_once_with('firstlast',hash='hash')
+            self.assertEqual([item.args[0] for item in call.call_args_list], ['info','firstlast','info'])
+
+    def test_the_file_being_read_is_prioritized(self):
+        rows=[{'name':'book/a.mp3','index':0},{'name':'book/.pad/5','index':1},{'name':'book/b.mp3','index':2}]
+        with patch.object(torrentstream.qbt,'request',side_effect=[rows, {'ok':True}, {'ok':True}]) as call:
+            torrentstream.prefer(self.value,self.value['files'][1])
+            self.assertEqual(call.call_args_list[1].kwargs, dict(hash='a'*40,id='1',priority=0))
+            self.assertEqual(call.call_args_list[2].kwargs, dict(hash='a'*40,id='2',priority=7))
+
+    def test_engine_stats_survive_a_missing_client(self):
+        with patch.object(torrentstream.qbt,'request',side_effect=RuntimeError('qBittorrent is not configured.')):
+            stats=torrentstream.engine_stats()
+        self.assertFalse(stats['available'])
+        self.assertEqual(stats['torrents'],0)
 
     def test_open_range_starts_before_last_piece(self):
         for headers in ({}, {'Range':'bytes=0-'}):
             states = [0,2,0,0]
             def fake(action, **kw):
-                return {'content_path':str(self.root/'book')} if action=='info' else states
+                if action=='info': return {'content_path':str(self.root/'book')}
+                if action=='files': return [{'name':'book/a.mp3','index':0},{'name':'book/.pad/5','index':1},{'name':'book/b.mp3','index':2}]
+                if action=='fileprio': return {'ok':True}
+                return states
             with patch.object(torrentstream.qbt,'request',side_effect=fake), patch.object(torrentstream,'POLL',0), self.app.test_request_context(headers=headers):
                 response = torrentstream.respond(self.value,self.value['files'][1])
                 self.assertEqual(response.status_code, 206 if headers else 200)

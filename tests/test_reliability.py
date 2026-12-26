@@ -71,6 +71,58 @@ class DownloaderTests(unittest.TestCase):
                     downloader.download(broken, Path(out), {'.mp3'}, progress)
                     self.assertEqual(next(Path(out).iterdir()).read_bytes(), data)
 
+    def test_a_missing_article_is_retried_before_repair(self):
+        data = os.urandom(test_streaming.PART * 3)
+        usenet = test_streaming.Usenet()
+        self.addCleanup(usenet.listener.close)
+        nzb = usenet.post([('01.mp3', data)])
+        seen = []
+
+        def fetch(message_id, streamed=False):
+            seen.append(message_id)
+            if seen.count(message_id) == 1 and list(usenet.articles).index(message_id) == 1:
+                raise streaming.Missing('Article missing on Usenet server')
+            return streaming.ydecode(usenet.articles[message_id])
+
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as out, \
+                patch.object(server, 'download_dir', lambda: Path(work)), patch.object(streaming, 'pools'), \
+                patch.object(streaming, '_download', fetch):
+            downloader.download(nzb, Path(out), {'.mp3'}, progress)
+            self.assertEqual(next(Path(out).iterdir()).read_bytes(), data)
+        self.assertGreaterEqual(max(seen.count(item) for item in set(seen)), 2)
+
+    def test_missing_articles_are_handed_to_par2(self):
+        data = os.urandom(test_streaming.PART * 3)
+        usenet = test_streaming.Usenet()
+        self.addCleanup(usenet.listener.close)
+        nzb = usenet.post([('story.part01.rar', data), ('story.part02.rar', data), ('story.par2', b'PAR2'),
+                           ('story.vol00+01.par2', b'PAR2-recovery')])
+        gone = {key for key in usenet.articles if key.startswith('1-')}
+
+        def fetch(message_id, streamed=False):
+            if message_id in gone:
+                raise streaming.Missing('Article missing on Usenet server')
+            return streaming.ydecode(usenet.articles[message_id])
+
+        repaired = []
+
+        def repair(raw, update):
+            names = sorted(p.name for p in Path(raw).iterdir())
+            repaired.append(names)
+            for path in Path(raw).iterdir():
+                if path.name.endswith('part02.rar') or 'part02' in path.name:
+                    path.write_bytes(data)
+            return True, 'Repair complete'
+
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as out, \
+                patch.object(server, 'download_dir', lambda: Path(work)), patch.object(streaming, 'pools'), \
+                patch.object(streaming, '_download', fetch), patch.object(downloader, '_repair', repair), \
+                patch.object(downloader, '_archives', lambda raw, ext: []):
+            # The posted files are treated as the book so the test does not need unar.
+            downloader.download(nzb, Path(out), {'.rar'}, progress)
+        self.assertTrue(any(any(name.endswith('.par2') for name in names) for names in repaired))
+        self.assertTrue(any('part02' in name or name.endswith('.rar') for names in repaired for name in names))
+
 
 class SharingTests(Case):
     def test_torrents_need_the_shared_connections(self):

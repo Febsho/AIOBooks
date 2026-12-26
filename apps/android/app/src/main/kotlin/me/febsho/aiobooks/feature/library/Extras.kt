@@ -92,6 +92,22 @@ internal fun AppModel.placeInFolder(items: List<String>, name: String) {
     }
 }
 
+internal fun AppModel.moveInFolder(folder: MangaSeries, index: Int, step: Int) {
+    scope.launch {
+        try {
+            val items = folder.chapters.toMutableList()
+            val next = index + step
+            if (index !in items.indices || next !in items.indices) return@launch
+            val swap = items[index]
+            items[index] = items[next]
+            items[next] = swap
+            client.orderFolder(folder.id, items)
+            refreshLibrary()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { report(e) }
+    }
+}
+
 /** Puts one title into an own folder, or takes it out again. */
 @Composable
 internal fun FolderSheet(model: AppModel, item: LibraryItem, close: () -> Unit) {
@@ -105,13 +121,13 @@ internal fun FolderSheet(model: AppModel, item: LibraryItem, close: () -> Unit) 
                 GlassButton({ model.placeInFolder(listOf(item.id), name.trim()); close() },
                     enabled = name.isNotBlank()) { Text("Create folder") }
             }
-            items(model.mangaFolders.filter { it.custom }, key = { it.id }) { folder ->
+            items(model.mangaFolders.filter { it.titles }, key = { it.id }) { folder ->
                 FormRow(folder.title, chevron = false,
                     onClick = { model.placeInFolder(listOf(item.id), folder.title); close() }) {
                     if (folder.id == current?.id) Icon(Icons.Default.Check, "Current folder")
                 }
             }
-            if (current?.custom == true) item {
+            if (current?.titles == true) item {
                 GlassButton({ model.placeInFolder(listOf(item.id), ""); close() }) { Text("Remove from folder") }
             }
         }
@@ -153,13 +169,13 @@ internal fun AppModel.seriesActions(folder: MangaSeries, chapters: List<LibraryI
         continueChapter(chapters) { positions[it.id] }?.let { next ->
             BookAction("Continue reading", Icons.Default.MenuBook) { open(next) }
         },
-        BookAction(if (folder.custom) "Show titles" else "Show chapters", Icons.Default.List) {
+        BookAction(if (folder.titles) "Show titles" else "Show chapters", Icons.Default.List) {
             router.push(Route.mangaSeries(folder))
         },
-        BookAction("Series details", Icons.Default.Info) { showSeriesDetails(folder) }.takeIf { !folder.custom && !offline },
+        BookAction("Series details", Icons.Default.Info) { showSeriesDetails(folder) }.takeIf { !folder.titles && !offline },
         BookAction("Mark all read", Icons.Default.CheckCircle) { markAllRead(chapters) },
-        BookAction("Rename folder", Icons.Default.Edit) { rename() }.takeIf { folder.custom && !offline },
+        BookAction("Rename folder", Icons.Default.Edit) { rename() }.takeIf { folder.titles && !offline },
         BookAction("Remove folder", Icons.Default.FolderOff, destructive = true) {
             placeInFolder(folder.chapters, "")
-        }.takeIf { folder.custom && !offline },
+        }.takeIf { folder.titles && !offline },
     )

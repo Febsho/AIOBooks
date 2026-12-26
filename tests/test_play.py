@@ -237,7 +237,8 @@ class LockTests(unittest.TestCase):
 class TorrentDispatchTests(unittest.TestCase):
     def test_only_torrent_audiobooks_take_the_torrent_stream(self):
         import app
-        for kind, expected in (('audio', app.run_torrent_stream), ('ebook', app.run_torrent_stream), ('comic', app.run_torrent_stream)):
+        for kind, expected in (('audio', app.run_torrent_stream), ('ebook', app.run_torrent_stream),
+                               ('comic', app.run_torrent_stream), ('manga', app.run_torrent_stream)):
             job = dict(user='')
             release = dict(source='Torrent · own', kind=kind, _torrentUrl='https://example.test/x.torrent')
             pool = MagicMock()
@@ -245,6 +246,53 @@ class TorrentDispatchTests(unittest.TestCase):
                 app.start_job(release, None, job, [], True)
             self.assertIs(pool.submit.call_args.args[0], expected)
             self.assertTrue(job.get('stream'))
+
+
+class TorrentStreamJobTests(Case):
+    def test_a_torrent_stream_is_not_copied_into_the_library(self):
+        import torrentstream
+        from tests.test_torrentstream import enc
+        audio = os.urandom(12000)
+        raw = enc({b'info': {b'name': b'book.mp3', b'piece length': 16384, b'pieces': b'x' * 20,
+                             b'length': len(audio)}})
+        digest = 'a' * 40
+        seed = tempfile.TemporaryDirectory()
+        self.addCleanup(seed.cleanup)
+        root = Path(seed.name)
+        (root / 'book.mp3').write_bytes(audio)
+        info = dict(seq_dl=True, f_l_piece_prio=True, content_path=str(root / 'book.mp3'), progress=0.2)
+        rows = [dict(name='book.mp3', size=len(audio), index=0, progress=0.2)]
+
+        def request(action, **kw):
+            if action == 'info':
+                return info
+            if action == 'files':
+                return rows
+            if action == 'export':
+                return raw
+            return {'ok': True}
+
+        self.use(patch.object(app.profiles, 'uses_host', return_value=True),
+                 patch.object(torrentstream, 'SEED', root),
+                 patch.object(app.qbt, 'request', side_effect=request),
+                 patch.object(app.qbt, 'info_hash', return_value=digest),
+                 patch.object(app.p, 'torrent_download', side_effect=AssertionError('torrent was downloaded')),
+                 patch.object(app, 'warm'))
+        job = dict(id='job', user='', title='Writer - Story', kind='audio', cancel=False)
+        release = dict(id='t1', kind='audio', source='Torrent · own', title='Writer - Story', requested='',
+                       _torrentUrl='https://example.test/x.torrent', _torrentHash=digest)
+        app.run_torrent_stream(release, None, job)
+        dest = self.books / 'Writer - Story'
+        self.assertEqual(job['status'], 'Ready to stream')
+        self.assertTrue((dest / streaming.MANIFEST).is_file())
+        self.assertEqual(list(dest.glob('*.mp3')), [])
+        item = next(row for row in self.ask(self.host, '/library')['items'] if row['folder'] == dest.name)
+        self.assertTrue(item['stream'])
+        with patch.object(torrentstream.qbt, 'request', side_effect=lambda action, **kw: (
+                info if action == 'info' else [2] if action == 'pieces' else rows if action == 'files' else {'ok': True})):
+            with self.host.get('/media/' + item['id'] + '/0', headers={'Range': 'bytes=0-15'}) as response:
+                self.assertEqual(response.status_code, 206)
+                self.assertEqual(response.data, audio[:16])
 
 if __name__ == '__main__':
     unittest.main()

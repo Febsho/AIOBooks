@@ -1,9 +1,12 @@
 import AIOBooksKit
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
+import UIKit
 
 extension MangaSeries {
   func tile(added: Int64 = 0) -> LibraryItem {
-    LibraryItem(id: id, title: title, author: author, kind: .manga, added: added,
+    LibraryItem(id: id, title: title, author: author, kind: BookKind(rawValue: kind ?? "manga"), added: added,
                 facets: ["series": title], cover: cover)
   }
 }
@@ -47,7 +50,7 @@ struct MangaSeriesView: View {
     if let folder = model.mangaSeries.first(where: { $0.id == id }) {
       let chapters = model.seriesChapters(folder)
       let available = model.offline ? chapters.filter { model.local($0.id) != nil } : chapters
-      let gaps = MangaSeries.gaps(in: chapters, known: model.downloads.gaps(for: id))
+      let gaps = folder.isTitleFolder ? [] : MangaSeries.gaps(in: chapters, known: model.downloads.gaps(for: id))
       let wide = viewport.isWide && !type.isAccessibilitySize
       let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
         : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
@@ -57,7 +60,7 @@ struct MangaSeriesView: View {
             .frame(width: wide ? 225 : nil)
           VStack(alignment: .leading, spacing: 16) {
             HStack {
-              Text(folder.isOwnFolder ? "Titles" : "Chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
+              Text(folder.isTitleFolder ? "Titles" : "Chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
               Spacer()
               Button(largeCovers ? "Show as list" : "Show large covers",
                      systemImage: largeCovers ? "list.bullet" : "square.grid.2x2") { largeCovers.toggle() }
@@ -72,7 +75,7 @@ struct MangaSeriesView: View {
                   .contextMenu { chapterMenu(chapter) }
               }
             }
-            if !gaps.isEmpty && !folder.isOwnFolder {
+            if !gaps.isEmpty && !folder.isTitleFolder {
               Text("Missing chapters").font(.shelfHeading).accessibilityAddTraits(.isHeader)
               SearchPicker(title: "Get a missing chapter · \(gaps.count)", options: gaps,
                            label: { "Chapter \($0)" }) { number in
@@ -89,11 +92,12 @@ struct MangaSeriesView: View {
       .navigationSubtitle(model.offline ? "Offline" : "")
       .refreshable { await model.refreshLibrary(); await loadGaps() }
       .task(id: GapRequest(offline: model.offline, chapters: folder.chapters)) {
-        if !folder.isOwnFolder { await loadGaps() }
+        if !folder.isTitleFolder { await loadGaps() }
       }
       .toolbar {
         Menu("More", systemImage: "ellipsis.circle") {
-          if folder.isOwnFolder && !model.offline {
+          if folder.isTitleFolder && !model.offline {
+            Button("Choose series cover", systemImage: "photo") { choosingCover = true }
             Button("Rename folder", systemImage: "pencil") { actions.renaming = folder }
             Button("Remove folder", systemImage: "folder.badge.minus") {
               Task { await model.place(folder.chapters, inFolder: "") }
@@ -162,8 +166,22 @@ struct MangaSeriesView: View {
     FolderMenu(item: chapter, state: actions)
     if !model.offline {
       DownloadActions(item: chapter)
-      Button("Reset chapter cover", systemImage: "arrow.counterclockwise") {
-        Task { await model.setChapterCover(chapter, file: 0, page: nil) }
+      if chapter.kind == .manga {
+        Button("Reset chapter cover", systemImage: "arrow.counterclockwise") {
+          Task { await model.setChapterCover(chapter, file: 0, page: nil) }
+        }
+      }
+      if let folder = model.mangaSeries.first(where: { $0.id == id }), folder.isTitleFolder,
+         let index = folder.chapters.firstIndex(of: chapter.id) {
+        if index > 0 {
+          Button("Move up", systemImage: "arrow.up") { Task { await model.moveInFolder(folder, from: index, by: -1) } }
+        }
+        if index + 1 < folder.chapters.count {
+          Button("Move down", systemImage: "arrow.down") { Task { await model.moveInFolder(folder, from: index, by: 1) } }
+        }
+        Button("Remove from folder", systemImage: "folder.badge.minus") {
+          Task { await model.place([chapter.id], inFolder: "") }
+        }
       }
       Button("Delete from library", systemImage: "trash", role: .destructive) { actions.deleting = chapter }
     } else if model.local(chapter.id) != nil {
@@ -295,6 +313,7 @@ private struct SeriesCoverView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var candidates: [CoverCandidates.Candidate] = []
   @State private var busy = false
+  @State private var importing = false
   @State private var message: String?
 
   var body: some View {
@@ -304,6 +323,23 @@ private struct SeriesCoverView: View {
           Button("Use automatic cover", systemImage: "arrow.counterclockwise") {
             Task { await choose(nil) }
           }.buttonStyle(.glass)
+          Button("Choose a logo or picture", systemImage: "photo") { importing = true }
+            .buttonStyle(.glass)
+          if folder.isTitleFolder {
+            Text("From a title in this folder").font(.shelfHeading)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), alignment: .top)], spacing: 16) {
+              ForEach(model.seriesChapters(folder)) { title in
+                Button {
+                  Task { await chooseMember(title.id) }
+                } label: {
+                  VStack {
+                    title.artwork("series-cover/" + title.id, pixelLimit: 390)
+                    Text(title.title).font(.caption).lineLimit(2)
+                  }
+                }.buttonStyle(.plain)
+              }
+            }
+          }
           if busy { ProgressView() }
           if let message {
             Text(message).foregroundStyle(.secondary)
@@ -315,7 +351,8 @@ private struct SeriesCoverView: View {
                 Task { await choose(candidate.id) }
               } label: {
                 VStack {
-                  CoverView(path: candidate.cover, title: folder.title, author: folder.author, kind: .manga, pixelLimit: 390)
+                  CoverView(path: candidate.cover, title: folder.title, author: folder.author,
+                            kind: BookKind(rawValue: folder.kind ?? "manga"), pixelLimit: 390)
                   Text(candidate.provider).font(.caption)
                 }
               }.buttonStyle(.plain)
@@ -326,6 +363,10 @@ private struct SeriesCoverView: View {
       .navigationTitle("Series cover")
       .toolbar { Button("Close", systemImage: "xmark") { dismiss() } }
       .task { await search() }
+      .fileImporter(isPresented: $importing, allowedContentTypes: [.jpeg, .png, .webP]) { result in
+        guard case .success(let url) = result else { return }
+        Task { await upload(url) }
+      }
     }
   }
 
@@ -342,11 +383,27 @@ private struct SeriesCoverView: View {
   }
 
   private func choose(_ candidate: String?) async {
+    await save { try await model.client.chooseSeriesCover(id: folder.id, candidate: candidate) }
+  }
+
+  private func chooseMember(_ item: String) async {
+    await save { try await model.client.chooseSeriesCover(id: folder.id, item: item) }
+  }
+
+  private func upload(_ url: URL) async {
+    guard let encoded = await Task.detached(operation: { Self.compress(url) }).value else {
+      message = "Choose a JPEG, PNG or WebP under 16 MB."
+      return
+    }
+    await save { try await model.client.uploadSeriesCover(id: folder.id, image: encoded) }
+  }
+
+  private func save(_ work: () async throws -> Success) async {
     guard !busy else { return }
     busy = true
     defer { busy = false }
     do {
-      _ = try await model.client.chooseSeriesCover(id: folder.id, candidate: candidate)
+      _ = try await work()
       await model.reloadCover(folder.cover)
       await model.refreshLibrary()
       dismiss()
@@ -355,5 +412,33 @@ private struct SeriesCoverView: View {
 
   private func show(_ error: Error) {
     if !Task.isCancelled, !model.expired(error) { message = errorMessage(error) }
+  }
+
+  nonisolated private static func compress(_ url: URL) -> String? {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16_000_000,
+      let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let type = CGImageSourceGetType(source),
+      [UTType.jpeg, .png, .webP].contains(where: { $0.identifier == type as String })
+    else { return nil }
+    var limit = 900
+    while limit > 0 {
+      guard
+        let image = CGImageSourceCreateThumbnailAtIndex(
+          source, 0,
+          [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
+          ] as CFDictionary),
+        let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.86)
+      else { return nil }
+      let encoded = "data:image/jpeg;base64," + data.base64EncodedString()
+      if encoded.count <= 45000 { return encoded }
+      limit = limit * 4 / 5
+    }
+    return nil
   }
 }
