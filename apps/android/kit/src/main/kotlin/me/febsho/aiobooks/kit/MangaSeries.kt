@@ -57,8 +57,10 @@ fun mangaFolders(items: List<LibraryItem>, folders: List<MangaSeries> = emptyLis
         val chapters = orderedChapters(grouped[id].orEmpty()).map { it.id }
         val visible = (summary?.chapters.orEmpty().filter { it in owned } + chapters).distinct()
         if (visible.isEmpty()) return@mapNotNull null
-        if (summary != null) summary.copy(chapters = visible)
-        else {
+        if (summary != null) {
+            val kind = summary.kind.ifEmpty { grouped[id].orEmpty().firstOrNull()?.kind?.rawValue.orEmpty() }
+            summary.copy(chapters = visible, kind = kind)
+        } else {
             val chapter = grouped.getValue(id).first().chapter!!
             MangaSeries(id, chapter.title, chapter.author, endpoint("library", "series", id, "cover"), visible,
                 chapter.custom, chapter.auto, grouped.getValue(id).first().kind.rawValue)

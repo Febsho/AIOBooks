@@ -48,7 +48,7 @@ public struct MangaSeries: Codable, Equatable, Identifiable, Sendable {
                         cover: summary?.cover ?? endpoint(["library", "series", id, "cover"]),
                         chapters: ordered.map(\.id), custom: summary?.custom ?? chapter?.custom,
                         auto: summary?.auto ?? chapter?.auto,
-                        kind: summary?.kind ?? chapters.first?.kind.rawValue)
+                        kind: summary?.kind ?? chapters.first?.kind.rawValue ?? "manga")
         }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }
 

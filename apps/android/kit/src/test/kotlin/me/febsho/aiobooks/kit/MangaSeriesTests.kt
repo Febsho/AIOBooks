@@ -17,7 +17,7 @@ class MangaSeriesTests {
         val cached = kitJson.decodeFromString<List<LibraryItem>>(kitJson.encodeToString(items))
         val folders = mangaFolders(cached, listOf(server))
         assertEquals(2, folders.size)
-        assertEquals(server.copy(chapters = listOf(one.id, two.id)), folders.first())
+        assertEquals(server.copy(chapters = listOf(one.id, two.id), kind = "manga"), folders.first())
         assertEquals(folders.first(), mangaFolders(cached).first())
         assertEquals(listOf(two.id), mangaFolders(listOf(two), listOf(server)).single().chapters)
     }
