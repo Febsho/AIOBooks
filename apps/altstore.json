@@ -8,12 +8,20 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      "version": "1.10.0",
+      "version": "1.11.0",
       "versionDate": "2026-12-26",
-      "versionDescription": "Update your AIOBooks server to 1.10.0 first. Sign in with your existing AIOBooks account using the new Jellyfin-compatible login.\n\n- Tap Listen or Read to open a matching title. If the match is unclear, choose a release from the list.\n- Supported audiobooks can start while the server is downloading. Stay on the Android detail screen for automatic opening.\n- Improved cover presentation and library artwork.\n\nAndroid includes the signed release APK. The iOS IPA is for SideStore or AltStore and requires re-signing. Playback with live providers has not been verified on physical devices.",
-      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.10.0/AIOBooks-iOS.ipa",
-      "size": 7078964,
+      "versionDescription": "Update AIOBooks Server to 1.11.0 first.\n\nListen and Read on new titles now lead to the source list. Choose a source to stream from your server. Uncertain matches and additional editions still ask for confirmation. The title appears in My Library as soon as the server makes it available.\n\nMobile apps offer offline copies inside the app. For direct file downloads use the web interface. iOS silence detection now runs only on offline copies, avoiding an extra full-track download during playback.\n\nSome sources and compressed archives require preparation or a full download on the server. Torrent downloads continue on the server. Tested with simulated providers, not on physical devices.",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.11.0/AIOBooks-iOS.ipa",
+      "size": 7060555,
       "versions": [
+        {
+          "version": "1.11.0",
+          "date": "2026-12-26",
+          "localizedDescription": "Update AIOBooks Server to 1.11.0 first.\n\nListen and Read on new titles now lead to the source list. Choose a source to stream from your server. Uncertain matches and additional editions still ask for confirmation. The title appears in My Library as soon as the server makes it available.\n\nMobile apps offer offline copies inside the app. For direct file downloads use the web interface. iOS silence detection now runs only on offline copies, avoiding an extra full-track download during playback.\n\nSome sources and compressed archives require preparation or a full download on the server. Torrent downloads continue on the server. Tested with simulated providers, not on physical devices.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.11.0/AIOBooks-iOS.ipa",
+          "size": 7060555,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.10.0",
           "date": "2026-12-26",
