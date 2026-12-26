@@ -34,9 +34,10 @@ fun merge(insets: PaddingValues, horizontal: Int = 0) = PaddingValues(
 /** A scrolling page under the glass bars, over the living canvas. */
 @Composable
 fun Page(insets: PaddingValues, horizontal: Int = 16, maxWidth: Dp = FormWidth,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     content: LazyListScope.() -> Unit) {
     LivingCanvas {
-        LazyColumn(Modifier.align(Alignment.TopCenter).adaptiveWidth(maxWidth).fillMaxSize(), contentPadding = merge(insets, horizontal),
+        LazyColumn(Modifier.align(Alignment.TopCenter).adaptiveWidth(maxWidth).fillMaxSize(), state = state, contentPadding = merge(insets, horizontal),
             verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }

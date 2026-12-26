@@ -126,7 +126,7 @@ fun TrackerList(model: AppModel, service: TrackerService, query: String, insets:
                                         Text(if (item.kind == BookKind.audio) "▶ Listen" else "Read")
                                     }
                                     GlassButton({ discover(entry) }) {
-                                        Text(if (BookKind.manga in entry.kinds) "Get chapters" else "Download")
+                                        Text(if (BookKind.manga in entry.kinds) "Get chapters" else "Find sources")
                                     }
                                     if (entry.url.startsWith("https://")) GlassButton({
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.url)))

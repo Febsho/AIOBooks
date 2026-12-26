@@ -54,6 +54,7 @@ class CatalogController {
         private set
     // An empty value is a submission still waiting for its server job id.
     private val seenCommitted = mutableSetOf<String>()
+    private val openWhenCommitted = mutableSetOf<String>()
     private var transfers by mutableStateOf<Map<String, String>>(emptyMap())
     fun cached(kind: BookKind) = groups[kind]
 
@@ -69,11 +70,19 @@ class CatalogController {
         transfers = transfers + (release.id to "")
         model.scope.launch {
             try {
-                val response = model.client.startDownload(selection, reviewId, fallback)
+                val response = model.client.startDownload(selection, reviewId, fallback, stream = true)
                 check(response.ok && response.jobId.isNotEmpty()) { "Invalid server response" }
                 transfers = transfers + (release.id to response.jobId)
+                openWhenCommitted.add(response.jobId)
                 finished(null)
-                refreshJobs(model)
+                model.scope.launch {
+                    while (response.jobId in openWhenCommitted) {
+                        try { refreshJobs(model) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { model.expired(e) }
+                        if (response.jobId in openWhenCommitted) delay(2000)
+                    }
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 transfers = transfers - release.id
@@ -109,7 +118,19 @@ class CatalogController {
         jobsLoaded = true
         jobError = null
         val completed = jobs.filter { it.committed == true && seenCommitted.add(it.id) }
-        if (completed.isNotEmpty() || jobs.any { it.id in before && !it.active }) model.refreshLibrary()
+        if (completed.any { it.id !in openWhenCommitted } || jobs.any { it.id in before && !it.active && it.id !in openWhenCommitted })
+            model.refreshLibrary()
+        for (job in jobs.filter { it.id in openWhenCommitted }) {
+            if (job.committed == true && job.itemId.isNotBlank() && openWhenCommitted.remove(job.id)) {
+                model.refreshLibrary()
+                val item = model.library.find { it.id == job.itemId }
+                if (item != null) model.open(item)
+                else model.toast = model.libraryError ?: "The title is ready. Open it from My Library."
+            } else if (!job.active && job.committed != true) {
+                openWhenCommitted.remove(job.id)
+                model.toast = job.detail.ifBlank { "Could not prepare this title." }
+            }
+        }
     }
 
     suspend fun run(model: AppModel) {
@@ -373,8 +394,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     var reload by remember(start.id) { mutableIntStateOf(0) }
     var review by remember(start.id) { mutableStateOf<ReleaseRow?>(null) }
     var club by remember { mutableStateOf(false) }
-    var playBusy by remember(start.id) { mutableStateOf(false) }
-    var playStatus by remember(start.id) { mutableStateOf<String?>(null) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     fun open(url: String) {
@@ -422,7 +442,7 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     }
     val owned = model.owned(book)
     val related = relatedShelves(model, book)
-    Page(insets, maxWidth = DetailWidth) {
+    Page(insets, maxWidth = DetailWidth, state = listState) {
         item("hero") {
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
             val wide = LocalBookWindow.current.wide
@@ -450,42 +470,10 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                     Text(if (book.kind == BookKind.audio) "Listen" else "Read")
                 }
                 if (owned == null && !model.offline) {
-                    GlassButton({
-                        playBusy = true
-                        playStatus = "Finding a release …"
-                        scope.launch {
-                            try {
-                                val result = model.client.play(start.id, start.kind, model.theme.language)
-                                check(result.ok) { "Invalid server response" }
-                                var itemId = result.itemId
-                                if (result.pick) playStatus = result.message.ifBlank { "Choose a source below." }
-                                else {
-                                    if (itemId.isEmpty()) {
-                                        check(result.jobId.isNotEmpty()) { "Invalid server response" }
-                                        while (itemId.isEmpty()) {
-                                            model.catalog.refreshJobs(model)
-                                            val job = model.catalog.jobs.find { it.id == result.jobId }
-                                                ?: error("The play job is no longer available. Choose a source below.")
-                                            playStatus = listOf(job.status, job.detail, job.fallback).filter { it.isNotBlank() }.distinct().joinToString(" · ")
-                                            itemId = job.itemId
-                                            if (itemId.isEmpty() && !job.active) error(job.detail.ifBlank { "Could not prepare this title. Choose a source below." })
-                                            if (itemId.isEmpty()) delay(2000)
-                                        }
-                                    }
-                                    model.refreshLibrary()
-                                    val item = model.library.find { it.id == itemId }
-                                        ?: error("The title is ready but could not be opened. Find it in your library.")
-                                    playStatus = null
-                                    model.open(item, source)
-                                }
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { model.expired(e); playStatus = errorMessage(e) }
-                            finally { playBusy = false }
-                        }
-                    }, prominent = true, enabled = !playBusy && catalogReady) {
-                        Text(if (playBusy) "Preparing …" else if (book.kind == BookKind.audio) "Listen" else "Read")
+                    GlassButton({ scope.launch { listState.animateScrollToItem(if (related.isEmpty) 1 else 2) } },
+                        prominent = true, enabled = catalogReady) {
+                        Text(if (book.kind == BookKind.audio) "Listen" else "Read")
                     }
-                    playStatus?.let { Secondary(it) }
                 }
                 if (book.author.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -7,9 +7,9 @@ import SwiftUI
       if let progress = job.progress { return catalogPercent(progress) + " % ↓" }
       return job.detail.hasPrefix("NZB") ? "Fetching NZB …" : "Connecting …"
     }
-    return job.committed == true ? "Saved ✓" : "Try again"
+    return job.committed == true ? "Ready ✓" : "Try again"
   }
-  return catalog.transferBusy(release) ? "Connecting …" : "Download"
+  return catalog.transferBusy(release) ? "Connecting …" : "Open"
 }
 
 private func catalogPercent(_ value: Double) -> String {

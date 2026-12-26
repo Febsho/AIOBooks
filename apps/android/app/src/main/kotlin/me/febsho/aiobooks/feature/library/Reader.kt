@@ -3,9 +3,6 @@ package me.febsho.aiobooks.feature.library
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.graphics.BitmapFactory
-import java.io.File
-import android.content.Intent
-import androidx.core.content.FileProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
@@ -346,7 +343,7 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, window: BookWindow
             failure != null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ErrorView(failure!!) { attempt++ }
-                FileFallback(model, item, file)
+                Text("For a file download, use the web app.")
             }
             count == 0 || countLayout != request.layout -> LoadingView(modifier = Modifier.align(Alignment.Center))
             else -> {
@@ -778,38 +775,4 @@ private fun ReaderContent(model: AppModel, item: LibraryItem, window: BookWindow
             }
         }
     }
-}
-
-/** When pages cannot be shown, the book file itself can still be handed to another app. */
-@Composable
-private fun FileFallback(model: AppModel, item: LibraryItem, file: Int) {
-    val entry = item.files.getOrNull(file) ?: return
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    val original = model.local(item.id)?.original(file)
-    fun share(source: File) {
-        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", source)
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/octet-stream")
-            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-    }
-    if (busy) LoadingView() else GlassButton({
-        busy = true
-        scope.launch {
-            try {
-                val name = entry.name.substringAfterLast('/').ifEmpty { "book" }
-                val ext = entry.ext.trim('.')
-                val target = File(File(context.cacheDir, "share").apply { mkdirs() },
-                    if (ext.isEmpty() || name.endsWith(".$ext", true)) name else "$name.$ext")
-                if (original != null) withContext(Dispatchers.IO) { original.copyTo(target, true) }
-                else {
-                    target.delete()
-                    val response = model.client.downloadResource(entry.url, target)
-                    check(response.code == 200)
-                }
-                share(target)
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { model.report(e) }
-            finally { busy = false }
-        }
-    }) { Text(if (original != null) "Open downloaded file in another app" else "Download file") }
 }

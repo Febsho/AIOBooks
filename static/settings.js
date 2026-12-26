@@ -556,7 +556,7 @@ function draw(){
    data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
      group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
    account:[host.box],
-   about:[group('AIOBooks',text('p','Version 1.10.0','prefLabel'),Object.assign(link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'),{className:'prefRow groupRow'}))]
+   about:[group('AIOBooks',text('p','Version 1.11.0','prefLabel'),Object.assign(link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'),{className:'prefRow groupRow'}))]
  };
  const nav=text('nav','','prefNav'),pages=text('div','','prefPages'),pageHead=text('div','','prefHead'),title=text('h2');
  nav.setAttribute('aria-label','Settings topics');
@@ -566,6 +566,13 @@ function draw(){
  const shut=()=>{const b=button('×',()=>dialog.close(),'prefClose');b.setAttribute('aria-label','Close');return b};
  pageHead.append(back,title,shut());pages.append(pageHead);heading.append(text('h2','Settings'),shut());nav.append(heading,profile);
  const cards=GROUPS.map(()=>text('div','','insetGroup'));nav.append(...cards);
+ if(window.isHost){
+   const admin=button('',()=>{dialog.close();window.openHostPanel()},'prefTopic groupRow');
+   const label=text('span','','rowWords'),tile=text('span','','iconTile');
+   tile.style.setProperty('--tile','#148b81');tile.append(glyph('link'));
+   label.append(text('strong','Admin'),text('small','Streams, users and Docker'));
+   admin.append(tile,label,glyph('right'));cards[3].append(admin)
+ }
  const sections={};
  for(const [key,name,hint,path] of PAGES){
    const b=button('',()=>{chosenPage=key;listed=false;place();pages.scrollTop=0},'prefTopic groupRow'),mark=glyph('link'),label=text('span','','rowWords'),tile=text('span','','iconTile');

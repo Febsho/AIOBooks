@@ -164,10 +164,11 @@ public extension AIOBooksClient {
         try await post("/download/review", selection.body)
     }
 
-    func startDownload(_ selection: ReleaseSelection, reviewID: String, allowFallback: Bool = false) async throws -> DownloadJob {
+    func startDownload(_ selection: ReleaseSelection, reviewID: String, allowFallback: Bool = false, stream: Bool = false) async throws -> DownloadJob {
         var body = selection.body
         body["reviewId"] = .string(reviewID)
         body["allowFallback"] = .bool(allowFallback)
+        body["stream"] = .bool(stream)
         return try await post("/download", body)
     }
 

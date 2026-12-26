@@ -454,11 +454,11 @@ func errorMessage(_ error: Error) -> String {
     if item.kind == .audio { playback.start(item, bookmark: bookmark) } else { playback.pause(); playback.preferReading() }
     router.media = MediaPresentation(item: item, source: source, bookmark: bookmark)
   }
-  func openLibrary(folder: String) async {
+  func openLibrary(itemID: String? = nil, folder: String) async {
     router.showLibrary()
     await refreshLibrary()
     guard active, !Task.isCancelled, router.tab == .library, router.paths[.library]?.isEmpty != false else { return }
-    if let item = library.first(where: { $0.folder == folder }) {
+    if let item = itemID.flatMap({ libraryByID[$0] }) ?? library.first(where: { $0.folder == folder }) {
       open(item)
     } else {
       toast = libraryError ?? "Title not found in My Library."

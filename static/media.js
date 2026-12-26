@@ -2114,6 +2114,7 @@ function navigate(name){
  dashboard()
 }
 for(const btn of by('sections').children)btn.onclick=()=>navigate(btn.dataset.view);
+window.openHostPanel=()=>{if(window.isHost)navigate('Admin')};
 window.refreshDashboard=()=>dashboard();
 let started=false;
 const shortcut=new URLSearchParams(location.search).get('action');

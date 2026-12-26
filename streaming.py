@@ -17,6 +17,7 @@ import shutil
 import socket
 import ssl
 import threading
+import time
 import xml.etree.ElementTree as ET
 import zlib
 from collections import OrderedDict
@@ -248,6 +249,26 @@ _cached = 0
 _inflight = {}
 _cache_lock = threading.Lock()
 _ahead = profiles.Pool(READ_AHEAD)
+_hits = _misses = _failed = 0
+_traffic = {}
+
+
+def engine_stats():
+    now = int(time.monotonic())
+    with _cache_lock:
+        recent = [row for second, row in _traffic.items() if now - second < 60]
+        return dict(cache=_cached, limit=CACHE_LIMIT, ahead=READ_AHEAD, pending=len(_inflight),
+                    hits=_hits, misses=_misses, failed=_failed,
+                    articles=sum(row[0] for row in recent), bytes=sum(row[1] for row in recent))
+
+
+def tune(cache_mb, ahead):
+    global CACHE_LIMIT, READ_AHEAD, _cached
+    with _cache_lock:
+        CACHE_LIMIT, READ_AHEAD = cache_mb << 20, ahead
+        while _cached > CACHE_LIMIT and _cache:
+            _cached -= len(_cache.popitem(last=False)[1][0])
+
 
 
 def _download(message_id):
@@ -264,14 +285,16 @@ def _download(message_id):
 
 
 def article(message_id):
-    global _cached
+    global _cached, _hits, _misses, _failed
     with _cache_lock:
         if message_id in _cache:
+            _hits += 1
             _cache.move_to_end(message_id)
             return _cache[message_id]
         future = _inflight.get(message_id)
         mine = future is None
         if mine:
+            _misses += 1
             future = _inflight[message_id] = Future()
     if not mine:
         return future.result()
@@ -279,11 +302,18 @@ def article(message_id):
         value = _download(message_id)
     except BaseException as e:
         with _cache_lock:
+            _failed += 1
             _inflight.pop(message_id, None)
         future.set_exception(e)
         raise
     with _cache_lock:
         _inflight.pop(message_id, None)
+        second = int(time.monotonic())
+        for old in list(_traffic):
+            if second-old >= 60: del _traffic[old]
+        bucket = _traffic.setdefault(second, [0, 0])
+        bucket[0] += 1
+        bucket[1] += len(value[0])
         _cache[message_id] = value
         _cached += len(value[0])
         while _cached > CACHE_LIMIT and len(_cache) > 1:

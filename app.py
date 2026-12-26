@@ -1048,6 +1048,7 @@ def run_torrent_stream(x,b,j):
         def update(percent,detail):
             check(); j.update(progress=percent,detail=detail)
         update.check=check
+        update.torrent_stats=lambda stats: j.update(transfer=stats)
         check()
         with telemetry.pull(x.get('source','Torrent'), j['title']):
             digest=x.get('_torrentHash') or ''
@@ -1554,6 +1555,7 @@ def save_title(x,b):
 
 def start_job(x,b,j,alternatives,stream):
     """Usenet releases and torrent audiobooks can be streamed; the rest is fetched by the server first."""
+    j.update(source=x['source'], engine='Usenet' if x['source'].startswith('Usenet') else 'Torrent' if x.get('_torrentUrl') else 'Server')
     if stream and x['source'].startswith('Usenet'):
         j['stream']=True
         stream_worker.submit(stream_run,x,b,j,alternatives)

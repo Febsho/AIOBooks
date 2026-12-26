@@ -44,7 +44,7 @@ struct ReviewView: View {
       let mismatches = result.fields.filter { $0.verdict == "mismatch" }.map(\.field)
       if !mismatches.isEmpty {
         return Verdict(title: "Check the differences",
-                       note: mismatches.joined(separator: ", ") + " · Review before sending to the download client.",
+                       note: mismatches.joined(separator: ", ") + " · Review before opening.",
                        icon: "exclamationmark.triangle", risky: true)
       }
     }
@@ -97,7 +97,7 @@ struct ReviewView: View {
       }
       .scrollPosition($position)
       .background { canvas }
-      .navigationTitle("Before downloading")
+      .navigationTitle("Review source")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -131,7 +131,7 @@ struct ReviewView: View {
 
   private var sourceSummary: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("Download source").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+      Text("Source").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
       Text(row.displayTitle).font(.headline)
       Text(release.source).font(.subheadline).foregroundStyle(.secondary)
       let evidence = [release.sourceAuthor ?? "", release.match?.sourceYears.joined(separator: ", ") ?? ""]
@@ -259,7 +259,7 @@ struct ReviewView: View {
       case .failed:
         Button("Retry check") { retry += 1 }.buttonStyle(.glassProminent)
       case .value(let result):
-        Button(another ? "Add as another version ↓" : verdict.risky ? "Download anyway ↓" : "Confirm download ↓") { confirm(result) }
+        Button(another ? "Open another version" : verdict.risky ? "Open anyway" : "Open") { confirm(result) }
           .buttonStyle(.glassProminent)
           .disabled(submitted || binding == nil || result.reviewId.isEmpty || model.catalog.transferBusy(release))
       }
@@ -283,6 +283,11 @@ struct ReviewView: View {
       try Task.checkCancellation()
       guard !result.reviewId.isEmpty else {
         response = .failed("Invalid server response")
+        return
+      }
+      if !another, ["confirmed", "plausible", "title", "chapter"].contains(row.status),
+         !result.fields.contains(where: { $0.verdict == "mismatch" }) {
+        confirm(result)
         return
       }
       withAnimation(reduce ? nil : .easeInOut(duration: 0.2)) { response = .value(result) }

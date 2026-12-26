@@ -36,3 +36,19 @@
 .adminActions label{display:flex;align-items:center;gap:6px;cursor:pointer}
 .adminActions input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
 .adminActions+.adminGrid{margin-top:16px}
+#adminPanel{max-width:1220px;margin:auto;--live:#65dfbd}
+.adminHead{background:radial-gradient(ellipse at 92% 0,#257b6b55,transparent 65%),#121918;padding:clamp(18px,3vw,34px);border:1px solid #71dfbd29;border-radius:24px}
+.adminHead .eyebrow,.adminRow.transferring>.small{color:var(--live)}
+.adminHead h1{margin:6px 0 10px}
+.adminTabs button[aria-pressed=true]{background:var(--live);border-color:transparent}
+.adminEngine{background:linear-gradient(115deg,#112621,#14181c);padding:20px;border:1px solid #6be4bf29;border-radius:20px;margin:18px 0}
+.adminEngine h2{margin:0 0 6px;font-size:20px}
+.adminEngine small{color:#aac2bd}
+.adminEngine .adminGrid,.adminEngine .adminActions{margin:18px 0 0}
+.adminEngine .adminCard{background:#090f1166;min-width:0}
+.adminEngine strong{color:var(--live);font-variant-numeric:tabular-nums;font-size:clamp(18px,2vw,24px)}
+.adminEngine input[type=number]{color:inherit;background:#0004;border:1px solid #ffffff36;border-radius:10px;width:5rem;padding:9px}
+.adminRow.transferring{border-color:#65dfbd66;box-shadow:inset 3px 0 var(--live)}
+.adminRow .info .small{white-space:normal;overflow-wrap:anywhere}
+.adminSection>.adminRow{margin-top:8px}
+.adminJob progress{display:block;width:96%;height:5px;margin:-4px auto 0;accent-color:var(--live)}

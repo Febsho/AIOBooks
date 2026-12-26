@@ -37,8 +37,6 @@ import SwiftUI
   private var silenceRanges: [Range<Double>] = []
   private var silenceWindow: Range<Double>?
   private var silenceUnavailable = false
-  private var silenceDownload: Task<Void, Never>?
-  private var silenceFile: URL?
   private var chapterTask: Task<Void, Never>?
   private var chapterFile: URL?
   private var fileState: PlayerState?
@@ -143,17 +141,16 @@ import SwiftUI
   }
   private func scanSilence() {
     guard Preferences.load().skipSilence else {
-      if silenceTask != nil || silenceWindow != nil || silenceDownload != nil || silenceFile != nil || silenceUnavailable {
+      if silenceTask != nil || silenceWindow != nil || silenceUnavailable {
         resetSilence()
       }
       return
     }
     guard catchUp == nil, !silenceUnavailable, let item = player.currentItem,
       let asset = item.asset as? AVURLAsset, duration > 0 else { return }
-    guard let url = asset.url.isFileURL ? asset.url : silenceFile else {
-      prepareSilenceFile()
-      return
-    }
+    // Silence analysis needs random file access. Only use explicit offline copies.
+    let url = asset.url
+    guard url.isFileURL else { return }
     let time = location.seconds
     if let quiet = silenceRanges.first(where: { $0.contains(time) }),
       quiet.upperBound - time >= 0.18, quiet.upperBound < duration - 0.05 {
@@ -179,44 +176,12 @@ import SwiftUI
     }
   }
 
-  /// Keep one temporary copy of a streamed track while silence detection is enabled.
-  private func prepareSilenceFile() {
-    guard silenceDownload == nil, let model, let item = current,
-      item.files.indices.contains(location.file) else { return }
-    let file = location.file
-    let ext = URL(fileURLWithPath: item.files[file].name).pathExtension
-    let temporary = URL.temporaryDirectory.appending(path: "aio-silence-" + UUID().uuidString)
-    let destination = ext.isEmpty ? temporary : temporary.appendingPathExtension(ext)
-    silenceDownload = Task { [weak self] in
-      do {
-        try await model.client.downloadMedia(itemID: item.id, file: file, to: destination)
-        try Task.checkCancellation()
-        guard let self else {
-          try? FileManager.default.removeItem(at: destination)
-          return
-        }
-        silenceFile = destination
-        silenceDownload = nil
-      } catch {
-        try? FileManager.default.removeItem(at: destination)
-        guard let self, !Task.isCancelled else { return }
-        silenceDownload = nil
-        silenceUnavailable = true
-        model.expired(error)
-      }
-    }
-  }
-
   private func resetSilence() {
     silenceTask?.cancel()
     silenceTask = nil
     silenceRanges = []
     silenceWindow = nil
     silenceUnavailable = false
-    silenceDownload?.cancel()
-    silenceDownload = nil
-    if let silenceFile { try? FileManager.default.removeItem(at: silenceFile) }
-    silenceFile = nil
   }
 
   func flush() async {

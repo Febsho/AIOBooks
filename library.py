@@ -745,9 +745,12 @@ def install(app, sessions):
                 'cbr': 'application/vnd.comicbook-rar',
                 'opus': 'audio/ogg', 'oga': 'audio/ogg'}.get(suffix)
         mime = mime or mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
-        telemetry.playing(item_id, directory.name, 'stream' if virtual else 'library')
         if virtual:
-            return (torrentstream.respond if virtual[0].get('type') == 'torrent' else streaming.respond)(*virtual, mime=mime)
+            torrent = virtual[0].get('type') == 'torrent'
+            response = (torrentstream.respond if torrent else streaming.respond)(*virtual, mime=mime)
+            if request.method == 'HEAD': return response
+            return telemetry.transfer(response, item_id, directory.name, 'Torrent' if torrent else 'Usenet')
+        if request.method != 'HEAD': telemetry.playing(item_id, directory.name, 'Library')
         response = send_file(path, mimetype=mime, conditional=True, etag=True)
         response.headers['Accept-Ranges'] = 'bytes'
         response.headers['Cache-Control'] = 'private, no-store'
@@ -760,7 +763,7 @@ def install(app, sessions):
         path, suffix = _file(directory, files, file_index)
         if suffix not in _READER:
             abort(415, description='This file is not a readable book.')
-        telemetry.playing(item_id, directory.name, 'reader', pages=page_number)
+        telemetry.playing(item_id, directory.name, 'Usenet reader' if streaming.manifest(directory) else 'Reader', pages=page_number)
         inline=request.args.get('inline')=='1'
         width, layout = _view(request.args, suffix)
         count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1' or inline, width, layout)

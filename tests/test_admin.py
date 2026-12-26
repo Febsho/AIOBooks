@@ -162,3 +162,20 @@ class AdminPermissionTests(unittest.TestCase):
         self.ask(self.host, '/server', action='removeuser', username='kid')
         left = [row for row in telemetry.export() if row.get('profile') == 'kid']
         self.assertEqual(left, [])
+
+    def test_engine_controls_and_stream_accounting(self):
+        import streaming
+        from flask import Response
+        self.addCleanup(streaming.tune, streaming.CACHE_LIMIT >> 20, streaming.READ_AHEAD)
+        self.ask(self.kid, '/admin/engine', 403, cacheMB=32, ahead=0)
+        self.ask(self.host, '/admin/engine', 400, cacheMB=999, ahead=0)
+        data = self.ask(self.host, '/admin/engine', cacheMB=32, ahead=2)
+        self.assertEqual(data['engine']['limit'], 32 << 20)
+        self.assertEqual(server._load(server.SETTINGS.with_name('stream-engine.json'))['ahead'], 2)
+        with patch.object(telemetry, '_profile', return_value='kid'):
+            response = telemetry.transfer(Response(iter([b'ab', b'c'])), 'id', 'Dune', 'Usenet')
+            self.assertEqual(next(response.response), b'ab')
+            row = self.ask(self.host, '/admin/overview')['streams'][0]
+            self.assertEqual((row['active'],row['sent'],row['name']), (1,2,'kid'))
+            response.close()
+            self.assertEqual(telemetry.streams()[0]['active'], 0)

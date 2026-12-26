@@ -140,7 +140,10 @@ class LibraryWorksTests {
                 "/download/review", "/download" -> {
                     assertEquals(JsonPrimitive("release"), body["id"])
                     if (body["another"] == JsonPrimitive(true)) {
-                        if (path == "/download") assertEquals(JsonPrimitive("review"), body["reviewId"])
+                        if (path == "/download") {
+                            assertEquals(JsonPrimitive("review"), body["reviewId"])
+                            assertEquals(JsonPrimitive(true), body["stream"])
+                        } else assertNull(body["stream"])
                         """{"reviewId":"review","jobId":"job","ok":true}"""
                     } else {
                         status = 409
@@ -175,7 +178,7 @@ class LibraryWorksTests {
         assertNull(library.last().version)
         val selection = ReleaseSelection("release", another = true)
         val review = client.reviewDownload(selection)
-        assertEquals("job", client.startDownload(selection, review.reviewId).jobId)
+        assertEquals("job", client.startDownload(selection, review.reviewId, stream = true).jobId)
         val duplicate = assertFailsWith<ClientError.http> { client.reviewDownload(selection.copy(another = false)) }
         assertEquals(409, duplicate.status)
         assertTrue(duplicate.exists)

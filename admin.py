@@ -11,6 +11,7 @@ import profiles
 import server
 import stats
 import telemetry
+import streaming
 
 _jobs = {}
 
@@ -264,7 +265,7 @@ def overview():
         items = source.values() if isinstance(source, dict) else source
         for job in items:
             if job.get('active'):
-                jobs.append({k: job.get(k) for k in ('id', 'title', 'kind', 'status', 'detail', 'progress', 'user')})
+                jobs.append({k: job.get(k) for k in ('id', 'title', 'kind', 'status', 'detail', 'progress', 'user', 'engine', 'source', 'transfer')})
     except Exception:
         jobs = []
     names = _names()
@@ -278,7 +279,7 @@ def overview():
     failed = telemetry.rows(
         "SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND outcome IN ('error', 'Error')",
         (int(time.time()) - 86400,))
-    return dict(streams=live, jobs=jobs, library=library_counts(), machine=machine(),
+    return dict(engine=streaming.engine_stats(), streams=live, jobs=jobs, library=library_counts(), machine=machine(),
                 eventsToday=(recent[0]['n'] if recent else 0),
                 errorsToday=(failed[0]['n'] if failed else 0),
                 users=len(server.users()), pending=len(server.pending()))
@@ -297,6 +298,30 @@ def install(app, jobs=None):
             return view()
         wrapped.__name__ = view.__name__
         return wrapped
+
+    path = server.SETTINGS.with_name('stream-engine.json')
+    def valid(data):
+        return (isinstance(data, dict) and type(data.get('cacheMB')) is int and 16 <= data['cacheMB'] <= 512
+                and type(data.get('ahead')) is int and 0 <= data['ahead'] <= 8)
+    try:
+        initial = server._load(path)
+        if valid(initial):
+            streaming.tune(initial['cacheMB'], initial['ahead'])
+    except (ValueError, OSError):
+        pass
+
+    @app.post('/admin/engine')
+    @guard
+    def admin_engine():
+        if request.json:
+            if not valid(request.json): abort(400, description='Choose 16–512 MiB and 0–8 articles.')
+            with server.lock:
+                settings = dict(cacheMB=request.json['cacheMB'], ahead=request.json['ahead'])
+                server._store(server.SETTINGS.with_name('stream-engine.json'), settings)
+                streaming.tune(settings['cacheMB'], settings['ahead'])
+        mounts = [dict(path=p, writable=os.path.isdir(p) and os.access(p, os.W_OK))
+                  for p in ('/settings','/local','/downloads','/seed','/tmp')]
+        return jsonify(engine=streaming.engine_stats(), mounts=mounts)
 
     @app.post('/admin/overview')
     @guard

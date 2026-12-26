@@ -113,11 +113,7 @@ struct DetailView: View {
     if let item = model.ownedBook(details), item.kind == details.kind { LibraryPrimaryActions(item: item) }
     else {
       Button(details.kind == .audio ? "Listen" : "Read", systemImage: details.kind == .audio ? "play.fill" : "book") {
-        Task {
-          if await model.catalog.play(book, language: theme.language, model: model) {
-            withAnimation(reduce ? nil : .smooth(duration: 0.35)) { proxy.scrollTo("catalog-source-heading", anchor: .top) }
-          }
-        }
+        withAnimation(reduce ? nil : .smooth(duration: 0.35)) { proxy.scrollTo("catalog-source-heading", anchor: .top) }
       }.buttonStyle(.glass).disabled(model.offline || model.catalog.playingCatalogIDs.contains(book.id))
     }
     metadata(details).rise(2)
@@ -495,7 +491,7 @@ struct CatalogSourcePanel: View {
           if job.active { CatalogJobProgress(job: job) }
         }
         let label = catalogTransferLabel(release, catalog: model.catalog)
-        Button(label == "Download" && !row.isChapter && owned ? "Add as another version" : label) { openReview(row, origin: row.id) }
+        Button(label) { openReview(row, origin: row.id) }
           .buttonStyle(.glassProminent).foregroundStyle(.black)
           .disabled(model.catalog.transferBusy(release) || job?.committed == true)
           .accessibilityHint(row.displayTitle)

@@ -305,6 +305,9 @@ def torrent_download(id,folder,ext,update,torrent_url=None,torrent_shared=False,
             raise RuntimeError('qBittorrent did not show the newly added torrent.')
         state=info.get('state')
         if state in ('error','missingFiles'):raise RuntimeError('qBittorrent cannot save this torrent. Check the /seed folder and free space.')
+        report = getattr(update, 'torrent_stats', None)
+        if report:
+            report({key: int(info.get(key) or 0) for key in ('dlspeed','upspeed','downloaded','size','num_seeds')})
         progress=float(info.get('progress') or 0)
         if progress>=1 and (info.get('completion_on') or 0)>0:break
         if time.monotonic()>=deadline:raise RuntimeError('qBittorrent download timed out.')

@@ -167,7 +167,7 @@ struct AudioPlayerView: View {
       }.lineLimit(type.isAccessibilitySize ? nil : 2)
       Spacer()
       Menu {
-        Toggle("Skip silence", isOn: Bindable(theme).prefs.skipSilence)
+        Toggle("Skip silence (offline only)", isOn: Bindable(theme).prefs.skipSilence)
         Button("Book club", systemImage: "person.2") {
           club = ClubSheet(position: .audio(p))
         }

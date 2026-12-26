@@ -90,6 +90,24 @@ class Case(unittest.TestCase):
 
 
 class PlayTests(Case):
+    def test_mobile_selection_streams_only_the_requested_range(self):
+        audio = os.urandom(150000)
+        self.nzbs['chosen'] = self.usenet.post([('01.mp3', audio)])
+        for session in app.sessions.values():
+            session.update(results={'chosen':release('chosen')}, matchedCatalog='c1')
+        selection = dict(id='chosen', catalogId='c1', lang='')
+        review = self.ask(self.host, '/download/review', **selection)
+        self.assertFalse(self.streams.seen)
+        job = self.job(self.ask(self.host, '/download', **selection,
+                                reviewId=review['reviewId'], stream=True)['jobId'])
+        self.assertTrue(job['committed'])
+        self.assertIn(job['itemId'], [item['id'] for item in self.ask(self.host, '/library')['items']])
+        with self.host.get('/media/'+job['itemId']+'/0', headers={'Range':'bytes=8192-12287'}) as response:
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(response.data, audio[8192:12288])
+        self.assertFalse(self.downloads.seen)
+        self.assertFalse(list(self.books.rglob('*.mp3')))
+
     def test_play_streams_the_best_release_then_names_the_copy(self):
         self.nzbs['a'] = self.usenet.post([('01.mp3', os.urandom(30000))])
         self.search(release('a'))

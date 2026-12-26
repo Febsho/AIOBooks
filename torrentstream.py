@@ -100,7 +100,7 @@ def respond(value, record, mime=None):
     if request.method == 'HEAD': return Response(status=status, headers=headers, mimetype=mime)
     # Players commonly request the entire remaining track. Wait only for the
     # first piece, then advance the read boundary as qBittorrent verifies more.
-    progressive = not request.range or (status == 206 and request.range.ranges[0][1] is None)
+    progressive = not request.range or (status == 206 and (request.range.ranges[0][1] is None or stop-start > 1024*1024))
     piece = value['piece_length']
     offset = record['offset']
     def available(states, position):

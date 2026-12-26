@@ -163,9 +163,9 @@ def playing(title_id, title='', source='library', pages=None, size=None):
         key = (profile, str(title_id or ''))
         with lock:
             previous = _live.get(key)
-            _live[key] = dict(profile=profile, title_id=str(title_id or '')[:32],
-                              title=_text(title, 300), source=_text(source, 40), at=now)
-            stale = [item for item, row in _live.items() if now - row['at'] > LIVE_FOR]
+            row = _live.setdefault(key, dict(profile=profile, title_id=key[1][:32], active=0, chunks=0, sent=0))
+            row.update(title=_text(title, 300), source=_text(source, 40), at=now, page=pages)
+            stale = [item for item, row in _live.items() if not row['active'] and now - row['at'] > LIVE_FOR]
             for item in stale:
                 _live.pop(item, None)
         if previous and now - previous['at'] < STREAM_GAP:
@@ -179,7 +179,7 @@ def playing(title_id, title='', source='library', pages=None, size=None):
 def streams():
     now = time.time()
     with lock:
-        return [dict(row) for row in _live.values() if now - row['at'] <= LIVE_FOR]
+        return [dict(row) for row in _live.values() if row['active'] or now - row['at'] <= LIVE_FOR]
 
 
 def forget(name):
@@ -241,3 +241,32 @@ def clear():
 
 def export():
     return rows('SELECT ts, profile, event, title_id, title, source, outcome, duration_ms, pages, bytes, results, detail FROM events ORDER BY ts DESC, id DESC')
+
+
+def transfer(response, title_id, title, source):
+    if response.status_code not in (200, 206):
+        return response
+    playing(title_id, title, source)
+    with lock:
+        row = _live.get((_profile(), str(title_id)))
+    if row is None:
+        return response
+    original = response.response
+    def measured():
+        with lock:
+            row['active'] += 1
+        try:
+            for chunk in original:
+                with lock:
+                    row['chunks'] += 1
+                    row['sent'] += len(chunk)
+                    row['at'] = time.time()
+                yield chunk
+        finally:
+            with lock:
+                row['active'] -= 1
+            if hasattr(original, 'close'):
+                original.close()
+    response.response = measured()
+    response.direct_passthrough = False
+    return response

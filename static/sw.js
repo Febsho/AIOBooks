@@ -1,4 +1,4 @@
-const CACHE='aiobooks-shell-v29';
+const CACHE='aiobooks-shell-v30';
 const ASSETS=new Set([
  '/static/glass.css','/static/ui.css','/static/menu.js','/static/lists.js','/static/preferences.js','/static/library-features.js','/static/downloads.js','/static/reading-features.js','/static/audio-editions.js',
  '/static/app.css','/static/media.css','/static/media.js','/static/settings.js','/static/saved.js',

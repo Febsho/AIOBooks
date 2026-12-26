@@ -129,8 +129,6 @@ struct LibraryLeaf: Identifiable, Sendable {
   var zoom = 1.0
   var offset = CGSize.zero
   var clock = ActivityClock()
-  var download: URL?
-  var downloading = false
   var message: String?
   private weak var model: AppModel?
   private var bounds = CGSize.zero
@@ -141,7 +139,6 @@ struct LibraryLeaf: Identifiable, Sendable {
   private var preload: Task<Void, Never>?
   private var sharper: Task<Void, Never>?
   private var preparation: Task<Void, Never>?
-  private var fetching: Task<Void, Never>?
   private var raw: [Int: ReaderPage] = [:]
   private var decoded: [Int: LibraryLeaf] = [:]
   private var bytes = 0
@@ -295,10 +292,6 @@ struct LibraryLeaf: Identifiable, Sendable {
     load(target, turned: turned)
   }
   private func clearDownload() {
-    fetching?.cancel()
-    if let download { try? FileManager.default.removeItem(at: download.deletingLastPathComponent()) }
-    download = nil
-    downloading = false
   }
   private func clear() {
     generation = UUID()
@@ -855,24 +848,6 @@ struct LibraryLeaf: Identifiable, Sendable {
           visible[i] = leaf
         }
       } catch { model.expired(error) }
-    }
-  }
-  func downloadFile() {
-    guard let model, book.files.indices.contains(file) else { return }
-    let part = book.files[file]
-    downloading = true
-    fetching = Task {
-      defer { if !Task.isCancelled { downloading = false } }
-      do {
-        let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { if download == nil || Task.isCancelled { try? FileManager.default.removeItem(at: dir) } }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let name = (part.name as NSString).lastPathComponent
-        let url = dir.appending(path: name.isEmpty || name == "." || name == ".." ? "Book" : name)
-        _ = try await model.client.downloadResource(part.url, to: url)
-        try Task.checkCancellation()
-        download = url
-      } catch { if !Task.isCancelled, !model.expired(error) { message = errorMessage(error) } }
     }
   }
 }

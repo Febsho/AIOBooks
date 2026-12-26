@@ -357,15 +357,7 @@ struct ReaderView: View {
       Text(r.status)
       if r.failed {
         Button("Retry") { r.load(r.page, save: false) }
-        if let original = model.local(r.book.id)?.original(r.file) {
-          ShareLink("Open downloaded file in another app", item: original)
-        } else if let url = r.download {
-          ShareLink("Download file", item: url)
-        } else if r.downloading {
-          ProgressView()
-        } else if r.book.files.indices.contains(r.file) {
-          Button("Download file") { r.downloadFile() }
-        }
+        Text("For a file download, use the web app.").font(.caption)
       }
     }.padding().glassEffect(in: .rect(cornerRadius: 20))
   }

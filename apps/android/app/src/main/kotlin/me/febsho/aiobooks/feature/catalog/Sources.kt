@@ -316,7 +316,7 @@ fun transferLabel(release: Release, catalog: CatalogController, another: Boolean
     val job = catalog.job(release)
     if (catalog.transferBusy(release) && job == null) return "Connecting …"
     if (another && job?.active != true) return "Add as another version"
-    if (job == null) return "Download"
+    if (job == null) return "Open"
     if (!job.active) return if (job.committed == true) "Saved ✓" else "Try again"
     job.progress?.let { return "${Math.round(it)} % ↓" }
     return if (job.detail.startsWith("NZB")) "Fetching NZB …" else "Connecting …"
@@ -512,7 +512,7 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
     val mismatches = result?.fields.orEmpty().filter { it.verdict == "mismatch" }.map { it.field }
     val verdict = failure?.let { Verdict("Unable to check this release", it, Icons.Default.Warning, true) }
         ?: if (mismatches.isNotEmpty()) Verdict("Check the differences",
-            mismatches.joinToString(", ") + " · Review before sending to the download client.", Icons.Default.Warning, true)
+            mismatches.joinToString(", ") + " · Review before opening.", Icons.Default.Warning, true)
         else when (row.status) {
             "confirmed" -> Verdict("Title, author and year match", "The source details match the catalog.",
                 Icons.Default.CheckCircle, false)
@@ -527,13 +527,35 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
             if (issues.isEmpty()) base else base.copy(note = issues.joinToString(" · "))
         }
 
+    fun openSource(check: DownloadReview) {
+        if (submitted || model.catalog.transferBusy(release)) return
+        submitted = true
+        model.catalog.submit(release, selection, check.reviewId, allowsFallback && fallback, model) { error ->
+            submitted = false
+            when {
+                !showing -> error?.let(model::report)
+                error == null -> dismiss()
+                error is ClientError.http && error.status == 409 && error.exists && !selection.another ->
+                    alreadyExists = true
+                else -> {
+                    model.expired(error)
+                    failure = errorMessage(error)
+                }
+            }
+        }
+    }
+    LaunchedEffect(result, selection) {
+        val checked = result ?: return@LaunchedEffect
+        if (!another && !verdict.risky && failure == null) openSource(checked)
+    }
+
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(Color(0xff0e0e10)).systemBarsPadding(),
             horizontalAlignment = if (LocalBookWindow.current.wide) Alignment.CenterHorizontally else Alignment.Start) {
             Row(Modifier.adaptiveWidth(FormWidth).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassIconButton(Icons.Default.ArrowBack, "Back", dismiss)
-                Text("Before downloading", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text("Review source", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.weight(1f).adaptiveWidth(FormWidth).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -550,7 +572,7 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
                     }
                 }
                 Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Download source", color = Theme.secondary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Source", color = Theme.secondary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Text(row.displayTitle, fontWeight = FontWeight.SemiBold)
                     Secondary(release.source)
                     val evidence = listOf(release.sourceAuthor.orEmpty(), release.match?.sourceYears.orEmpty().joinToString(", "))
@@ -628,26 +650,13 @@ fun ReviewView(model: AppModel, book: Book, row: ReleaseRow, language: String, d
                         failure != null -> GlassButton({ retry++ }, prominent = true) { Text("Retry check") }
                         check == null -> GlassButton({}, prominent = true, enabled = false) { Text("Checking release …") }
                         else -> GlassButton({
-                            submitted = true
-                            model.catalog.submit(release, selection, check.reviewId, allowsFallback && fallback, model) { error ->
-                                submitted = false
-                                when {
-                                    !showing -> error?.let(model::report)
-                                    error == null -> dismiss()
-                                    error is ClientError.http && error.status == 409 && error.exists && !selection.another ->
-                                        alreadyExists = true
-                                    else -> {
-                                        model.expired(error)
-                                        failure = errorMessage(error)
-                                    }
-                                }
-                            }
+                            openSource(check)
                         }, prominent = true, enabled = !submitted && !model.catalog.transferBusy(release)) {
                             Text(when {
                                 submitted -> "Submitting…"
                                 selection.another -> "Add as another version"
-                                verdict.risky -> "Download anyway ↓"
-                                else -> "Confirm download ↓"
+                                verdict.risky -> "Open anyway"
+                                else -> "Open"
                             })
                         }
                     }

@@ -219,10 +219,10 @@ enum CatalogLoad<Value> {
         return now && (old == nil || old?.active == true || old?.committed != true && old?.status != "Import complete")
       }
       if jobs != response.jobs { jobs = response.jobs }
-      for job in response.jobs where playWhenReady.contains(job.id) && (!job.active || job.stream == true && job.committed == true) {
+      for job in response.jobs where playWhenReady.contains(job.id) && (job.committed == true || !job.active) {
         playWhenReady.remove(job.id)
         if job.committed == true {
-          Task { await model.openLibrary(folder: job.title) }
+          Task { await model.openLibrary(itemID: job.itemId, folder: job.title) }
         } else if !job.detail.isEmpty {
           model.toast = job.detail
         }
@@ -293,12 +293,11 @@ enum CatalogLoad<Value> {
     Task {
       do {
         let response = try await model.client.startDownload(
-          selection, reviewID: reviewID, allowFallback: fallback)
+          selection, reviewID: reviewID, allowFallback: fallback, stream: true)
         guard response.ok, !response.jobId.isEmpty else { throw ClientError.invalidResponse }
         transfers[release.id] = response.jobId
-        let key = "aio.offlineImportJobs." + model.accountID
-        let defaults = UserDefaults.standard
-        defaults.set(Array(Set(defaults.stringArray(forKey: key) ?? []).union([response.jobId])), forKey: key)
+        playWhenReady.insert(response.jobId)
+        model.toast = "Preparing · it opens automatically"
         await refreshJobs(model)
       } catch ClientError.exists(let message) {
         transfers.removeValue(forKey: release.id)

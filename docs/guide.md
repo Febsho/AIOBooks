@@ -24,7 +24,7 @@ Enter the AIOBooks server address and your AIOBooks credentials. Web, Android an
 
 Native Jellyfin clients can use a subset of the API for library browsing, artwork, audio, book files and playback progress. Use MediaBrowser authorization headers. Clients that require URL tokens or the Jellyfin web interface are unsupported. Catalog search can return unowned audiobooks. Playing one requests a matching Usenet release and may return HTTP 503 with Retry-After while it is prepared. Browsing alone does not start a download.
 
-The host can open **Admin** in the web navigation to inspect accounts, reading activity by title, source queries and pulls, errors and server settings. Telemetry is stored in `/settings/telemetry.sqlite3` for up to 180 days or 200,000 events. The live view shows recent stream requests within 15 minutes. A paused player can still appear there.
+Server administrators can open **Settings → Admin** to inspect accounts, reading activity by title, source queries and pulls, errors and server settings. Telemetry is stored in `/settings/telemetry.sqlite3` for up to 180 days or 200,000 events. Live transfers count open Usenet and torrent responses. The recent activity list also includes library and page requests from the last 15 minutes. Chunk counts describe HTTP data delivered by the server, not verified listening time. Under **Admin → Server**, adjust the Usenet cache (16–512 MiB) and read-ahead (0–8 articles). Persist /settings to retain these values. The container path checks show write access, not whether a volume is backed up. Edit volume mappings in Docker Compose. Connections remain in **Settings → Downloads**.
 
 ## Streaming from torrents
 
@@ -32,7 +32,9 @@ For supported audiobooks, qBittorrent downloads the entire torrent sequentially 
 
 ## Streaming from Usenet
 
-Press **Play** or **Read** on a title page: AIOBooks searches, takes the best clearly matching release and opens it without requiring an offline copy on your device. When no release is a clear match, pick one from the list and choose **Stream**. The title is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
+On iOS and Android, tap **Listen** or **Read** for a new title, then choose a source. The server prepares that release, adds it to the library when ready and serves audio ranges or reader pages. Offline copies stay in the app. Direct file downloads are available on the web.
+
+On the web, press **Play** or **Read** on a title page: AIOBooks searches, takes the best clearly matching release and opens it without requiring an offline copy on your device. When no release is a clear match, pick one from the list and choose **Stream**. The title is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
 
 AIOBooks connects to your Usenet server itself, so no extra service is needed. SABnzbd hides stored passwords, so after updating, open **Connections**, edit each download server, enter its password again and save. The password is stored in `/settings/connections.json` (readable by the app user only). Streaming uses up to 10 connections per server, which count against your account limit together with SABnzbd.
 

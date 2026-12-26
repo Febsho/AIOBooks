@@ -243,7 +243,7 @@ struct SettingsTopicView: View {
   @ViewBuilder private var listening: some View {
     @Bindable var theme = theme
     Section("Playback") {
-      Toggle("Skip silence", isOn: $theme.prefs.skipSilence)
+      Toggle("Skip silence (offline only)", isOn: $theme.prefs.skipSilence)
       picker("Skip buttons", $theme.prefs.skip, ["10", "15", "30", "45"].map { ($0, $0 + " sec") })
       picker("Playback speed", $theme.prefs.speed, ["0.8", "1", "1.15", "1.25", "1.5", "1.75", "2"].map { ($0, $0 + "×") })
       picker("Rewind after a pause", $theme.prefs.rewind, [("0", "Off"), ("5", "5 sec"), ("10", "10 sec"), ("30", "30 sec")],

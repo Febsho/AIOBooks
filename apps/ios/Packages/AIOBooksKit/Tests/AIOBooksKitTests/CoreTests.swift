@@ -669,6 +669,35 @@ private func stubBody(_ request: URLRequest) throws -> JSONObject? {
     #expect(try #require(store.load(origin: origin + "\ntest")).expiresAt.timeIntervalSinceNow > 399 * 86_400)
 }
 
+@Test func selectedSourceIsReviewedBeforeStartingAStream() async throws {
+    let host = "stream-selection.example"
+    let requests = Mutex<[(String, Data)]>([])
+    StubProtocol.register(host) { request in
+        let path = request.url?.path ?? ""
+        if path.hasSuffix("/Users/AuthenticateByName") {
+            return .init(status: 200, headers: ["Set-Cookie": "sid=fixture; Secure; HttpOnly; Max-Age=3600"], body: #"{"username":"test"}"#)
+        }
+        let payload = try JSONEncoder().encode(stubBody(request))
+        requests.withLock { $0.append((path, payload)) }
+        if path == "/download/review" {
+            return .init(status: 200, headers: [:], body: #"{"reviewId":"review-1","fields":[],"saveAs":"Book"}"#)
+        }
+        return .init(status: 200, headers: [:], body: #"{"ok":true,"jobId":"job-1"}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host)
+    try await client.login(username: "test", password: "example")
+    let selection = ReleaseSelection(id: "release-1", catalogID: "book-1", language: "en")
+    let review = try await client.reviewDownload(selection)
+    _ = try await client.startDownload(selection, reviewID: review.reviewId, stream: true)
+    let captured = requests.withLock { $0 }
+    #expect(captured.map(\.0) == ["/download/review", "/download"])
+    let body = try #require(JSONSerialization.jsonObject(with: captured[1].1) as? [String: Any])
+    #expect(body["id"] as? String == "release-1")
+    #expect(body["reviewId"] as? String == "review-1")
+    #expect(body["stream"] as? Bool == true)
+}
+
 @Test func conflictSaysThatTheTitleExists() async throws {
     let host = "conflict.example"
     StubProtocol.register(host) { request in

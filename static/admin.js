@@ -72,29 +72,42 @@ function overviewView(data){
  const root=text('div'),grid=text('div','','adminGrid'),machine=data.machine||{},memory=machine.memory||{};
  const disk=(machine.disks||[])[0];
  grid.append(
-   card('Active streams',String((data.streams||[]).length),'Titles opened in the last 15 minutes'),
+   card('Live streams',String((data.streams||[]).filter(s=>s.active).length),'Open engine transfers'),
    card('Active jobs',String((data.jobs|| []).length),'Downloads and repairs'),
    card('Library',String(data.library?.total||0),(data.library?.streamed||0)+' streamed'),
    card('CPU load',machine.load==null?'—':String(machine.load),(machine.cpus||1)+' cores'),
    card('Memory',memory.total?(memory.used==null?bytes(memory.total):bytes(memory.used)+' / '+bytes(memory.total)):'—'),
    card('Uptime',uptime(machine.uptime)),
-   card('Events today',String(data.eventsToday||0),(data.errorsToday||0)+' errors'),
+   card('Events · 24h',String(data.eventsToday||0),(data.errorsToday||0)+' errors'),
    card('Profiles',String(data.users||0),(data.pending||0)+' waiting')
  );
- root.append(grid);
+ const e=data.engine||{},total=e.hits+e.misses,engine=text('section','','adminEngine'),metrics=text('div','','adminGrid');
+ engine.append(text('h2','Usenet engine'),text('small','Provider traffic over the last minute · Cache statistics since startup'));
+ metrics.append(card('Received',bytes(e.bytes)),card('Articles',String(e.articles||0)),card('In flight',String(e.pending||0)),
+   card('Cache hits',total?Math.round(e.hits/total*100)+'%':'—'),card('RAM cache',bytes(e.cache),bytes(e.limit)+' limit'),card('Failed articles',String(e.failed||0)));
+ engine.append(metrics);root.append(grid,engine);
  if(disk){
    const meter=text('div','','adminCard'),used=disk.total?Math.round(disk.used/disk.total*100):0;
    meter.append(text('h3',disk.name+' storage'),text('strong',bytes(disk.free)+' free'),text('small',bytes(disk.used)+' used of '+bytes(disk.total)));
    const bar=text('div','','adminMeter'),fill=text('span');fill.style.width=used+'%';bar.append(fill);meter.append(bar);root.append(meter)
  }
- const live=text('section','','adminSection');live.append(text('h2','Now playing'));
+ const live=text('section','','adminSection');live.append(text('h2','Stream activity · 15 min'));
  const streams=text('div','','adminList');
- if(data.streams?.length)for(const item of data.streams)streams.append(row(item.title||item.title_id,item.name+' · '+when(item.at),item.source));
+ if(data.streams?.length)for(const item of data.streams){
+   const line=row(item.title||item.title_id,[item.name,item.source,item.page!=null?'Page '+(item.page+1):null,item.sent?bytes(item.sent)+' · '+item.chunks+' chunks':null].filter(Boolean).join(' · '),item.active?'● Live':when(item.at));
+   line.classList.toggle('transferring',!!item.active);streams.append(line)
+ }
  else streams.append(empty('No title is being read or played right now.'));
  live.append(streams);root.append(live);
  const jobs=text('section','','adminSection');jobs.append(text('h2','Jobs'));
  const list=text('div','','adminList');
- if(data.jobs?.length)for(const job of data.jobs)list.append(row(job.title, [job.name,job.status,job.detail].filter(Boolean).join(' · '),job.progress!=null?Math.round(job.progress)+'%':''));
+ if(data.jobs?.length)for(const job of data.jobs){
+   const t=job.transfer,rate=t?'↓ '+bytes(t.dlspeed)+'/s  ↑ '+bytes(t.upspeed)+'/s · '+t.num_seeds+' seeds':'';
+   const wrap=text('div','','adminJob');
+   wrap.append(row(job.title,[job.name,job.source||job.engine,job.status,job.detail,rate].filter(Boolean).join(' · '),job.progress!=null?Math.round(job.progress)+'%':''));
+   const bar=text('progress');bar.max=100;bar.setAttribute('aria-label',job.title);
+   if(job.progress!=null)bar.value=job.progress;wrap.append(bar);list.append(wrap)
+ }
  else list.append(empty('No download or repair is running.'));
  jobs.append(list);root.append(jobs);
  const kinds=text('section','','adminSection');kinds.append(text('h2','Library'));
@@ -178,7 +191,7 @@ function errorsView(data){
  else list.append(empty('No errors in the event log.'));
  root.append(list);return root
 }
-function serverView(){
+function serverView(data){
  const root=text('section','','adminSection');
  root.append(text('h2','Server, users and connections'),
    text('p','These stay in Settings so the same forms keep working.','small'));
@@ -189,7 +202,23 @@ function serverView(){
    button('Export events',exportEvents),
    button('Clear event log',clearEvents,'btn')
  );
- root.append(actions);return root
+ root.append(actions);
+ const engine=text('section','','adminEngine'),form=text('form','','adminActions');
+ engine.append(text('h2','Docker · Streaming'),text('p','Applied immediately and saved in /settings. Use Compose to change volume mappings.','small'));
+ function field(name,value,min,max){
+   const label=text('label',name),input=text('input');input.type='number';input.required=true;
+   input.min=min;input.max=max;input.value=value;label.append(input);form.append(label);return input
+ }
+ const mb=field('RAM cache (MiB)',data.engine.limit/1048576,16,512),ahead=field('Read ahead (articles)',data.engine.ahead,0,8);
+ const save=text('button','Apply','btn primary'),status=text('span','','small');status.setAttribute('role','status');
+ form.append(save,status);form.onsubmit=async ev=>{
+   ev.preventDefault();save.disabled=true;
+   try{await api('/admin/engine',{cacheMB:mb.valueAsNumber,ahead:ahead.valueAsNumber});status.textContent='Saved'}
+   catch(error){status.textContent=error.message}finally{save.disabled=false}
+ };
+ engine.append(form);root.append(engine,text('h2','Container paths'));
+ for(const m of data.mounts)root.append(row(m.path,'',m.writable?'Writable':'Missing or read-only'));
+ return root
 }
 async function exportEvents(){
  try{
@@ -208,7 +237,7 @@ async function draw(){
  if(!window.isHost){panel.hidden=true;return}
  panel.replaceChildren();
  const head=text('div','','adminHead'),copy=text('div');
- copy.append(text('p','Host','eyebrow'),text('h1','Admin'));
+ copy.append(text('p','AIOBooks  /  Admin','eyebrow'),text('h1','Server activity'));
  head.append(copy,button('Refresh',()=>{draw()}));
  panel.append(head,tabs());
  const body=text('div');panel.append(body);
@@ -233,12 +262,10 @@ async function draw(){
    else if(tab==='analytics')body.append(analyticsView(await load('/admin/analytics')));
    else if(tab==='sources')body.append(sourcesView(await load('/admin/sources')));
    else if(tab==='errors')body.append(errorsView(await load('/admin/errors')));
-   else body.append(serverView())
+   else body.append(serverView(await load('/admin/engine')))
  }catch(error){body.append(empty(error.message))}
 }
 window.syncAdminNav=()=>{
- const entry=document.querySelector('#sections [data-view=Admin]');
- if(entry)entry.hidden=!window.isHost;
  if(!window.isHost){clearTimeout(refreshTimer);panel.replaceChildren();panel.hidden=true}
  if(!window.isHost&&document.body.dataset.view==='Admin')document.querySelector('[data-view=Overview]')?.click()
 };
