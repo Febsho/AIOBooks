@@ -75,7 +75,7 @@ def probe_file(path):
 
 
 def audible(query,region,author=''):
-    params=dict(num_results=10,image_sizes='500',response_groups='contributors,product_desc,series,product_attrs,category_ladders,media')
+    params=dict(num_results=10,image_sizes='1024,500',response_groups='contributors,product_desc,series,product_attrs,category_ladders,media')
     searches=[dict(title=query)]
     if author:searches.insert(0,dict(title=query,author=author))
     searches.append(dict(keywords=(query+' '+author).strip()))
@@ -86,13 +86,14 @@ def audible(query,region,author=''):
             products.setdefault(p.get('asin') or p.get('title'),p)
         if len(products)>=10:break
     for p in products.values():
+        images = p.get('product_images') or {}
         genres = [g['name'] for ladder in p.get('category_ladders') or []
                   for g in ladder.get('ladder',[]) if g.get('name')]
         yield dict(title=p.get('title'),subtitle=p.get('subtitle'),authors=p.get('authors'),
                    narrators=p.get('narrators'),genres=list(dict.fromkeys(genres)),
                    publisher=p.get('publisher_name'),publishedYear=(p.get('release_date') or '')[:4],
                    asin=p.get('asin'),series=[x.get('title','') for x in p.get('series') or []],
-                   language=p.get('language'),cover=(p.get('product_images') or {}).get('500'),
+                   language=p.get('language'),cover=images.get('1024') or images.get('500'),
                    description=html.unescape(re.sub('<[^>]+>',' ',p.get('publisher_summary') or '')))
 
 
@@ -201,7 +202,7 @@ def enrich(directory, language=''):
         if data != metadata:
             atomic(directory / 'metadata.json', json.dumps(data, ensure_ascii=False, indent=2).encode())
         url = row.get('cover') or ''
-        if not cover and url.startswith('https://'):
+        if not cover and url.startswith('https://') and library.own_cover(directory, kind)[1] < covers.GOOD:
             image = provider_image(url)
             if image.startswith((b'\xff\xd8\xff', b'\x89PNG\r\n\x1a\n')) and len(image) <= 5 << 20:
                 target = directory / ('cover.jpg' if image.startswith(b'\xff') else 'cover.png')
@@ -250,7 +251,7 @@ def cover_book(directory, metadata, kind):
     title, author = _title_from_folder(directory.name)
     fields = values(metadata)
     return dict(title=fields.get('title', title), author=fields.get('authors', author),
-                kind=kind, isbn=metadata.get('isbn'))
+                kind=kind, isbn=metadata.get('isbn'), language=metadata.get('language'))
 
 
 def cover_response(path):
@@ -259,7 +260,7 @@ def cover_response(path):
         header = handle.read(16)
     from library import _mime
     response=send_file(path, mimetype=_mime(header), conditional=True, max_age=0)
-    response.headers['Cache-Control']='private, no-store'
+    response.headers['Cache-Control']='private, no-cache'
     return response
 
 

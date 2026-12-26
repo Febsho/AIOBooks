@@ -21,7 +21,7 @@ def _name(value):
 
 
 def fetch(name, region):
-    params = dict(author=name, num_results=50, products_sort_by='-ReleaseDate', image_sizes='500',
+    params = dict(author=name, num_results=50, products_sort_by='-ReleaseDate', image_sizes='1024,500',
                   response_groups='contributors,product_desc,series,product_attrs,media,rating')
     first = ratings.request_json(f'https://api.audible.{region}/1.0/catalog/products', dict(params, page=0))
     rows, total = list(first.get('products') or []), int(first.get('total_results') or 0)
@@ -51,7 +51,8 @@ def books(name, rows, language, region='com'):
         votes = int((((row.get('rating') or {}).get('overall_distribution')) or {}).get('num_ratings') or 0)
         series = max((s for s in row.get('series') or [] if re.fullmatch(r'\d+(\.\d+)?', str(s.get('sequence') or ''))),
                      key=lambda s: shared[s.get('title')], default=None)
-        image = (row.get('product_images') or {}).get('500') or ''
+        images = row.get('product_images') or {}
+        image = images.get('1024') or images.get('500') or ''
         date = str(row.get('release_date') or '')[:10]
         average = (((row.get('rating') or {}).get('overall_distribution')) or {}).get('display_average_rating')
         book = dict(id='audible:' + row['asin'], kind='audio', title=title, author=', '.join(writers), cover=image,

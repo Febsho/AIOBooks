@@ -115,7 +115,7 @@ def _manga(key, title):
     if 'search' in variables:
         # A search always answers with something. Take it only when it is this title.
         found, wanted = _book(media), ' '.join(matching.tokens(base(title)))
-        if not found or not any(wanted == name or wanted.startswith(name + ' ') for name in _names(found) if name):
+        if not found or not wanted or wanted not in _names(found):
             return None
     rows = [_book(n['mediaRecommendation']) for n in (media.get('recommendations') or {}).get('nodes') or []
             if n.get('mediaRecommendation')]
@@ -126,9 +126,8 @@ def _audible(title, author, kind, series, language):
     """Series and similar titles of an audiobook or e-book, from the audiobook shop."""
     author = author.split(',')[0].strip()
     rows = authors.lookup(author, language) if author else []
-    wanted = ' '.join(matching.tokens(base(title)))
-    own = next((b for b in rows if ' '.join(matching.tokens(base(b['title']))) == wanted), None) or next(
-        (b for b in rows if wanted and (' '.join(matching.tokens(b['title'])) + ' ').startswith(wanted + ' ')), None)
+    wanted = matching.words(matching.work_title(title))
+    own = next((b for b in rows if wanted and matching.words(matching.work_title(b['title'])) == wanted), None)
     name = (own or {}).get('series') or base(series)
     found = [b for b in rows if name and authors._name(b.get('series') or '') == authors._name(name)]
     order = []
@@ -145,7 +144,7 @@ def _audible(title, author, kind, series, language):
         try:
             region = 'com' if language in ('', 'en') else authors.REGIONS.get(language, ('com',))[0]
             data = ratings.request_json(f'https://api.audible.{region}/1.0/catalog/products/{own["id"][8:]}/sims',
-                                        dict(num_results=40, similarity_type='RawSimilarities', image_sizes='500',
+                                        dict(num_results=40, similarity_type='RawSimilarities', image_sizes='1024,500',
                                              response_groups='contributors,product_desc,series,product_attrs,media,rating'))
             for row in data.get('similar_products') or []:
                 if row.get('language') != (own.get('language') or 'english'):
@@ -281,9 +280,10 @@ def personal(items, positions):
             _pool.submit(_prepare, key, item)
         rows = [b for b in rows if b.get('cover') and b['id'] not in used and _bare(base(b['title'])) not in owned]
         if len(rows) >= 5:
+            rows = rows[:30]
             used.update(b['id'] for b in rows)
             verb = 'listened to' if item['kind'] == 'audio' else 'read'
-            groups.append((f'Because you {verb} “{base(item["title"])}”', copy.deepcopy(rows[:30])))
+            groups.append((f'Because you {verb} “{base(item["title"])}”', copy.deepcopy(rows)))
     return groups
 
 

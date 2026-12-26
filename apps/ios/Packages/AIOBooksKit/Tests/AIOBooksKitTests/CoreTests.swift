@@ -142,8 +142,11 @@ private func stubClient(host: String, store: any SessionStore = MemorySessionSto
     let count = Mutex(0)
     let store = MemorySessionStore()
     StubProtocol.register(host) { request in
-        if request.url?.path == "/login" {
+        if request.url?.path == "/Users/AuthenticateByName" {
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            #expect(request.url?.query == "aio=1")
+            let body = try stubBody(request)
+            #expect(body == ["Username": .string("tester"), "Pw": .string("example")])
             return .init(status: 200, headers: ["Set-Cookie": "sid=opaque; Secure; HttpOnly; Max-Age=43200"],
                          body: #"{"username":"tester"}"#)
         }
@@ -669,7 +672,7 @@ private func stubBody(_ request: URLRequest) throws -> JSONObject? {
 @Test func conflictSaysThatTheTitleExists() async throws {
     let host = "conflict.example"
     StubProtocol.register(host) { request in
-        if request.url?.path.hasSuffix("/login") == true {
+        if request.url?.path.hasSuffix("/Users/AuthenticateByName") == true {
             return .init(status: 200, headers: ["Set-Cookie": "sid=fixture; Secure; HttpOnly; Max-Age=3600"], body: #"{"username":"test"}"#)
         }
         // Any wording: the flag decides.
@@ -698,7 +701,7 @@ private func stubBody(_ request: URLRequest) throws -> JSONObject? {
             #expect(cookie == nil)
             return .init(status: 202, body: #"{"ok":true,"status":"pending"}"#)
         }
-        if path == "/login" {
+        if path == "/Users/AuthenticateByName" {
             #expect(cookie == nil)
             return .init(status: 200, headers: ["Set-Cookie": "sid=reader-cookie; Max-Age=600; HttpOnly"],
                          body: #"{"username":"Reader","profileKey":"original"}"#)
@@ -745,4 +748,19 @@ private func stubBody(_ request: URLRequest) throws -> JSONObject? {
     #expect(try await client.validateSession().username == "New Name")
     try await client.logout()
     #expect(store.load(origin: key) == nil)
+}
+
+@Test func catalogPlaySendsSelectionAndDecodesOutcomes() async throws {
+    let host = "play.example"
+    StubProtocol.register(host) { request in
+        #expect(request.url?.path == "/play")
+        let body = try stubBody(request)
+        #expect(body == ["catalogId": .string("book-1"), "kind": .string("comic"), "lang": .string("en")])
+        return .init(status: 200, body: #"{"ok":true,"pick":true,"message":"Choose a volume"}"#)
+    }
+    defer { StubProtocol.unregister(host) }
+    let client = try stubClient(host: host)
+    let result = try await client.play(catalogID: "book-1", kind: .manga, language: "en")
+    #expect(result.pick == true)
+    #expect(result.message == "Choose a volume")
 }

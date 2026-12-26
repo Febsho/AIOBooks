@@ -2,9 +2,11 @@
 import hashlib
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from flask import abort, jsonify, request, url_for
+from werkzeug.exceptions import HTTPException
 
 import chapters
 import profiles
@@ -109,10 +111,29 @@ def locate(series_id):
     return found
 
 
+_found = {}
+_scan = threading.Lock()
+
+
+def remembered(series_id):
+    """A series for its cover. One scan of the library serves a whole page of covers."""
+    import library
+    found, key = _found, (profiles.current.get(), library.ROOT)
+    with _scan:
+        stamp = [root.stat().st_mtime_ns if root.is_dir() else 0 for root in (library.ROOT, library.storage_root())]
+        entry = found.get(key)
+        if not entry or entry[0] != stamp or entry[1] < time.monotonic() or series_id not in entry[2]:
+            entry = found[key] = stamp, time.monotonic() + 15, group(library._library_items())
+    if series_id not in entry[2]:
+        abort(404)
+    return entry[2][series_id]
+
+
 def book_for(folder):
     import library
+    index = library._directory_index()
     for item in folder['chapters']:
-        metadata = library._metadata(library._locate(item['id'])[0])
+        metadata = library._metadata(library._locate(item['id'], index)[0])
         book = metadata.get('chapterSeries')
         if isinstance(book, dict) and book.get('id'):
             return book
@@ -202,9 +223,16 @@ def track_finished(user, directory, item_id):
     return True
 
 
-def install(app, remove, gate):
+def install(app, remove, listing):
     import library
     import library_tools
+
+    @app.after_request
+    def library_changed(response):
+        global _found
+        if request.method == 'POST' and (request.path in ('/folders', '/job') or request.path.startswith('/library/')):
+            _found = {}
+        return response
 
     @app.post('/library/series/<series_id>')
     def aio_series(series_id):
@@ -213,15 +241,20 @@ def install(app, remove, gate):
         action = request.json.get('action', 'load')
         if action == 'delete-read':
             deleted, failed = [], {}
-            with gate:
-                folder = locate(series_id)
-                for ident in with_positions(folder, user):
-                    error = remove(library._locate(ident)[0])
-                    if error:
-                        failed[ident] = error
-                    else:
-                        deleted.append(ident)
-                        cover_page(user, ident, {})
+            entries = listing()
+            folder = locate(series_id)
+            index = library._directory_index()
+            for ident in with_positions(folder, user):
+                try:
+                    directory = library._locate(ident, index)[0]
+                except HTTPException:
+                    continue  # Deleted elsewhere meanwhile.
+                error = remove(directory, entries)
+                if error:
+                    failed[ident] = error
+                else:
+                    deleted.append(ident)
+                    cover_page(user, ident, {})
             return jsonify(deleted=deleted, failed=failed)
         if action not in ('load', 'find-chapter', 'gaps', 'details'):
             abort(400)
@@ -248,17 +281,17 @@ def install(app, remove, gate):
     def aio_series_cover(series_id):
         if not request.user:
             abort(401)
-        folder = locate(series_id)
+        folder = remembered(series_id)
         manual = library_tools.private_item_path(series_id,'.cover')
         if manual.is_file() and not manual.is_symlink():
             return library_tools.cover_response(manual)
+        index = library._directory_index()
         for item in folder['chapters']:
-            directory, _, cover = library._locate(item['id'])
+            directory, _, cover = library._locate(item['id'], index)
             if cover:
                 return library.cover_file(directory / cover.name)
         first = folder['chapters'][0]
-        directory, _, _ = library._locate(first['id'])
-        from werkzeug.exceptions import HTTPException
+        directory, _, _ = library._locate(first['id'], index)
         try:
             return library.chapter_image(first['id'])
         except (HTTPException, OSError, ValueError, RuntimeError):
@@ -274,7 +307,7 @@ def install(app, remove, gate):
     def aio_series_cover_candidate(series_id,candidate):
         if not request.user:
             abort(401)
-        locate(series_id)
+        remembered(series_id)
         return library_tools.preview_candidate(request.user,series_id,candidate)
 
     @app.post('/library/<item_id>/chapter-cover')

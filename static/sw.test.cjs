@@ -44,7 +44,7 @@ test('the offline shell preserves its navigation shortcuts and local scripts',as
  const app=worker();
  await app.install();app.offline();
  assert.equal(await (await app.request('/?action=continue',{mode:'navigate'})).text(),'/');
- for(const path of ['/static/media.js','/static/glass.css','/static/preferences.js','/static/library-features.js','/static/downloads.js','/static/reading-features.js','/static/audio-editions.js'])
+ for(const path of ['/static/media.js','/static/glass.css','/static/preferences.js','/static/library-features.js','/static/downloads.js','/static/reading-features.js','/static/audio-editions.js','/static/admin.js','/static/admin.css'])
    assert.equal(await (await app.request(path)).text(),path)
 });
 

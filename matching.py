@@ -1,7 +1,9 @@
 """Conservative release matching. Metadata agreement is evidence, not proof."""
 import re,unicodedata
 
-VOLUME=re.compile(r'\b(?:vol(?:ume)?|band|bd|tome|tomo|v)[ ._-]*0*(\d+)\b',re.I)
+VOLUME=re.compile(r'(?<![^\W_])(?:vol(?:ume)?|book|teil|band|bd|tome|tomo|v)[ ._#-]*0*(\d+)(?![^\W_])',re.I)
+JUNK=re.compile(r'(?<![^\W_])(?:samples?|leseprobe|hoerprobe|hörprobe|trailer|password(?:ed)?|keygen)(?![^\W_])',re.I)
+SET=re.compile(r'(?<![^\W_])(?:box(?:ed)?[ ._-]*set|complete[ ._-]+(?:collection|series))(?![^\W_])',re.I)
 APOSTROPHES=re.compile("['’‘`´]")
 def tokens(value):
     s=unicodedata.normalize('NFKC',str(value or '')).casefold()
@@ -26,6 +28,10 @@ EDITION=re.compile(r'\s*(?:[\(\[][^\)\]]*[\)\]]|(?:[:,–—]|\s-)\s*(?:a\s+nove
 def core(title):
     return EDITION.sub(' ',str(title or '')).strip(' :-–—,') or str(title or '')
 
+def work_title(title):
+    """Keep volume numbers when identifying a work, even if a search can omit them."""
+    return title if VOLUME.search(title or '') else core(title)
+
 def main_title(title):
     head=re.split(r':|\s+[–—-]\s+',core(title),maxsplit=1)[0].strip()
     return head if any(t not in ARTICLES for t in tokens(head)) else core(title)
@@ -39,8 +45,16 @@ def surname(author):
     parts=[p for p in plain(first).split() if len(p)>2 and p.casefold() not in ('jr','sr','phd')]
     return parts[-1] if parts else ''
 
+def author_names(author):
+    """Keep 'Herbert, Frank' together while allowing lists of full names."""
+    for group in re.split(r'[;&]|\s+(?:and|und)\s+',author or '',flags=re.I):
+        names=[name.strip() for name in group.split(',') if name.strip()]
+        if len(names)==2 and len(names[0].split())==1:
+            yield names[1]+' '+names[0]
+        else:yield from names
+
 def transliterate(term):
-    for a,b in zip('äöüÄÖÜß',('ae','oe','ue','Ae','Oe','Ue','ss')):term=term.replace(a,b)
+    for a,b in zip('äöüÄÖÜßẞ',('ae','oe','ue','Ae','Oe','Ue','ss','SS')):term=term.replace(a,b)
     return term
 
 def queries(title,kind,author='',localized=(),aliases=(),preferred=False):
@@ -76,7 +90,7 @@ def queries(title,kind,author='',localized=(),aliases=(),preferred=False):
             out.append(transliterate(term))
         return list(dict.fromkeys(out))
     first=variants(first)
-    bare=[''.join(c for c in unicodedata.normalize('NFD',t) if not unicodedata.combining(c)).replace('ß','ss') for t in [main,*local[:1]] if re.search('[äöüÄÖÜ]',t)]
+    bare=[transliterate(''.join(c for c in unicodedata.normalize('NFD',t) if not unicodedata.combining(c))) for t in [main,*local[:1]] if re.search('[äöüÄÖÜ]',t)]
     second=[t for t in dict.fromkeys(bare+variants(second)) if t.casefold() not in {f.casefold() for f in first}]
     return first[:3],second[:4]
 
@@ -110,17 +124,23 @@ def stands_alone(release,title,author_set):
     return exact
 
 def match(x,b):
+    if JUNK.search(x.get('title') or ''):return None
+    if SET.search(x.get('title') or '') and not SET.search(b.get('title') or ''):return None
     release=tidy(x.get('title') or '')
     raw=words(release)
     if b.get('kind')=='manga':raw=[t for t in raw if t!='manga']
     titles=[b.get('title',''),*(b.get('aliases') or [])]
     titles.extend(t for values in (b.get('localizedTitles') or {}).values() for t in values)
-    titles+= [core(t) for t in titles if t]
-    titles+= [main_title(t) for t in titles if t]
+    titles+= [work_title(t) for t in titles if t]
+    source_volumes={t for t in raw if t.startswith('volume') and t[6:].isdigit()}
+    # A numbered series note may be absent, or appear before the book title.
+    # Never use just the series prefix to confirm a different subtitle.
+    titles+= [main_title(t) for t in titles if t and VOLUME.search(t)
+              and (not source_volumes or set(words(t))<=set(raw))]
     titles=list(dict.fromkeys(t for t in titles if t))
     author=words(b.get('author'))
     author_set={w for w in author if len(w)>2}
-    names=[part for part in (words(a) for a in re.split(r'[,;&]',b.get('author') or '')) if part]
+    names=[part for part in map(words,author_names(b.get('author'))) if part]
     def full_name_match(parts,name):
         return name[-1] in parts and (len(name)==1 or any(w in parts for w in (name[0],name[0][0])))
     years={w for w in tokens(x.get('title')) if YEAR.fullmatch(w)}
@@ -128,8 +148,7 @@ def match(x,b):
     expected=set(re.findall(r'\b(?:18|19|20)\d{2}\b',str((b.get('metadata') or {}).get('Published') or '')))
     if not expected and b.get('year'):expected={str(b['year'])[:4]}
     target_volumes={t for title in titles for t in words(title) if t.startswith('volume') and t[6:].isdigit()}
-    source_volumes={t for t in raw if t.startswith('volume') and t[6:].isdigit()}
-    volume_note=False
+    volume_note=bool(target_volumes and not source_volumes)
     if target_volumes and source_volumes and not source_volumes.issubset(target_volumes):return None
     if source_volumes and not target_volumes:
         # A series volume can be inserted between the series and its subtitle.
@@ -143,7 +162,7 @@ def match(x,b):
         ts=words(title)
         if not ts:continue
         variants=[ts]
-        if any(t.startswith('volume') and t[6:].isdigit() for t in ts) and len(ts)>=4:
+        if target_volumes.intersection(ts) and len(ts)>1:
             variants.append([t for t in ts if not (t.startswith('volume') and t[6:].isdigit())])
         for ts in variants:
             for i in range(len(raw)-len(ts)+1):
@@ -164,7 +183,7 @@ def match(x,b):
                 author_hit=any(full_name_match(remaining+structured,n) for n in names)
                 last_name=any(n[-1] in remaining+structured for n in names)
                 # A series name and number around the title do not make it another book.
-                if extra and (author_hit or last_name) and stands_alone(release,ts,author_set):
+                if extra and (author_hit or (last_name and any(w.isdigit() for w in extra))) and stands_alone(release,ts,author_set):
                     extra=[];author_hit=True
                 if any(w.isdigit() or (w.startswith('volume') and w[6:].isdigit()) for w in extra):continue
                 score=70+15*author_hit+min(5,len(ts))+5*bool(years & expected)-min(35,5*len(extra))
@@ -180,7 +199,7 @@ def match(x,b):
     if mismatch:issues.append('Year differs from the catalog edition')
     if extra:issues.append('Extra text in the release title')
     if not years:issues.append('Source year unknown')
-    if volume_note:issues.append('Volume number only appears in the release')
+    if volume_note:issues.append('Volume number only appears in the release' if source_volumes else 'Volume number missing from the release')
     status=('confirmed' if author_hit and not mismatch and not extra and bool(years & expected)
             else 'plausible' if author_hit and not mismatch and not extra
             else 'title' if not mismatch and not extra else 'possible')
@@ -190,6 +209,8 @@ def match(x,b):
 
 def nearby(x,b):
     # Only offer candidates sharing distinctive title words. Never auto-confirm these.
+    wanted_volumes=set(VOLUME.findall(b.get('title') or ''))
+    if wanted_volumes and not set(VOLUME.findall(x.get('title') or ''))<=wanted_volumes:return None
     stop={'the','a','an','to','of','and','der','die','das','und','of','den','des','vol','volume','band'}
     def meaningful(s):
         return {t for t in words(s) if len(t)>2 and t not in stop and not YEAR.fullmatch(t)

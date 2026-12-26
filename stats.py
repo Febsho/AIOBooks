@@ -104,8 +104,8 @@ def keep_titles(user, account, limit=20):
             elif item['kind'] in ('comic', 'manga'):
                 content = library.chapter_image(ident).get_data()
             else:
-                found = covers.ranked(library_tools.cover_book(directory, library._metadata(directory), item['kind']), timeout=0)
-                content = found[0][1] if found else None
+                content = library.best_cover(directory, item['kind'], lambda: covers.ranked(
+                    library_tools.cover_book(directory, library._metadata(directory), item['kind']), timeout=0))
         except Exception as error:
             print('statistics cover', type(error).__name__, flush=True)
         if content:

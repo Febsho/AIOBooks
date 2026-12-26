@@ -48,6 +48,25 @@ def _change(edit):
         server._store(STATE, data)
 
 
+_accounts = None, {}, {}
+
+
+def accounts():
+    """(users, names by identity), read again only after users.json changed. Do not modify them."""
+    global _accounts
+    path = server.USERS
+    try:
+        stat = path.stat()
+        stamp = path, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+    except FileNotFoundError:
+        stamp = path,
+    known = _accounts
+    if known[0] != stamp:
+        users = server.users()
+        known = _accounts = stamp, users, server.identities(users)
+    return known[1:]
+
+
 def host_name():
     return next(iter(server.users()), None)
 
@@ -77,7 +96,7 @@ def is_owner(name=_ACTIVE):
     name = current.get() if name is _ACTIVE else name
     if name is None:
         return True
-    users = server.users()
+    users = accounts()[0]
     # Without local accounts there are no profiles to keep apart.
     if name == NOBODY:
         return False
@@ -92,8 +111,8 @@ def uses_host(name=_ACTIVE):
     name = current.get() if name is _ACTIVE else name
     if is_host(name):
         return True
-    users = server.users()
-    row = users.get(server.identities(users).get(name))
+    users, names = accounts()
+    row = users.get(names.get(name))
     if isinstance(row, dict) and 'shared' in row:
         return row['shared'] is True
     flags = state()
@@ -151,7 +170,7 @@ def owners(directory):
         return []
     if not isinstance(stored, list):
         return []
-    users = server.identities()
+    users = accounts()[1]
     return [x for x in stored if isinstance(x, str) and (x == HOST or x in users)]
 
 

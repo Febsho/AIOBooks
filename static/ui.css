@@ -12,7 +12,7 @@ body::before{
  -webkit-mask-image:linear-gradient(transparent,#000 240px);mask-image:linear-gradient(transparent,#000 240px)
 }
 :root[data-theme=black] body::before{display:none}
-.shelf,.discover,#dashboard,#discovery,#mediaLibrary,#searchDialog{background:none}
+.shelf,.discover,#dashboard,#adminPanel,#discovery,#mediaLibrary,#searchDialog{background:none}
 
 /* ---- Liquid glass ---- */
 :root{
@@ -152,6 +152,9 @@ label:has(>input[type=checkbox]){display:flex;align-items:center;gap:12px}
 }
 .dShelf .libArt{aspect-ratio:2/3!important;height:auto!important}
 .libArt img{object-fit:cover}
+/* Square audiobook art is shown whole, over a blurred fill of itself. */
+.coverFill{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(8px) brightness(.65);transform:scale(1.2);pointer-events:none}
+:is(#libGrid,.libGroupGrid,.dShelf,#allGrid,.rail,.previewRail) .libArt.square img,:is(.rail,.grid)>.tile.audio .poster img{object-fit:contain}
 
 /* ---- Library tile inside lists and rails ---- */
 :is(#allGrid,.rail)>.libItem{position:relative;min-width:0}
@@ -276,7 +279,7 @@ label:has(>input[type=checkbox]){display:flex;align-items:center;gap:12px}
 .pagerActions .primary{min-width:150px;justify-content:center}
 .heroSave .btn{width:46px;height:46px;border:1px solid #ffffff2b;background:#0b0b11a6;color:#fff}
 .heroDots{position:absolute;z-index:12;right:0;bottom:12px;left:0;display:flex;justify-content:center;gap:0;pointer-events:none}
-.heroDots button{display:grid;place-items:center;width:18px;height:24px;min-height:0;padding:0;border:0;background:none;pointer-events:auto;cursor:pointer}
+.heroDots button{display:grid;place-items:center;width:24px;height:24px;min-height:0;padding:0;border:0;background:none;pointer-events:auto;cursor:pointer}
 .heroDots button::after{content:'';width:7px;height:7px;border-radius:7px;background:#ffffff66;transition:width .25s,background-color .25s}
 .heroDots button[aria-current=true]{width:30px}
 .heroDots button[aria-current=true]::after{width:22px;background:#fff}
@@ -305,6 +308,7 @@ label:has(>input[type=checkbox]){display:flex;align-items:center;gap:12px}
 .continueCover{width:var(--ring)!important}
 .continueCover .libArt{width:100%!important;height:auto!important;aspect-ratio:2/3!important;border-radius:14px}
 .continueCover .libArt img{width:100%;height:100%;object-fit:cover}
+.continueCover .libArt.square{aspect-ratio:1!important}
 .continueCarousel{max-width:760px}
 #dashboard .continueCopy h2{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
 .continueButton{width:min(100%,420px)!important;margin-inline:auto;transition:background-color .4s,transform .19s var(--glass-spring)}

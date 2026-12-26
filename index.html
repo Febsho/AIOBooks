@@ -173,7 +173,7 @@ header{background:#0e0e11e8}
 #compare[hidden]{display:none}
 #detailDialog.reviewing #detailPanel{visibility:hidden}
 .reviewBody{min-height:0}
-.source .transfer,#startTransfer{touch-action:manipulation;min-height:44px}
+.source .transfer,#startTransfer,#startStream{touch-action:manipulation;min-height:44px}
 .reviewTop,.reviewActions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 24px;flex:none}
 #compare .reviewTop{position:static;background:none;border:0;backdrop-filter:none}
 #compare .eyebrow{font-size:11px;color:var(--accent);letter-spacing:.13em}
@@ -287,7 +287,7 @@ header{background:#0e0e11e8}
 #profileLogout,#profileAccount,#profileSettings{width:100%;margin-top:8px}
 label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input{width:auto;margin:0;flex:none}
 @media(max-width:520px){#logout{display:none}}
-</style><link rel="stylesheet" href="/static/media.css"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/glass.css"><link rel="stylesheet" href="/static/ui.css"><link rel="stylesheet" href="/static/extras.css"></head><body>
+</style><link rel="stylesheet" href="/static/media.css"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/glass.css"><link rel="stylesheet" href="/static/ui.css"><link rel="stylesheet" href="/static/extras.css"><link rel="stylesheet" href="/static/admin.css"></head><body>
 <svg id="glassDefinitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><defs>
 <filter id="aioLens" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
 <feImage href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='x'%3E%3Cstop offset='0' stop-color='%23f00'/%3E%3Cstop offset='.09' stop-color='%23800000'/%3E%3Cstop offset='.91' stop-color='%23800000'/%3E%3Cstop offset='1' stop-color='%23000'/%3E%3C/linearGradient%3E%3ClinearGradient id='y' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%230f0'/%3E%3Cstop offset='.32' stop-color='%23008000'/%3E%3Cstop offset='.68' stop-color='%23008000'/%3E%3Cstop offset='1' stop-color='%23000'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='200' height='100' fill='url(%23x)'/%3E%3Crect width='200' height='100' fill='url(%23y)' style='mix-blend-mode:screen'/%3E%3C/svg%3E" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="lens"/>
@@ -300,9 +300,11 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
 <button data-view="My Library" id="myLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16m5-16v16m6-15 5 14M2 20h20"/></svg><span>My Library</span></button>
 <button data-view="Discovery"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3c0 5-2 7-7 7 5 0 7 2 7 7 0-5 2-7 7-7-5 0-7-2-7-7ZM19 15v6m-3-3h6"/></svg><span>Discovery</span></button>
 <button data-view="Statistics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-6h3v6zm6 0V9h3v11zm6 0V4h3v16z"/></svg><span>Statistics</span></button>
-<button data-view="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>Search</span></button></nav></header>
+<button data-view="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>Search</span></button>
+<button data-view="Admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V7z"/><path d="M9 12h6M12 9v6"/></svg><span>Admin</span></button></nav></header>
 <aside id="offlineBanner" class="glass" hidden><span role="status"></span><button type="button" class="btn">Sign in again</button></aside>
 <section class="shell" id="dashboard"></section>
+<section class="shell" id="adminPanel" hidden></section>
 <main id="discovery" hidden class="shell"><h1 class="pageTitle">Discovery</h1><div class="discoveryFilters"><nav hidden class="tabs" aria-label="Categories"><button class="tab active" data-kind="audio">Audiobook</button><button class="tab" data-kind="ebook">Book</button><button class="tab" data-kind="comic">Comic</button><button class="tab" data-kind="manga">Manga</button></nav><button type="button" class="btn randomButton" id="randomButton" aria-label="Random title" hidden></button><span class="languageMenu"><select id="discoveryLanguage" aria-label="Discovery language"><option value="">All languages</option><option value="de">German</option><option value="en">English</option><option value="fr">French</option></select></span></div><div id="discoveryHero"></div><div class="intro"><h2 id="heading">Audiobooks</h2></div>
 
 <div id="authorNews"></div><div id="shelves"></div><footer>Monthly and yearly rankings reflect catalog trends recorded since setup.</footer></main>
@@ -345,6 +347,7 @@ label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input
  </div>
  <footer class="reviewActions">
   <button class="btn" data-back>Back</button>
+  <button class="btn" id="startStream" hidden>Stream ▶</button>
   <button class="btn" id="startTransfer">Start download ↓</button>
  </footer>
 </section></dialog>
@@ -392,10 +395,10 @@ async function api(path,data={}){
  const session=authRevision;
  let response;
  try{response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})}
- catch(error){if($('user').textContent&&!['/login','/setup','/register'].includes(path))offlineTitles.disconnect();throw error}
+ catch(error){if($('user').textContent&&!['/Users/AuthenticateByName?aio=1','/setup','/register'].includes(path))offlineTitles.disconnect();throw error}
  const result=await response.json().catch(()=>({error:'Invalid server response'}));
  if(session!==authRevision)throw Error('The active profile changed.');
- if(response.status===401&&!['/login','/setup','/register'].includes(path)){
+ if(response.status===401&&!['/Users/AuthenticateByName?aio=1','/setup','/register'].includes(path)){
    if('setup' in result)window.setupMode?.(result.setup);
    if($('user').textContent)showSignIn()
  }
@@ -488,7 +491,12 @@ async function cachedPreview(id){
  previews.set(id,job);
  try{return await job}catch(e){if(previews.get(id)===job)previews.delete(id);throw e}
 }
-function displayCover(holder,b,alternate){
+// Behind a square cover in a portrait tile: the same picture, drawn tiny and blurred.
+function coverFill(img){
+ const fill=document.createElement('canvas');fill.className='coverFill';fill.width=fill.height=24;
+ fill.getContext('2d').drawImage(img,0,0,24,24);img.before(fill)
+}
+function displayCover(holder,b,alternate,large=false){
  const coverRun=Symbol();holder.coverRun=coverRun;
  const fallback=text('span',window.prefs?.shortTitles===false?b.title:b.short||b.title,'typeCover');
  fallback.setAttribute('aria-hidden','true');holder.replaceChildren(fallback);
@@ -503,7 +511,7 @@ function displayCover(holder,b,alternate){
    img.alt='';img.decoding='async';
    img.onload=()=>{
      if(img.naturalWidth<16)return failed?.();
-     if(!done&&holder.coverRun===coverRun){done=true;holder.append(img);holder.dispatchEvent(new CustomEvent('covershown',{detail:img}))}
+     if(!done&&holder.coverRun===coverRun){done=true;holder.append(img);if(b.kind==='audio')coverFill(img);holder.dispatchEvent(new CustomEvent('covershown',{detail:img}))}
    };
    img.onerror=()=>failed?.();
    img.src=url
@@ -514,7 +522,7 @@ function displayCover(holder,b,alternate){
  }
  holder._startCover=()=>{
    if(!id)return direct();
-   urls.unshift(b.cover.replace('-L.jpg','-M.jpg')+'?default=false');
+   urls.unshift(b.cover.replace(/-[ML]\.jpg/,large?'-L.jpg':'-M.jpg')+'?default=false');
    const timer=setTimeout(direct,850);
    cachedPreview(id).then(src=>{clearTimeout(timer);tryImage(src,direct)}).catch(()=>{clearTimeout(timer);direct()})
  };
@@ -556,10 +564,10 @@ if(rank)cover.append(text('span',String(rank),'rank'));let rating=text('span',''
  if(catalog&&window.libraryMatch?.(b))cover.append(text('span','In library','libraryBadge'));
  if(b.rating)paintRating(rating,b.rating);else{ratingTargets.set(el,{b,node:rating});ratingObserver.observe(el)}
  el.onclick=()=>openDetail(b,cover.getBoundingClientRect(),cover);return el}
-function skeleton(box,label){
- const placeholder=text('div','','skeleton rail');
+function skeleton(box,label,n=5){
+ const placeholder=text('div','','skeleton '+(box.id==='libGrid'?'grid':'rail'));
  placeholder.setAttribute('role','status');placeholder.setAttribute('aria-label',label);
- for(let i=0;i<5;i++)placeholder.append(text('span'));
+ for(let i=0;i<n;i++){const cell=text('div','','skeletonTile');cell.append(text('span'),text('b'),text('i'));placeholder.append(cell)}
  box.replaceChildren(placeholder)
 }
 function emptyState(box,copy,label,action){
@@ -709,9 +717,9 @@ const uniqueBooks=items=>[...new Map(items.map(b=>[b.id,b])).values()];
 function popular(groups){
  return chartPrefixes.map(prefix=>groups.find(g=>g.title.startsWith(prefix))).find(Boolean)?.items||groups[0]?.items||[]
 }
-function discoveryCover(book,className){
+function discoveryCover(book,className,large=false,later=false){
  const cover=text('div','',className+' '+book.kind),poster=text('div','','poster');
- cover.append(poster);displayCover(poster,book);return cover
+ cover.append(poster);if(later){poster.later=book;poster.large=large}else displayCover(poster,book,'',large);return cover
 }
 function spotlight(groups,books){
  const featured=popular(groups),picks=uniqueBooks(featured.length?featured:books).slice(0,8);
@@ -721,7 +729,7 @@ function spotlight(groups,books){
  spot.setAttribute('aria-label','Popular today');stage.setAttribute('aria-label','Featured titles');stage.tabIndex=0;
  actions.append(details,save);
  const slides=picks.map((book,index)=>{
-   const slide=text('article','','pagerCard'),cover=discoveryCover(book,'heroCover pagerCover'),poster=cover.firstChild;
+   const slide=text('article','','pagerCard'),cover=discoveryCover(book,'heroCover pagerCover',true,true),poster=cover.firstChild;
    const copy=text('div','','pagerCopy'),title=text('h2',savedBooks.short(book)),meta=text('p','','heroMeta'),summary=text('p','','heroSummary');
    const image=img=>{
      if(img){const url=img.currentSrc||img.src;slide.style.setProperty('--hero-image','url('+JSON.stringify(url)+')')}
@@ -758,7 +766,10 @@ function spotlight(groups,books){
    current=(index+picks.length)%picks.length;
    const book=picks[current],poster=slides[current].poster;
    for(const [i,dot] of [...dots.children].entries())dot.setAttribute('aria-current',String(i===current));
-   slides.forEach((slide,i)=>{slide.setAttribute('aria-hidden',String(i!==current));if(i===current)slide.enrich?.()});
+   slides.forEach((slide,i)=>{
+     slide.setAttribute('aria-hidden',String(i!==current));if(i===current)slide.enrich?.();
+     if(Math.abs(distance(i))<=1&&slide.poster.later){displayCover(slide.poster,slide.poster.later,'',true);slide.poster.later=null}
+   });
    details.onclick=()=>openDetail(book,poster.getBoundingClientRect());
    save.replaceChildren();if(savedBooks.available)save.append(savedBooks.bookmark(book));
    next=performance.now()+7000;move()
@@ -1087,7 +1098,7 @@ searchTabs();
 addEventListener('mediaLogout',()=>{
  clearTimeout(typingTimer);++searchRevision;++suggestionRevision;++revision;
  lastQuery='';searchState={};$('query').value='';$('searchResults').replaceChildren();
- randomHistory.clear();repairs.clear();transfers.clear();previous='';jobsRevision++;$('jobs').replaceChildren()
+ randomHistory.clear();playWhenReady.clear();repairs.clear();transfers.clear();previous='';jobsRevision++;$('jobs').replaceChildren()
 });
 let opening=0;
 const dialog=$('detailDialog');
@@ -1125,7 +1136,7 @@ async function openDetail(b,origin,cover,back=false,chapter=''){
 }
 let drawOwned=()=>{};
 document.addEventListener('libraryChanged',()=>{if(dialog.open)drawOwned()});
-function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate);cover.append(poster);let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',savedBooks.short(b)),Object.assign(text('p','','muted'),{id:'detailAuthor'}));
+function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate,true);cover.append(poster);let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',savedBooks.short(b)),Object.assign(text('p','','muted'),{id:'detailAuthor'}));
  const actions=text('div','','actions ownActions');
  info.querySelector('#detailAuthor').append(libraryFeatures.authorButton(b));info.querySelector('#detailAuthor').after(actions);if(window.starRow&&savedBooks.available)actions.after(starRow(b));
  const more=text('div','','extraInfo');
@@ -1134,17 +1145,23 @@ function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.repla
  let copies='';
  // Drawn again when the library changes: a copy can be deleted or added while the details are open.
  drawOwned=()=>{
-   const owned=window.libraryMatch?.(b),now=owned?[owned.id,...titleVersions.of(owned).map(version=>version.id)].join():'';
+   const owned=window.libraryMatch?.(b),mark=owned?window.titleProgress?.(owned)||{}:{},now=owned?[owned.id,...titleVersions.of(owned).map(version=>version.id),mark.at||'',Math.round((mark.done||0)*100)].join():'';
    if(now===copies)return;
    copies=now;ownedActions.replaceChildren();versions.replaceChildren();
    if(!owned)return;
-   const open=text('button',owned.kind==='audio'?'Listen':'Read','btn primary'),options=actionIcon('Title options','more'),group=text('div','','insetGroup');
+   const pct=Math.round(Math.min(1,mark.done||0)*100);
+   const open=text('button',mark.at&&pct<100?'Continue · '+pct+'%':owned.kind==='audio'?'Listen':'Read','btn primary'),options=actionIcon('Title options','more'),group=text('div','','insetGroup');
    open.onclick=()=>{const copy=window.libraryMatch(b);if(copy)window.playLibraryItem(copy,poster)};
    options.onclick=()=>{const copy=window.libraryMatch(b);if(copy)window.libraryTitleOptions(copy,poster,options)};
    ownedActions.append(open,options);
    versions.append(text('h3','In your library','groupTitle'),group);titleVersions.draw(group,owned)
  };
- actions.append(ownedActions);drawOwned();
+ const playNow=text('button',b.kind==='audio'?'Play':'Read','btn primary playNow');
+ playNow.type='button';playNow.onclick=()=>playTitle(playNow,b);
+ // A manga is a series: the volume or chapter is chosen from the list below.
+ const offerPlay=()=>playNow.hidden=b.kind==='manga'||!!window.libraryMatch?.(b);
+ const drawCopies=drawOwned;drawOwned=()=>{offerPlay();drawCopies()};
+ actions.append(playNow,ownedActions);drawOwned();
  const finish=text('button',savedBooks.isFinished(b)?'Mark as not finished':'Mark as finished','btn detailFinish');
  finish.onclick=()=>savedBooks.finish(b,!savedBooks.isFinished(b)).then(()=>finish.textContent=savedBooks.isFinished(b)?'Mark as not finished':'Mark as finished').catch(e=>notify(e.message));
  savedBooks.detail(info,b);actions.append(finish);
@@ -1378,6 +1395,7 @@ async function reviewDownload(btn,r,another=false){
  const review=$('compare'),book=current,match=r.match||{},chapter=r.pages!=null;
  const start=$('startTransfer'),revision=++reviewRevision;
  $('allowOther').hidden=true;$('fallbackChoice').checked=false;
+ const streamBtn=$('startStream');streamBtn.hidden=true;streamBtn.onclick=null;start.classList.remove('primary');
  $('sourceSummary').replaceChildren();$('reviewFacts').replaceChildren();
  start.disabled=true;start.textContent='Checking release …';start.onclick=null;
  $('fieldReview').replaceChildren(text('p','Comparing release details …','small'));
@@ -1457,15 +1475,18 @@ async function reviewDownload(btn,r,another=false){
    }
    return
  }
- const begin=async()=>{
+ const begin=async stream=>{
    if(review.hidden||start.disabled||transfers.get(r.id)?.active)return;
    start.disabled=true;
+   payload.stream=stream;
+   if(stream)window.primeAudio?.();
    payload.allowFallback=!!canFallback&&$('fallbackChoice').checked;
    transfers.set(r.id,{active:true});paintDownload(btn);
    leaveReview();
    try{
      const result=await api('/download',payload);
-     notify('Download started.','Download started');
+     if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
+     else notify('Download started.','Download started');
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()
    }catch(e){
@@ -1477,7 +1498,45 @@ async function reviewDownload(btn,r,another=false){
      }
    }
  };
- start.onclick=begin;
+ start.onclick=()=>begin(false);
+ const streams=book.kind!=='manga'&&canStream(r);
+ start.classList.toggle('primary',!streams);
+ streamBtn.hidden=!streams;streamBtn.classList.add('primary');streamBtn.onclick=()=>begin(true);
+}
+const canStream=r=>/^(Usenet|Torrent)/.test(r.source||'');
+// One tap: a release that clearly matches starts at once, a doubtful one is shown for review first.
+async function streamNow(play,r){
+ const download=play.parentElement.querySelector('.transfer');
+ if(!['confirmed','plausible','title'].includes(r.match?.status))return reviewDownload(download,r);
+ if(play.disabled||transfers.get(r.id)?.active)return;
+ const book=current;
+ play.disabled=true;
+ window.primeAudio?.();
+ try{
+   const payload={id:r.id,lang:$('sourceLang').value,catalogId:book.id,...(window.libraryMatch?.(book)?{another:true}:{})};
+   const checked=await api('/download/review',payload);
+   if(checked.fields.some(x=>x.verdict==='mismatch'))return reviewDownload(download,r);
+   const result=await api('/download',{...payload,reviewId:checked.reviewId,stream:true,allowFallback:true});
+   playWhenReady.add(result.jobId);transfers.set(r.id,{active:true,id:result.jobId});
+   notify('Preparing stream · it starts by itself');
+   await refreshJobs()
+ }catch(e){
+   notify(e.message);
+   if(e.exists&&dialog.open&&current?.id===book.id&&$('compare').hidden)reviewDownload(download,r,true)
+ }finally{play.disabled=false}
+}
+// The server picks the release; when none is safe enough, the list below is for choosing.
+async function playTitle(button,book){
+ if(button.disabled)return;
+ const label=button.textContent;
+ button.disabled=true;button.textContent='Searching …';
+ window.primeAudio?.();
+ try{
+   const result=await api('/play',{catalogId:book.id,kind:book.kind==='manga'?'comic':book.kind,lang:$('sourceLang').value});
+   if(result.itemId){if(dialog.open)dialog.close();window.openLibrary?.(result.itemId)}
+   else if(result.jobId){playWhenReady.add(result.jobId);notify('Preparing · it starts by itself');await refreshJobs()}
+   else{notify(result.message);if(dialog.open&&current?.id===book.id)$('sourceSection').scrollIntoView({behavior:'smooth'})}
+ }catch(e){notify(e.message)}finally{button.disabled=false;button.textContent=label}
 }
 function bindDownload(btn,r){
  btn.type='button';
@@ -1583,8 +1642,12 @@ function releaseCard(r){
  if(!['confirmed','plausible','title'].includes(r.match.status)){const evidence=text('div',matchNote(r),'small evidence');evidence.dataset.status=r.match.status;info.append(evidence)}
  row.append(info);
  if(r.orbit){row.append(text('span','In BookOrbit','small'));return row}
- const btn=text('button','Download','btn primary transfer'),note=text('div','','small transferDetail'),actions=text('div','','sourceActions');
+ const streams=current.kind!=='manga'&&canStream(r),btn=text('button','Download',streams?'btn transfer':'btn primary transfer'),note=text('div','','small transferDetail'),actions=text('div','','sourceActions');
  note.setAttribute('role','status');info.append(note);btn.dataset.source=r.id;
+ if(streams){
+   const play=text('button','Stream','btn primary streamNow');play.append(glyph('play'));
+   play.type='button';play.onclick=()=>streamNow(play,r);actions.append(play)
+ }
  actions.append(btn);row.append(actions);paintDownload(btn);bindDownload(btn,r);return row
 }
 function renderSources(){
@@ -1594,9 +1657,14 @@ function renderSources(){
  else message(box,sourcePending?'Searching connected sources …':sourceRows.length?'Check filters or show uncertain matches.':'No matching releases. Check your sources or try another search.')
 }
 $('uncertain').onchange=renderSources;$('rescan').onclick=findSources;$('sourceLang').onchange=()=>{setSourceLanguage($('sourceLang').value);clearChapterMenu();findSources();if(current.kind==='manga')browseChapters()};$('originFilter').onchange=$('formatFilter').onchange=renderSources;$('qualityFilter').onchange=renderSources;
-const repairs=new Set();
+const playWhenReady=new Set(),repairs=new Set();
 function followStreams(jobs){
  for(const job of jobs){
+   if(playWhenReady.has(job.id)&&(!job.active||job.stream&&job.committed)){
+     playWhenReady.delete(job.id);
+     if(job.committed){if(dialog.open)dialog.close();window.openLibrary?.(job.title)}
+     else if(job.status==='Error')notify(job.detail)
+   }
    if(job.repair&&job.active)repairs.add(job.id);
    else if(repairs.delete(job.id)&&job.status==='Repaired')window.reloadTitle?.(job.title)
  }
@@ -1629,7 +1697,7 @@ function accountBadge(count=0){
  const hint=document.querySelector('#prefsDialog .profileCard small');
  if(hint)hint.textContent=count?count+' registrations pending':'Account settings';
 }
-function signedIn(j,offline=false){++authRevision;window.activeProfileKey=j.profileKey||j.username;accountBadge(j.pendingCount);for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=false;detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('badge').textContent=(j.username||'').slice(0,1);if(!offline)window.loadAvatar?.();$('overlay').classList.add('hidden');$('loginError').textContent='';$('leaveLogin').hidden=true;offlineTitles.start(window.activeProfileKey,offline,j.username);profilePrefs.start(window.activeProfileKey);window.startSavedBooks?.();
+function signedIn(j,offline=false){++authRevision;window.activeProfileKey=j.profileKey||j.username;window.isHost=!!j.host;window.syncAdminNav?.();accountBadge(j.pendingCount);for(const id of ['dashboard','discovery','searchDialog','mediaLibrary'])$(id).inert=false;detailRequests.clear();previews.clear();shelvesCache.clear();searchCache.clear();$('user').textContent=j.username||'';$('badge').textContent=(j.username||'').slice(0,1);if(!offline)window.loadAvatar?.();$('overlay').classList.add('hidden');$('loginError').textContent='';$('leaveLogin').hidden=true;offlineTitles.start(window.activeProfileKey,offline,j.username);profilePrefs.start(window.activeProfileKey);window.startSavedBooks?.();
  if(!offline)bookmarks.sync().catch(()=>{});window.mediaHome?.(offline);if(offline)return;
  refreshJobs();setTimeout(()=>{if($('overlay').classList.contains('hidden'))for(let category of searchKinds)cachedShelves(category).catch(()=>{})},1200)}
 let firstRun=false,registering=false;
@@ -1671,7 +1739,7 @@ $('loginForm').onsubmit=async e=>{
      $('loginError').classList.remove('error');
      $('loginError').textContent='If your registration can be accepted, the host will review it. Sign in after approval.';
    }else{
-     signedIn(await api(firstRun?'/setup':'/login',firstRun?{...credentials,code:$('setupCode').value}:credentials));
+     signedIn(await api(firstRun?'/setup':'/Users/AuthenticateByName?aio=1',firstRun?{...credentials,code:$('setupCode').value}:{Username:credentials.username,Pw:credentials.password}));
      localStorage.removeItem('aio.pendingSignOut');window.setupMode(false);
    }
    $('password').value='';
@@ -1710,7 +1778,7 @@ $('logout').onclick=async()=>{
 <script>
 document.getElementById('profileClose').onclick=()=>document.getElementById('profileDialog').close();
 document.getElementById('profileLogout').onclick=()=>{document.getElementById('profileDialog').close();document.getElementById('logout').click()};
-document.getElementById('profileForm').onsubmit=async e=>{e.preventDefault();try{await api('/login',{username:e.target.dataset.name,password:document.getElementById('profilePassword').value});location.reload()}catch(err){document.getElementById('profileError').textContent=err.message}};
+document.getElementById('profileForm').onsubmit=async e=>{e.preventDefault();try{await api('/Users/AuthenticateByName?aio=1',{Username:e.target.dataset.name,Pw:document.getElementById('profilePassword').value});location.reload()}catch(err){document.getElementById('profileError').textContent=err.message}};
 </script>
 <dialog id="drawer" aria-label="Connections"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small" id="connectionsHint">Your connections.</p>
@@ -1994,7 +2062,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 <script src="/static/saved.js"></script>
 <script src="/static/bookmarks.js"></script>
 <script src="/static/preferences.js"></script><script src="/static/library-features.js"></script><script src="/static/lists.js"></script><script src="/static/downloads.js"></script><script src="/static/reading-features.js"></script>
-<script src="/static/audio-editions.js"></script><script src="/static/media.js"></script><script src="/static/readertools.js"></script><script src="/static/settings.js"></script><script src="/static/extras.js"></script>
+<script src="/static/audio-editions.js"></script><script src="/static/media.js"></script><script src="/static/readertools.js"></script><script src="/static/settings.js"></script><script src="/static/extras.js"></script><script src="/static/admin.js"></script>
 <script>
 async function boot(){
  if(localStorage.getItem('aio.pendingSignOut')&&navigator.onLine){

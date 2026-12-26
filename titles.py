@@ -22,11 +22,11 @@ def _editions(title, author, lang):
                      headers={'User-Agent': 'AIOBooks/1.0 (personal catalog)'})
     r.raise_for_status()
     codes = set(languages.SUPPORTED.get(lang, ())[:2])
-    wanted = set(matching.words(title))
+    wanted = matching.words(title)
     found = []
     for work in r.json().get('docs') or []:
         # Only the work of exactly this title may rename it: "Dune Messiah" is another book.
-        if not wanted or set(matching.words(matching.core(work.get('title')))) != wanted:
+        if not wanted or matching.words(matching.core(work.get('title'))) != wanted:
             continue
         for edition in (work.get('editions') or {}).get('docs') or []:
             name = (edition.get('title') or '').strip()

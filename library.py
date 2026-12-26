@@ -5,11 +5,14 @@ import base64
 from collections import OrderedDict
 import zipfile
 import sys
+import covers
 import library_tools
 import profiles
 import series
 import folders
 import streaming
+import telemetry
+import torrentstream
 import translation
 import hashlib
 import html
@@ -52,10 +55,15 @@ def _mime(image):
     return 'image/png'
 
 
+def _source(path):
+    """What zipfile opens: the file, or the byte ranges of a streamed one."""
+    return path.open() if isinstance(path, streaming.Remote) else path
+
+
 def _zip_page(path, page_number):
     """Comic pages are already images: hand them out without rasterising again."""
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(_source(path)) as archive:
             names = sorted((n for n in archive.namelist()
                             if n.rsplit('.', 1)[-1].lower() in ('jpg', 'jpeg', 'png', 'webp')
                             and not n.startswith('__MACOSX/') and not Path(n).name.startswith('.')),
@@ -68,6 +76,8 @@ def _zip_page(path, page_number):
             if info.file_size > _MAX_RENDER:
                 return None
             image = archive.read(info)
+    except streaming.StreamError as error:
+        abort(502, description=str(error))
     except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError):
         return None
     if not image.startswith((b'\xff\xd8\xff', b'\x89PNG', b'RIFF')):
@@ -247,7 +257,7 @@ def _library_items(kind='', query=''):
             'added': added,
             'stream': (directory/streaming.MANIFEST).is_file(),
             'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series','publisher')},
-            'cover': url_for('aio_library_cover', item_id=item_id) if cover or title and author else '',
+            'cover': url_for('aio_library_cover', item_id=item_id) if cover or title and (author or any((directory/n).is_file() for n, _ in files)) else '',
             'files': [{'name': name, 'url': url_for('aio_library_media', item_id=item_id, file_index=i),
                        'ext': suffix}
                       for i, (name, suffix) in enumerate(files)],
@@ -285,15 +295,23 @@ def _authenticated(sessions):
     return user
 
 
-def _locate(item_id):
+def _directory_index():
+    """Request-local paths for bulk operations. Check visibility at lookup time."""
+    return {_item_id(path): path for path in (Path(entry.path) for entry in directories())}
+
+
+def _locate(item_id, index=None):
     if not re.fullmatch(r'[0-9a-f]{32}', item_id or ''):
         abort(404)
-    for entry in directories():
-        directory = Path(entry.path)
-        if _item_id(directory) == item_id and profiles.visible(directory):
-            files, cover = _find_files(directory)
-            if files:
-                return directory, sorted(files, key=lambda pair: natural_key(pair[0])), cover
+    if index is None:
+        paths = (Path(entry.path) for entry in directories())
+        directory = next((path for path in paths if _item_id(path) == item_id), None)
+    else:
+        directory = index.get(item_id)
+    if directory is not None and profiles.visible(directory):
+        files, cover = _find_files(directory)
+        if files:
+            return directory, sorted(files, key=lambda pair: natural_key(pair[0])), cover
     abort(404)
 
 
@@ -305,8 +323,13 @@ def _file(directory, files, file_index):
     if not path.exists() and not path.is_symlink():
         found = streaming.entry(directory, name)
         if found:
-            # Audio is read in ranges by the media route; readers need a real file.
-            return (path if suffix in _AUDIO else streaming.local_copy(*found)), suffix
+            # Audio is read in ranges by the media route, comic pages by their place in the archive.
+            # Other readers need a real file.
+            if suffix in _AUDIO:
+                return path, suffix
+            if suffix == 'cbz':
+                return streaming.Remote(directory, *found), suffix
+            return streaming.local_copy(*found), suffix
     try:
         if path.is_symlink() or not path.is_file():
             abort(404)
@@ -388,6 +411,8 @@ def _page_data(path, suffix, page_number, render=True, width=0, layout=None):
 
 
 def _read_page(path, suffix, page_number, render, width, layout):
+    if isinstance(path, streaming.Remote):
+        path = path.local()
     if suffix == 'txt':
         raw = path.read_text(encoding='utf-8', errors='replace')
         lines = raw.splitlines() or ['']
@@ -432,7 +457,7 @@ def _read_page(path, suffix, page_number, render, width, layout):
 
 def _comic_contents(path):
     """Chapters of a comic archive: ComicInfo bookmarks first, else folders and file names."""
-    with zipfile.ZipFile(path) as archive:
+    with zipfile.ZipFile(_source(path)) as archive:
         names = sorted((n for n in archive.namelist()
                         if n.rsplit('.', 1)[-1].lower() in ('jpg', 'jpeg', 'png', 'webp')
                         and not n.startswith('__MACOSX/') and not Path(n).name.startswith('.')),
@@ -590,21 +615,56 @@ def cover_file(path):
         abort(404)
     response = send_file(path, mimetype=mimetypes.guess_type(path.name)[0] or 'image/jpeg',
                          conditional=True, max_age=0)
-    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['Cache-Control'] = 'private, no-cache'
     return response
 
 
+def own_cover(directory, kind):
+    """The picture inside the title's own file and its short side. Streamed files are skipped: reading one would download it."""
+    def first_page(path):
+        try:
+            return _page_data(path, path.suffix.lower().lstrip('.'), 0, True, 900)[1]
+        except HTTPException:
+            return None
+
+    readers = ({suffix: covers.audio_image for suffix in _AUDIO} if kind == 'audio' else
+               dict(epub=covers.epub_image, **(dict(cbz=first_page, pdf=first_page) if kind in ('comic', 'manga') else {})))
+    files = sorted(_find_files(directory)[0], key=lambda pair: natural_key(pair[0]))
+    # The first file of each format is enough.
+    local = {suffix: directory / name for name, suffix in reversed(files)
+             if suffix in readers and not (directory / name).is_symlink() and (directory / name).is_file()}
+    for suffix, path in local.items():
+        try:
+            image = covers.embedded(path, readers[suffix])
+        except OSError:
+            continue
+        if image:
+            return image, min(covers.dimensions(image))
+    return None, 0
+
+
+def best_cover(directory, kind, search):
+    """The embedded cover; a small one gives way to a larger match of `search`. None while that still runs, empty without any."""
+    own, size = own_cover(directory, kind)
+    if size >= covers.GOOD:
+        return own
+    found = search()
+    if found and min(covers.dimensions(found[0][1])) > size:
+        return found[0][1]
+    return own or (None if found is None else b'')
+
+
 def automatic_cover(directory, metadata, kind):
-    from covers import ranked
     from flask import Response
     book = metadata.get('chapterSeries') or library_tools.cover_book(directory, metadata, kind)
-    images = ranked(book, timeout=4)
-    if images is None:
+    image = best_cover(directory, kind, lambda: covers.ranked(book, timeout=4))
+    if image is None:
         return Response(status=202, headers={'Retry-After':'2', 'Cache-Control':'private, no-store'})
-    if not images:
+    if not image:
         abort(404)
-    image = images[0][1]
-    return Response(image, mimetype=_mime(image), headers={'Cache-Control':'private, no-store'})
+    response = Response(image, mimetype=_mime(image), headers={'Cache-Control':'private, no-cache'})
+    response.add_etag()
+    return response.make_conditional(request)
 
 
 def chapter_image(item_id, file=0, page=0):
@@ -685,8 +745,9 @@ def install(app, sessions):
                 'cbr': 'application/vnd.comicbook-rar',
                 'opus': 'audio/ogg', 'oga': 'audio/ogg'}.get(suffix)
         mime = mime or mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
+        telemetry.playing(item_id, directory.name, 'stream' if virtual else 'library')
         if virtual:
-            return streaming.respond(*virtual, mime=mime)
+            return (torrentstream.respond if virtual[0].get('type') == 'torrent' else streaming.respond)(*virtual, mime=mime)
         response = send_file(path, mimetype=mime, conditional=True, etag=True)
         response.headers['Accept-Ranges'] = 'bytes'
         response.headers['Cache-Control'] = 'private, no-store'
@@ -699,6 +760,7 @@ def install(app, sessions):
         path, suffix = _file(directory, files, file_index)
         if suffix not in _READER:
             abort(415, description='This file is not a readable book.')
+        telemetry.playing(item_id, directory.name, 'reader', pages=page_number)
         inline=request.args.get('inline')=='1'
         width, layout = _view(request.args, suffix)
         count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1' or inline, width, layout)

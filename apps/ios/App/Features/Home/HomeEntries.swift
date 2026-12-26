@@ -184,7 +184,7 @@ struct OverviewView: View {
             } graphic: {
                 HStack(alignment: .bottom, spacing: 4) {
                     ForEach(report.days.indices, id: \.self) { index in
-                        Capsule().fill(.primary.opacity(0.35))
+                        Capsule().fill(report.days[index].totals.seconds > 0 ? accent : .primary.opacity(0.16))
                             .frame(width: 8, height: 5 + 25 * report.days[index].totals.seconds / most)
                     }
                 }

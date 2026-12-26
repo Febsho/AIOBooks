@@ -103,7 +103,7 @@ class ContractTests {
             val request = chain.request()
             val url = request.url
             val (code, json) = when (url.encodedPath) {
-                "/login" -> 200 to """{"username":"reader"}"""
+                "/Users/AuthenticateByName" -> 200 to """{"username":"reader"}"""
                 "/preferences" -> {
                     val body = kitJson.parseToJsonElement(Buffer().apply { request.body!!.writeTo(this) }.readUtf8()).jsonObject
                     assertEquals(5L, body.getValue("since").jsonPrimitive.long)
@@ -128,7 +128,7 @@ class ContractTests {
                 else -> error("Unexpected URL")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("OK")
-                .apply { if (url.encodedPath == "/login") header("Set-Cookie", "sid=demo; Max-Age=34560000") }
+                .apply { if (url.encodedPath == "/Users/AuthenticateByName") header("Set-Cookie", "sid=demo; Max-Age=34560000") }
                 .body(json.toResponseBody()).build()
         }.build()
         val store = MemorySessionStore()

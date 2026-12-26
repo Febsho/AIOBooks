@@ -1,5 +1,5 @@
 """Public catalog ratings. Each score is attributed to its own work or edition."""
-from functools import lru_cache
+from functools import lru_cache,wraps
 from threading import BoundedSemaphore,Lock
 from concurrent.futures import ThreadPoolExecutor
 import re,time
@@ -23,17 +23,27 @@ def ol_rating(key):
     if not re.fullmatch(r'/works/OL[0-9]+W',key):return None
     return _ol_cached(key,int(time.time()//21600))
 
-@lru_cache(maxsize=4000)
+def cached_lookup(size):
+    """Cache valid responses, including empty ones, but never a failed request."""
+    def decorate(load):
+        cached=lru_cache(maxsize=size)(load)
+        @wraps(load)
+        def lookup(*args,**kwargs):
+            try:return cached(*args,**kwargs)
+            except requests.RequestException:return None
+        lookup.cache_clear=cached.cache_clear
+        return lookup
+    return decorate
+
+@cached_lookup(4000)
 def _ol_cached(key,bucket):
     # Keep unauthenticated Open Library requests below its public rate limit.
     with _ol_lock:
         delay=0.4-(time.monotonic()-_last[0])
         if delay>0:time.sleep(delay)
         _last[0]=time.monotonic()
-    try:
-        s=request_json('https://openlibrary.org'+key+'/ratings.json').get('summary',{})
-        return ol_score(s.get('average'),s.get('count'),key)
-    except requests.RequestException:return None
+    s=request_json('https://openlibrary.org'+key+'/ratings.json').get('summary',{})
+    return ol_score(s.get('average'),s.get('count'),key)
 
 def ol_score(avg,count,key):
     try:avg,count=float(avg),int(count)
@@ -51,25 +61,23 @@ def audio_region(b):
 def audible(b):
     return _audible_cached(b['title'],b.get('author',''),str(b.get('year') or ''),audio_region(b),int(time.time()//21600))
 
-@lru_cache(maxsize=3000)
+@cached_lookup(3000)
 def _audible_cached(title,author,year,region,bucket,metadata=False):
     if not author:return {} if metadata else None
     target=matching.tokens(title)
-    parts=[matching.tokens(t) for t in re.split(r'[:–—]',title)]
-    targets=[target]+[p for p in parts if p and len(''.join(p))>=4]
-    names=[a for a in (matching.tokens(x) for x in re.split(r'[,;]',author)) if a]
+    simple=matching.work_title(title)
+    targets=[target,matching.tokens(simple)]
+    names=[a for a in map(matching.tokens,matching.author_names(author)) if a]
     choices=[]
-    for query in dict.fromkeys(t.strip() for t in [title,*re.split(r'[:–—]',title)] if len(t.strip())>=4):
-        try:
-            data=request_json('https://api.audible.'+region+'/1.0/catalog/products',
-                dict(title=query,author=author,num_results=8,response_groups='contributors,product_desc,rating,series,product_attrs'))
-        except requests.RequestException:continue
+    for query in dict.fromkeys([title,simple]):
+        data=request_json('https://api.audible.'+region+'/1.0/catalog/products',
+            dict(title=query,author=author,num_results=8,response_groups='contributors,product_desc,rating,series,product_attrs'))
         for p in data.get('products') or []:
             if not isinstance(p,dict):continue
             authors=[matching.tokens(a.get('name')) for a in p.get('authors') or [] if isinstance(a,dict)]
             if not any(n[-1] in a and (len(n)==1 or n[0] in a) for n in names for a in authors):continue
             pt=matching.tokens(p.get('title'))
-            if pt not in targets:continue
+            if pt not in targets and pt+matching.tokens(p.get('subtitle')) not in targets:continue
             if metadata:
                 if pt==target and year and str(p.get('release_date') or '')[:4]==year and any(n in authors for n in names) and re.fullmatch(r'[A-Z0-9]{10}',p.get('asin') or ''):
                     choices.append(p)
@@ -94,7 +102,7 @@ def _audible_cached(title,author,year,region,bucket,metadata=False):
 
 def audio_metadata(book):
     return _audible_cached(book['title'],book.get('author',''),str(book.get('year') or ''),
-                           audio_region(book),int(time.time()//21600),True)
+                           audio_region(book),int(time.time()//21600),True) or {}
 
 def lookup_many(books):
     def one(b):

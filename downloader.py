@@ -42,7 +42,7 @@ def _name(posted, index):
 def _fetch(entry, index, folder, pool, progress):
     """Write one posted file. Returns the number of missing articles."""
     ids = iter(entry['ids'])
-    pending, missing = set(), 0
+    pending, missing, written, expected = set(), 0, {}, 0
     handle = path = None
     try:
         while True:
@@ -51,7 +51,10 @@ def _fetch(entry, index, folder, pool, progress):
                 if len(pending) >= WORKERS * 2:
                     break
             if not pending:
-                return missing if handle else len(entry['ids'])
+                if not handle:
+                    return len(entry['ids'])
+                # An NZB can lack an article without listing it, so compare with the posted size too.
+                return missing or int(sum(written.values()) < expected)
             done, pending = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
                 try:
@@ -68,6 +71,7 @@ def _fetch(entry, index, folder, pool, progress):
                     raise DownloadError('Invalid article offsets')
                 handle.seek(offset)
                 handle.write(data)
+                written[offset], expected = len(data), max(expected, size)
             progress(len(done))
     finally:
         for future in pending:
@@ -133,7 +137,7 @@ def download(nzb, folder, extensions, update):
         fetched += count
         update(min(89, int(89 * fetched / total)), '%d of %d parts' % (min(fetched, total), total))
 
-    with tempfile.TemporaryDirectory(dir=server.download_dir(), prefix='.aio-') as work:
+    with tempfile.TemporaryDirectory(dir=server.download_dir(), prefix='.aio-work-') as work:
         raw, out = Path(work, 'raw'), Path(work, 'out')
         raw.mkdir()
         out.mkdir()

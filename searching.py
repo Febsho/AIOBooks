@@ -4,6 +4,8 @@ import time
 from concurrent.futures import wait
 
 import profiles
+import providers
+import telemetry
 
 # Separate from the pool for metadata, so slow indexers cannot hold anything else up.
 _pool = profiles.Pool(32)
@@ -20,7 +22,7 @@ def _submit(key, work):
         entry = _tasks.get(key)
         if entry:
             started, future = entry
-            if not future.done() or (now - started < KEEP and not future.exception()):
+            if not future.done() or (now - started < KEEP and not future.exception() and providers.references_live(future.result())):
                 return future
         for old in [k for k, (at, f) in _tasks.items() if f.done() and now - at >= KEEP]:
             del _tasks[old]
@@ -42,7 +44,7 @@ def collect(jobs, seconds):
     A slow request keeps running, so asking again shortly after gets its answer."""
     futures = {}
     for name, key, work in jobs:
-        futures.setdefault(_submit(key, work), name)
+        futures.setdefault(_submit(key, lambda work=work, name=name: telemetry.query(name, work)), name)
     done, _ = wait(futures, timeout=seconds)
     rows, failed, slow = [], [], []
     for future, name in futures.items():

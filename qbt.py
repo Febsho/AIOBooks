@@ -5,15 +5,22 @@ import threading
 import requests
 
 _add_lock=threading.Lock()
+_session_lock=threading.Lock()
+_cached_session=None
 
 def _session():
     base=os.getenv('QBITTORRENT_URL','http://aiobooks-qbt:8080').rstrip('/')
     user=os.getenv('QBITTORRENT_USER','admin');password=os.getenv('QBITTORRENT_PASSWORD','')
     if not password:raise RuntimeError('qBittorrent is not configured.')
-    s=requests.Session()
-    r=s.post(base+'/api/v2/auth/login',data={'username':user,'password':password},timeout=10)
-    if not r.ok or r.text.strip()!='Ok.':raise RuntimeError('qBittorrent sign-in failed.')
-    return s,base
+    global _cached_session
+    with _session_lock:
+        key=(base,user,password)
+        if _cached_session and _cached_session[0]==key:return _cached_session[1],base
+        s=requests.Session()
+        r=s.post(base+'/api/v2/auth/login',data={'username':user,'password':password},timeout=10)
+        if not r.ok or r.text.strip()!='Ok.':raise RuntimeError('qBittorrent sign-in failed.')
+        _cached_session=(key,s)
+        return s,base
 
 def request(action,**data):
     s,base=_session()
@@ -26,7 +33,16 @@ def request(action,**data):
     if action=='files':
         r=s.get(base+'/api/v2/torrents/files',params={'hash':data['hash']},timeout=15);r.raise_for_status()
         return r.json()
-    if action=='add-url':
+    if action=='pieces':
+        r=s.get(base+'/api/v2/torrents/pieceStates',params={'hash':data['hash']},timeout=5);r.raise_for_status()
+        return r.json()
+    if action=='export':
+        r=s.get(base+'/api/v2/torrents/export',params={'hash':data['hash']},timeout=15);r.raise_for_status()
+        return r.content
+    if action in ('sequential','firstlast'):
+        endpoint={'sequential':'toggleSequentialDownload','firstlast':'toggleFirstLastPiecePrio'}[action]
+        r=s.post(base+'/api/v2/torrents/'+endpoint,data={'hashes':data['hash']},timeout=15)
+    elif action=='add-url':
         r=s.post(base+'/api/v2/torrents/add',data={'urls':data['url'],'category':'aiobooks','savepath':'/seed'},timeout=20)
     elif action in ('pause','resume','delete'):
         endpoint={'pause':'stop','resume':'start','delete':'delete'}[action]
@@ -72,11 +88,11 @@ def info_hash(raw):
         pos=end
     raise ValueError('Torrent file has no info dictionary.')
 
-def add_file(raw,name='release.torrent'):
+def add_file(raw,name='release.torrent',stream=False):
     digest=info_hash(raw)
     s,base=_session()
     with _add_lock:
-        r=s.post(base+'/api/v2/torrents/add',data={'category':'aiobooks','savepath':'/seed'},
+        r=s.post(base+'/api/v2/torrents/add',data={'category':'aiobooks','savepath':'/seed',**({'sequentialDownload':'true','firstLastPiecePrio':'true'} if stream else {})},
                  files={'torrents':(name,raw,'application/x-bittorrent')},timeout=30)
     if not r.ok:raise RuntimeError('qBittorrent returned HTTP '+str(r.status_code))
     if r.text.strip()=='Fails.':

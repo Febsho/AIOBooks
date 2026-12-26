@@ -393,7 +393,7 @@ def install(app, sessions, verify_external):
                             if adopt:
                                 import sync
                                 sync.forget_signin(user)
-                            sessions.forget_user(user, request.sid)
+                            sessions.forget_user(user, '' if getattr(request, 'jellyfin_token', False) else request.sid)
                             if request.sid in sessions:
                                 sessions.remember(request.sid)
                         else:

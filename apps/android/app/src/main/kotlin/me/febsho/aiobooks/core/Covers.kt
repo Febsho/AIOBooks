@@ -167,7 +167,7 @@ class CoverCache internal constructor(
             key != null -> client.coverPreview(key).data
             url?.isHttps == true && runCatching { client.server.resource(path) }.isFailure -> {
                 if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-                val sharp = if (url.host.endsWith("mzstatic.com")) path.replace("400x400", "1200x1200") else path
+                val sharp = if (url.host.endsWith("mzstatic.com")) path.replace(Regex("""/\d+x\d+(?=[^/]*$)"""), "/1200x1200") else path
                 fetch(sharp) ?: return null
             }
             else -> client.serverCover(endpoint.path(path)).data

@@ -1,7 +1,8 @@
 """Turns release names into a short, readable list and puts the one to take first."""
 import re
+import matching
 
-_FORMAT = re.compile(r'\b(m4b|mp3|m4a|flac|opus|epub|pdf|mobi|azw3|cbz|cbr)\b', re.I)
+_FORMAT = re.compile(r'(?<![^\W_])(m4b|mp3|m4a|flac|opus|aac|ogg|wav|epub|pdf|mobi|azw3|cbz|cbr)(?![^\W_])', re.I)
 _QUALITY = re.compile(r'\b(320\s?kbps|256\s?kbps|192\s?kbps|128\s?kbps|64\s?kbps|lossless|hi.?res|retail|abridged|unabridged|1080p|4k)\b', re.I)
 
 
@@ -69,11 +70,9 @@ def parse(title):
 
 _LANGUAGES = {'de': 'German', 'en': 'English', 'fr': 'French', 'es': 'Spanish', 'it': 'Italian', 'nl': 'Dutch',
               'ja': 'Japanese', 'pl': 'Polish', 'pt': 'Portuguese'}
-# Posts that are never what a reader wants.
-_JUNK = re.compile(r'\b(sample|leseprobe|hoerprobe|h\u00f6rprobe|trailer|password(?:ed)?|passworded|keygen)\b', re.I)
 # Smallest and largest size that can be a whole book, per kind.
 _SIZES = dict(audio=(8_000_000, 8_000_000_000), ebook=(20_000, 600_000_000), comic=(1_000_000, 6_000_000_000))
-_FORMATS = dict(audio=('M4B', 'M4A', 'MP3', 'FLAC', 'OPUS'), ebook=('EPUB', 'AZW3', 'MOBI', 'PDF'), comic=('CBZ', 'CBR', 'PDF', 'EPUB'))
+_FORMATS = dict(audio=('M4B', 'M4A', 'MP3', 'FLAC', 'OPUS', 'AAC', 'OGG', 'WAV'), ebook=('EPUB', 'AZW3', 'MOBI', 'PDF'), comic=('CBZ', 'CBR', 'PDF'))
 _SURE = {'confirmed': 0, 'plausible': 0, 'library': 0, 'title': 1, 'chapter': 1, 'edition': 2, 'possible': 3}
 
 
@@ -91,13 +90,19 @@ def facts(row):
                 size=int(row.get('size') or 0))
 
 
+def compatible(title, kind):
+    formats = _FORMAT.findall(title)
+    return not formats or kind not in _FORMATS or any(fmt.upper() in _FORMATS[kind] for fmt in formats)
+
+
 def usable(row):
     """Whether a post can be the book at all."""
+    title = str(row.get('title', ''))
+    fmt = row.get('fmt') or (row.get('edition') or {}).get('Format') or ''
+    if matching.JUNK.search(title) or not compatible(title + ' ' + str(fmt), row.get('kind')):
+        return False
     if row.get('source', '').startswith(('LibriVox', 'Gutenberg')):
         return True
-    title = str(row.get('title', ''))
-    if _JUNK.search(title) and not (row.get('match') or {}).get('status') == 'confirmed':
-        return False
     low, high = _SIZES.get(row.get('kind'), (0, 1 << 62))
     size = int(row.get('size') or 0)
     return not size or low <= size <= high
@@ -105,13 +110,17 @@ def usable(row):
 
 def unique(rows):
     """The same post listed by two indexers is one choice."""
-    seen, out = [], []
+    seen, out = {}, []
     for row in rows:
         name = re.sub(r'[\W_]+', '', str(row.get('title', '')).casefold())
         size = int(row.get('size') or 0)
-        if any(name == other and abs(size - length) <= max(size, length) * .02 for other, length in seen):
+        # Within a factor of two, only a bounded number of distinct sizes survive.
+        key = row.get('kind'), name
+        bucket = size.bit_length()
+        if any(abs(size - length) <= max(size, length) * .02
+               for n in (bucket - 1, bucket, bucket + 1) for length in seen.get((key, n), ())):
             continue
-        seen.append((name, size))
+        seen.setdefault((key, bucket), []).append(size)
         out.append(row)
     return out
 
@@ -169,7 +178,7 @@ def describe(row, book, best):
 
 def present(rows, book=None):
     """Search results without junk and doubles, best first, each with a readable name."""
-    rows = sorted(unique([row for row in rows if usable(row)]), key=rank)
+    rows = unique(sorted((row for row in rows if usable(row)), key=rank))
     if book and book.get('kind') == 'manga':
         rows.sort(key=lambda row: float(row.get('chapterNumber') or 1e9))
     best = next((i for i, row in enumerate(rows)

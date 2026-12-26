@@ -208,6 +208,9 @@ suspend fun AIOBooksClient.reviewDownload(selection: ReleaseSelection): Download
 suspend fun AIOBooksClient.startDownload(selection: ReleaseSelection, reviewID: String, allowFallback: Boolean = false): DownloadJob =
     post("/download", selection.body + fields("reviewId" to reviewID, "allowFallback" to allowFallback))
 
+suspend fun AIOBooksClient.play(catalogId: String, kind: BookKind, language: String): PlayResponse =
+    post("/play", fields("catalogId" to catalogId, "kind" to kind, "lang" to language))
+
 suspend fun AIOBooksClient.jobs(): JobsResponse =
     post("/jobs")
 

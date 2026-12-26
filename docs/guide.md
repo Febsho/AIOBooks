@@ -18,13 +18,25 @@ Search results are cleaned up and sorted for you: the best match is marked **Rec
 
 The built-in downloader uses the Usenet servers under **Connections**. It fetches up to 10 articles at a time, repairs damaged releases with PAR2 and unpacks RAR, ZIP and 7z archives, including the password named in the NZB. It works in the download folder and moves finished titles to the library. To use SABnzbd instead, choose it under **Settings → Server**; its completed folder has to be `complete` inside the download folder.
 
+## Server sign-in and playback
+
+Enter the AIOBooks server address and your AIOBooks credentials. Web, Android and iOS use the Jellyfin sign-in endpoint with the AIOBooks session extension. No add-on is required. Update the server before updating the apps. An existing Jellyfin server cannot replace the AIOBooks backend.
+
+Native Jellyfin clients can use a subset of the API for library browsing, artwork, audio, book files and playback progress. Use MediaBrowser authorization headers. Clients that require URL tokens or the Jellyfin web interface are unsupported. Catalog search can return unowned audiobooks. Playing one requests a matching Usenet release and may return HTTP 503 with Retry-After while it is prepared. Browsing alone does not start a download.
+
+The host can open **Admin** in the web navigation to inspect accounts, reading activity by title, source queries and pulls, errors and server settings. Telemetry is stored in `/settings/telemetry.sqlite3` for up to 180 days or 200,000 events. The live view shows recent stream requests within 15 minutes. A paused player can still appear there.
+
+## Streaming from torrents
+
+For supported audiobooks, qBittorrent downloads the entire torrent sequentially and prioritizes the first and last pieces. Playback can begin while the rest arrives. Seeking ahead can stall until the requested pieces are verified. The server keeps the completed library copy and the seeding files. Allow space for both. Other torrent books finish downloading on the server before they open. Profiles need permission to use the host connections.
+
 ## Streaming from Usenet
 
-A Usenet release can be played without downloading it: review a release and choose **Stream**. It is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
+Press **Play** or **Read** on a title page: AIOBooks searches, takes the best clearly matching release and opens it without requiring an offline copy on your device. When no release is a clear match, pick one from the list and choose **Stream**. The title is added to My Library and opens by itself. Durations and chapters are read right after adding and kept with the title. Only the parts you listen to are fetched, held in memory and not written to the library. Opening a streamed e-book or comic keeps a temporary copy in the container's `/tmp` (up to 512 MiB in total).
 
 AIOBooks connects to your Usenet server itself, so no extra service is needed. SABnzbd hides stored passwords, so after updating, open **Connections**, edit each download server, enter its password again and save. The password is stored in `/settings/connections.json` (readable by the app user only). Streaming uses up to 10 connections per server, which count against your account limit together with SABnzbd.
 
-Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases need **Download**. If articles disappear later, AIOBooks switches to another saved release with identical content (tick *try up to two other matching Usenet releases* when streaming). Otherwise the downloader fetches the title with PAR2 repair in the background, and it becomes a normal library title. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
+Limits: plain files and RAR sets packed without compression can be streamed. Compressed, password protected, 7z and ZIP releases are downloaded and unpacked by the server instead; the job says **Downloading on the server**. Comic pages in CBZ files are read one at a time, without copying the whole comic. If articles disappear later, AIOBooks switches to another saved release with identical content (tick *try up to two other matching Usenet releases* when streaming). Otherwise the downloader fetches the title with PAR2 repair in the background, and it becomes a normal library title. The audio language check is skipped for streams. Streamed titles are not visible in Audiobookshelf or BookOrbit.
 
 ## How release search works
 
@@ -61,7 +73,7 @@ Open a manga and choose **Browse available chapters**. Filter the list by source
 
 The four catalogs warm concurrently. Daily snapshots use /settings/daily-v6-*.json. Existing v5 shelves remain available during the first refresh. Use the **All titles** button to filter and sort an entire category or a single shelf. The browser reuses category results and their rendered shelves for up to 30 minutes or until the UTC date changes.
 
-Open Library previews are cached in /settings/covers with a periodic 512 MiB cleanup. Only IDs returned in the signed-in catalog can be requested. If the medium preview fails, the server also checks Google Books by ISBN when available. If no server preview is found, the browser can fall back to the original cover host and finally a typographic card. Comic discovery prefers English metadata while retaining international releases.
+Open Library previews are cached in /settings/covers with a periodic 512 MiB cleanup. Only IDs returned in the signed-in catalog can be requested. The cover inside a local EPUB, audio file or comic is used first; a match from the internet only replaces one below 400 pixels. If the large preview fails, the server also checks Google Books by ISBN when available. If no server preview is found, the browser can fall back to the original cover host and finally a typographic card. Comic discovery prefers English metadata while retaining international releases.
 
 ## Discover
 
@@ -123,6 +135,6 @@ Choose **Register** on the sign-in screen and enter a username and password. The
 | AniList, Hardcover, Audiobookshelf, BookOrbit | Own |
 | Usenet servers, indexers, TorBox, manga and comic sources | Own. With **Uses my connections** the profile can also use the host’s configured Usenet, indexers and sources. TorBox uses the profile’s own token. Credentials stay on the server. |
 
-A profile with a Usenet server of its own downloads with the built-in downloader, because SABnzbd belongs to the host. Only the host installs, updates or signs in to source extensions, which run as code on the server.
+A profile with a Usenet server of its own downloads with the built-in downloader, because SABnzbd belongs to the host. Torrents run in the host’s qBittorrent, so they also need **Uses my connections**. Only the host installs, updates or signs in to source extensions, which run as code on the server.
 
 Titles that were on the server before, or copied into `/local` by hand, belong to the host. Audiobookshelf itself shows its whole library to whoever can open it there.

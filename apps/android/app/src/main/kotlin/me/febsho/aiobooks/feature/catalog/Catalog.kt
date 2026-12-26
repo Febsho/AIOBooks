@@ -373,6 +373,8 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     var reload by remember(start.id) { mutableIntStateOf(0) }
     var review by remember(start.id) { mutableStateOf<ReleaseRow?>(null) }
     var club by remember { mutableStateOf(false) }
+    var playBusy by remember(start.id) { mutableStateOf(false) }
+    var playStatus by remember(start.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     fun open(url: String) {
@@ -446,6 +448,44 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
                 Text(model.catalogTitle(book), style = Theme.bookHeading)
                 if (owned != null) GlassButton({ model.open(owned, source) }, prominent = true) {
                     Text(if (book.kind == BookKind.audio) "Listen" else "Read")
+                }
+                if (owned == null && !model.offline) {
+                    GlassButton({
+                        playBusy = true
+                        playStatus = "Finding a release …"
+                        scope.launch {
+                            try {
+                                val result = model.client.play(start.id, start.kind, model.theme.language)
+                                check(result.ok) { "Invalid server response" }
+                                var itemId = result.itemId
+                                if (result.pick) playStatus = result.message.ifBlank { "Choose a source below." }
+                                else {
+                                    if (itemId.isEmpty()) {
+                                        check(result.jobId.isNotEmpty()) { "Invalid server response" }
+                                        while (itemId.isEmpty()) {
+                                            model.catalog.refreshJobs(model)
+                                            val job = model.catalog.jobs.find { it.id == result.jobId }
+                                                ?: error("The play job is no longer available. Choose a source below.")
+                                            playStatus = listOf(job.status, job.detail, job.fallback).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                                            itemId = job.itemId
+                                            if (itemId.isEmpty() && !job.active) error(job.detail.ifBlank { "Could not prepare this title. Choose a source below." })
+                                            if (itemId.isEmpty()) delay(2000)
+                                        }
+                                    }
+                                    model.refreshLibrary()
+                                    val item = model.library.find { it.id == itemId }
+                                        ?: error("The title is ready but could not be opened. Find it in your library.")
+                                    playStatus = null
+                                    model.open(item, source)
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { model.expired(e); playStatus = errorMessage(e) }
+                            finally { playBusy = false }
+                        }
+                    }, prominent = true, enabled = !playBusy && catalogReady) {
+                        Text(if (playBusy) "Preparing …" else if (book.kind == BookKind.audio) "Listen" else "Read")
+                    }
+                    playStatus?.let { Secondary(it) }
                 }
                 if (book.author.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

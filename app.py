@@ -6,6 +6,8 @@ import series
 from urllib.parse import urlsplit
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releases,folders,titles
 import server
+import torrentstream
+import telemetry
 import profiles
 import requests,providers as p,os,hashlib,base64,time,secrets,re,shutil,tempfile,json,html,socket,zipfile,qbt
 from pathlib import Path
@@ -13,9 +15,10 @@ from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
 app.config['MAX_CONTENT_LENGTH']=65536
 import signins
+import jellyfin
 from functools import lru_cache
 sessions=signins.Sessions()
-import itertools,threading,unicodedata,contextvars
+import itertools,threading,contextvars
 gate=threading.RLock()
 history=Path('/settings/jobs.json')
 jobs=json.loads(history.read_text()) if history.exists() else {}
@@ -49,15 +52,43 @@ for _job in jobs.values():
     for _field in ('status','detail'):
         if _job.get(_field) in _legacy_jobs:_job[_field]=_legacy_jobs[_job[_field]]
 
+def after_restart(j):
+    """What a restart leaves of a job. An unfinished one cannot continue."""
+    if not j.get('active'):return j
+    if j.get('committed'):return dict(j,active=False,status='Saved',progress=100,detail='Available in My Library')
+    if j.get('cancel'):return dict(j,active=False,status='Canceled',progress=0,detail='Download stopped')
+    return dict(j,active=False,status='Error',progress=0,detail='Interrupted by a server restart')
+
 def persist():
     with gate:
         tmp=history.with_suffix('.tmp')
-        tmp.write_text(json.dumps({k:v for k,v in jobs.items() if not v.get('active')}))
+        tmp.write_text(json.dumps({k:after_restart(v) for k,v in jobs.items()}))
         tmp.replace(history)
 
+def persist_started():
+    """Note running work. It goes on even when it cannot be noted."""
+    try:persist()
+    except OSError as error:print('jobs',type(error).__name__,flush=True)
+
+def leftovers():
+    """Folders of work that a restart cut off. A .delete- folder may still hold a title, so it stays."""
+    found=[]
+    def look(root,pattern):
+        try:
+            if Path(root).is_symlink():return
+            with os.scandir(root) as scan:
+                found.extend(Path(e.path) for e in scan if re.fullmatch(pattern,e.name) and e.is_dir(follow_symlinks=False))
+        except OSError:pass
+    try:look(server.download_dir(),r'\.aio-(?:job|work)-[a-z0-9_]{8}')
+    except (OSError,ValueError):pass
+    profile_roots=[]
+    try:profile_roots=[x for x in library.ROOT.iterdir() if re.fullmatch(r'\.profile-[0-9a-f]{64}',x.name)]
+    except OSError:pass
+    for root in [library.ROOT,*profile_roots]:look(root,r'\.import-[0-9a-f]{16}|\.deleted-[0-9a-f]{24}')
+    return found
+
 def norm(t):
-    t=matching.APOSTROPHES.sub('',t).casefold().replace('ä','ae').replace('ö','oe').replace('ü','ue')
-    return ' '.join(re.findall('[a-z0-9]+',unicodedata.normalize('NFKD',t).encode('ascii','ignore').decode()))
+    return ' '.join(matching.words(t))
 def rank(data,books,q):
     term=norm(q)
     if not term:return data
@@ -85,7 +116,14 @@ def rank(data,books,q):
 
 pool=ThreadPoolExecutor(8)
 worker=profiles.Pool(1)
-torrent_worker=profiles.Pool(4)
+# Preparing a stream takes seconds and must not wait behind a long download.
+stream_worker=profiles.Pool(4)
+torrent_workers={}
+def torrent_worker(key):
+    """Torrents can wait for days, so every profile has its own places."""
+    with gate:
+        if key not in torrent_workers:torrent_workers[key]=profiles.Pool(4)
+        return torrent_workers[key]
 @app.get('/')
 def home():
     response=send_file('index.html',conditional=False)
@@ -145,12 +183,24 @@ def signed_session(sid):
 
 @app.before_request
 def check():
-    sid = request.cookies.get('sid', '')
+    token = jellyfin.header_token()
+    sid = token or request.cookies.get('sid', '')
     signed = signed_session(sid)
+    if token and (not signed or not signed[0].get('jellyfin')):
+        signed = None
+    request.jellyfin_token = bool(token and signed)
     request.sid = sid
     request.user, request.profile, request.username = signed or (None, profiles.NOBODY, None)
     request.profile_context = profiles.current.set(request.profile)
     if request.method in ('GET', 'HEAD'):
+        return
+    if request.endpoint and request.endpoint.startswith('jellyfin.'):
+        if request.cookies.get('sid') and not same_origin(): abort(403)
+        return
+    if request.jellyfin_token:
+        if request.cookies.get('sid') and not same_origin(): abort(403)
+        if not request.is_json: abort(403)
+        if not isinstance(request.json, dict): abort(400)
         return
     if request.path=='/seed/upload':
         if not signed:return jsonify(error='Please sign in',setup=not server.users()),401
@@ -202,12 +252,26 @@ def start_session(username, row=None, auth=None):
     sid = secrets.token_urlsafe(32)
     sessions[sid] = dict(username=username, account=user, generation=server.generation(row), external=bool(auth),
                          token='', until=time.time()+signins.LIFETIME, books=[], results={})
+    jelly_login = request.endpoint == 'jellyfin.authenticate'
+    if jelly_login:
+        sessions[sid]['jellyfin'] = True
     sessions.remember(sid)
+    telemetry.record('signin', profile=user, outcome='ok', source='jellyfin' if jelly_login else '')
     if auth:
         sync.signed_in(user, *auth)
     host = profiles.is_host(user)
     response = jsonify(username=username, profileKey=user, host=host,
                        pendingCount=len(server.pending()) if host else 0)
+    if jelly_login:
+        request.profile, request.username = user, username
+        context = profiles.current.set(user)
+        try:
+            response = jsonify(**response.get_json(), User=jellyfin.user(), AccessToken=sid,
+                               ServerId=jellyfin.SERVER_ID,
+                               SessionInfo=dict(Id=jellyfin.guid('session:'+sid), UserId=jellyfin.user_id(),
+                                                UserName=username, ServerId=jellyfin.SERVER_ID))
+        finally:
+            profiles.current.reset(context)
     kept = [sid]
     for other, _, key, _ in browser_sessions():
         if key == user:
@@ -228,7 +292,9 @@ def start_session(username, row=None, auth=None):
 def renew_cookie(response):
     if request.path == '/session' and response.status_code == 200 and request.sid:
         set_session_cookie(response, 'sid', request.sid)
-    if getattr(request, 'user', None) or request.path in ('/setup', '/login', '/register', '/session'):
+    # Routes that chose their own caching (covers, artwork) keep it.
+    sensitive = request.path in ('/Users/AuthenticateByName', '/setup', '/login', '/register', '/session')
+    if sensitive or (getattr(request, 'user', None) and 'Cache-Control' not in response.headers):
         response.headers['Cache-Control'] = 'private, no-store'
     return response
 
@@ -321,6 +387,9 @@ def register():
 @app.post('/login')
 def login():
     d = request.json
+    if request.endpoint == 'jellyfin.authenticate':
+        if not same_origin(): abort(403)
+        d = dict(username=d.get('Username'), password=d.get('Pw'))
     username, password = string_field(d, 'username'), string_field(d, 'password')
     if not username or not password or len(username) > 64 or len(password) > 200:
         abort(400, description='Enter your username and password.')
@@ -445,7 +514,7 @@ def ebookmeta(q,lang):
     return [dict(kind='ebook',title=x['title'],author=', '.join(x.get('author_name',[])[:3]),cover='https://covers.openlibrary.org/b/id/'+str(x['cover_i'])+'-M.jpg' if x.get('cover_i') else '',description=str(x.get('first_publish_year',''))) for x in r.json()['docs'] if 'title' in x]
 def metadata(q,lang):
     r=requests.get('https://itunes.apple.com/search',params=dict(term=q,media='audiobook',country='US' if lang=='en' else 'DE',limit=12),timeout=10)
-    return [dict(kind='audio',title=x['collectionName'],author=x['artistName'],cover=x.get('artworkUrl100','').replace('100x100','400x400'),description=html.unescape(re.sub('<[^>]+>',' ',x.get('description','')))[:3000]) for x in r.json()['results'] if x.get('collectionName')]
+    return [dict(kind='audio',title=x['collectionName'],author=x['artistName'],cover=x.get('artworkUrl100','').replace('100x100','800x800'),description=html.unescape(re.sub('<[^>]+>',' ',x.get('description','')))[:3000]) for x in r.json()['results'] if x.get('collectionName')]
 @app.get('/cover/<int:key>')
 def cover_preview(key):
     user=request.user
@@ -627,27 +696,33 @@ def manga_edition(book,release):
     return dict(book,title=book['title']+' · Volume '+str(int(volumes[0])))
 
 
-def requested_chapters():
-    try:return chapters.selection(request.json.get('chapters',''))
+def requested_chapters(data=None):
+    try:return chapters.selection((data if data is not None else request.json).get('chapters',''))
     except ValueError:abort(400,description='Invalid chapter selection')
 
 
 @app.post('/search')
 def search():
-    q=(string_field(request.json,'q') or '').strip()[:130];lang=request.json.get('lang')
-    catalog_id=string_field(request.json,'catalogId')
+    return run_search(request.json)
+
+def run_search(asked_for,private=False):
+    """Search all connected sources. A private search returns the ranked rows and leaves
+    the list on screen, and a search running for it, alone."""
+    q=(string_field(asked_for,'q') or '').strip()[:130];lang=asked_for.get('lang')
+    catalog_id=string_field(asked_for,'catalogId')
     if len(q)<2 and not catalog_id:return jsonify(error='Enter at least two characters'),400
     data=[];books=[];warnings=[]
-    kind=request.json.get('kind','')
+    kind=asked_for.get('kind','')
     if kind not in ('','audio','ebook','comic') or lang not in ('',None,*languages.SUPPORTED):abort(400)
     target=None
     if catalog_id:
         target=request.user.get('catalog',{}).get(catalog_id)
         if not target or source_kind(target)!=kind:return jsonify(error='Reopen the title'),400
-    selected=requested_chapters()
+    selected=requested_chapters(asked_for)
     if selected and (not target or target['kind']!='manga'):abort(400)
     marker=secrets.token_hex(8)
-    with gate:request.user['searching']=marker
+    if not private:
+        with gate:request.user['searching']=marker
     if target:
         target=catalog.detail(target)
         q=target['title']
@@ -703,11 +778,11 @@ def search():
                 add(src['name'],('own',request.profile,src['id'],src['url'],k,broad),lambda k=k,src=src:connections.direct(src,term,k,broad))
             # Private torrent trackers are profile-scoped through each user's Prowlarr connection.
             for src in own:
-                if src.get('type')=='prowlarr':
+                if torrents and src.get('type')=='prowlarr':
                     for torrent_term in torrent_terms(term):
                         add('Torrent · '+src['name'],('own-torrent',request.profile,src['id'],k,broad,torrent_term.casefold()),
                             lambda q=torrent_term,k=k,src=src:connections.direct(src,q,k,broad,'torrent'))
-            if (os.getenv('NEWZNAB_URL') and os.getenv('NEWZNAB_API_KEY')
+            if (torrents and os.getenv('NEWZNAB_URL') and os.getenv('NEWZNAB_API_KEY')
                     and not any(s['url']==os.environ['NEWZNAB_URL'].rstrip('/') for s in own)):
                 host_indexer=dict(type='prowlarr',name='Host Prowlarr',url=os.environ['NEWZNAB_URL'].rstrip('/'),key=os.environ['NEWZNAB_API_KEY'],shared=True)
                 for torrent_term in torrent_terms(term):
@@ -715,6 +790,8 @@ def search():
                         lambda q=torrent_term,k=k:connections.direct(host_indexer,q,k,broad,'torrent'))
         return jobs
     own=connections.read()['sources']
+    # Torrents run in the host's qBittorrent.
+    torrents=profiles.uses_host()
     own_torbox=connections.own().get('torbox')
     torbox=own_torbox or (profiles.is_host() and os.getenv('TORBOX_API_KEY'))
     try:prowlarr=p.prowlarr_ids()
@@ -736,6 +813,7 @@ def search():
         kept=[]
         for x in rows:
             if kind and x['kind']!=kind:continue
+            if not releases.usable(x):continue
             found=languages.identify(x,title_words)
             if lang and found and found!=lang:continue
             # Most posts name no language. Keep them; the import checks the files.
@@ -743,10 +821,11 @@ def search():
             x['assumed']=bool(lang) and not found
             kept.append(x)
         return kept
+    volumes=chapters.volume_lookup(target) if selected else None
     def judge():
         rows=prepare(data)
         if not target:return rank(rows,books,q)
-        found=chapters.matching_rows(rows,target,selected)
+        found=chapters.matching_rows(rows,target,selected,volumes)
         for x in found:
             if x['assumed'] and lang!='en':
                 x['match']['issues'].append('Language not stated')
@@ -757,6 +836,7 @@ def search():
         return found
     def good(rows):
         if not target:return len(rows)>=3
+        if selected:return set(selected).issubset(x.get('chapterNumber') for x in rows)
         return any(x['match']['status']!='possible' for x in rows)
     # One spelling at a time, so that indexers are only asked again when nothing convincing came back.
     ask(first[:1],bool(target),True,22)
@@ -765,7 +845,7 @@ def search():
         if good(found) or time.monotonic()>=deadline:break
         ask([term],bool(target),True,12)
         found=judge()
-    if not good(found):
+    if not selected and not good(found):
         # Broader spellings, and the parent categories some indexers file under.
         ask(second[:2] or first[:1],True,False,15)
         found=judge()
@@ -780,10 +860,11 @@ def search():
     except Exception:
         stored=[];warnings.append('BookOrbit is temporarily unavailable.')
     if target:
-        checked=chapters.matching_rows([dict(x,sourceAuthor=x.get('author','')) for x in stored if x['kind']==kind],target,selected)
+        checked=chapters.matching_rows([dict(x,sourceAuthor=x.get('author','')) for x in stored if x['kind']==kind],target,selected,volumes)
         stored=[dict(x,match=dict(status='library',issues=[],sourceYears=[])) for x in checked
                 if x['match']['status'] in ('confirmed','plausible') or x.get('chapterNumber')]
     results={x['id']:dict(x,requested=lang) for x in data}
+    if private:return list(results.values())
     with gate:
         if request.user.get('searching')!=marker:return jsonify(error='A new search has started'),409
         request.user.update(books=books,matchedCatalog=catalog_id if target else None,results=results)
@@ -793,15 +874,23 @@ def download_sources(x,alternatives,tmp,update):
     errors=[]
     for n,source in enumerate([x]+alternatives):
         update(None,'Source '+str(n+1)+' is downloading')
+        started=time.monotonic()
         try:
             p.download(source['id'],tmp,source['kind'],update,
                        torrent_url=source.get('_torrentUrl'),torrent_shared=source.get('_torrentShared',False),
                        torrent_hash=source.get('_torrentHash'))
             if not any(Path(tmp).iterdir()):
                 raise p.UsenetFailed('No supported book files found')
+            telemetry.record('fallback' if n else 'pull', title=source.get('title',''), source=source.get('source',''),
+                             outcome='ok', duration_ms=(time.monotonic()-started)*1000)
             return
-        except p.Cancelled:raise
+        except p.Cancelled:
+            telemetry.record('fallback' if n else 'pull', title=source.get('title',''), source=source.get('source',''),
+                             outcome='canceled', duration_ms=(time.monotonic()-started)*1000)
+            raise
         except p.UsenetFailed as e:
+            telemetry.record('fallback' if n else 'pull', title=source.get('title',''), source=source.get('source',''),
+                             outcome='error', duration_ms=(time.monotonic()-started)*1000, detail=type(e).__name__)
             errors.append(str(e))
             for f in Path(tmp).iterdir():
                 if f.is_dir():shutil.rmtree(f)
@@ -829,9 +918,14 @@ def import_metadata(book,language):
 
 def add_cover(book, folder):
     try:
-        found = covers.ranked(book.get('chapterSeries') or book, timeout=4)
-        if found:
-            image = found[0][1]
+        folder = Path(folder)
+        search = lambda: covers.ranked(book.get('chapterSeries') or book, timeout=4)
+        if book.get('chapterSeries'):
+            image = next((data for _, data in search() or []), None)
+        else:
+            image = library.best_cover(folder, book.get('kind'), search)
+        # A small one is not kept as a file, so that a better one can still replace it.
+        if image and min(covers.dimensions(image)) >= covers.GOOD:
             extension = {'image/jpeg':'.jpg', 'image/png':'.png', 'image/webp':'.webp'}[library._mime(image)]
             (folder/('cover'+extension)).write_bytes(image)
     except (OSError, ValueError, TypeError) as error:
@@ -843,12 +937,21 @@ def stream_sources(x,alternatives,update):
     errors=[];found=None;nzbs=[]
     for n,source in enumerate([x]+alternatives):
         update(None,'Source '+str(n+1)+' is opening')
+        started=time.monotonic()
         try:
             data=p.nzb(source['id'])
             if not found:found=streaming.prepare(data,p.extensions(source['kind']),update)
             nzbs.append(data)
-        except p.Cancelled:raise
-        except (p.UsenetFailed,streaming.StreamError) as e:errors.append(str(e))
+            telemetry.record('fallback' if n else 'pull', title=source.get('title',''), source=source.get('source',''),
+                             outcome='ok', duration_ms=(time.monotonic()-started)*1000)
+        except p.Cancelled:
+            telemetry.record('fallback' if n else 'pull', title=source.get('title',''), source=source.get('source',''),
+                             outcome='canceled', duration_ms=(time.monotonic()-started)*1000)
+            raise
+        except (p.UsenetFailed,streaming.StreamError) as e:
+            telemetry.record('fallback' if n else 'pull', title=source.get('title',''), source=source.get('source',''),
+                             outcome='error', duration_ms=(time.monotonic()-started)*1000, detail=type(e).__name__)
+            errors.append(str(e))
     if not found:raise RuntimeError(' · '.join(dict.fromkeys(errors))+' · '+str(len(errors))+' sources tried')
     return found,nzbs
 
@@ -860,16 +963,19 @@ def warm(directory):
         except Exception as e:print('probe',type(e).__name__,flush=True)
 
 def place(tmp,directory,virtual):
-    """Put downloaded files where the streamed ones were, keeping their names and order."""
+    """Put downloaded files where the streamed ones were, keeping their names and order.
+    Refuses before touching the title when a track would be lost."""
     new=sorted((f for f in Path(tmp).iterdir() if f.is_file()),key=lambda f:library.natural_key(f.name))
     old=sorted(virtual['files'],key=lambda f:library.natural_key(f['name']))
+    if len(new)<len(old):raise RuntimeError('The release has fewer files than this title')
     names={}
     for f in new:
         same=[r for r in old if r['size']==f.stat().st_size and Path(r['name']).suffix.lower()==f.suffix.lower()]
         if len(same)==1 and same[0]['name'] not in names.values():names[f]=same[0]['name']
     if len(new)==len(old):
-        for f,r in zip(new,old):
-            if f not in names:names[f]=Path(r['name']).stem+f.suffix.lower()
+        free=[r for r in old if r['name'] not in names.values()]
+        for f,r in zip([f for f in new if f not in names],free):names[f]=Path(r['name']).stem+f.suffix.lower()
+    if len({names.get(f,f.name).casefold() for f in new})<len(new):raise RuntimeError('The files of the release cannot be told apart')
     for f in new:
         partial=directory/('.aio-new-'+secrets.token_hex(8))
         shutil.copyfile(f,partial)
@@ -893,15 +999,16 @@ def repair_run(directory,j):
         errors=[]
         for n,path in enumerate(x for x in saved if x.is_file()):
             j.update(status='Repairing',detail='Downloading release '+str(n+1))
-            with tempfile.TemporaryDirectory(dir=server.download_dir()) as tmp:
-                try:p.usenet_data(path.read_bytes(),Path(tmp),suffixes,update)
+            with tempfile.TemporaryDirectory(dir=server.download_dir(),prefix='.aio-job-') as tmp:
+                try:
+                    p.usenet_data(path.read_bytes(),Path(tmp),suffixes,update)
+                    update(95,'Copying to library')
+                    with gate:
+                        check()
+                        place(tmp,directory,virtual)
                 except p.Cancelled:raise
                 except RuntimeError as e:
                     errors.append(str(e));continue
-                update(95,'Copying to library')
-                with gate:
-                    check()
-                    place(tmp,directory,virtual)
             j.update(status='Repaired',progress=100,detail='Now saved in My Library')
             return
         raise RuntimeError(' · '.join(dict.fromkeys(errors)) or 'No saved release to download')
@@ -914,6 +1021,7 @@ def repair_run(directory,j):
         with gate:
             j['active']=False
             persist()
+        telemetry.job(j)
 
 _repaired={}
 def repair(directory):
@@ -927,19 +1035,85 @@ def repair(directory):
         key=secrets.token_hex(16)
         j=jobs[key]=dict(id=key,user=profiles.key(),active=True,repair=True,title=title,kind='audio',progress=None,detail='Parts are missing on Usenet',status='Queued')
         worker.submit(repair_run,directory,j)
+        persist_started()
 streaming.on_broken=repair
+
+def run_torrent_stream(x,b,j):
+    """Publish audio metadata early, then replace the manifest when seeding is ready."""
+    dest=None
+    try:
+        def check():
+            if j.get('cancel'):raise p.Cancelled('Canceled')
+            if not profiles.uses_host():raise RuntimeError('This connection is no longer shared.')
+        def update(percent,detail):
+            check(); j.update(progress=percent,detail=detail)
+        update.check=check
+        check()
+        with telemetry.pull(x.get('source','Torrent'), j['title']):
+            digest=x.get('_torrentHash') or ''
+            info=qbt.request('info',hash=digest) if re.fullmatch('[a-f0-9]{40}',digest) else None
+            if info:
+                raw=qbt.request('export',hash=digest)
+                if qbt.info_hash(raw)!=digest:raise RuntimeError('Torrent metadata hash mismatch.')
+            else:
+                raw=p.torrent_payload(x['id'],x.get('_torrentUrl'),x.get('_torrentShared',False))
+                digest=qbt.add_file(raw,stream=True)
+            deadline=time.monotonic()+30
+            while True:
+                check(); info=qbt.request('info',hash=digest)
+                if info:
+                    rows=qbt.request('files',hash=digest)
+                    if rows:break
+                if time.monotonic()>=deadline:raise RuntimeError('qBittorrent metadata did not arrive.')
+                time.sleep(1)
+            torrentstream.enable(digest,info)
+            value=torrentstream.prepare(raw,digest,rows,p.extensions('audio'))
+        root=download_root(); root.mkdir(exist_ok=True)
+        if root.is_symlink():raise RuntimeError('Invalid library location.')
+        dest=root/j['title']; stage=root/('.import-'+secrets.token_hex(8))
+        try:
+            stage.mkdir()
+            (stage/streaming.MANIFEST).write_text(json.dumps(value,ensure_ascii=False))
+            meta=import_metadata(b,x.get('chapterLang') or x['requested'])
+            if meta:(stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
+            if b:add_cover(b,stage)
+            if j.get('user'):profiles.set_owners(stage,[j['user']])
+            with gate:
+                check()
+                if dest.exists():raise RuntimeError('Already exists')
+                stage.rename(dest)
+                j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest),status='Streaming',detail='Available in My Library')
+                persist_started()
+        finally:shutil.rmtree(stage,ignore_errors=True)
+        with tempfile.TemporaryDirectory(dir=server.download_dir(),prefix='.aio-job-') as tmp:
+            p.torrent_download(x['id'],Path(tmp),p.extensions('audio'),update,torrent_hash=digest)
+            check()
+            with gate:
+                if not dest.is_dir() or dest.stat().st_ino!=j['ino']:raise RuntimeError('Library item was removed.')
+                place(tmp,dest,value)
+        j.update(status='Saved',progress=100,detail='Available in My Library')
+    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Download stopped')
+    except Exception as e:
+        print('torrent stream',type(e).__name__,flush=True)
+        j.update(status='Error',progress=0,detail=str(e) if isinstance(e,RuntimeError) else 'Torrent streaming failed')
+    finally:
+        with gate:
+            j['active']=False
+            persist()
+        telemetry.job(j)
 
 def run(x,b,j,alternatives=()):
     try:
         def check():
             if j.get('cancel'):raise p.Cancelled('Canceled')
         check()
-        j.update(status='Downloading',detail='Connecting to source')
+        # A release that could not be streamed says so for as long as the server fetches it.
+        j.update(status='Downloading on the server' if j.get('fallback') else 'Downloading',detail='Connecting to source')
         def update(percent,detail):
             check()
             j.update(progress=percent,detail=detail)
         update.check=check
-        with tempfile.TemporaryDirectory(dir=server.download_dir()) as tmp:
+        with tempfile.TemporaryDirectory(dir=server.download_dir(),prefix='.aio-job-') as tmp:
             download_sources(x,alternatives,tmp,update)
             update(92,'Checking files')
             files=list(Path(tmp).iterdir())
@@ -973,6 +1147,7 @@ def run(x,b,j,alternatives=()):
                             (stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
                     stage.rename(dest)
                     j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
+                    persist_started()
             finally:shutil.rmtree(stage,ignore_errors=True)
         library_tools.enrich(dest,x.get('chapterLang') or x['requested'])
         connected=server.audiobookshelf() if profiles.is_host() else None
@@ -1001,37 +1176,131 @@ def run(x,b,j,alternatives=()):
         with gate:
             j['active']=False
             persist()
+        telemetry.job(j)
 
-def remove_folder(directory):
-    """Take a title out of this library. The files and the Audiobookshelf entry go with
-    its last owner. Returns an error text."""
-    if profiles.release(directory):return
-    connected=server.audiobookshelf() if profiles.is_host() else None
-    item=None
-    if connected:
-        absurl,h,library_id=connected
+def download_instead(x,b,j,alternatives,reason):
+    """A release that cannot be streamed is downloaded and unpacked by the server."""
+    if shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:
+        with gate:
+            j.update(active=False,status='Error',progress=0,detail='Cannot be streamed, and there is not enough free space to download it.')
+            persist()
+        telemetry.job(j)
+        return
+    j.update(stream=False,fallback=reason[:300],status='Downloading on the server',progress=None,detail='Cannot be streamed · Waiting for download')
+    worker.submit(run,x,b,j,alternatives)
+
+def stream_run(x,b,j,alternatives=()):
+    """Add a title to the library without downloading its files."""
+    fallback=None
+    try:
+        def check():
+            if j.get('cancel'):raise p.Cancelled('Canceled')
+        check()
+        j.update(status='Preparing stream',detail='Fetching NZB')
+        def update(percent,detail):
+            check()
+            j.update(progress=percent,detail=detail)
+        update.check=check
         try:
-            res=requests.get(absurl+'/api/libraries/'+library_id+'/items?limit=0',headers=h,timeout=12)
-            res.raise_for_status()
-            item=next((x for x in res.json()['results'] if x['path']==str(directory)),None)
-        except Exception:return 'Audiobookshelf is not reachable, so nothing was deleted.'
-    trash=directory.with_name('.delete-'+secrets.token_hex(12))
-    try:directory.rename(trash)
-    except OSError:return 'The server may not change this folder.'
+            found,nzbs=stream_sources(x,list(alternatives),update)
+            # Audio and comic archives are read in ranges. Other readers copy the whole book first.
+            if x['kind']!='audio' and any(f['size']>streaming.BOOK_LIMIT and Path(f['name']).suffix.lower()!='.cbz' for f in found['files']):
+                raise streaming.StreamError('Too large to open while streaming')
+        except p.Cancelled:raise
+        except Exception as e:
+            check()
+            if not isinstance(e,RuntimeError):print('stream',type(e).__name__,flush=True)
+            fallback=str(e) if isinstance(e,RuntimeError) else 'The release could not be read'
+            return
+        if b and len(found['files'])==1:
+            found['files'][0]['name']=j['title']+Path(found['files'][0]['name']).suffix.lower()
+        update(95,'Adding to library')
+        root=download_root()
+        root.mkdir(exist_ok=True)
+        if root.is_symlink():raise RuntimeError('Invalid library location.')
+        dest=root/j['title']
+        if dest.exists():raise RuntimeError('Already exists')
+        stage=root/('.import-'+secrets.token_hex(8))
+        try:
+            stage.mkdir()
+            (stage/streaming.MANIFEST).write_text(json.dumps(found))
+            for n,data in enumerate(nzbs[:streaming.BACKUPS]):(stage/(streaming.BACKUP%n)).write_bytes(data)
+            meta={}
+            if b or x['requested']:
+                meta=import_metadata(b,x.get('chapterLang') or x['requested'])
+                (stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
+            if b:add_cover(b,stage)
+            if j.get('user'):profiles.set_owners(stage,[j['user']])
+            with gate:
+                check()
+                if dest.exists():raise RuntimeError('Already exists')
+                if b and b.get('chapterSeries'):
+                    key=series.identity_for(b['chapterSeries'])
+                    if key:
+                        meta['chapterSeriesKey']=key
+                        (stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
+                stage.rename(dest)
+                j.update(committed=True,ino=dest.stat().st_ino,itemId=library._item_id(dest))
+                persist_started()
+        finally:shutil.rmtree(stage,ignore_errors=True)
+        j.update(status='Ready to stream',progress=100,detail='Open in My Library · Nothing was downloaded')
+        pool.submit(contextvars.copy_context().run,library_tools.enrich,dest,x.get('chapterLang') or x['requested'])
+        threading.Thread(target=contextvars.copy_context().run,args=(warm,dest),daemon=True).start()
+    except p.Cancelled:j.update(status='Canceled',progress=0,detail='Stopped')
+    except RuntimeError as e:j.update(status='Error',progress=0,detail=str(e))
+    except Exception as e:
+        print('stream',type(e).__name__,flush=True)
+        j.update(status='Error',progress=0,detail='Streaming setup failed during: '+j.get('detail','start'))
+    finally:
+        if fallback is None:
+            with gate:
+                j['active']=False
+                persist()
+            telemetry.job(j)
+        else:download_instead(x,b,j,alternatives,fallback)
+
+def abs_listing():
+    """(address, headers, ids by path) of Audiobookshelf, None without one, or an error text.
+    Ask before deleting and without holding the lock: a slow answer would stop everyone."""
+    connected=server.audiobookshelf() if profiles.is_host() else None
+    if not connected:return None
+    absurl,h,library_id=connected
+    try:
+        res=requests.get(absurl+'/api/libraries/'+library_id+'/items?limit=0',headers=h,timeout=12)
+        res.raise_for_status()
+        return absurl,h,{x['path']:x['id'] for x in reversed(res.json()['results'])}
+    except Exception:return 'Audiobookshelf is not reachable, so nothing was deleted.'
+
+def remove_folder(directory,listing,ino=None):
+    """Take a title out of this library. The files and the Audiobookshelf entry go with
+    its last owner. Call without the lock, with the answer of abs_listing. Returns an error text."""
+    with gate:
+        if any(j.get('active') and j.get('title')==directory.name and j.get('user','')==profiles.key() for j in jobs.values()):
+            return 'This title is still being imported.'
+        try:
+            if ino and directory.stat().st_ino!=ino:return 'Folder changed. Deletion refused.'
+            if profiles.release(directory):return
+            if isinstance(listing,str):return listing
+            item=listing and listing[2].get(str(directory))
+            # .delete- can still be undone. Only .deleted- is cleaned up after a restart.
+            trash=directory.with_name(('.delete-' if item else '.deleted-')+secrets.token_hex(12))
+            directory.rename(trash)
+        except OSError:return 'The server may not change this folder.'
     if item:
-        try:requests.delete(absurl+'/api/items/'+item['id'],headers=h,timeout=15).raise_for_status()
+        try:requests.delete(listing[0]+'/api/items/'+item,headers=listing[1],timeout=15).raise_for_status()
         except Exception:
-            trash.rename(directory)
+            try:
+                with gate:trash.rename(directory)
+            except OSError:return 'Audiobookshelf refused. The files are kept in '+trash.name+'.'
             return 'Audiobookshelf refused, so nothing was deleted.'
+        try:trash=trash.rename(trash.with_name('.deleted-'+secrets.token_hex(12)))
+        except OSError:pass
     shutil.rmtree(trash,ignore_errors=True)
 
 @app.post('/library/<item_id>/delete')
 def delete_title(item_id):
     directory=library._locate(item_id)[0]
-    with gate:
-        if any(j.get('active') and j.get('title')==directory.name and j.get('user','')==profiles.key() for j in jobs.values()):
-            return jsonify(error='This title is still being imported.'),409
-        problem=remove_folder(directory)
+    problem=remove_folder(directory,abs_listing())
     if problem:return jsonify(error=problem),409
     return jsonify(ok=True)
 
@@ -1050,12 +1319,17 @@ def job_action():
             if (dest.parent not in (library.ROOT, library.storage_root()) or dest.is_symlink()
                     or not dest.is_dir() or dest.stat().st_ino!=j['ino'] or not profiles.visible(dest)):
                 return jsonify(error='Folder changed. Deletion refused.'),409
-            problem=remove_folder(dest)
-            if problem:return jsonify(error=problem),409
         elif action!='dismiss':abort(400)
-        del jobs[k]
+        else:
+            del jobs[k]
+            persist()
+            return jsonify(ok=True)
+    problem=remove_folder(dest,abs_listing(),j['ino'])
+    if problem:return jsonify(error=problem),409
+    with gate:
+        jobs.pop(k,None)
         persist()
-        return jsonify(ok=True)
+    return jsonify(ok=True)
 
 HOST_ONLY_SOURCE='Only the host can manage extensions.'
 @app.post('/sources')
@@ -1260,12 +1534,102 @@ def free_version(title,take=False):
             server._store(path,used)
         return f'{title} (Version {number})'
 
-def owns(kind,b):
-    """Whether this profile has the title already, in whatever folder it lies."""
+def owned_item(kind,b):
+    """This profile's copy of the title, in whatever folder it lies."""
     def names(text):return ' '.join(matching.tokens(text or ''))
     wanted=names(b['title']),names(b.get('author'))
     kind='manga' if b.get('kind')=='manga' else kind
-    return any((names(i['title']),names(i['author']))==wanted for i in library._library_items(kind))
+    return next((i for i in library._library_items(kind) if (names(i['title']),names(i['author']))==wanted),None)
+
+def owns(kind,b):
+    return owned_item(kind,b) is not None
+
+def save_title(x,b):
+    """The library folder name for a release."""
+    title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
+    if x['kind']=='ebook':title+=' [E-Book]'
+    if x['kind']=='comic':title+=' [Manga]' if b and b['kind']=='manga' else ' [Comic]'
+    if title and len(title.encode())>223:title=title.encode()[:223].decode(errors='ignore')
+    return title
+
+def start_job(x,b,j,alternatives,stream):
+    """Usenet releases and torrent audiobooks can be streamed; the rest is fetched by the server first."""
+    if stream and x['source'].startswith('Usenet'):
+        j['stream']=True
+        stream_worker.submit(stream_run,x,b,j,alternatives)
+    elif stream and x.get('_torrentUrl') and x['kind']=='audio':
+        j.update(stream=True,torrent=True)
+        torrent_worker(j['user']).submit(run_torrent_stream,x,b,j)
+    else:(torrent_worker(j['user']) if x.get('_torrentUrl') else worker).submit(run,x,b,j,alternatives)
+
+def alternative_releases(x,rows,statuses=('confirmed','plausible','title')):
+    """Up to two other posts of the same book, to try when the first one fails."""
+    found=[];seen={tuple(matching.tokens(x['title']))}
+    years=set(x['match'].get('sourceYears',[]))
+    for candidate in rows:
+        m=candidate.get('match') or {}
+        key=tuple(matching.tokens(candidate['title']))
+        other=set(m.get('sourceYears',[]))
+        if (candidate['source'].startswith('Usenet') and candidate['kind']==x['kind']
+            and candidate.get('lang')==x.get('lang') and candidate.get('requested')==x.get('requested')
+            and m.get('status') in statuses and key not in seen
+            and (not years or not other or bool(years & other))):
+            found.append(candidate);seen.add(key)
+            if len(found)==2:break
+    return found
+
+@app.post('/play')
+def play():
+    """One tap: stream the best release of a catalog title, or name the copy in the library."""
+    return play_catalog(request.json)
+
+def play_catalog(data, usenet_only=False):
+    u=request.user
+    catalog_id=string_field(data,'catalogId')
+    kind=string_field(data,'kind')
+    lang=string_field(data,'lang') or ''
+    if lang not in ('',*languages.SUPPORTED):abort(400)
+    target=u.get('catalog',{}).get(catalog_id) if catalog_id else None
+    if not target or source_kind(target)!=kind:return jsonify(error='Reopen the title'),400
+    b=catalog.detail(target)
+    def running():
+        with gate:return next((v['id'] for v in jobs.values() if v.get('active') and v.get('user','')==profiles.key()
+                               and v.get('playing')==[catalog_id,lang]),None)
+    def choose(message):return jsonify(ok=True,pick=True,message=message)
+    # A manga is a whole series: which volume is wanted is the reader's choice.
+    if b['kind']=='manga':return choose('Choose a volume or chapter from the list.')
+    owned=owned_item(kind,b)
+    if owned:return jsonify(ok=True,itemId=owned['id'])
+    if running():return jsonify(ok=True,jobId=running())
+    rows=run_search(dict(catalogId=catalog_id,kind=kind,lang=lang),private=True)
+    if not isinstance(rows,list):return rows
+    def safe(x):
+        title=x.get('title') or ''
+        return ((x.get('match') or {}).get('status') in ('confirmed','plausible','title') and x['kind']==kind
+                and not matching.JUNK.search(title)
+                and (not matching.SET.search(title) or bool(matching.SET.search(b.get('title') or ''))))
+    # Prefer Usenet, keeping the ranked order within each group.
+    sure=sorted((x for x in rows if safe(x) and (not usenet_only or (x.get('source','').startswith('Usenet') and not x.get('_torrentUrl')))),key=lambda x:not x['source'].startswith('Usenet'))
+    if not sure:return choose('No release is a clear match. Choose one from the list.' if rows else 'No release found.')
+    x=sure[0]
+    title=save_title(x,b)
+    if not title:return jsonify(error='This release has no title.'),409
+    dest=download_root()/title
+    with gate:
+        if running():return jsonify(ok=True,jobId=running())
+        if dest.exists():
+            if profiles.visible(dest):return jsonify(ok=True,itemId=library._item_id(dest))
+            return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
+        busy=next((v for v in jobs.values() if v['title']==title and v.get('active') and v.get('user','')==profiles.key()),None)
+        if busy:return jsonify(ok=True,jobId=busy['id'])
+        if not x['source'].startswith('Usenet') and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:
+            return jsonify(error='There is not enough free space.'),409
+        key=secrets.token_hex(16)
+        j=dict(id=key,user=profiles.key(),active=True,title=title,kind=x['kind'],stream=False,playing=[catalog_id,lang],progress=None,detail='Waiting to start',status='Queued')
+        jobs[key]=j
+        start_job(x,b,j,alternative_releases(x,sure),True)
+        persist_started()
+    return jsonify(ok=True,jobId=key)
 
 
 @app.post('/download/review')
@@ -1302,10 +1666,7 @@ def download():
     elif b and (b not in books or b['kind']!=x['kind']):return jsonify(error='Please search again'),400
     stated=x['lang'] if 'lang' in x else languages.identify(x)
     if x['requested'] and (x['requested']!=stated or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Language selection changed. Search again.'),409
-    title=re.sub(r'[/\\\x00-\x1f]',' ',' - '.join(filter(None,[b['author'],b['title']])) if b else x['title']).strip(' .').encode()[:210].decode(errors='ignore')
-    if x['kind']=='ebook':title+=' [E-Book]'
-    if x['kind']=='comic':title+=' [Manga]' if b and b['kind']=='manga' else ' [Comic]'
-    if title and len(title.encode())>223:title=title.encode()[:223].decode(errors='ignore')
+    title=save_title(x,b)
     another=request.json.get('another') is True
     # The number of a further version is chosen at the end: another download may take it in between.
     binding=(x['id'],catalog_id,lang,title,another)
@@ -1324,12 +1685,15 @@ def download():
         ticket=u.get('reviews',{}).pop(review_id,None) if isinstance(review_id,str) else None
         if not ticket or ticket[0]<time.monotonic() or ticket[1]!=binding:
             return jsonify(error='Review this release again before downloading.'),409
+    # Torrent sources add their own way of streaming.
+    stream=request.json.get('stream') is True
+    streamed=stream and x['source'].startswith('Usenet')
     if not another and b and owns(x['kind'],b):
         return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
     dest=download_root()/title if title else None
     if not title:return jsonify(error='This release has no title.'),409
     if dest.exists():return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
-    if shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
+    if not streamed and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
     with gate:
         if another:title=free_version(title,True)
         if any(v['title']==title and v.get('active') and v.get('user','')==profiles.key() for v in jobs.values()):return jsonify(error='Already started. Try again when it is done.'),409
@@ -1338,19 +1702,9 @@ def download():
         jobs[key]=j
         alternatives=[]
         if request.json.get('allowFallback') is True and x['source'].startswith('Usenet') and x.get('match') and (not b or b['kind']!='manga'):
-            seen={tuple(matching.tokens(x['title']))}
-            years=set(x['match'].get('sourceYears',[]))
-            for candidate in results.values():
-                m=candidate.get('match') or {}
-                key=tuple(matching.tokens(candidate['title']))
-                other=set(m.get('sourceYears',[]))
-                if (candidate['source'].startswith('Usenet') and candidate['kind']==x['kind']
-                    and candidate.get('lang')==x.get('lang') and candidate.get('requested')==x.get('requested')
-                    and m.get('status') in ('confirmed','plausible','title') and key not in seen
-                    and (not years or not other or bool(years & other))):
-                    alternatives.append(candidate);seen.add(key)
-                    if len(alternatives)==2:break
-        (torrent_worker if x.get('_torrentUrl') else worker).submit(run,x,b,j,alternatives)
+            alternatives=alternative_releases(x,results.values())
+        start_job(x,b,j,alternatives,stream)
+        persist_started()
     return jsonify(ok=True,jobId=j['id'])
 @app.post('/jobs')
 def status():
@@ -1362,6 +1716,7 @@ def seed_api():
     d=request.json;action=d.get('action')
     try:
         if action=='add':
+            if not profiles.uses_host():return jsonify(error='The host does not share its connections with this profile.'),403
             ident=string_field(d,'id')
             result=request.user.get('results',{}).get(ident)
             if not result or not result.get('source','').startswith('Torrent ·'):
@@ -1413,6 +1768,7 @@ def forget_profile(name):
     config=profiles.connections_file(name)
     for extension in ('.versions','.chapter-covers'):
         config.with_suffix(extension).unlink(missing_ok=True)
+    avatar_file(name).unlink(missing_ok=True)
     shutil.rmtree(config.with_suffix('.library'),ignore_errors=True)
     sync.forget_signin(name)
     if picks_db.exists():
@@ -1428,13 +1784,17 @@ def forget_profile(name):
         with store_lock:
             data=server._load(path)
             if data.pop(name,None) is not None:server._store(path,data)
+    telemetry.forget(name)
 server.removal_hooks.append(forget_profile)
 server.install(app,sessions,external_password)
 connections.install(app)
 folders.install(app)
 import library
 library.install(app,sessions)
-series.install(app,remove_folder,gate)
+jellyfin.install(app, sessions, auth_limits, auth_work, rate_limited, gate,
+                 lambda book: owned_item('audio', book),
+                 lambda data: play_catalog(data, usenet_only=True))
+series.install(app,remove_folder,abs_listing)
 sync.install(app)
 import stats
 stats.install(app)
@@ -1448,5 +1808,10 @@ import together
 together.install(app)
 import preferences
 preferences.install(app)
+import admin
+admin.install(app, jobs)
+# Listed before any new work starts, so only old folders are removed.
+_leftovers=leftovers()
+if _leftovers:threading.Thread(target=lambda:[shutil.rmtree(x,ignore_errors=True) for x in _leftovers],daemon=True).start()
 if os.getenv('DAILY_CATALOG_REFRESH','').lower() in ('true','1'):
     threading.Thread(target=catalog.daily_refresh,daemon=True).start()

@@ -1,7 +1,13 @@
 """Small, bounded preview cache. Only server-selected Open Library IDs are accepted."""
+import hashlib
 import re
+import subprocess
+import tempfile
 import threading
 import time
+import zipfile
+import zlib
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import requests
@@ -13,6 +19,12 @@ _lock=threading.Lock()
 _tasks={}
 _store=threading.Lock()
 _last_clean=0
+_ffmpeg=threading.BoundedSemaphore(4)
+EMBEDDED_LIMIT=10<<20
+# An embedded picture with this short side needs no online search.
+GOOD=400
+# Google's grey "image not available" picture.
+PLACEHOLDERS={'0de4383ebad0adad5eeb8975cd796657','a64fa89d7ebc97075c1d363fc5fea71f'}
 
 
 def cover_id(book):
@@ -58,15 +70,15 @@ def backup_urls(book):
 
 def fetch(book,key):
     from itertools import chain
-    urls=[f'https://covers.openlibrary.org/b/id/{key}-{s}.jpg?default=false' for s in ('M','L')]
+    urls=[f'https://covers.openlibrary.org/b/id/{key}-{s}.jpg?default=false' for s in ('L','M')]
     edition=book.get('coverEdition') or ''
     if re.fullmatch(r'OL\d+M',edition):
-        urls.append(f'https://covers.openlibrary.org/b/olid/{edition}-M.jpg?default=false')
+        urls.append(f'https://covers.openlibrary.org/b/olid/{edition}-L.jpg?default=false')
     for url in chain(urls[:1],backup_urls(book),urls[1:]):
         try:data=read_image(url)
         except (requests.RequestException,ValueError,RuntimeError,OSError,urllib3.exceptions.HTTPError):continue
         if data:
-            try:store(key,data)
+            try:store(key+'-l',data)
             except OSError:pass
             return data
 
@@ -74,7 +86,8 @@ def fetch(book,key):
 def preview(book):
     key=cover_id(book)
     if not key:return None
-    try:return (ROOT/(key+'.jpg')).read_bytes()
+    # Files without -l come from before the large size was asked for first.
+    try:return (ROOT/(key+'-l.jpg')).read_bytes()
     except OSError:pass
     with _lock:
         item=_tasks.get(key)
@@ -99,7 +112,77 @@ def image(url):
     parts = urlsplit(url)
     if parts.scheme != 'https' or parts.port not in (443, None) or parts.username is not None:
         raise ValueError('Choose an HTTPS cover.')
-    return connections.fetch(url, 5 << 20, depth=1)
+    data = connections.fetch(url, 5 << 20, depth=1)
+    if hashlib.md5(data, usedforsecurity=False).hexdigest() in PLACEHOLDERS:
+        raise ValueError('This address only has a placeholder.')
+    return data
+
+
+def embedded(path, read):
+    """The picture `read` finds inside a local file, or None. The answer is kept until the file changes."""
+    stat = path.stat()
+    key = 'e-'+hashlib.sha256(repr((str(path), stat.st_mtime_ns, stat.st_size)).encode()).hexdigest()
+    try:
+        return (ROOT/(key+'.jpg')).read_bytes() or None
+    except OSError:
+        pass
+    try:
+        data = read(path)
+        if data:
+            dimensions(data)
+    except (ValueError, KeyError, AttributeError, TypeError, RuntimeError, EOFError, ET.ParseError, zipfile.BadZipFile, zlib.error):
+        data = None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    try:
+        store(key, data or b'')
+    except OSError:
+        pass
+    return data or None
+
+
+def epub_image(path):
+    """The cover an EPUB declares: the EPUB 3 cover-image property, else the EPUB 2 cover entry."""
+    from posixpath import dirname, join, normpath
+    from urllib.parse import unquote
+
+    with zipfile.ZipFile(path) as book:
+        def read(name, limit):
+            info = book.getinfo(name)
+            # Only these two methods unpack in bounded steps.
+            if info.file_size > limit or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError('This part of the book is too large.')
+            with book.open(info) as part:
+                return part.read(limit)
+
+        def xml(name):
+            data = read(name, 2 << 20)
+            if b'<!ENTITY' in data.replace(b'\0', b''):
+                raise ValueError('Entities are not read.')
+            return ET.fromstring(data)
+
+        package = xml('META-INF/container.xml').find('.//{*}rootfile').get('full-path')
+        root = xml(package)
+        items = root.findall('.//{*}manifest/{*}item')
+        cover = next((i for i in items if 'cover-image' in (i.get('properties') or '').split()), None)
+        if cover is None:
+            named = {m.get('content') for m in root.findall('.//{*}meta') if m.get('name') == 'cover'} - {None}
+            cover = next((i for i in items if i.get('id') in named or i.get('href') in named), None)
+        if cover is not None:
+            return read(normpath(join(dirname(package), unquote(cover.get('href')))), EMBEDDED_LIMIT)
+
+
+def audio_image(path):
+    """The picture attached to an audio file, copied out as it is."""
+    from languages import AUDIO_DEMUXERS
+
+    with _ffmpeg, tempfile.TemporaryFile() as out:
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-format_whitelist', AUDIO_DEMUXERS,
+                        '-i', str(path), '-map', '0:v:0', '-c', 'copy', '-frames:v', '1', '-f', 'image2pipe', 'pipe:1'],
+                       stdout=out, stderr=subprocess.DEVNULL, timeout=20)
+        if 0 < out.seek(0, 2) <= EMBEDDED_LIMIT:
+            out.seek(0)
+            return out.read()
 
 
 def dimensions(data):
@@ -163,12 +246,67 @@ def author_keys(value):
     return {plain(name) for name in names if isinstance(name, str) and plain(name)}
 
 
-def exact(book, title, authors):
+_EDITION = re.compile(r'[(\[]?\b(?:un)?(?:abridged|gek(?:ü|ue)rzte?)\b(?:\s+(?:edition|version|ausgabe|lesung))?[)\]]?', re.I)
+
+
+def clean_title(title):
+    from unicodedata import normalize
+    title = normalize('NFC', str(title or ''))
+    return _EDITION.sub(' ', title).strip(' :-–—,') or title
+
+
+def title_key(title):
+    """The words of a title without edition notes, and its volume number."""
+    from matching import words
+    parts = words(clean_title(title))
+    volume = {w[6:] for w in parts if re.fullmatch(r'volume\d+', w)}
+    name = [w for w in parts if not re.fullmatch(r'volume\d+', w)] or parts
+    if not volume and len(name) > 1 and name[-1].isdecimal():
+        volume = {str(int(name.pop()))}
+    return name, volume
+
+
+def people(names):
+    """Names in any order of their parts, long Japanese vowels written short."""
+    return {' '.join(sorted(re.sub(r'ou|oo|oh(?![aeiou])', 'o', name).replace('uu', 'u').split())) for name in names}
+
+
+def identity(book, title, authors):
+    """0 for another work, 1 for the same title and authors, slightly less when only their spelling differs."""
+    from matching import VOLUME
     from trackers import plain
-    expected = author_keys(book.get('authorNames') or book.get('author'))
-    return (bool(expected) and bool(plain(title))
-            and plain(title) in {plain(book['title']), *(plain(a) for a in book.get('aliases') or [])}
-            and expected.issubset(author_keys(authors)))
+    expected, found = author_keys(book.get('authorNames') or book.get('author')), author_keys(authors)
+    if not expected or not plain(title) or not people(expected) <= people(found):
+        return 0
+    name, volume = title_key(title)
+    # An alias rarely repeats the volume, but it still has to be that volume.
+    number = title_key(book['title'])[1] if VOLUME.search(book['title']) else set()
+    same = []
+    for known in [book['title'], *(book.get('aliases') or [])]:
+        words, own = title_key(known)
+        if words == name and volume == (own or number):
+            same.append(plain(known))
+    return (1 - .1*(plain(title) not in same) - .1*(not expected <= found)) if same else 0
+
+
+def exact(book, title, authors):
+    return identity(book, title, authors) > 0
+
+
+def language_code(value):
+    from languages import SUPPORTED
+    value = str(value or '').strip()
+    return next((code for code, names in SUPPORTED.items()
+                 if re.fullmatch(code+r'(?:[-_]\w+)*|'+'|'.join(names), value, re.I)), '')
+
+
+def score(book, same, language, width, height):
+    """How well a cover suits the book: the right work first, then its shape, language and size."""
+    from math import log
+    off = abs(log(width/height/(1 if book.get('kind') == 'audio' else .65)))
+    wanted, spoken = language_code(book.get('language')), language_code(language)
+    return (40*same + 30*max(0, 1-2.5*max(0, off-.08)) + 15*(.5 if not wanted or not spoken else wanted == spoken)
+            + 15*min(1, min(width, height)/800))
 
 
 def isbn_for(book):
@@ -178,18 +316,21 @@ def isbn_for(book):
 
 
 def openlibrary(book, isbn):
-    fields = 'title,subtitle,author_name,cover_i,isbn'
+    fields = 'title,subtitle,author_name,cover_i,isbn,language'
     query = dict(isbn=isbn) if isbn else dict(title=book['title'], author=book['author'])
     for row in json_get('https://openlibrary.org/search.json', **query, fields=fields, limit=8).get('docs', []):
         title = row.get('title')
         if title and row.get('subtitle'):
             title += ': ' + row['subtitle']
-        if not exact(book, title, row.get('author_name')):
+        same = identity(book, title, row.get('author_name'))
+        if not same:
             continue
+        spoken = row.get('language') or []
+        language = spoken[0] if len(spoken) == 1 else ''
         if isbn and isbn in row.get('isbn', []):
-            yield f'https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false'
+            yield f'https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false', same, language
         if type(row.get('cover_i')) is int and row['cover_i'] > 0:
-            yield f"https://covers.openlibrary.org/b/id/{row['cover_i']}-L.jpg?default=false"
+            yield f"https://covers.openlibrary.org/b/id/{row['cover_i']}-L.jpg?default=false", same, language
 
 
 def google_books(book, isbn):
@@ -198,7 +339,8 @@ def google_books(book, isbn):
         volume = row.get('volumeInfo', {})
         title = volume.get('title') or ''
         full = title + ': ' + volume['subtitle'] if volume.get('subtitle') else title
-        if not exact(book, full, volume.get('authors')):
+        same = identity(book, full, volume.get('authors'))
+        if not same:
             continue
         if isbn and isbn not in {i.get('identifier') for i in volume.get('industryIdentifiers', [])}:
             continue
@@ -206,18 +348,34 @@ def google_books(book, isbn):
         for label in ('extraLarge', 'large', 'medium', 'thumbnail'):
             url = images.get(label)
             if url:
-                yield url.replace('http://', 'https://', 1)
+                yield url.replace('http://', 'https://', 1), same, volume.get('language')
+
+
+STORES = {'de': 'DE', 'fr': 'FR', 'es': 'ES', 'it': 'IT', 'ja': 'JP'}
 
 
 def apple_books(book, isbn):
+    country = STORES.get(language_code(book.get('language')), 'US')
     media = 'audiobook' if book.get('kind') == 'audio' else 'ebook'
     for row in json_get('https://itunes.apple.com/search', term=book['title']+' '+book['author'],
-                        media=media, limit=10).get('results', []):
-        if exact(book, row.get('collectionName') or row.get('trackName'), [row.get('artistName')]):
+                        media=media, limit=10, country=country).get('results', []):
+        same = identity(book, row.get('collectionName') or row.get('trackName'), [row.get('artistName')])
+        if same:
             artwork = row.get('artworkUrl100')
             if artwork:
-                yield re.sub(r'/\d+x\d+([^/]*)$', r'/1200x1200\1', artwork)
-                yield artwork
+                yield re.sub(r'/\d+x\d+([^/]*)$', r'/1200x1200\1', artwork), same, ''
+                yield artwork, same, ''
+
+
+def audible(book, isbn):
+    import authors
+    import library_tools
+    region = authors.REGIONS.get(language_code(book.get('language')), ('com',))[0]
+    for row in library_tools.audible(book['title'], region, book['author'].split(',')[0]):
+        names = [a.get('name') for a in row.get('authors') or []]
+        same = max(identity(book, title, names) for title in (row['title'], f"{row['title']}: {row.get('subtitle') or ''}"))
+        if same and row.get('cover'):
+            yield row['cover'], same, row.get('language')
 
 
 def anilist(book, isbn):
@@ -235,11 +393,12 @@ def anilist(book, isbn):
         names = [*row['title'].values(), *(row.get('synonyms') or [])]
         authors = [edge['node']['name']['full'] for edge in row['staff']['edges']
                    if re.search('story|art|original creator', edge['role'], re.I) and 'assistant' not in edge['role'].lower()]
-        if any(exact(book, name, authors) for name in names):
+        same = max((identity(book, name, authors) for name in names), default=0)
+        if same:
             image = row.get('coverImage') or {}
             url = image.get('extraLarge') or image.get('large')
             if url:
-                yield url
+                yield url, same, ''
 
 
 def mangadex(book, isbn):
@@ -251,38 +410,40 @@ def mangadex(book, isbn):
         names = [name for entry in [meta['title'], *meta.get('altTitles', [])] for name in entry.values()]
         authors = [(r.get('attributes') or {}).get('name') for r in row['relationships']
                    if r['type'] in ('author', 'artist')]
-        if not any(exact(book, name, authors) for name in names):
+        same = max((identity(book, name, authors) for name in names), default=0)
+        if not same:
             continue
         for rel in row['relationships']:
             name = (rel.get('attributes') or {}).get('fileName')
             if rel['type'] == 'cover_art' and name and re.fullmatch(r'[\w.-]{1,120}', name) and not name.startswith('.'):
-                yield f"https://uploads.mangadex.org/covers/{UUID(row['id'])}/{name}"
+                yield f"https://uploads.mangadex.org/covers/{UUID(row['id'])}/{name}", same, rel['attributes'].get('locale')
 
 
 def search_book(book):
-    """Only matches with both title and author evidence enter the size comparison."""
+    """Only matches with both title and author evidence are compared."""
     from itertools import islice
     from urllib.parse import urlsplit
     import urllib3
 
     if not book.get('title') or not book.get('author'):
         return []
+    book = dict(book, title=clean_title(book['title']))
     isbn = isbn_for(book)
-    sources = [('AniList', anilist), ('MangaDex', mangadex)] if book.get('kind') == 'manga' else []
+    sources = {'manga': [('AniList', anilist), ('MangaDex', mangadex)], 'audio': [('Audible', audible)]}.get(book.get('kind'), [])
     sources += [('Open Library', openlibrary), ('Google Books', google_books), ('Apple Books', apple_books)]
-    found, seen = [], set()
+    found, seen, points = [], set(), {}
     for provider, lookup in sources:
         try:
-            urls = list(islice(lookup(book, isbn), 3))
-            if not urls and isbn and lookup in (openlibrary, google_books):
-                urls = list(islice(lookup(book, ''), 3))
+            hits = list(islice(lookup(book, isbn), 3))
+            if not hits and isbn and lookup in (openlibrary, google_books):
+                hits = list(islice(lookup(book, ''), 3))
         except (ValueError, KeyError, TypeError, AttributeError, RuntimeError, OSError, requests.RequestException, urllib3.exceptions.HTTPError):
             continue
-        for url in urls:
+        for url, same, language in hits:
             try:
                 host = urlsplit(url).hostname or ''
                 if host not in ('covers.openlibrary.org', 'books.google.com', 'books.googleusercontent.com',
-                                 's4.anilist.co', 's.anilist.co', 'uploads.mangadex.org') and not host.endswith('.mzstatic.com'):
+                                 's4.anilist.co', 's.anilist.co', 'uploads.mangadex.org', 'm.media-amazon.com') and not host.endswith('.mzstatic.com'):
                     continue
                 if url in seen:
                     continue
@@ -290,7 +451,8 @@ def search_book(book):
                 data = image(url)
                 width, height = dimensions(data)
                 found.append((dict(provider=provider,width=width,height=height,url=url),data))
-                found.sort(key=lambda row: row[0]['width'] * row[0]['height'], reverse=True)
+                points[url] = score(book, same, language, width, height)
+                found.sort(key=lambda row: points[row[0]['url']], reverse=True)
                 del found[3:]
             except (ValueError, RuntimeError, OSError, urllib3.exceptions.HTTPError):
                 continue
@@ -310,7 +472,7 @@ def ranked(book, timeout=30):
         return []
     aliases = [a for a in book.get('aliases',[]) or [] if isinstance(a,str)][:12]
     book = dict(book, aliases=aliases)
-    key = (book.get('kind'), book['title'], book['author'], isbn_for(book), tuple(aliases),
+    key = (book.get('kind'), book['title'], book['author'], isbn_for(book), language_code(book.get('language')), tuple(aliases),
            tuple(sorted(author_keys(book.get('authorNames')))))
     with _lock:
         item = _search_results.get(key)

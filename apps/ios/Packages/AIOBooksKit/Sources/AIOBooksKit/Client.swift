@@ -155,7 +155,7 @@ public actor AIOBooksClient {
     public func login(username: String, password: String, profileKey: String? = nil) async throws -> UserSession {
         authOperation += 1
         let operation = authOperation
-        let request = try makeRequest("/login", body: ["username": .string(username), "password": .string(password)], authenticated: false)
+        let request = try makeRequest("/Users/AuthenticateByName?aio=1", body: ["Username": .string(username), "Pw": .string(password)], authenticated: false)
         let result = try await execute(request, login: true)
         guard operation == authOperation else { throw ClientError.sessionChanged }
         let user = try decode(UserSession.self, result.data)

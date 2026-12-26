@@ -53,7 +53,7 @@ class ProfileTests {
         val key = "id:reader"
         val client = client(store) { request, data ->
             val reply = when (request.url.encodedPath) {
-                "/login" -> Triple(200, """{"username":"Reader","profileKey":"$key"}""", "original")
+                "/Users/AuthenticateByName" -> Triple(200, """{"username":"Reader","profileKey":"$key"}""", "original")
                 "/server" -> {
                     check(request.header("Cookie") == "sid=original")
                     when (data["action"]?.jsonPrimitive?.content) {
@@ -92,11 +92,12 @@ class ProfileTests {
     @Test fun registrationAndPendingLoginDoNotStoreAProfile() = runBlocking {
         val store = MemorySessionStore()
         val client = client(store) { request, data ->
-            check(data["username"]?.jsonPrimitive?.content == "Pending")
-            check(data["password"]?.jsonPrimitive?.content == "a password")
+            check(data[if (request.url.encodedPath == "/register") "username" else "Username"]?.jsonPrimitive?.content == "Pending")
+            check(data[if (request.url.encodedPath == "/register") "password" else "Pw"]?.jsonPrimitive?.content == "a password")
+            if (request.url.encodedPath != "/register") check(request.url.queryParameter("aio") == "1")
             when (request.url.encodedPath) {
                 "/register" -> Triple(202, """{"ok":true,"status":"pending"}""", null)
-                "/login" -> Triple(403, """{"error":"Awaiting approval","status":"pending"}""", null)
+                "/Users/AuthenticateByName" -> Triple(403, """{"error":"Awaiting approval","status":"pending"}""", null)
                 else -> error("Unexpected request")
             }
         }

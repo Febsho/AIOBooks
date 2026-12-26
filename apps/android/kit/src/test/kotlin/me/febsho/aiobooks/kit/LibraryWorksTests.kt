@@ -117,7 +117,7 @@ class LibraryWorksTests {
             val kind = body["kind"]?.jsonPrimitive?.content
             var status = 200
             val json = when (path) {
-                "/login" -> """{"username":"reader"}"""
+                "/Users/AuthenticateByName" -> """{"username":"reader"}"""
                 "/related" -> {
                     assertEquals("manga", kind)
                     assertEquals("Boruto", body["title"]?.jsonPrimitive?.content)
@@ -179,7 +179,7 @@ class LibraryWorksTests {
         val duplicate = assertFailsWith<ClientError.http> { client.reviewDownload(selection.copy(another = false)) }
         assertEquals(409, duplicate.status)
         assertTrue(duplicate.exists)
-        assertEquals(listOf("/login", "/related", "/author", "/library", "/download/review", "/download", "/download/review"), paths)
+        assertEquals(listOf("/Users/AuthenticateByName", "/related", "/author", "/library", "/download/review", "/download", "/download/review"), paths)
         assertFalse("another" in ReleaseSelection("ordinary").body)
     }
 }

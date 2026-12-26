@@ -5,7 +5,9 @@ library folder holding `.aio-stream.json`, which maps each file to byte ranges o
 the posted volumes. Plain media files and RAR sets packed without compression can
 be mapped that way. Compressed or encrypted archives cannot.
 """
+import contextvars
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -20,6 +22,7 @@ import zlib
 from collections import OrderedDict
 from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace
 
 from flask import Response, abort, request
 
@@ -823,23 +826,50 @@ def respond(value, record, mime=None):
     body = []
     if request.method != 'HEAD':
         source = chunks(value, record, start, stop)
+        # The body is sent after the request ended, but still belongs to its profile.
+        context = contextvars.copy_context()
         # Fetch the first piece now, so a dead release answers with an error, not a cut-off file.
         try:
-            first = next(source, b'')
+            first = context.run(next, source, b'')
         except StreamError as e:
             abort(502, description=str(e))
 
         def stream():
-            yield first
-            yield from source
+            piece = first
+            while piece:
+                yield piece
+                piece = context.run(next, source, b'')
 
         body = stream()
     mime = mime or mimetypes.guess_type(record['name'])[0] or 'application/octet-stream'
     return Response(body, status=status, headers=headers, mimetype=mime, direct_passthrough=True)
 
 
-# Readers need a real file. Books are small, so keep a temporary copy.
+# Most readers need a real file. Books are small, so keep a temporary copy.
+# One lock per book: a large one being copied must not hold back the others.
 _book_lock = threading.Lock()
+_copying = {}  # key -> [lock, users, size]
+
+
+def _make_room():
+    """Call with _book_lock held. Books being copied count in full and are never removed."""
+    CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    total = sum(slot[2] for slot in _copying.values())
+    kept = []
+    for folder in CACHE_DIR.iterdir():
+        if folder.name in _copying or not folder.is_dir():
+            continue
+        try:
+            size = sum(f.stat().st_size for f in folder.iterdir())
+            kept.append((folder.stat().st_mtime, folder.name, folder, size))
+        except OSError:
+            continue
+        total += size
+    for _, _, folder, size in sorted(kept):
+        if total <= BOOK_LIMIT:
+            break
+        shutil.rmtree(folder, ignore_errors=True)
+        total -= size
 
 
 def local_copy(value, record):
@@ -849,30 +879,90 @@ def local_copy(value, record):
     folder = CACHE_DIR / key
     path = folder / record['name']
     with _book_lock:
-        if not path.is_file() or path.stat().st_size != record['size']:
-            CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-            kept = sorted((p for p in CACHE_DIR.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
-            total = {p: sum(f.stat().st_size for f in p.iterdir()) for p in kept}
-            while kept and sum(total[p] for p in kept) + record['size'] > BOOK_LIMIT:
-                shutil.rmtree(kept.pop(0), ignore_errors=True)
-            folder.mkdir(exist_ok=True)
-            partial = folder / '.partial'
-            try:
-                with partial.open('wb') as out:
-                    for block in chunks(value, record, 0, record['size']):
-                        if out.tell() + len(block) > record['size']:
-                            raise StreamError('Stream exceeds expected file size')
-                        out.write(block)
-                    if out.tell() != record['size']:
-                        raise StreamError('Incomplete streamed book')
-                partial.rename(path)
-            except StreamError as e:
-                shutil.rmtree(folder, ignore_errors=True)
-                abort(502, description=str(e))
-            finally:
-                partial.unlink(missing_ok=True)
-        os.utime(folder)
+        slot = _copying.setdefault(key, [threading.Lock(), 0, record['size']])
+        slot[1] += 1
+    try:
+        with slot[0]:
+            if not path.is_file() or path.stat().st_size != record['size']:
+                with _book_lock:
+                    _make_room()
+                folder.mkdir(exist_ok=True)
+                partial = folder / '.partial'
+                try:
+                    with partial.open('wb') as out:
+                        for block in chunks(value, record, 0, record['size']):
+                            if out.tell() + len(block) > record['size']:
+                                raise StreamError('Stream exceeds expected file size')
+                            out.write(block)
+                        if out.tell() != record['size']:
+                            raise StreamError('Incomplete streamed book')
+                    partial.rename(path)
+                except StreamError as e:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    abort(502, description=str(e))
+                finally:
+                    partial.unlink(missing_ok=True)
+            os.utime(folder)
+    finally:
+        with _book_lock:
+            slot[1] -= 1
+            if not slot[1]:
+                _copying.pop(key, None)
     return path
+
+
+# Comic archives list their pages at the end, so single pages can be read by byte range.
+class RangeFile(io.RawIOBase):
+    def __init__(self, value, record):
+        self.value, self.record, self.position = value, record, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=0):
+        position = offset + (0, self.position, self.record['size'])[whence]
+        if position < 0:
+            raise OSError('Invalid position')
+        self.position = position
+        return position
+
+    def readinto(self, buffer):
+        stop = min(self.record['size'], self.position + len(buffer))
+        if stop <= self.position:
+            return 0
+        data = b''.join(chunks(self.value, self.record, self.position, stop))
+        buffer[:len(data)] = data
+        self.position += len(data)
+        return len(data)
+
+
+class Remote:
+    """A streamed file that is not on disk, for readers that only need parts of it.
+
+    Deliberately not path-like: opening it as a path would copy the whole file."""
+    def __init__(self, directory, value, record):
+        self.value, self.record = value, record
+        self.directory = Path(directory)
+        self.name = record['name']
+
+    def __str__(self):
+        return str(self.directory / self.name)
+
+    def stat(self):
+        return SimpleNamespace(st_size=self.record['size'],
+                               st_mtime_ns=(self.directory / MANIFEST).stat().st_mtime_ns)
+
+    def open(self):
+        return io.BufferedReader(RangeFile(self.value, self.record), 1 << 16)
+
+    def local(self):
+        return local_copy(self.value, self.record)
 
 
 # ---- ffprobe access ----

@@ -556,7 +556,7 @@ function draw(){
    data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
      group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
    account:[host.box],
-   about:[group('AIOBooks',text('p','Version 1.9.0','prefLabel'),Object.assign(link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'),{className:'prefRow groupRow'}))]
+   about:[group('AIOBooks',text('p','Version 1.10.0','prefLabel'),Object.assign(link('Release notes and updates','https://github.com/Febsho/AIOBooks/releases'),{className:'prefRow groupRow'}))]
  };
  const nav=text('nav','','prefNav'),pages=text('div','','prefPages'),pageHead=text('div','','prefHead'),title=text('h2');
  nav.setAttribute('aria-label','Settings topics');

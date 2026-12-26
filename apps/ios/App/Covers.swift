@@ -157,7 +157,8 @@ actor CoverCache {
     {
       // Apple's artwork host renders any size from the same address.
       let sharp = url.host?.hasSuffix("mzstatic.com") == true
-        ? URL(string: path.replacingOccurrences(of: "400x400", with: "1200x1200")) ?? url : url
+        ? URL(string: path.replacingOccurrences(
+          of: "/[0-9]+x[0-9]+(?=[^/]*$)", with: "/1200x1200", options: .regularExpression)) ?? url : url
       let (bytes, response) = try await external.data(from: sharp)
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
       data = bytes

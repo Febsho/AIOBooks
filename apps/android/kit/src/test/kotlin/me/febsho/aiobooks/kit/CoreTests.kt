@@ -143,7 +143,7 @@ class CoreTests {
         var count = 0
         val store = MemorySessionStore()
         val client = stubClient("preview.example", store) { request ->
-            if (request.url.encodedPath == "/login") {
+            if (request.url.encodedPath == "/Users/AuthenticateByName") {
                 assertEquals("application/json", request.header("Content-Type"))
                 response(request, body = """{"username":"tester"}""",
                     headers = mapOf("Set-Cookie" to "sid=opaque; Secure; HttpOnly; Max-Age=43200"))

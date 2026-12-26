@@ -25,7 +25,7 @@ struct DetailView: View {
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
           : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
         layout {
-          hero(details, wide: wide).frame(width: wide ? min(330, viewport.size.width * 0.39) : nil)
+          hero(details, wide: wide, proxy: proxy).frame(width: wide ? min(330, viewport.size.width * 0.39) : nil)
           VStack(alignment: .leading, spacing: 24) {
             if let owned = model.ownedBook(details), owned.kind == details.kind {
               VersionsSection(item: owned, actions: actions)
@@ -78,13 +78,13 @@ struct DetailView: View {
     }.rise(3)
   }
 
-  private func hero(_ details: Book, wide: Bool) -> some View {
+  private func hero(_ details: Book, wide: Bool, proxy: ScrollViewProxy) -> some View {
     let colors = palette.isEmpty ? [theme.accent(book.kind)] : palette.map(\.color)
     return VStack(alignment: .leading, spacing: 18) {
       if wide {
         cover(details).frame(maxWidth: 200).frame(maxWidth: .infinity)
         heading(details)
-        summary(details)
+        summary(details, proxy: proxy)
       } else {
         ViewThatFits(in: .horizontal) {
           HStack(alignment: .center, spacing: 28) {
@@ -96,7 +96,7 @@ struct DetailView: View {
             heading(details)
           }
         }
-        summary(details)
+        summary(details, proxy: proxy)
       }
     }
     .padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -108,9 +108,18 @@ struct DetailView: View {
     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.14)) }
   }
 
-  @ViewBuilder private func summary(_ details: Book) -> some View {
+  @ViewBuilder private func summary(_ details: Book, proxy: ScrollViewProxy) -> some View {
     // The same title in another format has its own button below.
     if let item = model.ownedBook(details), item.kind == details.kind { LibraryPrimaryActions(item: item) }
+    else {
+      Button(details.kind == .audio ? "Listen" : "Read", systemImage: details.kind == .audio ? "play.fill" : "book") {
+        Task {
+          if await model.catalog.play(book, language: theme.language, model: model) {
+            withAnimation(reduce ? nil : .smooth(duration: 0.35)) { proxy.scrollTo("catalog-source-heading", anchor: .top) }
+          }
+        }
+      }.buttonStyle(.glass).disabled(model.offline || model.catalog.playingCatalogIDs.contains(book.id))
+    }
     metadata(details).rise(2)
     Button("Book club", systemImage: "person.2") {
       club = ClubTitle(details.title, details.author, details.kind)

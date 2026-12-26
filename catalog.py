@@ -80,7 +80,7 @@ def ol_doc(d,kind):
 
 def audio_doc(d):
     return dict(id='apple:'+str(d.get('collectionId','')),kind='audio',title=d.get('collectionName',''),
-                author=d.get('artistName') or '',cover=(d.get('artworkUrl100') or '').replace('100x100','400x400'),
+                author=d.get('artistName') or '',cover=(d.get('artworkUrl100') or '').replace('100x100','800x800'),
                 year=(d.get('releaseDate') or '')[:4],description=html.unescape(re.sub('<[^>]+>',' ',d.get('description') or ''))[:6000],
                 subjects=[d['primaryGenreName']] if d.get('primaryGenreName') else [],
                 metadata={k:v for k,v in {
@@ -261,7 +261,8 @@ def search(q,kind,lang):
     except (requests.RequestException,RuntimeError,ValueError):
         rows=None
     if rows and kind!='comic':return rows
-    words=set(matching.tokens(q))
+    query=matching.words(q)
+    words=set(query)
     with _lock:
         groups=_daily.get(kind,(-1,[]))[1]
     hits={}
@@ -269,14 +270,14 @@ def search(q,kind,lang):
         path=_directory/f'apple-charts-{kind}.json'
         for books in storecharts.cached(path):
             for book in books:
-                if words and words.issubset(matching.tokens(book['title']+' '+book['author'])):
+                if words and words.issubset(matching.words(book['title']+' '+book['author'])):
                     hits[book['id']]=book
     for _,books in groups:
         for b in books:
             fields=[b['title'],b.get('author') or '',*(b.get('aliases') or [])]
-            if words and words.issubset(matching.tokens(' '.join(fields))):hits[b['id']]=b
+            if words and words.issubset(matching.words(' '.join(fields))):hits[b['id']]=b
     if kind=='comic' and (hits or rows):return comic_unique(copy.deepcopy(list(hits.values()))+(rows or []))[:100]
-    if hits:return copy.deepcopy(list(hits.values())[:100])
+    if hits:return copy.deepcopy(sorted(hits.values(),key=lambda b:matching.words(matching.work_title(b['title']))!=query)[:100])
     if rows is None:raise RuntimeError('Catalog unavailable')
     return []
 
@@ -296,18 +297,19 @@ def _search(q,kind,lang):
     # "A Game of Thrones" is what "game of thrones" asks for; among equal titles the much
     # published original stands before the companion books that borrow its name.
     def core(tokens):return tokens[1:] if len(tokens)>1 and tokens[0] in ('the','a','an','der','die','das') else tokens
-    words=core(matching.tokens(q))
+    words=core(matching.words(q))
+    def exact(title):return core(matching.words(matching.work_title(title)))==words
     def score(book):
-        title=core(matching.tokens(book['title']))
-        combined=set(title+matching.tokens(book['author']))
-        return (title==words,len(combined.intersection(words)),book.get('popularity',0),title[:len(words)]==words,
-                len(set(title).intersection(words)))
+        title=core(matching.words(book['title']))
+        combined=set(title+matching.words(book['author']))
+        return (title==words,exact(book['title']),len(combined.intersection(words)),title[:len(words)]==words,
+                len(set(title).intersection(words)),book.get('popularity',0))
     rows=sorted(rows,key=score,reverse=True)
     # A search for a famous title starts with that book, whatever the source calls it.
     for name,writer in _CLASSICS:
-        if core(matching.tokens(name))!=words:continue
+        if core(matching.words(name))!=words:continue
         surname=set(matching.words(matching.surname(writer)))
-        known=next((b for b in classics(kind) if set(words)<=set(matching.tokens(b['title']))
+        known=next((b for b in classics(kind) if exact(b['title'])
                     and surname&set(matching.words(b.get('author')))),None)
         if known:return [known]+[b for b in rows if b['id']!=known['id']]
     return rows

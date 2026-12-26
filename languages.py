@@ -33,19 +33,21 @@ SUPPORTED={
  'fi':('fin','finnish','finnisch','suomi'),
  'tr':('tur','turkish','türkisch','türkçe'),
 }
+_NAMES={lang:re.compile(r'(?<![^\W_])(?:'+'|'.join(names)+r')(?![^\W_])',re.I) for lang,names in SUPPORTED.items()}
+
 def identify(item,own=()):
     """The single language a release states. `own` holds words of the book's title, which state nothing."""
     title=item['title']
-    if item['source'].startswith('LibriVox'):title=item['source']
-    declared=item.get('declared','') or ''
+    if item['source'].startswith('LibriVox'):title,own=item['source'],()
+    declared=(item.get('declared') or '').strip()
     combined=title+' '+declared
     if re.search(r'\b(multi(?:lingual)?|bilingual|dual)\b',combined,re.I):return ''
     marks=set()
-    for lang,names in SUPPORTED.items():
-        pattern='|'.join(n for n in names if n not in own)
-        if pattern and re.search(r'(?<![^\W_])(?:'+pattern+r')(?![^\W_])',combined,re.I):marks.add(lang)
+    for lang,pattern in _NAMES.items():
+        if pattern.search(declared) or re.fullmatch(lang+r'(?:[-_][a-z0-9]+)*',declared,re.I):marks.add(lang)
+        if any(m[0].casefold() not in own for m in pattern.finditer(title)):marks.add(lang)
         # Two-letter codes are only accepted when explicitly separated as a release tag.
-        if declared.lower().strip()==lang or re.search(r'(?:^|[.\[(_-])'+lang+r'(?:$|[.\])_-])',title,re.I) or re.search(r'\b'+lang.upper()+r'\b',title):
+        if lang not in own and (re.search(r'(?:^|[.\[(_-])'+lang+r'(?:$|[.\])_-])',title,re.I) or re.search(r'\b'+lang.upper()+r'\b',title)):
             marks.add(lang)
     return marks.pop() if len(marks)==1 else ''
 

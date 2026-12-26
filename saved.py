@@ -218,14 +218,14 @@ def author_news(name):
     hits = []
     earliest = datetime.now(timezone.utc).date() - timedelta(days=180)
     key = normal(name)
-    successful = False
+    successful = 0
     for kind in KINDS:
         try:
             books = catalog.search(name, kind, 'global')
         except Exception as error:
             print('saved news', kind, type(error).__name__, flush=True)
             continue
-        successful = True
+        successful += 1
         for book in books:
             author = book.get('author') or ''
             if key != normal(author) and key not in map(normal, book.get('authorNames') or []):
@@ -247,7 +247,8 @@ def _lookup_news(name, key):
             with _news_lock:
                 if len(_news_cache) >= 1024:
                     _news_cache.pop(next(iter(_news_cache)))
-                _news_cache[key] = (time.monotonic() + 86400, books)
+                ttl = 86400 if successful == len(KINDS) else 60
+                _news_cache[key] = (time.monotonic() + ttl, books)
         return books
     finally:
         with _news_lock:

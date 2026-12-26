@@ -109,7 +109,7 @@ class AIOBooksClient(
 
     suspend fun login(username: String, password: String, expectedProfile: String? = null): UserSession {
         val (operation, request) = synchronized(this) {
-            ++authOperation to makeRequest("/login", fields("username" to username, "password" to password))
+            ++authOperation to makeRequest("/Users/AuthenticateByName?aio=1", fields("Username" to username, "Pw" to password))
         }
         val result = execute(request, login = true)
         return synchronized(this) {

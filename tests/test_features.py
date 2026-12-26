@@ -352,7 +352,7 @@ class CoversAndComics(unittest.TestCase):
         self.assertTrue(covers.exact(book,'The Trail',['Mira Writer']))
         self.assertFalse(covers.exact(book,'The Trail',['Mira Reader']))
         self.assertFalse(covers.exact(book,'The Trail II',['Mira Writer']))
-        with patch.object(covers,'openlibrary',return_value=[small]),patch.object(covers,'google_books',return_value=[large]), \
+        with patch.object(covers,'openlibrary',return_value=[(small,1,'')]),patch.object(covers,'google_books',return_value=[(large,1,'')]), \
                 patch.object(covers,'apple_books',return_value=[]),patch.object(covers,'image',side_effect=images.__getitem__):
             self.assertEqual([row['width'] for row,data in covers.search_book(book)],[512,192])
 
@@ -383,6 +383,7 @@ class CoversAndComics(unittest.TestCase):
             self.assertEqual(client.get('/cover/42').status_code,202)
             response=client.get('/cover/42')
             self.assertEqual(response.data,b'jpeg')
+            self.assertIn('max-age=604800',response.headers['Cache-Control'])
             self.assertIn('private',response.headers['Cache-Control'])
 
 

@@ -98,7 +98,7 @@ body:has(#overlay:not(.hidden)) #appChrome{visibility:hidden}
 .continueCover.front{cursor:pointer}
 .continueCover .libArt{box-shadow:0 12px 28px #0009;border-radius:8px}
 .continueDots{display:flex;justify-content:center;align-items:center;gap:2px}
-.continueDots button{border:0;background:none;display:grid;place-items:center;width:18px;height:24px;padding:0}
+.continueDots button{border:0;background:none;display:grid;place-items:center;width:24px;height:24px;padding:0}
 .continueDots button::after{content:'';height:6px;width:6px;border-radius:8px;background:#ffffff55}
 .continueDots button[aria-current=true]{width:24px}
 .continueDots button[aria-current=true]::after{width:18px;background:var(--fg)}
@@ -268,8 +268,15 @@ button.yearGoal{width:100%;margin:12px 0 20px;min-height:76px;border:1px solid #
 .goalStep output{min-width:8ch;text-align:center}
 .emptyState,.skeleton{margin:12px 0;border-radius:20px;background:#ffffff09;border:1px solid #ffffff12}
 .emptyState{display:grid;justify-items:center;gap:8px;text-align:center;padding:24px 16px;color:var(--muted)}
-.skeleton{display:flex;gap:12px;overflow:hidden;padding:12px}
-.skeleton span{flex:0 0 clamp(85px,20vw,138px);aspect-ratio:3/4;border-radius:12px;background:#ffffff12}
+.skeleton{display:flex;gap:16px;overflow:hidden;padding:12px}
+.skeleton.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--grid-cover,140px)),1fr));gap:26px 18px}
+.skeletonTile{display:grid;gap:6px;min-width:0;flex:0 0 clamp(126px,15vw,214px)}
+.skeleton.grid .skeletonTile{flex:none}
+.skeletonTile>span{display:block;aspect-ratio:2/3;border-radius:12px;background:#ffffff12}
+.skeletonTile>b,.skeletonTile>i{display:block;height:10px;border-radius:6px;background:#ffffff12}
+.skeletonTile>i{width:62%;height:8px}
+#libGrid>.skeleton{display:grid;grid-template-columns:inherit;gap:inherit;margin:0;padding:0;border:0;background:none}
+#libGrid:not([data-view=list]):not([data-view=shelves])>.libItem:not(.seriesStack){content-visibility:auto;contain-intrinsic-size:auto 280px;padding:8px 6px 4px;margin:-8px -6px -4px}
 #detailPanel .filters .field{flex:1 1 140px}
 #detailPanel .field select{height:auto;min-height:44px;padding-left:9px}
 #detailPanel .detailhero>div:last-child{min-width:0;overflow-wrap:anywhere}

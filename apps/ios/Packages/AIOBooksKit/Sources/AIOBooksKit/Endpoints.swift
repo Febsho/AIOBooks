@@ -79,6 +79,10 @@ public extension AIOBooksClient {
         try await post("/catalog", fields(["kind": kind?.rawValue, "q": query]))
     }
 
+    func play(catalogID: String, kind: BookKind, language: String) async throws -> CatalogPlayResponse {
+        try await post("/play", fields(["catalogId": catalogID, "kind": kind == .manga ? BookKind.comic.rawValue : kind.rawValue, "lang": language]))
+    }
+
     func detail(id: String) async throws -> BookDetail {
         try await post("/detail", fields(["id": id]))
     }

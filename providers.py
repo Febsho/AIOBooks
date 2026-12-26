@@ -2,6 +2,7 @@
 import connections as conn
 import server
 import profiles
+import releases
 import os
 import shutil
 from pathlib import Path
@@ -40,6 +41,13 @@ def _result(title, size, source, ref,kind='audio'):
             del _refs[next(iter(_refs))]
         _refs[token] = time.monotonic() + 3600, ref
     return dict(kind=kind,title=title, size=int(size or 0), source=source, id=token)
+
+
+def references_live(rows):
+    """A busy server can evict download references before the search cache expires."""
+    with _lock:
+        now = time.monotonic()
+        return all(_refs.get(row['id'], (0,))[0] > now for row in rows if 'id' in row)
 
 
 def _cloud(q):
@@ -120,6 +128,8 @@ CATEGORIES={False:{'audio':[3030],'ebook':[7020],'comic':[7030]},
             True:{'audio':[3030,3000],'ebook':[7020,7000],'comic':[7030,7000]}}
 def usable(title,kind):
     """Parent categories mix media: drop what is clearly something else."""
+    if not releases.compatible(title,kind):return False
+    title=title.replace('_',' ')
     if kind=='ebook':return not re.search(r'\b(comics?|graphic[ ._-]*novels?|cbz|cbr|manga)\b',title,re.I)
     if kind=='comic':return not re.search(r'\b(epub|mobi|azw3|audiobook|h(?:ö|oe)rbuch|mp3|m4b)\b',title,re.I)
     return not re.search(r'\b(1080p|2160p|720p|x264|x265|bluray|epub|cbz|cbr)\b',title,re.I)
@@ -272,6 +282,8 @@ def _stage(kind, ident, folder, ext, update):
 
 def torrent_download(id,folder,ext,update,torrent_url=None,torrent_shared=False,torrent_hash=None):
     import qbt
+    # qBittorrent belongs to the host, like its Prowlarr.
+    if not profiles.uses_host():raise RuntimeError('This connection is no longer shared.')
     digest=torrent_hash if re.fullmatch('[a-f0-9]{40}',torrent_hash or '') else ''
     existing=qbt.request('info',hash=digest) if digest else None
     if not existing:
@@ -319,6 +331,7 @@ def torrent_download(id,folder,ext,update,torrent_url=None,torrent_shared=False,
     update(91,'Book files copied · seeding continues in qBittorrent')
 
 def torrent_payload(id,url=None,shared=False):
+    if not profiles.uses_host():raise RuntimeError('This connection is no longer shared.')
     if url:
         raw=conn.fetch(url,32<<20,shared=shared)
         if not raw.startswith(b'd'):raise RuntimeError('Prowlarr did not return a torrent file.')

@@ -79,6 +79,8 @@ enum CatalogLoad<Value> {
   @ObservationIgnored private var lastImportCheck = Date.distantPast
 
   private(set) var ratings: [String: Rating?] = [:]
+  private var playWhenReady: Set<String> = []
+  private(set) var playingCatalogIDs: Set<String> = []
   private(set) var jobs: [Job] = []
   private(set) var jobsLoaded = false
   private(set) var jobError: String?
@@ -180,6 +182,29 @@ enum CatalogLoad<Value> {
     }
   }
 
+  func play(_ book: Book, language: String, model: AppModel) async -> Bool {
+    guard playingCatalogIDs.insert(book.id).inserted else { return false }
+    defer { playingCatalogIDs.remove(book.id) }
+    do {
+      let result = try await model.client.play(catalogID: book.id, kind: book.kind, language: language)
+      if let id = result.itemId, !id.isEmpty {
+        await model.refreshLibrary()
+        if let item = model.libraryByID[id] { model.open(item) }
+        else { model.toast = model.libraryError ?? "Title not found in My Library." }
+      } else if let id = result.jobId, !id.isEmpty {
+        playWhenReady.insert(id)
+        model.toast = "Preparing · it starts by itself"
+        await refreshJobs(model)
+      } else {
+        model.toast = result.message ?? "Choose a release from the list."
+        return true
+      }
+    } catch {
+      if !model.expired(error) { model.toast = errorMessage(error) }
+    }
+    return false
+  }
+
   func refreshJobs(_ model: AppModel) async {
     jobRevision += 1
     let revision = jobRevision
@@ -194,6 +219,14 @@ enum CatalogLoad<Value> {
         return now && (old == nil || old?.active == true || old?.committed != true && old?.status != "Import complete")
       }
       if jobs != response.jobs { jobs = response.jobs }
+      for job in response.jobs where playWhenReady.contains(job.id) && (!job.active || job.stream == true && job.committed == true) {
+        playWhenReady.remove(job.id)
+        if job.committed == true {
+          Task { await model.openLibrary(folder: job.title) }
+        } else if !job.detail.isEmpty {
+          model.toast = job.detail
+        }
+      }
       let resolving = !model.offline && resolveOfflineImports(model)
       if completed && jobsLoaded && !resolving { Task { await model.refreshLibrary() } }
       let ids = Set(response.jobs.map(\.id))

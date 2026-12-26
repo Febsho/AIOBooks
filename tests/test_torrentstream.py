@@ -1,0 +1,69 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from flask import Flask
+import torrentstream
+
+
+def enc(value):
+    if isinstance(value, int): return b'i%de' % value
+    if isinstance(value, bytes): return str(len(value)).encode()+b':'+value
+    if isinstance(value, list): return b'l'+b''.join(map(enc,value))+b'e'
+    return b'd'+b''.join(enc(k)+enc(value[k]) for k in sorted(value))+b'e'
+
+
+class TorrentStreamTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name); (self.root/'book').mkdir()
+        (self.root/'book'/'a.mp3').write_bytes(b'abcdefghij')
+        (self.root/'book'/'b.mp3').write_bytes(b'0123456789')
+        raw=enc({b'info':{b'name':b'book', b'piece length':8, b'pieces':b'x'*80,
+            b'files':[{b'length':10,b'path':[b'a.mp3']}, {b'length':5,b'path':[b'.pad',b'5']},
+                      {b'length':10,b'path':[b'b.mp3']}]}})
+        self.value=torrentstream.prepare(raw,'a'*40,[{'name':'book/a.mp3','size':10},
+            {'name':'book/.pad/5','size':5},{'name':'book/b.mp3','size':10}],{'.mp3'})
+        self.app=Flask(__name__)
+        self.stack=[patch.object(torrentstream,'SEED',self.root),patch.object(torrentstream,'TIMEOUT',0),
+                    patch.object(torrentstream.profiles,'uses_host',return_value=True)]
+        for p in self.stack:p.start();self.addCleanup(p.stop)
+
+    def response(self, states, header, index=1):
+        def fake(action, **kw):
+            return {'content_path':str(self.root/'book')} if action=='info' else states
+        with patch.object(torrentstream.qbt,'request',side_effect=fake), self.app.test_request_context(headers={'Range':header}):
+            response=torrentstream.respond(self.value,self.value['files'][index]); response.direct_passthrough=False
+            return response.status_code, response.get_data(), dict(response.headers)
+
+    def test_padding_counts_towards_offsets(self):
+        self.assertEqual(self.value['files'][1]['offset'],15)
+        status,body,headers=self.response([0,2,2,0],'bytes=0-8')
+        self.assertEqual((status,body),(206,b'012345678'))
+        self.assertEqual(headers['Content-Range'],'bytes 0-8/10')
+
+    def test_incomplete_and_seek(self):
+        self.assertEqual(self.response([2,2,0,2],'bytes=0-8')[0],503)
+        self.assertEqual(self.response([0,0,0,2],'bytes=9-9')[:2],(206,b'9'))
+        self.assertEqual(self.response([2,2,2,2],'bytes=20-30')[0],416)
+
+    def test_flags_are_only_toggled_when_disabled(self):
+        with patch.object(torrentstream.qbt,'request') as call:
+            torrentstream.enable('hash',{'seq_dl':True,'f_l_piece_prio':False})
+            call.assert_called_once_with('firstlast',hash='hash')
+
+    def test_open_range_starts_before_last_piece(self):
+        for headers in ({}, {'Range':'bytes=0-'}):
+            states = [0,2,0,0]
+            def fake(action, **kw):
+                return {'content_path':str(self.root/'book')} if action=='info' else states
+            with patch.object(torrentstream.qbt,'request',side_effect=fake), patch.object(torrentstream,'POLL',0), self.app.test_request_context(headers=headers):
+                response = torrentstream.respond(self.value,self.value['files'][1])
+                self.assertEqual(response.status_code, 206 if headers else 200)
+                chunks = iter(response.response)
+                self.assertEqual(next(chunks), b'0')
+                states[2] = 2
+                self.assertEqual(next(chunks), b'12345678')
+                states[3] = 2
+                self.assertEqual(b''.join(chunks), b'9')
+                response.close()

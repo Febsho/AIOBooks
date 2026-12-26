@@ -509,11 +509,22 @@ def connections(user):
 
 
 def catalog(user, adapter, fresh=False):
-    key = (user, adapter.name, adapter.connection['url'], adapter.connection['token'])
+    key, connection = (user, adapter.name), adapter.connection
     cached = _catalogs.get(key)
-    if fresh or not cached or time.time() - cached[0] > 600:
-        cached = _catalogs[key] = (time.time(), adapter.catalog())
+    if (fresh or not cached or time.time() - cached[0] > 600
+            or cached[2:] != (connection['url'], connection['token'])):
+        entries = adapter.catalog()
+        # The request may have renewed the token.
+        cached = _catalogs[key] = (time.time(), entries, connection['url'], connection['token'])
     return cached[1]
+
+
+def _stamp():
+    try:
+        stat = store.stat()
+        return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+    except FileNotFoundError:
+        return None
 
 
 def run(user, only=None, fresh=False):
@@ -552,11 +563,16 @@ def _run(user, only, fresh):
                 status[name] = dict(ok=True, at=int(time.time() * 1000))
                 if only is None:
                     status[name]['matched'] = len(matches)
-            except (SyncError, KeyError, TypeError, ValueError) as error:
+            except (SyncError, AttributeError, KeyError, TypeError, ValueError) as error:
                 status[name] = dict(ok=False, error=str(error) if isinstance(error, SyncError) else 'Unexpected response.',
                                     at=int(time.time() * 1000))
+        stamp = records = None
         for local, item in items.items():
-            stored = account(user).get('items', {}).get(local)
+            # Devices keep saving during a long pass, so read again, but only after a change.
+            now = _stamp()
+            if records is None or now != stamp:
+                stamp, records = now, account(user).get('items', {})
+            stored = records.get(local)
             seen = dict((stored or {}).get('seen', {}))
             winner = stored
             slack = 5 if item['kind'] == 'audio' else 0
@@ -590,7 +606,7 @@ def _run(user, only, fresh):
                 try:
                     adapter.push(matches[local], item, winner, current)
                     seen[name] = dict(sent=mark)
-                except (SyncError, KeyError, TypeError, ValueError) as error:
+                except (SyncError, AttributeError, KeyError, TypeError, ValueError) as error:
                     status[name] = dict(ok=False, at=int(time.time() * 1000),
                                         error=str(error) if isinstance(error, SyncError) else 'Unexpected response.')
 
@@ -656,7 +672,10 @@ def _loop():
             if full:
                 last_full = time.time()
             for user in set(read()) | set(_session_tokens) if full else set(pending):
-                run(user, None if full else pending[user])
+                try:
+                    run(user, None if full else pending[user])
+                except Exception as error:
+                    print('sync', type(error).__name__, error, flush=True)
         except Exception as error:
             print('sync', type(error).__name__, error, flush=True)
 
@@ -677,6 +696,8 @@ def signed_in(user, url, token):
 
 def forget_signin(user):
     _session_tokens.pop(user, None)
+    for name in SERVICES:
+        _catalogs.pop((user, name), None)
 
 
 # ---- routes ----

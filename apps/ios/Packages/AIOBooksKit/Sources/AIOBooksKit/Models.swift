@@ -410,6 +410,7 @@ public struct Job: Codable, Sendable, Equatable {
     public let detail: String
     public let status: String
     public let committed: Bool?
+    public let stream: Bool?
     public let ino: Int64?
     public let cancel: Bool?
 
@@ -424,6 +425,7 @@ public struct Job: Codable, Sendable, Equatable {
         detail = try values.decodeIfPresent(String.self, forKey: .detail) ?? ""
         status = try values.decodeIfPresent(String.self, forKey: .status) ?? ""
         committed = try values.decodeIfPresent(Bool.self, forKey: .committed)
+        stream = try values.decodeIfPresent(Bool.self, forKey: .stream)
         ino = try values.decodeIfPresent(Int64.self, forKey: .ino)
         cancel = try values.decodeIfPresent(Bool.self, forKey: .cancel)
     }
@@ -927,4 +929,11 @@ public enum ChapterRow: Codable, Sendable, Equatable {
 
 public struct AvatarResponse: Codable, Sendable {
     public let image: String
+}
+
+public struct CatalogPlayResponse: Decodable, Sendable {
+    public let itemId: String?
+    public let jobId: String?
+    public let pick: Bool?
+    public let message: String?
 }

@@ -161,7 +161,7 @@ struct YearGoalCard: View {
           Text(count.formatted()).font(.caption.bold()).minimumScaleFactor(0.5).padding(6)
         }.frame(width: 48, height: 48).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 4) {
-          Text(goal > 0 ? "\(count) of \(goal)" : "\(count)").font(.headline)
+          Text(goal > 0 ? "\(count) of \(goal)" : count == 1 ? "1 title" : "\(count) titles").font(.headline)
           Label("Finished this year", systemImage: "target").font(.subheadline).foregroundStyle(.secondary)
           if let state = model.saved.state {
             let unread = model.library.filter { !model.saved.isFinished($0) }

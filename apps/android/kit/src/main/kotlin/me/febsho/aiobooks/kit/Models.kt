@@ -218,6 +218,15 @@ data class DownloadJob(
 )
 
 @Serializable
+data class PlayResponse(
+    val ok: Boolean = false,
+    val itemId: String = "",
+    val jobId: String = "",
+    val pick: Boolean = false,
+    val message: String = "",
+)
+
+@Serializable
 data class Job(
     val id: String = "",
     val active: Boolean = false,
@@ -227,6 +236,8 @@ data class Job(
     val detail: String = "",
     val status: String = "",
     val committed: Boolean? = null,
+    val itemId: String = "",
+    val fallback: String = "",
     val ino: Long? = null,
     val cancel: Boolean? = null,
 )

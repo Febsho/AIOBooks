@@ -170,7 +170,7 @@ STATUS={'CURRENT':'reading','REPEATING':'reading','PLANNING':'planned','COMPLETE
 def anilist_list(token):
     user=graphql('anilist',token,'query{Viewer{id}}')['Viewer']['id']
     data=graphql('anilist',token,'''query($user:Int){MediaListCollection(userId:$user,type:MANGA,sort:UPDATED_TIME_DESC){lists{entries{
-      status progress progressVolumes media{id format chapters volumes synonyms title{romaji english native} coverImage{large} siteUrl}}}}}''',{'user':user})
+      status progress progressVolumes media{id format chapters volumes synonyms title{romaji english native} coverImage{extraLarge large} siteUrl}}}}}''',{'user':user})
     entries={}
     for group in data['MediaListCollection']['lists']:
         for entry in group['entries']:
@@ -180,7 +180,7 @@ def anilist_list(token):
             title=media['title']
             entries[media['id']]=dict(id=media['id'],title=title.get('english') or title.get('romaji'),
                 names=[n for n in [*title.values(),*(media.get('synonyms') or [])] if n],authors=[],
-                cover=(media.get('coverImage') or {}).get('large') or '',url=media.get('siteUrl') or 'https://anilist.co/manga/'+str(media['id']),
+                cover=(media.get('coverImage') or {}).get('extraLarge') or (media.get('coverImage') or {}).get('large') or '',url=media.get('siteUrl') or 'https://anilist.co/manga/'+str(media['id']),
                 status=STATUS.get(entry['status'],'paused'),progress=f'{unit} {value}'+(f' of {total}' if total else ''),
                 percent=value/total if total else None,next=value+1 if value else None,
                 kinds=['ebook'] if media.get('format')=='NOVEL' else ['manga'])

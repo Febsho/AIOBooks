@@ -6,6 +6,7 @@ import re
 import time
 import threading
 import zipfile
+from functools import lru_cache
 from urllib.parse import urlsplit, quote, parse_qs
 from uuid import UUID
 import requests
@@ -346,10 +347,15 @@ def selection(value):
 CHAPTER=re.compile(r'(?<![^\W_])(?:chapters?|chap|ch|kapitel|kap|c)[\s._#-]*(\d{1,6}(?:\.\d{1,3})?)(?!\d)',re.I)
 
 
-def matching_rows(rows,book,selected):
+def volume_lookup(book):
+    """Share one lazy lookup across the rows and search terms of a request."""
+    return lru_cache(maxsize=1)(lambda:volume_map(book))
+
+
+def matching_rows(rows,book,selected,lookup=None):
     if not selected and book.get('kind')!='manga':return matching.select(rows,book)
     checked=[];volumes=[]
-    mapping=volume_map(book) if selected else {}
+    lookup=lookup or volume_lookup(book)
     for row in rows:
         title=row['title']
         hits=list(CHAPTER.finditer(title))
@@ -357,11 +363,11 @@ def matching_rows(rows,book,selected):
             found=list(matching.VOLUME.finditer(title))
             if len(found)!=1 or re.match(r'\s*(?:[-–+&]|to\b)\s*v?\d',title[found[0].end():],re.I):continue
             volume=str(int(found[0][1]))
-            if not holds(volume,selected,mapping):continue
+            if not holds(volume,selected,lookup()):continue
             result=matching.match(dict(row,title=title[:found[0].start()]+' '+title[found[0].end():]),book)
             if result:
                 result['status']='edition'
-                certain=bool(mapping.get(volume))
+                certain=bool(lookup().get(volume))
                 result['issues'].insert(0,'Volume '+volume+(' holds the chapter' if certain else ' · may hold the chapter'))
                 volumes.append(dict(row,match=result,chapterVolume=volume))
             continue
@@ -379,7 +385,7 @@ def matching_rows(rows,book,selected):
     singles=sorted(unique.values(),key=lambda x:(float(x['chapterNumber']),-x['match']['score']))[:100]
     if selected:
         # Volumes nobody can vouch for are offered only when no single chapter turned up.
-        if singles:volumes=[x for x in volumes if mapping.get(x['chapterVolume'])]
+        if singles:volumes=[x for x in volumes if lookup().get(x['chapterVolume'])]
         return singles+sorted(volumes,key=lambda x:(float(x['chapterVolume']),-x['match']['score']))[:50]
     # Keep volumes and bundles in the unrestricted search without duplicating single chapters.
     other=[x for x in rows if (x['source'],x['title'],x['size']) not in unique]
@@ -400,6 +406,7 @@ def feed(entry,book,lang,offset,selected=()):
         def load():
             return runtime.resolve(key,queries,titles(book),normalize)
         chapters=cached(('wasm',key,book['id']),load)
+        lookup=volume_lookup(book)
         rows=[]
         for ch in chapters:
             if ch.get('locked') or ch.get('trashed'):continue
@@ -409,7 +416,7 @@ def feed(entry,book,lang,offset,selected=()):
                 n=number(match[1]) if match else None
             volume=number(ch.get('volume_number'))
             if volume=='0':volume=None
-            if selected and n not in selected and not (n is None and volume and holds(volume,selected,volume_map(book))):continue
+            if selected and n not in selected and not (n is None and volume and holds(volume,selected,lookup())):continue
             languages=entry.get('languages') or []
             code=ch.get('language') or (languages[0] if len(languages)==1 else '')
             code=code.lower().split('-')[0]
@@ -459,12 +466,13 @@ def feed(entry,book,lang,offset,selected=()):
 def opds_feed(entry,book,lang,offset,selected,normalize):
     queries=list(dict.fromkeys([book['title'],*book.get('aliases',[])]))[:3]
     found=cached(('opds',entry.get('id'),book.get('id')),lambda:opds.books(entry,queries,titles(book),normalize))
+    lookup=volume_lookup(book)
     rows=[]
     for title,address,kind in found:
         chapter,volume=opds.numbers(title,CHAPTER)
         n=number(chapter) if chapter else None
         held=number(volume) if volume else None
-        if selected and n not in selected and not (n is None and held and holds(held,selected,volume_map(book))):continue
+        if selected and n not in selected and not (n is None and held and holds(held,selected,lookup())):continue
         label='Vol. '+volume+' · '+title if volume and not n else title
         rows.append((n or 'Special',label,'',0,('opds',(entry.get('id'),address,kind))))
     rows.sort(key=lambda r:float(r[0]) if number(r[0]) else float('inf'))
