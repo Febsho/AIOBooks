@@ -8,12 +8,20 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      "version": "1.11.0",
+      "version": "1.12.0",
       "versionDate": "2026-12-26",
-      "versionDescription": "Update AIOBooks Server to 1.11.0 first.\n\nListen and Read on new titles now lead to the source list. Choose a source to stream from your server. Uncertain matches and additional editions still ask for confirmation. The title appears in My Library as soon as the server makes it available.\n\nMobile apps offer offline copies inside the app. For direct file downloads use the web interface. iOS silence detection now runs only on offline copies, avoiding an extra full-track download during playback.\n\nSome sources and compressed archives require preparation or a full download on the server. Torrent downloads continue on the server. Tested with simulated providers, not on physical devices.",
-      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.11.0/AIOBooks-iOS.ipa",
-      "size": 7060555,
+      "versionDescription": "Update AIOBooks Server to 1.12.0 first.\n\nListen and Read always open the source list. Choose a source to stream from your server. The last used source is shown first when it appears again. The apps do not show a download. The title appears in My Library as soon as the server makes it available.\n\nOffline copies stay inside the app. Direct file downloads remain on the web.\n\nSome sources and compressed archives still need preparation or a full download on the server. Tested with simulated providers, not on physical devices.",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.12.0/AIOBooks-iOS.ipa",
+      "size": 7074509,
       "versions": [
+        {
+          "version": "1.12.0",
+          "date": "2026-12-26",
+          "localizedDescription": "Update AIOBooks Server to 1.12.0 first.\n\nListen and Read always open the source list. Choose a source to stream from your server. The last used source is shown first when it appears again. The apps do not show a download. The title appears in My Library as soon as the server makes it available.\n\nOffline copies stay inside the app. Direct file downloads remain on the web.\n\nSome sources and compressed archives still need preparation or a full download on the server. Tested with simulated providers, not on physical devices.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.12.0/AIOBooks-iOS.ipa",
+          "size": 7074509,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.11.0",
           "date": "2026-12-26",
