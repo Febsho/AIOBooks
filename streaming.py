@@ -670,8 +670,14 @@ def manifest(directory):
         if cached and cached[0] == stamp:
             return cached[1]
         value = json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(value.get('files'), list):
+        if not isinstance(value.get('volumes'), list) or not isinstance(value.get('files'), list):
             return None
+        for record in value['files']:
+            name, size = record.get('name'), record.get('size')
+            if (not isinstance(name, str) or name in ('', '.', '..', '.partial')
+                    or any(c in name for c in ('/', '\\', '\x00'))
+                    or type(size) is not int or size < 0):
+                return None
     except (OSError, ValueError, AttributeError):
         return None
     value['directory'] = str(directory)
@@ -843,7 +849,7 @@ def local_copy(value, record):
     folder = CACHE_DIR / key
     path = folder / record['name']
     with _book_lock:
-        if not path.is_file():
+        if not path.is_file() or path.stat().st_size != record['size']:
             CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
             kept = sorted((p for p in CACHE_DIR.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
             total = {p: sum(f.stat().st_size for f in p.iterdir()) for p in kept}
@@ -854,11 +860,17 @@ def local_copy(value, record):
             try:
                 with partial.open('wb') as out:
                     for block in chunks(value, record, 0, record['size']):
+                        if out.tell() + len(block) > record['size']:
+                            raise StreamError('Stream exceeds expected file size')
                         out.write(block)
+                    if out.tell() != record['size']:
+                        raise StreamError('Incomplete streamed book')
                 partial.rename(path)
             except StreamError as e:
                 shutil.rmtree(folder, ignore_errors=True)
                 abort(502, description=str(e))
+            finally:
+                partial.unlink(missing_ok=True)
         os.utime(folder)
     return path
 

@@ -12,6 +12,7 @@ from unittest.mock import patch
 import zlib
 
 from flask import Flask
+from werkzeug.exceptions import BadGateway
 
 import library
 import library_tools
@@ -103,6 +104,34 @@ def rar4(name, data, volume_size, method=0x30):
         volumes.append((f'book.part{n + 1}.rar', b'Rar!\x1a\x07\x00' + block(0x73, 1, bytes(6))
                         + block(0x74, flags, body) + piece + block(0x7b, 0x4000, b'')))
     return volumes
+
+
+class ReaderCacheTests(unittest.TestCase):
+    def test_invalid_file_records_are_ignored_with_the_manifest(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / streaming.MANIFEST
+            for record in [None, {}, {'name': 'book.txt', 'size': -1},
+                           {'name': 'book.txt', 'size': True},
+                           {'name': 'folder/book.txt', 'size': 1}]:
+                with self.subTest(record=record):
+                    path.write_text(json.dumps({'files': [record], 'volumes': []}))
+                    self.assertIsNone(streaming.manifest(root))
+
+    def test_incomplete_copy_is_discarded_and_bad_cache_is_rebuilt(self):
+        value = {'volumes': []}
+        record = {'name': 'story.txt', 'size': 4}
+        with tempfile.TemporaryDirectory() as root, patch.object(streaming, 'CACHE_DIR', Path(root)):
+            for blocks in ([b'ab'], [b'ab', b'cde']):
+                with self.subTest(blocks=blocks), patch.object(streaming, 'chunks', return_value=blocks):
+                    with self.assertRaises(BadGateway):
+                        streaming.local_copy(value, record)
+                    self.assertEqual(list(Path(root).iterdir()), [])
+            with patch.object(streaming, 'chunks', return_value=[b'ab', b'cd']) as fetch:
+                path = streaming.local_copy(value, record)
+                path.write_bytes(b'a')
+                self.assertEqual(streaming.local_copy(value, record).read_bytes(), b'abcd')
+                self.assertEqual(streaming.local_copy(value, record), path)
+                self.assertEqual(fetch.call_count, 2)
 
 
 class StreamingTests(unittest.TestCase):
