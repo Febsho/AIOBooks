@@ -8,12 +8,20 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      "version": "1.9.0",
-      "versionDate": "2026-12-25",
-      "versionDescription": "**New**\n- Next up also shows the next chapter or volume you do not have yet; tapping it opens its download page\n- Year in review as a story: tap through the cards, hold to pause, share any of them\n- Yearly goals per format (books, audiobooks, comics, manga) or all together; manga count chapters or whole series\n- Releases show their page count before you download, where the source states it\n\n**Better**\n- Discovery leads with the most popular titles across Apple Books US, UK, France and Germany\n- The opening book stays on screen; manga shows black and white panels, comics colored ones, books lines of text\n\n**Fixed**\n- Web: the account buttons added in 1.8.0 stopped part of the page script",
-      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.9.0/AIOBooks-iOS.ipa",
-      "size": 7067404,
+      "version": "1.10.0",
+      "versionDate": "2026-12-26",
+      "versionDescription": "Update your AIOBooks server to 1.10.0 first. Sign in with your existing AIOBooks account using the new Jellyfin-compatible login.\n\n- Tap Listen or Read to open a matching title. If the match is unclear, choose a release from the list.\n- Supported audiobooks can start while the server is downloading. Stay on the Android detail screen for automatic opening.\n- Improved cover presentation and library artwork.\n\nAndroid includes the signed release APK. The iOS IPA is for SideStore or AltStore and requires re-signing. Playback with live providers has not been verified on physical devices.",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.10.0/AIOBooks-iOS.ipa",
+      "size": 7078964,
       "versions": [
+        {
+          "version": "1.10.0",
+          "date": "2026-12-26",
+          "localizedDescription": "Update your AIOBooks server to 1.10.0 first. Sign in with your existing AIOBooks account using the new Jellyfin-compatible login.\n\n- Tap Listen or Read to open a matching title. If the match is unclear, choose a release from the list.\n- Supported audiobooks can start while the server is downloading. Stay on the Android detail screen for automatic opening.\n- Improved cover presentation and library artwork.\n\nAndroid includes the signed release APK. The iOS IPA is for SideStore or AltStore and requires re-signing. Playback with live providers has not been verified on physical devices.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.10.0/AIOBooks-iOS.ipa",
+          "size": 7078964,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.9.0",
           "date": "2026-12-25",
