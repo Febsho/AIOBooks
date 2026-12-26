@@ -184,6 +184,9 @@ struct Shell: View {
     .tabBarMinimizeBehavior(.onScrollDown)
     .miniPlayer(enabled: model.playback.accessory != nil)
     .environment(\.effectsPaused, router.media != nil || model.failure != nil)
+    .sheet(item: Binding(get: { model.router.streamPick }, set: { model.router.streamPick = $0 })) { pick in
+      LibrarySourcesSheet(pick: pick)
+    }
     .sheet(item: presentation(audio: true), onDismiss: openPendingMedia) { media in
       AudioPlayerView(item: media.item, initialBookmark: media.bookmark)
         .presentationSizing(AdaptiveSheetSizing(wide: layout.isWide))
@@ -288,6 +291,7 @@ struct Shell: View {
             case .backup: BackupView()
             case .profiles: ProfilesView()
             case .serverUsers: ServerUsersView()
+            case .admin: AdminPanel()
             case .editor(let id): MetadataEditorView(itemID: id)
             case .detail(let selection):
               DetailView(book: selection.book, chapter: selection.chapter).bookZoom(selection.source, in: zoom, reduce: reduce)

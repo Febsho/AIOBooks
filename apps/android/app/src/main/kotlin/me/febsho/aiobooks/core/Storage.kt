@@ -32,6 +32,7 @@ data class Preferences(
     val hideOwned: Boolean = false, val sleep: String = "0", val awake: Boolean = true,
     val textSize: String = "medium", val notifyAuthors: Boolean = true, val wifiOnly: Boolean = false,
     val skipSilence: Boolean? = null, val onlineChapters: Boolean? = null, val reduceTransparency: Boolean = false,
+    val autoPickSource: Boolean = false,
     /** What lies around a page: "dark" or the "paper" colour. */
     val readerSurround: String = "dark"
 )
@@ -52,6 +53,13 @@ class ThemePreferences(private val storage: SharedPreferences) {
         set(next) {
             source = next
             storage.edit().putString("sourceLanguage", next).apply()
+        }
+    private var fallback by mutableStateOf(storage.getString("sourceLanguageFallback", "").orEmpty())
+    var languageFallback: String
+        get() = fallback
+        set(next) {
+            fallback = next
+            storage.edit().putString("sourceLanguageFallback", next).apply()
         }
 }
 

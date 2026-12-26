@@ -219,7 +219,7 @@ class SourceState {
         val kind = if (book.kind == BookKind.manga) BookKind.comic else book.kind
         try {
             val response = model.client.search(book.title, kind, language, book.id,
-                if (book.kind == BookKind.manga) chapter else "")
+                if (book.kind == BookKind.manga) chapter else "", model.theme.languageFallback)
             response.warnings.forEach(::warn)
             append(response.results.mapNotNull { result ->
                 when (result) {
@@ -370,13 +370,16 @@ fun LazyListScope.sourcePanel(
     uncertain: Boolean, setUncertain: (Boolean) -> Unit,
     selected: String, pick: (String) -> Unit,
     rescan: () -> Unit, more: () -> Unit, review: (ReleaseRow) -> Unit,
+    heading: Boolean = true,
 ) {
     if (book.kind == BookKind.manga && (state.menuBusy || state.chapterNumbers(false).isNotEmpty() || state.specials.isNotEmpty())) {
         item("chapters") { ChapterMenuGrid(model, state, selected, pick, review, model.owned(book) != null) }
     }
     item("sources-heading") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Heading(if (selected.isEmpty()) "Sources" else "Sources · Chapter $selected", Modifier.weight(1f))
+            if (heading) Heading(if (selected.isEmpty()) "Sources" else "Sources · Chapter $selected", Modifier.weight(1f))
+            else if (selected.isNotEmpty()) Heading("Chapter $selected", Modifier.weight(1f))
+            else Spacer(Modifier.weight(1f))
             GlassButton(rescan, enabled = !state.busy) {
                 Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -404,8 +407,17 @@ fun LazyListScope.sourcePanel(
     }
     val trusted = state.rows.count { it.trusted }
     item("sources-summary") {
-        Secondary((listOf("$trusted potential matches · ${state.rows.size} total", if (state.busy) "Searching …" else "") +
+        Secondary((listOf("$trusted potential ${if (trusted == 1) "match" else "matches"} · ${state.rows.size} total", if (state.busy) "Searching …" else "") +
             state.warnings).filter { it.isNotEmpty() }.joinToString(" · "))
+    }
+    if (model.catalog.opening.isNotEmpty()) item("sources-opening") {
+        Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(model.catalog.opening, fontWeight = FontWeight.SemiBold)
+            val job = model.catalog.jobs.firstOrNull { it.active }
+            if (job?.progress != null) LinearProgressIndicator(progress = { (job.progress ?: 0.0).toFloat() / 100f }, modifier = Modifier.fillMaxWidth())
+            else LinearProgressIndicator(Modifier.fillMaxWidth())
+            job?.detail?.takeIf { it.isNotEmpty() }?.let { Secondary(it) }
+        }
     }
     val all = uncertain || (!state.busy && trusted == 0)
     val last = lastCatalogSource(model, book.id)
@@ -414,7 +426,7 @@ fun LazyListScope.sourcePanel(
     }.sortedByDescending { row -> row.release?.let(::catalogSourceKey) == last }
     if (rows.isEmpty()) item("sources-empty") {
         if (state.busy) LoadingView("Searching connected sources …")
-        else Secondary(if (state.rows.isEmpty()) "No matching releases. Try another search."
+        else Secondary(if (state.rows.isEmpty()) "No matching releases. Check your sources or try another search."
             else "Check filters or show uncertain matches.")
     }
     items(rows, key = { it.id }) { row -> ReleaseCard(model, book, row, review) }
@@ -445,7 +457,7 @@ private fun ReleaseCard(model: AppModel, book: Book, row: ReleaseRow, review: (R
         }
         val release = row.release
         if (release != null) {
-            if (model.catalog.transferBusy(release)) Secondary("Opening stream…")
+            if (model.catalog.transferBusy(release)) Secondary("Preparing stream…")
             GlassButton({ review(row) }, prominent = true, enabled = !model.catalog.transferBusy(release)) {
                 Text(transferLabel(release, model.catalog, audio = book.kind == BookKind.audio))
             }

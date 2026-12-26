@@ -361,7 +361,7 @@ label:has(>input[type=checkbox]){display:flex;align-items:center;gap:12px}
 .exploreRow .rail .tile{flex:0 0 clamp(112px,14vw,140px)}
 @media(max-width:480px){
  #detailPanel .sourceBox .filters{grid-template-columns:1fr 1fr}
- #detailPanel .sourceBox .field:first-child{grid-column:1/-1}
+ #detailPanel .sourceBox .field:first-child,#detailPanel .sourceBox .field:last-child{grid-column:1/-1}
  .sourceActions{width:100%}.sourceActions .btn{flex:1}
 }
 /* Author pages */
@@ -435,7 +435,10 @@ select.valuePicker{flex:0 1 auto;width:auto!important;max-width:58%;color:#fffff
  .prefTopic{min-height:60px}
  .prefNav .prefHead h2{font-size:26px}
 }
-@media(max-width:480px){.prefRow:has(>.segments){flex-wrap:wrap;padding-block:12px}.prefRow>.segments{flex:1 1 100%}}
+@media(max-width:480px){
+ .prefRow:has(>.segments),.prefRow:has(>select.valuePicker){flex-wrap:wrap;padding-block:12px}
+ .prefRow>.segments,.prefRow>select.valuePicker{flex:1 1 100%;max-width:100%;width:100%!important;text-align:left;text-align-last:left}
+}
 
 /* ---- Player ---- */
 #miniAudio{--glass-fill:color-mix(in srgb,var(--c1,#24242e) 34%,#24242eb8)}

@@ -169,8 +169,11 @@ class AdminPermissionTests(unittest.TestCase):
         self.addCleanup(streaming.tune, streaming.CACHE_LIMIT >> 20, streaming.READ_AHEAD)
         self.ask(self.kid, '/admin/engine', 403, cacheMB=32, ahead=0)
         self.ask(self.host, '/admin/engine', 400, cacheMB=999, ahead=0)
-        data = self.ask(self.host, '/admin/engine', cacheMB=32, ahead=2)
+        data = self.ask(self.host, '/admin/engine', cacheMB=32, ahead=2, userAgent='IndexerBot/2')
         self.assertEqual(data['engine']['limit'], 32 << 20)
+        self.assertEqual(data['userAgent'], 'IndexerBot/2')
+        self.assertIn('streamedBytes', data['engine'])
+        self.assertIn('downloadedBytes', data['engine'])
         self.assertEqual(server._load(server.SETTINGS.with_name('stream-engine.json'))['ahead'], 2)
         with patch.object(telemetry, '_profile', return_value='kid'):
             response = telemetry.transfer(Response(iter([b'ab', b'c'])), 'id', 'Dune', 'Usenet')

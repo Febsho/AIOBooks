@@ -143,6 +143,11 @@ fun SettingsView(model: AppModel, insets: PaddingValues) {
                     trailing = { model.avatar?.let { AvatarImage(it, 36.dp) } })
             }
         }
+        if (model.host) item {
+            FormSection {
+                FormRow("Admin", icon = Icons.Default.Tune, divider = false, onClick = { model.router.push(Route.admin) })
+            }
+        }
         topicGroups.forEach { topics ->
             item {
                 FormSection {
@@ -323,6 +328,8 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
                 FormSection(header = "Sources") {
                     FormRow("Sources are managed in the web version", chevron = false)
                     PickerRow("Source language", theme.language, catalogLanguages) { theme.language = it }
+                    PickerRow("Fallback language", theme.languageFallback, catalogLanguages, hint = "Used when the first language finds nothing") { theme.languageFallback = it }
+                    PreferenceSwitch("Choose a source every time", !p.autoPickSource) { theme.prefs = p.copy(autoPickSource = !it) }
                 }
             }
             item {
@@ -387,6 +394,7 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
     if (reset) ConfirmPreference("Reset settings?", "Your account, progress and history are kept.", { reset = false }) {
         theme.prefs = Preferences(discoveryLanguage = "", onlineChapters = true)
         theme.language = ""
+        theme.languageFallback = ""
         model.discoveryCategory = BookKind.audio
         model.goal = ActivityHistory.defaultGoalMinutes
         model.playback.changeSkipSilence(false)

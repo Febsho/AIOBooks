@@ -1114,6 +1114,32 @@ function coverZoom(el,origin){
 let detailTrail=[];
 $('detailBack').onclick=()=>{const book=detailTrail.pop();if(book)openDetail(book,null,null,true)};
 dialog.addEventListener('close',()=>{if(!dialog.open){++opening;++sourceRevision;detailTrail=[]}});
+async function openLibrarySources(item,cover){
+ if(!item?.files?.length){notify('There are no playable files for this title.');return}
+ if((!navigator.onLine||offlineTitles.locked())||offlineTitles.has(item.id)){openItem(item,cover);return}
+ try{
+   const found=await api('/library/catalog',{id:item.id,lang:localStorage.getItem('sourceLanguage')||'',fallbackLang:localStorage.getItem('sourceLanguageFallback')||''});
+   const book=found.book;if(!book)throw Error('Sources are unavailable for this title.');
+   book.repick=true;
+   await openDetail(book,cover?.getBoundingClientRect?.(),cover);
+   placeSources(true);
+   if(window.prefs?.autoPickSource&&book.kind!=='manga')playTitle({disabled:false,textContent:''},book);
+   else scrollToSources()
+ }catch(e){notify(e.message)}
+}
+window.openLibrarySources=openLibrarySources;
+function scrollToSources(){
+ const panel=$('detailPanel'),sources=$('sourceSection');
+ if(panel&&sources)panel.scrollTo({top:Math.max(0,sources.offsetTop-64),behavior:'smooth'})
+}
+function placeSources(prefer=!!current?.repick){
+ const panel=$('detailPanel'),body=$('detailBody'),sources=$('sourceSection'),chapters=$('chapterSection'),hero=body?.querySelector('.detailhero');
+ if(!panel||!sources||!chapters)return;
+ if(prefer&&hero){
+   if(!chapters.hidden)hero.after(chapters);
+   (chapters.hidden?hero:chapters).after(sources)
+ }else panel.append(chapters,sources)
+}
 async function openDetail(b,origin,cover,back=false,chapter=''){
  const rev=++opening,panel=$('detailPanel');
  if(!dialog.open)detailTrail=[];
@@ -1132,11 +1158,11 @@ async function openDetail(b,origin,cover,back=false,chapter=''){
  if(b.kind==='manga')browseChapters();
  const enriched=await prepareDetail(b);
  if(rev!==opening||!dialog.open)return;
- current=enriched;drawDetail(current,b.cover)
+ current=enriched;drawDetail(current,b.cover);placeSources()
 }
 let drawOwned=()=>{};
 document.addEventListener('libraryChanged',()=>{if(dialog.open)drawOwned()});
-function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate,true);cover.append(poster);let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',savedBooks.short(b)),Object.assign(text('p','','muted'),{id:'detailAuthor'}));
+function drawDetail(b,alternate,loading=false){$('detailPanel').append($('chapterSection'),$('sourceSection'));let box=$('detailBody');box.replaceChildren();let hero=text('div','','detailhero'),cover=text('div','','detailcover '+b.kind),poster=text('div','','poster');displayCover(poster,b,alternate,true);cover.append(poster);let info=text('div');info.append(text('div',singular[b.kind]+(b.year?' · '+b.year:''),'eyebrow'),text('h2',savedBooks.short(b)),Object.assign(text('p','','muted'),{id:'detailAuthor'}));
  const actions=text('div','','actions ownActions');
  info.querySelector('#detailAuthor').append(libraryFeatures.authorButton(b));info.querySelector('#detailAuthor').after(actions);if(window.starRow&&savedBooks.available)actions.after(starRow(b));
  const more=text('div','','extraInfo');
@@ -1151,13 +1177,13 @@ function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.repla
    if(!owned)return;
    const pct=Math.round(Math.min(1,mark.done||0)*100);
    const open=text('button',mark.at&&pct<100?'Continue · '+pct+'%':owned.kind==='audio'?'Listen':'Read','btn primary'),options=actionIcon('Title options','more'),group=text('div','','insetGroup');
-   open.onclick=()=>{const copy=window.libraryMatch(b);if(copy)window.playLibraryItem(copy,poster)};
+   open.onclick=()=>{if(!window.prefs?.autoPickSource){placeSources(true);scrollToSources();return}const copy=window.libraryMatch(b);if(copy)window.openLibrarySources?.(copy,poster)||window.playLibraryItem(copy,poster)};
    options.onclick=()=>{const copy=window.libraryMatch(b);if(copy)window.libraryTitleOptions(copy,poster,options)};
    ownedActions.append(open,options);
    versions.append(text('h3','In your library','groupTitle'),group);titleVersions.draw(group,owned)
  };
  const playNow=text('button',b.kind==='audio'?'Play':'Read','btn primary playNow');
- playNow.type='button';playNow.onclick=()=>playTitle(playNow,b);
+ playNow.type='button';playNow.onclick=()=>{if(!window.prefs?.autoPickSource){placeSources(true);scrollToSources();return}playTitle(playNow,b)};
  // A manga is a series: the volume or chapter is chosen from the list below.
  const offerPlay=()=>playNow.hidden=b.kind==='manga'||!!window.libraryMatch?.(b);
  const drawCopies=drawOwned;drawOwned=()=>{offerPlay();drawCopies()};
@@ -1167,6 +1193,7 @@ function drawDetail(b,alternate,loading=false){let box=$('detailBody');box.repla
  savedBooks.detail(info,b);actions.append(finish);
  let rating=text('div','','ratingDetail small');info.append(rating);queueRating(b,rating);
  hero.append(cover,info);box.append(hero,versions);
+ placeSources();
  if(!loading)exploreRows(b,box);
  const panel=$('detailPanel'),shade=img=>{if(img&&current===b)window.tintFrom?.(panel,img.currentSrc||img.src)};
  window.tintFrom?.(panel,'');
@@ -1308,7 +1335,7 @@ async function loadSources(chapter,offset=0){
  updateSources();
  try{
    const d=chapter?await combinedChapters(b.id,lang,offset,n)
-     :await inTime(api('/search',{q:b.title,kind:sourceKind,lang,catalogId:b.id,chapters:b.kind==='manga'?selectedChapters:''}),90000);
+     :await inTime(api('/search',{q:b.title,kind:sourceKind,lang,fallbackLang:localStorage.getItem('sourceLanguageFallback')||'',catalogId:b.id,chapters:b.kind==='manga'?selectedChapters:''}),90000);
    if(n!==sourceRevision)return;
    sourceWarnings.push(...(d.warnings||[]));
    if(chapter){
@@ -1410,7 +1437,7 @@ async function reviewDownload(btn,r,another=false){
  try{
    const lang=chapter?r.lang:$('sourceLang').value;
    // A title that is there already keeps its copy; this release becomes a further version.
-   payload={id:r.id,lang,catalogId:book.id,...(another||!chapter&&window.libraryMatch?.(book)?{another:true}:{})};
+   payload={id:r.id,lang,catalogId:book.id,...(another||!chapter&&window.libraryMatch?.(book)&&!book.repick?{another:true}:{})};
    const side=$('catalogSummary'),source=$('sourceSummary');
    side.className=book.kind;
    const poster=text('div','','poster'),details=text('div');
@@ -1485,7 +1512,8 @@ async function reviewDownload(btn,r,another=false){
    leaveReview();
    try{
      const result=await api('/download',payload);
-     if(stream){playWhenReady.add(result.jobId);notify('Preparing stream · it starts by itself')}
+     if(result.itemId){if(dialog.open)dialog.close();window.openLibrary?.(result.itemId);return}
+     if(stream){playWhenReady.add(result.jobId);$('sourceStatus').textContent='Preparing stream…'}
      else notify('Download started.','Download started');
      transfers.set(r.id,{active:true,id:result.jobId});
      await refreshJobs()
@@ -1513,12 +1541,13 @@ async function streamNow(play,r){
  play.disabled=true;
  window.primeAudio?.();
  try{
-   const payload={id:r.id,lang:$('sourceLang').value,catalogId:book.id,...(window.libraryMatch?.(book)?{another:true}:{})};
+   const payload={id:r.id,lang:$('sourceLang').value,catalogId:book.id,...(window.libraryMatch?.(book)&&!book.repick?{another:true}:{})};
    const checked=await api('/download/review',payload);
    if(checked.fields.some(x=>x.verdict==='mismatch'))return reviewDownload(download,r);
    const result=await api('/download',{...payload,reviewId:checked.reviewId,stream:true,allowFallback:true});
+   if(result.itemId){if(dialog.open)dialog.close();window.openLibrary?.(result.itemId);return}
    playWhenReady.add(result.jobId);transfers.set(r.id,{active:true,id:result.jobId});
-   notify('Preparing stream · it starts by itself');
+   $('sourceStatus').textContent='Preparing stream…';
    await refreshJobs()
  }catch(e){
    notify(e.message);
@@ -1532,10 +1561,10 @@ async function playTitle(button,book){
  button.disabled=true;button.textContent='Searching …';
  window.primeAudio?.();
  try{
-   const result=await api('/play',{catalogId:book.id,kind:book.kind==='manga'?'comic':book.kind,lang:$('sourceLang').value});
+   const result=await api('/play',{catalogId:book.id,kind:book.kind==='manga'?'comic':book.kind,lang:$('sourceLang').value,fallbackLang:localStorage.getItem('sourceLanguageFallback')||'',repick:!!book.repick});
    if(result.itemId){if(dialog.open)dialog.close();window.openLibrary?.(result.itemId)}
-   else if(result.jobId){playWhenReady.add(result.jobId);notify('Preparing · it starts by itself');await refreshJobs()}
-   else{notify(result.message);if(dialog.open&&current?.id===book.id)$('sourceSection').scrollIntoView({behavior:'smooth'})}
+   else if(result.jobId){playWhenReady.add(result.jobId);$('sourceStatus').textContent='Preparing stream…';await refreshJobs()}
+   else{if(dialog.open&&current?.id===book.id){placeSources(true);scrollToSources()}$('sourceStatus').textContent=result.message||'Choose a release from the list.'}
  }catch(e){notify(e.message)}finally{button.disabled=false;button.textContent=label}
 }
 function bindDownload(btn,r){

@@ -111,6 +111,9 @@ class PlayTests(Case):
         opened = self.ask(self.host, '/download', **selection, reviewId=again['reviewId'], stream=True)
         self.assertEqual(opened, {'ok': True, 'itemId': job['itemId']})
         self.assertEqual(len(self.ask(self.host, '/library')['items']), 1)
+        with patch.object(app.catalog, 'search', return_value=[]):
+            catalog = self.ask(self.host, '/library/catalog', id=job['itemId'])
+        self.assertEqual(catalog['book']['title'], 'Story')
 
     def test_play_streams_the_best_release_then_names_the_copy(self):
         self.nzbs['a'] = self.usenet.post([('01.mp3', os.urandom(30000))])
@@ -234,14 +237,14 @@ class LockTests(unittest.TestCase):
 class TorrentDispatchTests(unittest.TestCase):
     def test_only_torrent_audiobooks_take_the_torrent_stream(self):
         import app
-        for kind, expected in (('audio', app.run_torrent_stream), ('ebook', app.run)):
+        for kind, expected in (('audio', app.run_torrent_stream), ('ebook', app.run_torrent_stream), ('comic', app.run_torrent_stream)):
             job = dict(user='')
             release = dict(source='Torrent · own', kind=kind, _torrentUrl='https://example.test/x.torrent')
             pool = MagicMock()
             with patch.object(app, 'torrent_worker', return_value=pool):
                 app.start_job(release, None, job, [], True)
             self.assertIs(pool.submit.call_args.args[0], expected)
-            self.assertEqual(job.get('stream', False), kind == 'audio')
+            self.assertTrue(job.get('stream'))
 
 if __name__ == '__main__':
     unittest.main()

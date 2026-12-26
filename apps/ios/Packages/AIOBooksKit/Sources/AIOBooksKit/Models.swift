@@ -1,11 +1,13 @@
 public struct UserSession: Codable, Sendable, Equatable {
     public let username: String
     public let profileKey: String
+    public let host: Bool
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         username = try values.decodeIfPresent(String.self, forKey: .username) ?? ""
         profileKey = try values.decodeIfPresent(String.self, forKey: .profileKey) ?? username
+        host = try values.decodeIfPresent(Bool.self, forKey: .host) ?? false
     }
 }
 
@@ -475,8 +477,10 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable {
     public let chapter: MangaChapter?
     /// What tells this copy from others of the same work, for example "M4B · Ray Porter · 512 MB".
     public let version: String?
+    public let catalogId: String?
+    public let stream: Bool?
 
-    public init(id: String = "", folder: String = "", title: String = "", author: String = "", kind: BookKind = .init(rawValue: ""), added: Int64 = 0, facets: Metadata = [:], cover: String = "", files: [LibraryFile] = [], language: String? = nil, version: String? = nil, chapter: MangaChapter? = nil) {
+    public init(id: String = "", folder: String = "", title: String = "", author: String = "", kind: BookKind = .init(rawValue: ""), added: Int64 = 0, facets: Metadata = [:], cover: String = "", files: [LibraryFile] = [], language: String? = nil, version: String? = nil, chapter: MangaChapter? = nil, catalogId: String? = nil, stream: Bool? = nil) {
         self.id = id
         self.folder = folder
         self.title = title
@@ -489,6 +493,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable {
         self.language = language
         self.version = version
         self.chapter = chapter
+        self.catalogId = catalogId
+        self.stream = stream
     }
 
     public init(from decoder: any Decoder) throws {
@@ -505,6 +511,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable {
         language = try values.decodeIfPresent(String.self, forKey: .language)
         version = try? values.decode(String.self, forKey: .version)
         chapter = try values.decodeIfPresent(MangaChapter.self, forKey: .chapter)
+        catalogId = try values.decodeIfPresent(String.self, forKey: .catalogId)
+        stream = try values.decodeIfPresent(Bool.self, forKey: .stream)
     }
 }
 

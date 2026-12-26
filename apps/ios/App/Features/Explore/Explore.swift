@@ -72,7 +72,7 @@ struct LibraryPrimaryActions: View {
     let started = model.status(item) == .started
     let verb = item.kind == .audio ? "listening" : "reading"
     VStack(alignment: .leading, spacing: 10) {
-      Button { model.open(item) } label: {
+      Button { model.requestPlay(item) } label: {
         Label(started ? "Continue \(verb)" : item.kind == .audio ? "Listen" : "Read",
               systemImage: item.kind == .audio ? "play.fill" : "book.fill")
           .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 34)

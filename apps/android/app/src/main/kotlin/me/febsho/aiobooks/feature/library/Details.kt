@@ -82,7 +82,7 @@ private fun DetailsContent(model: AppModel, item: LibraryItem, beforeNavigate: (
             }.padding(vertical = 5.dp), color = LocalAccent.current)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (model.router.media == null) GlassButton({ beforePlay(); model.open(item) }, prominent = true) {
+            if (model.router.media == null) GlassButton({ beforePlay(); model.requestPlay(item) }, prominent = true) {
                 Text(if (item.kind == BookKind.audio) "Listen" else "Read")
             }
             VersionsButton(model, item)

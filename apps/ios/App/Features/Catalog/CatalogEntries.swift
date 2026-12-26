@@ -81,6 +81,7 @@ enum CatalogLoad<Value> {
   private(set) var ratings: [String: Rating?] = [:]
   private var playWhenReady: Set<String> = []
   private(set) var playingCatalogIDs: Set<String> = []
+  var opening = ""
   private(set) var jobs: [Job] = []
   private(set) var jobsLoaded = false
   private(set) var jobError: String?
@@ -186,17 +187,25 @@ enum CatalogLoad<Value> {
     guard playingCatalogIDs.insert(book.id).inserted else { return false }
     defer { playingCatalogIDs.remove(book.id) }
     do {
-      let result = try await model.client.play(catalogID: book.id, kind: book.kind, language: language)
+      let result = try await model.client.play(catalogID: book.id, kind: book.kind, language: language,
+                                               fallback: UserDefaults.standard.string(forKey: "sourceLanguageFallback") ?? "",
+                                               repick: true)
       if let id = result.itemId, !id.isEmpty {
         await model.refreshLibrary()
-        if let item = model.libraryByID[id] { model.open(item) }
-        else { model.toast = model.libraryError ?? "Title not found in My Library." }
+        if let item = model.libraryByID[id] { model.openStarted(item) }
+        else {
+          await model.refreshLibrary()
+          if let item = model.libraryByID[id] { model.openStarted(item) }
+          else { model.toast = model.libraryError ?? "Title not found in My Library." }
+        }
       } else if let id = result.jobId, !id.isEmpty {
         playWhenReady.insert(id)
-        model.toast = "Preparing · it starts by itself"
+        opening = "Preparing stream…"
         await refreshJobs(model)
       } else {
-        model.toast = result.message ?? "Choose a release from the list."
+        if model.router.streamPick == nil {
+          model.toast = result.message ?? "Choose a release from the list."
+        }
         return true
       }
     } catch {
@@ -222,9 +231,10 @@ enum CatalogLoad<Value> {
       for job in response.jobs where playWhenReady.contains(job.id) && (job.committed == true || !job.active) {
         playWhenReady.remove(job.id)
         if job.committed == true {
+          opening = ""
           Task { await model.openLibrary(itemID: job.itemId, folder: job.title) }
         } else if !job.detail.isEmpty {
-          model.toast = job.detail
+          opening = job.detail
         }
       }
       let resolving = !model.offline && resolveOfflineImports(model)
@@ -301,14 +311,18 @@ enum CatalogLoad<Value> {
         if !response.itemId.isEmpty {
           transfers.removeValue(forKey: release.id)
           await model.refreshLibrary()
-          if let item = model.libraryByID[response.itemId] { model.open(item) }
-          else { model.toast = model.libraryError ?? "Title not found in My Library." }
+          if let item = model.libraryByID[response.itemId] { model.openStarted(item) }
+          else {
+            await model.refreshLibrary()
+            if let item = model.libraryByID[response.itemId] { model.openStarted(item) }
+            else { model.toast = model.libraryError ?? "Title not found in My Library." }
+          }
           return
         }
         guard !response.jobId.isEmpty else { throw ClientError.invalidResponse }
         transfers[release.id] = response.jobId
         playWhenReady.insert(response.jobId)
-        model.toast = "Opening stream…"
+        opening = "Preparing stream…"
         await refreshJobs(model)
       } catch ClientError.exists(let message) {
         transfers.removeValue(forKey: release.id)

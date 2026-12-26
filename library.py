@@ -256,6 +256,7 @@ def _library_items(kind='', query=''):
             'kind': media_kind,
             'added': added,
             'stream': (directory/streaming.MANIFEST).is_file(),
+            'catalogId': str(metadata.get('catalogId') or '')[:80],
             'facets': {k:v for k,v in library_tools.values(metadata).items() if k in ('genres','series','publisher')},
             'cover': url_for('aio_library_cover', item_id=item_id) if cover or title and (author or any((directory/n).is_file() for n, _ in files)) else '',
             'files': [{'name': name, 'url': url_for('aio_library_media', item_id=item_id, file_index=i),
@@ -324,12 +325,14 @@ def _file(directory, files, file_index):
         found = streaming.entry(directory, name)
         if found:
             # Audio is read in ranges by the media route, comic pages by their place in the archive.
-            # Other readers need a real file.
+            # Other readers fetch only the requested pages through a local range URL.
             if suffix in _AUDIO:
                 return path, suffix
             if suffix == 'cbz':
                 return streaming.Remote(directory, *found), suffix
-            return streaming.local_copy(*found), suffix
+            if suffix == 'txt':
+                return streaming.ProbePath(directory, *found).local(), suffix
+            return streaming.ProbePath(directory, *found), suffix
     try:
         if path.is_symlink() or not path.is_file():
             abort(404)
@@ -376,7 +379,14 @@ def _open(path, stat, layout):
             # The stylesheet is global in MuPDF, so it is only set while this book is laid out.
             if styled:
                 fitz.mupdf.fz_set_user_css(_PAGE_CSS)
-            document = fitz.open(path)
+            target = path.url if isinstance(path, streaming.ProbePath) else path
+            try:
+                document = fitz.open(target)
+            except Exception:
+                if isinstance(path, streaming.ProbePath):
+                    document = fitz.open(path.local())
+                else:
+                    raise
             if layout and document.is_reflowable:
                 document.layout(width=layout[0], height=layout[1], fontsize=layout[2])
         except Exception:
@@ -412,6 +422,8 @@ def _page_data(path, suffix, page_number, render=True, width=0, layout=None):
 
 def _read_page(path, suffix, page_number, render, width, layout):
     if isinstance(path, streaming.Remote):
+        path = path.local()
+    if isinstance(path, streaming.ProbePath) and suffix == 'txt':
         path = path.local()
     if suffix == 'txt':
         raw = path.read_text(encoding='utf-8', errors='replace')
@@ -749,7 +761,7 @@ def install(app, sessions):
             torrent = virtual[0].get('type') == 'torrent'
             response = (torrentstream.respond if torrent else streaming.respond)(*virtual, mime=mime)
             if request.method == 'HEAD': return response
-            return telemetry.transfer(response, item_id, directory.name, 'Torrent' if torrent else 'Usenet')
+            return telemetry.transfer(response, item_id, directory.name, 'Torrent' if torrent else 'Usenet', virtual[1].get('size'))
         if request.method != 'HEAD': telemetry.playing(item_id, directory.name, 'Library')
         response = send_file(path, mimetype=mime, conditional=True, etag=True)
         response.headers['Accept-Ranges'] = 'bytes'
@@ -763,10 +775,14 @@ def install(app, sessions):
         path, suffix = _file(directory, files, file_index)
         if suffix not in _READER:
             abort(415, description='This file is not a readable book.')
-        telemetry.playing(item_id, directory.name, 'Usenet reader' if streaming.manifest(directory) else 'Reader', pages=page_number)
+        found = streaming.entry(directory, files[file_index][0])
+        telemetry.playing(item_id, directory.name, 'Usenet reader' if streaming.manifest(directory) else 'Reader',
+                          pages=page_number, size=found[1].get('size') if found else None)
         inline=request.args.get('inline')=='1'
         width, layout = _view(request.args, suffix)
         count, image, text = _page_data(path, suffix, page_number, request.args.get('ocr') == '1' or inline, width, layout)
+        if found and image:
+            telemetry.transfer_bytes(item_id, len(image))
         language = request.args.get('lang', '')
         if request.args.get('ocr') == '1' and image:
             metadata = _metadata(directory)

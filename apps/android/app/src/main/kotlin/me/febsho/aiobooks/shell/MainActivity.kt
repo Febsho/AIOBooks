@@ -3,6 +3,8 @@ package me.febsho.aiobooks.shell
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
+import me.febsho.aiobooks.feature.library.LibrarySourcesSheet
+import me.febsho.aiobooks.feature.settings.AdminPanel
 import me.febsho.aiobooks.feature.extras.Celebrations
 import me.febsho.aiobooks.feature.extras.BookOpening
 import me.febsho.aiobooks.feature.club.readUpTo
@@ -302,6 +304,11 @@ private fun Shell(model: AppModel) {
             BookToast(model.toast, { model.toast = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding())
             Celebrations(model)
         }
+        if (model.streamPick != null) LibrarySourcesSheet(model) {
+            model.streamPick = null
+            model.streamBookmark = null
+            model.streamSource = null
+        }
         if (signingIn && model.session.connected) BookSheet({ signingIn = false }) {
             var username by remember { mutableStateOf(model.username) }
             var password by remember { mutableStateOf("") }
@@ -353,6 +360,7 @@ private fun Screen(model: AppModel, entry: Entry, insets: PaddingValues) {
         Route.backup -> BackupView(model, insets)
         Route.profiles -> ProfilesView(model, insets)
         Route.serverUsers -> ProfilesView(model, insets, management = true)
+        Route.admin -> AdminPanel(model, insets)
         is Route.editor -> MetadataEditorView(model, route.itemID, insets)
         is Route.mangaSeries -> MangaSeriesView(model, route.folder, insets)
         is Route.libraryDetail -> LibraryDetailsPage(model, route.fallback, insets)

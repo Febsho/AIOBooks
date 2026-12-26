@@ -251,15 +251,21 @@ _cache_lock = threading.Lock()
 _ahead = profiles.Pool(READ_AHEAD)
 _hits = _misses = _failed = 0
 _traffic = {}
+_streamed_bytes = _downloaded_bytes = _total_bytes = _total_articles = 0
+_servers = {}
 
 
 def engine_stats():
     now = int(time.monotonic())
     with _cache_lock:
         recent = [row for second, row in _traffic.items() if now - second < 60]
+        recent_bytes = sum(row[1] for row in recent)
         return dict(cache=_cached, limit=CACHE_LIMIT, ahead=READ_AHEAD, pending=len(_inflight),
                     hits=_hits, misses=_misses, failed=_failed,
-                    articles=sum(row[0] for row in recent), bytes=sum(row[1] for row in recent))
+                    articles=sum(row[0] for row in recent), bytes=recent_bytes,
+                    speed=recent_bytes, totalBytes=_total_bytes, totalArticles=_total_articles,
+                    streamedBytes=_streamed_bytes, downloadedBytes=_downloaded_bytes,
+                    servers=[dict(name=name, bytes=row[0], articles=row[1]) for name, row in sorted(_servers.items())])
 
 
 def tune(cache_mb, ahead):
@@ -271,11 +277,25 @@ def tune(cache_mb, ahead):
 
 
 
-def _download(message_id):
+def _download(message_id, streamed=False):
+    global _downloaded_bytes, _streamed_bytes, _total_bytes, _total_articles
     missing, failed = None, None
     for pool in pools():
         try:
-            return ydecode(pool.run(lambda c: c.body(message_id)))
+            value = ydecode(pool.run(lambda c: c.body(message_id)))
+            size = len(value[0]) if value and value[0] is not None else 0
+            name = (pool.server.get('name') or pool.server.get('host') or 'Usenet')
+            with _cache_lock:
+                _total_bytes += size
+                _total_articles += 1
+                if streamed:
+                    _streamed_bytes += size
+                else:
+                    _downloaded_bytes += size
+                row = _servers.setdefault(name, [0, 0])
+                row[0] += size
+                row[1] += 1
+            return value
         except Missing as e:
             missing = e
         except StreamError as e:
@@ -299,7 +319,7 @@ def article(message_id):
     if not mine:
         return future.result()
     try:
-        value = _download(message_id)
+        value = _download(message_id, streamed=True)
     except BaseException as e:
         with _cache_lock:
             _failed += 1
@@ -821,6 +841,10 @@ def _adopt(value, record, other, candidate):
 
 
 def chunks(value, record, start, stop):
+    if value.get('type') == 'torrent':
+        import torrentstream
+        yield from torrentstream.chunks(value, record, start, stop)
+        return
     position, tried = start, []
     while position < stop:
         try:
@@ -995,6 +1019,32 @@ class Remote:
         return local_copy(self.value, self.record)
 
 
+class ProbePath:
+    """A streamed book that MuPDF opens by HTTP range, so only requested pages are fetched."""
+    def __init__(self, directory, value, record):
+        self.directory = Path(directory)
+        self.value, self.record = value, record
+        self.name = record['name']
+        self.url = probe_url(value, record)
+
+    def __str__(self):
+        return self.url
+
+    def __fspath__(self):
+        return self.url
+
+    def stat(self):
+        return SimpleNamespace(st_size=self.record['size'],
+                               st_mtime_ns=(self.directory / MANIFEST).stat().st_mtime_ns)
+
+    def local(self):
+        if self.value.get('type') == 'torrent':
+            import torrentstream
+            info = torrentstream.qbt.request('info', hash=self.value['hash'])
+            return torrentstream._path(info, self.record)
+        return local_copy(self.value, self.record)
+
+
 # ---- ffprobe access ----
 
 _probes = {}
@@ -1010,10 +1060,14 @@ def probe_url(value, record):
 
 
 def install(app):
-    @app.get('/stream-probe/<token>')
+    @app.route('/stream-probe/<token>', methods=['GET', 'HEAD'])
     def stream_probe(token):
         found = _probes.get(token)
         if request.remote_addr != '127.0.0.1' or not found:
             abort(404)
         profiles.current.set(found[2])
-        return respond(*found[:2])
+        value, record = found[:2]
+        if value.get('type') == 'torrent':
+            import torrentstream
+            return torrentstream.respond(value, record)
+        return respond(value, record)

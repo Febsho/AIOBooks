@@ -51,7 +51,7 @@ class DownloaderTests(unittest.TestCase):
         parts = {'a@x': (book[:3000], 0), 'b@x': (book[3000:], 3000)}
         nzb = ('<nzb><file subject="book.pdf"><segments><segment number="1">a@x</segment>'
                '<segment number="2">b@x</segment></segments></file></nzb>').encode()
-        fake = lambda m: (parts[m][0], parts[m][1], len(book), '../book.pdf')
+        fake = lambda m, streamed=False: (parts[m][0], parts[m][1], len(book), '../book.pdf')
         with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as dest, \
                 patch.object(streaming, '_download', fake), patch.object(streaming, 'pools'), \
                 patch.object(server, 'download_dir', lambda: Path(work)):

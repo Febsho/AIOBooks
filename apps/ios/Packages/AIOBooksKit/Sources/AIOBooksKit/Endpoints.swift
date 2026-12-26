@@ -79,8 +79,19 @@ public extension AIOBooksClient {
         try await post("/catalog", fields(["kind": kind?.rawValue, "q": query]))
     }
 
-    func play(catalogID: String, kind: BookKind, language: String) async throws -> CatalogPlayResponse {
-        try await post("/play", fields(["catalogId": catalogID, "kind": kind == .manga ? BookKind.comic.rawValue : kind.rawValue, "lang": language]))
+    func play(catalogID: String, kind: BookKind, language: String, fallback: String = "", repick: Bool = false) async throws -> CatalogPlayResponse {
+        var body = fields(["catalogId": catalogID, "kind": kind == .manga ? BookKind.comic.rawValue : kind.rawValue, "lang": language, "fallbackLang": fallback.isEmpty ? nil : fallback])
+        if repick { body["repick"] = .bool(true) }
+        return try await post("/play", body)
+    }
+
+    func libraryCatalog(itemID: String, language: String = "", fallback: String = "") async throws -> BookDetail {
+        try await post("/library/catalog", fields(["id": itemID, "lang": language.isEmpty ? nil : language,
+                                                   "fallbackLang": fallback.isEmpty ? nil : fallback]))
+    }
+
+    func admin(_ path: String, body: JSONObject = [:]) async throws -> JSONObject {
+        try await post("/admin/" + path, body)
     }
 
     func detail(id: String) async throws -> BookDetail {
@@ -127,9 +138,9 @@ public extension AIOBooksClient {
     }
 
     func search(query: String, kind: BookKind? = nil, language: String? = nil,
-                catalogID: String? = nil, chapters: String? = nil) async throws -> SearchResponse {
+                catalogID: String? = nil, chapters: String? = nil, fallback: String? = nil) async throws -> SearchResponse {
         try await post("/search", fields(["q": query, "kind": kind?.rawValue, "lang": language,
-                                          "catalogId": catalogID, "chapters": chapters]))
+                                          "catalogId": catalogID, "chapters": chapters, "fallbackLang": fallback]))
     }
 
     func chapterList(id: String) async throws -> ChapterNumbers {

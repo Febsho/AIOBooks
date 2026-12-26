@@ -29,6 +29,7 @@ sealed class Route(val title: String, val source: String? = null) {
     data object backup : Route("Backup and history")
     data object profiles : Route("Account")
     data object serverUsers : Route("Server users")
+    data object admin : Route("Admin")
     class editor(val itemID: String) : Route("Edit metadata")
     class mangaSeries(val folder: MangaSeries) : Route(folder.title)
     class libraryDetail(val itemID: String, val fallback: LibraryItem) : Route("")
@@ -466,6 +467,26 @@ class AppModel internal constructor(
     }
 
     fun openBookmark(item: LibraryItem, mark: Bookmark) = open(item, bookmark = mark)
+
+    var streamPick by mutableStateOf<LibraryItem?>(null)
+    var streamBookmark by mutableStateOf<Bookmark?>(null)
+    var streamSource by mutableStateOf<String?>(null)
+    var host by mutableStateOf(false)
+
+    fun requestPlay(item: LibraryItem, source: String? = null, bookmark: Bookmark? = null, chooseSource: Boolean = true) {
+        mangaFolders.firstOrNull { it.id == item.id }?.let { router.push(Route.mangaSeries(it)); return }
+        if (chooseSource && !offline && local(item.id) == null) {
+            streamPick = item
+            streamBookmark = bookmark
+            streamSource = source
+            return
+        }
+        open(item, source, bookmark)
+    }
+
+    fun openStarted(item: LibraryItem) {
+        if (streamPick != null) open(item, streamSource, streamBookmark) else open(item)
+    }
 
     fun open(item: LibraryItem, source: String? = null, bookmark: Bookmark? = null) {
         if (!active || router.media != null) return

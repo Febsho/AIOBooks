@@ -9,7 +9,7 @@ struct Preferences: Encodable {
   var shortTitles = true, haptics = true
   var homeStats = true, homeGoal = true, homeRecent = true, homeWishlist = true
   var hideOwned = false, awake = true, notifyAuthors = true, wifiOnly = false
-  var skipSilence = false, onlineChapters = true
+  var skipSilence = false, onlineChapters = true, autoPickSource = false
   /// What lies around a page: "dark" or the "paper" colour.
   var readerSurround = "dark"
 
@@ -77,6 +77,7 @@ struct Preferences: Encodable {
     result.wifiOnly = toggle("wifiOnly", result.wifiOnly)
     result.skipSilence = toggle("skipSilence", result.skipSilence, legacyKey: SilenceScan.preference)
     result.onlineChapters = toggle("onlineChapters", result.onlineChapters, legacyKey: ChapterLookup.preference)
+    result.autoPickSource = toggle("autoPickSource", result.autoPickSource)
     return result
   }
 }
@@ -99,6 +100,9 @@ struct Preferences: Encodable {
   }
   var language = UserDefaults.standard.string(forKey: "sourceLanguage") ?? "" {
     didSet { UserDefaults.standard.set(language, forKey: "sourceLanguage") }
+  }
+  var languageFallback = UserDefaults.standard.string(forKey: "sourceLanguageFallback") ?? "" {
+    didSet { UserDefaults.standard.set(languageFallback, forKey: "sourceLanguageFallback") }
   }
   func background(_ scheme: ColorScheme) -> Color {
     let hex = Self.backgrounds[prefs.theme] ?? "#0e0e11"

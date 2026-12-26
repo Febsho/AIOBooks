@@ -3,7 +3,8 @@
 const by=id=>document.getElementById(id);
 const DEFAULTS={accent:'',theme:'ambient',themeChosen:false,motion:'full',start:'Overview',covers:'medium',shortTitles:true,
  homeStats:true,homeGoal:true,homeRecent:true,homeWishlist:true,discoveryKind:'audio',hideOwned:false,
- skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium',readerSurround:'dark'};
+ skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium',readerSurround:'dark',
+ autoPickSource:false};
 const VALUES={theme:['ambient','graphite','black','midnight','forest','plum'],motion:['full','reduced'],
  start:['Overview','My Library','Discovery','Statistics'],covers:['small','medium','large'],
  discoveryKind:['audio','ebook','comic','manga'],skip:['10','15','30','45'],
@@ -144,13 +145,13 @@ function reset(){
  return button('Reset',async()=>{
    if(!await ask('Reset settings to defaults?','This resets settings on this device. Your account, progress and history stay.','Reset'))return;
    for(const key of Object.keys(localStorage))if(key.startsWith('aio.goal.')||key.startsWith('aio.reader.'))localStorage.removeItem(key);
-   for(const key of ['aio.prefs','aio.discoveryLanguage','aio.searchLanguage','sourceLanguage'])localStorage.removeItem(key);
+   for(const key of ['aio.prefs','aio.discoveryLanguage','aio.searchLanguage','sourceLanguage','sourceLanguageFallback'])localStorage.removeItem(key);
    location.reload()
  })
 }
 
 function backup(){
- const keys=()=>Object.keys(localStorage).filter(k=>k.startsWith('aio.')||k==='sourceLanguage');
+ const keys=()=>Object.keys(localStorage).filter(k=>k.startsWith('aio.')||k==='sourceLanguage'||k==='sourceLanguageFallback');
  const save=button('Export',()=>{
    const link=text('a'),data=Object.fromEntries(keys().map(k=>[k,localStorage.getItem(k)]));
    link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));link.download='aiobooks-backup.json';link.click();
@@ -159,7 +160,7 @@ function backup(){
  const file=text('input');file.type='file';file.accept='application/json,.json';file.hidden=true;
  file.onchange=async()=>{
    try{
-     const data=Object.entries(JSON.parse(await file.files[0].text())).filter(([k,v])=>(k.startsWith('aio.')||k==='sourceLanguage')&&typeof v==='string');
+     const data=Object.entries(JSON.parse(await file.files[0].text())).filter(([k,v])=>(k.startsWith('aio.')||k==='sourceLanguage'||k==='sourceLanguageFallback')&&typeof v==='string');
      if(!data.length)throw Error();
      if(!await ask('Import backup?','Progress, history and settings on this device are overwritten by the file.','Import'))return;
      for(const [k,v] of data)localStorage.setItem(k,v);location.reload()
@@ -552,7 +553,9 @@ function draw(){
    appearance:appearance(),home:[...overview(),discoveryPreferences()],reading:[reading()],listening:listening(),goals:[...goals(year),saved],
    sync:[sync.box,track.box],
    downloads:[group('Downloads',row('Manage downloads',button('Open',offlineTitles.manager))),group('Sources',row('Connections',button('Manage',()=>{dialog.close();by('settings').click()}),'Usenet, indexers, debrid and sources'),
-     row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage)))],
+     row('Preferred source language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,setSourceLanguage)),
+     row('Fallback language',choose([...language.options].map(o=>[o.value,o.textContent]),localStorage.getItem('sourceLanguageFallback')||'',code=>{localStorage.setItem('sourceLanguageFallback',code||'')}),'Used when the first language finds nothing'),
+     row('Choose a source every time',toggle(!prefs.autoPickSource,'Choose a source every time',on=>set('autoPickSource',!on))[1],'Off starts the first matching source'))],
    data:[group('Backup',row('Export',data.save,'Progress, history, bookmarks and settings'),row('Restore',data.restore,'From an exported file'),data.file),storage(),
      group('Reset',row('History and statistics',data.clear,'On all your devices'),row('Settings on this device',reset()))],
    account:[host.box],

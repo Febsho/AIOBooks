@@ -207,6 +207,7 @@ class Session internal constructor(val app: BooksApp) {
                 }
                 next.offline = offline
                 next.needsSignIn = needsSignIn
+                next.host = runCatching { withContext(Dispatchers.IO) { client.validateSession().host } }.getOrDefault(false)
                 next.playback.attach(next)
                 model = next
                 initialTab = null

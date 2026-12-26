@@ -26,7 +26,7 @@ private struct SettingsBackupDocument: FileDocument {
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     let raw = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
     var result: [String: String] = [:]
-    for (key, value) in raw where key.hasPrefix("aio.") || key == "sourceLanguage" {
+    for (key, value) in raw where key.hasPrefix("aio.") || key == "sourceLanguage" || key == "sourceLanguageFallback" {
       if case let .string(string) = value { result[key] = string }
       else if key == "aio.prefs", case .object = value {
         result[key] = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
@@ -145,6 +145,7 @@ struct BackupView: View {
       }
       values["aio.prefs"] = try encode(theme.prefs)
       values["sourceLanguage"] = theme.language
+      values["sourceLanguageFallback"] = theme.languageFallback
       values["aio.discoveryLanguage"] = theme.prefs.discoveryLanguage
       values["aio.searchLanguage"] = theme.prefs.searchLanguage
       values["aio.goal." + model.profileKey] = String(model.goal)
@@ -210,6 +211,8 @@ struct BackupView: View {
           break
         case "sourceLanguage":
           theme.language = SettingsTopicView.languages.contains { $0.0 == value } ? value : ""
+        case "sourceLanguageFallback":
+          theme.languageFallback = SettingsTopicView.languages.contains { $0.0 == value } ? value : ""
         case goalKey:
           if let goal = Int(value), [15, 30, 45, 60, 90, 120].contains(goal) { model.goal = goal }
         case historyKey:

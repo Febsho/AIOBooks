@@ -11,8 +11,15 @@ enum AppTab: String, CaseIterable {
   case search = "Search"
 }
 
+struct LibraryStreamPick: Identifiable {
+  let id = UUID()
+  let item: LibraryItem
+  var bookmark: Bookmark? = nil
+  var source: String? = nil
+}
+
 enum Route: Hashable {
-  case history, activity, settings, sync, trackers, backup, profiles, serverUsers
+  case history, activity, settings, sync, trackers, backup, profiles, serverUsers, admin
   case settingsTopic(SettingsTopic)
   case detail(Selection)
   case editor(String), author(AuthorPage), finished, collection(UUID), collections, downloads
@@ -64,6 +71,7 @@ struct MediaPresentation: Identifiable {
   }
 
   var media: MediaPresentation?
+  var streamPick: LibraryStreamPick?
   init(tab: AppTab) { self.tab = tab }
   func push(_ route: Route) { paths[tab, default: []].append(route) }
   /// Opens on top of the page in front, so that going back returns to it.
@@ -126,6 +134,7 @@ func errorMessage(_ error: Error) -> String {
   /// This device and the other devices of the profile together.
   var activity: ActivityHistory { history.adding(account.others) }
   let playback = PlaybackController()
+  var host = false
   let catalog = CatalogController()
   let tracking = TrackingController()
   var positions: [String: Position] = [:]
@@ -443,6 +452,24 @@ func errorMessage(_ error: Error) -> String {
       }
     }
   }
+  func requestPlay(_ item: LibraryItem, source: String? = nil, bookmark: Bookmark? = nil, chooseSource: Bool = true) {
+    if let folder = mangaSeries.first(where: { $0.id == item.id }) {
+      router.push(.mangaSeries(folder.id))
+      return
+    }
+    if chooseSource, !offline, local(item.id) == nil {
+      router.streamPick = LibraryStreamPick(item: item, bookmark: bookmark, source: source)
+      return
+    }
+    open(item, source: source, bookmark: bookmark)
+  }
+  func openStarted(_ item: LibraryItem) {
+    if let pick = router.streamPick {
+      open(item, source: pick.source, bookmark: pick.bookmark)
+    } else {
+      open(item)
+    }
+  }
   func open(_ item: LibraryItem, source: String? = nil, bookmark: Bookmark? = nil) {
     guard active, router.media == nil else { return }
     if offline && local(item.id) == nil {
@@ -459,9 +486,14 @@ func errorMessage(_ error: Error) -> String {
     await refreshLibrary()
     guard active, !Task.isCancelled, router.tab == .library, router.paths[.library]?.isEmpty != false else { return }
     if let item = itemID.flatMap({ libraryByID[$0] }) ?? library.first(where: { $0.folder == folder }) {
-      open(item)
+      openStarted(item)
     } else {
-      toast = libraryError ?? "Title not found in My Library."
+      await refreshLibrary()
+      if let item = itemID.flatMap({ libraryByID[$0] }) ?? library.first(where: { $0.folder == folder }) {
+        openStarted(item)
+      } else {
+        toast = libraryError ?? "Title not found in My Library."
+      }
     }
   }
 }
@@ -643,6 +675,7 @@ func errorMessage(_ error: Error) -> String {
       await model.refreshPositions()
       model.offline = offline
       model.needsSignIn = reauth
+      model.host = (try? await client.validateSession().host) ?? false
       self.model = model
       model.indexSpotlight()
       if offline { model.startOffline() }

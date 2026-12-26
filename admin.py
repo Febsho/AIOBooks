@@ -301,8 +301,10 @@ def install(app, jobs=None):
 
     path = server.SETTINGS.with_name('stream-engine.json')
     def valid(data):
+        agent = data.get('userAgent') if isinstance(data, dict) else None
+        agent_ok = agent is None or (isinstance(agent, str) and '\n' not in agent and '\r' not in agent and len(agent) <= 200)
         return (isinstance(data, dict) and type(data.get('cacheMB')) is int and 16 <= data['cacheMB'] <= 512
-                and type(data.get('ahead')) is int and 0 <= data['ahead'] <= 8)
+                and type(data.get('ahead')) is int and 0 <= data['ahead'] <= 8 and agent_ok)
     try:
         initial = server._load(path)
         if valid(initial):
@@ -319,9 +321,19 @@ def install(app, jobs=None):
                 settings = dict(cacheMB=request.json['cacheMB'], ahead=request.json['ahead'])
                 server._store(server.SETTINGS.with_name('stream-engine.json'), settings)
                 streaming.tune(settings['cacheMB'], settings['ahead'])
+                if 'userAgent' in request.json:
+                    import connections
+                    agent = ' '.join(str(request.json.get('userAgent') or '').split())[:200]
+                    stored = connections.own()
+                    if agent:
+                        stored['userAgent'] = agent
+                    else:
+                        stored.pop('userAgent', None)
+                    connections.save(stored)
         mounts = [dict(path=p, writable=os.path.isdir(p) and os.access(p, os.W_OK))
                   for p in ('/settings','/local','/downloads','/seed','/tmp')]
-        return jsonify(engine=streaming.engine_stats(), mounts=mounts)
+        import connections
+        return jsonify(engine=streaming.engine_stats(), mounts=mounts, userAgent=connections.user_agent())
 
     @app.post('/admin/overview')
     @guard

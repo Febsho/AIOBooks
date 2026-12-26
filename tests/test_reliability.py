@@ -56,7 +56,7 @@ class DownloaderTests(unittest.TestCase):
         self.addCleanup(usenet.listener.close)
         nzb = usenet.post([('01.mp3', data)])
 
-        def fetch(message_id):
+        def fetch(message_id, streamed=False):
             return streaming.ydecode(usenet.articles[message_id])
         for number in (None, 1, 3, 6):
             broken = re.sub(rb'<segment number="%d".*?</segment>' % number, b'', nzb) if number else nzb
@@ -128,7 +128,7 @@ class StreamTests(Case):
             volumes=[dict(size=count * part, part=part, ids=[f'reliability-{i}' for i in range(count)])],
             files=[dict(name='01.mp3', size=count * part, parts=[[0, 0, count * part]])])))
 
-        def fetch(message_id):
+        def fetch(message_id, streamed=False):
             seen.append(profiles.current.get())
             return b'x' * part, int(message_id.split('-')[1]) * part, count * part, '01.mp3'
         url = self.ask(self.guest, '/library')['items'][0]['files'][0]['url']

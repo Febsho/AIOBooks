@@ -103,7 +103,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
     val items = sortLibrary(matches.filter { facet !in facets || facet == libraryGroup(it, group) }, sort, model.positions + seriesPositions)
     fun actions(item: LibraryItem, source: String): List<BookAction> = listOf(
         BookAction(if (item.kind == BookKind.audio) "Play" else "Open",
-            if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook) { model.open(item, source) },
+            if (item.kind == BookKind.audio) Icons.Default.PlayArrow else Icons.Default.MenuBook) { model.requestPlay(item, source) },
         BookAction("Details", Icons.Default.Info) { model.router.push(Route.libraryDetail(item.id, item)) },
         BookAction("Versions", Icons.Default.Layers) { versions = item },
         BookAction("Collections", Icons.Default.CollectionsBookmark) { collection = item },
@@ -150,7 +150,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
     @Composable fun continueCard(item: LibraryItem, modifier: Modifier) {
         GlassSurface(modifier, RoundedCornerShape(22.dp)) {
             val source = "resume/${item.id}"
-            Row(Modifier.fillMaxWidth().clickable { model.open(item, source) }.padding(12.dp),
+            Row(Modifier.fillMaxWidth().clickable { model.requestPlay(item, source) }.padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 model.Cover(item.cover, item.title, item.author, item.kind, Modifier.width(68.dp), source,
                     chapter = item.takeIf { it.chapter != null }, fallback = folders[item.chapter?.id]?.cover.orEmpty())
@@ -356,7 +356,7 @@ private fun LibraryCard(model: AppModel, item: LibraryItem, source: String, acti
             model.fractions[item.id]?.let { LinearProgressIndicator({ it.toFloat() }, Modifier.fillMaxWidth()) }
         }
     }
-    GlassContextMenu(actions, modifier, onClick = { model.open(item, source) }) {
+    GlassContextMenu(actions, modifier, onClick = { model.requestPlay(item, source) }) {
         if (list) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             cover(Modifier.width(58.dp))

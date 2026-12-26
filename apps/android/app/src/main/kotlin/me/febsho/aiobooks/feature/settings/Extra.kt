@@ -34,6 +34,7 @@ private fun export(model: AppModel): String {
             onlineChapters = model.theme.prefs.onlineChapters ?: model.app.storage.getBoolean("aio.onlineChapters", true)
         )))
         put("sourceLanguage", model.theme.language)
+        put("sourceLanguageFallback", model.theme.languageFallback)
         put("aio.goal.$user", model.goal.toString())
         put("aio.history.$user", kitJson.encodeToString(model.history))
         // The browser stores each reader control separately.
@@ -67,6 +68,7 @@ private suspend fun restore(model: AppModel, text: String) {
             preferences.skipSilence?.let(model.playback::changeSkipSilence)
         }
         key == "sourceLanguage" -> model.theme.language = value
+        key == "sourceLanguageFallback" -> model.theme.languageFallback = value
         key == "aio.goal.$user" -> value.toIntOrNull()?.takeIf { it in 5..600 }?.let { model.goal = it }
         key == "aio.history.$user" -> model.history = model.account.withoutKnown(kitJson.decodeFromString<ActivityHistory>(value))
         key.startsWith("aio.media.$user.") -> {

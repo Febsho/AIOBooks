@@ -67,6 +67,13 @@ struct SettingsView: View {
 
   var body: some View {
     Form {
+      if model.host {
+        Section {
+          NavigationLink(value: Route.admin) {
+            Label("Admin", systemImage: "slider.horizontal.3")
+          }
+        }
+      }
       Section {
         NavigationLink(value: Route.profiles) {
           Label {
@@ -148,6 +155,7 @@ struct SettingsTopicView: View {
           }
           theme.prefs = Preferences()
           theme.language = ""
+          theme.languageFallback = ""
           model.goal = ActivityHistory.defaultGoalMinutes
         }
       }
@@ -292,6 +300,13 @@ struct SettingsTopicView: View {
       Picker("Source language", selection: $theme.language) {
         ForEach(Self.languages, id: \.0) { Text($0.1).tag($0.0) }
       }
+      Picker("Fallback language", selection: $theme.languageFallback) {
+        ForEach(Self.languages, id: \.0) { Text($0.1).tag($0.0) }
+      }
+      Toggle("Choose a source every time", isOn: Binding(
+        get: { !theme.prefs.autoPickSource },
+        set: { theme.prefs.autoPickSource = !$0 }
+      ))
     }
     Section("Downloads") { Toggle("Wi-Fi only downloads", isOn: $theme.prefs.wifiOnly) }
   }

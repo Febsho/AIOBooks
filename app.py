@@ -685,6 +685,37 @@ def catalog_detail():
     if not b:return jsonify(error='Please reopen the catalog'),404
     return jsonify(book=catalog.present(catalog.detail(b)))
 
+@app.post('/library/catalog')
+def library_catalog():
+    """A catalog title for a library item, so Listen or Read can search sources again."""
+    item_id=string_field(request.json,'id')
+    directory,_files,_cover=library._locate(item_id)
+    meta=library._metadata(directory)
+    items=library._library_items()
+    item=next((row for row in items if row['id']==item_id),None)
+    if not item:abort(404)
+    kind='comic' if item['kind']=='manga' else item['kind']
+    catalog_id=str(meta.get('catalogId') or item.get('catalogId') or '')
+    book=request.user.get('catalog',{}).get(catalog_id) if catalog_id else None
+    if not book:
+        try:
+            lang=(request.json or {}).get('lang') or ''
+            fallback=(request.json or {}).get('fallbackLang') or ''
+            search_kind=kind if kind!='comic' or not item.get('chapter') else 'manga'
+            found=catalog.search(item['title'], search_kind, lang or 'global') or []
+            if not found and fallback and fallback!=lang:
+                found=catalog.search(item['title'], search_kind, fallback) or []
+        except Exception:
+            found=[]
+        author=(item.get('author') or '').casefold()
+        book=next((row for row in found if not author or author in (row.get('author') or '').casefold()), found[0] if found else None)
+    if not book:
+        book=dict(id=catalog_id or ('library:'+item_id), title=item['title'], author=item.get('author') or '',
+                  kind=item['kind'], year=item.get('facets',{}).get('year'), cover=item.get('cover') or '',
+                  description='', metadata={}, aliases=[], localizedTitles={})
+    request.user.setdefault('catalog',{})[book['id']]=book
+    return jsonify(book=catalog.present(catalog.detail(book) if not str(book.get('id','')).startswith('library:') else book))
+
 def source_kind(book):
     return 'comic' if book['kind']=='manga' else book['kind']
 
@@ -709,11 +740,13 @@ def run_search(asked_for,private=False):
     """Search all connected sources. A private search returns the ranked rows and leaves
     the list on screen, and a search running for it, alone."""
     q=(string_field(asked_for,'q') or '').strip()[:130];lang=asked_for.get('lang')
+    fallback=asked_for.get('fallbackLang') or ''
     catalog_id=string_field(asked_for,'catalogId')
     if len(q)<2 and not catalog_id:return jsonify(error='Enter at least two characters'),400
     data=[];books=[];warnings=[]
     kind=asked_for.get('kind','')
     if kind not in ('','audio','ebook','comic') or lang not in ('',None,*languages.SUPPORTED):abort(400)
+    if fallback not in ('',*languages.SUPPORTED):abort(400)
     target=None
     if catalog_id:
         target=request.user.get('catalog',{}).get(catalog_id)
@@ -854,6 +887,9 @@ def run_search(asked_for,private=False):
         except Exception as e:
             print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
     data=judge()
+    if (fallback and fallback!=lang and not asked_for.get('_fallbackTried')
+            and not any((x.get('match') or {}).get('status') in ('confirmed','plausible','title','edition') for x in data)):
+        return run_search(dict(asked_for, lang=fallback, _fallbackTried=True), private)
     data=releases.present(data,target)
     if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
     try:stored=local.result()
@@ -901,7 +937,8 @@ def import_metadata(book,language):
     data={'language':language} if language else {}
     if not book:return data
     data.update(title=book['title'],authors=[book.get('author') or ''],description=book.get('description'),
-                publishedYear=str(book.get('year') or ''),genres=book.get('subjects'))
+                publishedYear=str(book.get('year') or ''),genres=book.get('subjects'),
+                catalogId=book.get('id') or '')
     meta=book.get('metadata') or {}
     isbn = covers.isbn_for(book)
     if isbn:
@@ -1068,15 +1105,16 @@ def run_torrent_stream(x,b,j):
                 if time.monotonic()>=deadline:raise RuntimeError('qBittorrent metadata did not arrive.')
                 time.sleep(1)
             torrentstream.enable(digest,info)
-            value=torrentstream.prepare(raw,digest,rows,p.extensions('audio'))
+            value=torrentstream.prepare(raw,digest,rows,p.extensions(x['kind'] if x['kind']!='manga' else 'comic'))
         root=download_root(); root.mkdir(exist_ok=True)
         if root.is_symlink():raise RuntimeError('Invalid library location.')
         dest=root/j['title']; stage=root/('.import-'+secrets.token_hex(8))
         try:
             stage.mkdir()
             (stage/streaming.MANIFEST).write_text(json.dumps(value,ensure_ascii=False))
-            meta=import_metadata(b,x.get('chapterLang') or x['requested'])
-            if meta:(stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
+            meta=dict(import_metadata(b,x.get('chapterLang') or x['requested']) or {})
+            meta['sourceKey']=stream_source_key(x)
+            (stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
             if b:add_cover(b,stage)
             if j.get('user'):profiles.set_owners(stage,[j['user']])
             with gate:
@@ -1087,7 +1125,7 @@ def run_torrent_stream(x,b,j):
                 persist_started()
         finally:shutil.rmtree(stage,ignore_errors=True)
         with tempfile.TemporaryDirectory(dir=server.download_dir(),prefix='.aio-job-') as tmp:
-            p.torrent_download(x['id'],Path(tmp),p.extensions('audio'),update,torrent_hash=digest)
+            p.torrent_download(x['id'],Path(tmp),p.extensions(x['kind'] if x['kind']!='manga' else 'comic'),update,torrent_hash=digest)
             check()
             with gate:
                 if not dest.is_dir() or dest.stat().st_ino!=j['ino']:raise RuntimeError('Library item was removed.')
@@ -1204,8 +1242,9 @@ def stream_run(x,b,j,alternatives=()):
         update.check=check
         try:
             found,nzbs=stream_sources(x,list(alternatives),update)
-            # Audio and comic archives are read in ranges. Other readers copy the whole book first.
-            if x['kind']!='audio' and any(f['size']>streaming.BOOK_LIMIT and Path(f['name']).suffix.lower()!='.cbz' for f in found['files']):
+            # Audio, comics and books are read in ranges so playback starts before the file is complete.
+            ranged = {'.cbz', '.epub', '.pdf', '.mobi', '.azw3', '.fb2', '.txt'}
+            if x['kind']!='audio' and any(f['size']>streaming.BOOK_LIMIT and Path(f['name']).suffix.lower() not in ranged for f in found['files']):
                 raise streaming.StreamError('Too large to open while streaming')
         except p.Cancelled:raise
         except Exception as e:
@@ -1228,8 +1267,9 @@ def stream_run(x,b,j,alternatives=()):
             for n,data in enumerate(nzbs[:streaming.BACKUPS]):(stage/(streaming.BACKUP%n)).write_bytes(data)
             meta={}
             if b or x['requested']:
-                meta=import_metadata(b,x.get('chapterLang') or x['requested'])
-                (stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
+                meta=dict(import_metadata(b,x.get('chapterLang') or x['requested']) or {})
+            meta['sourceKey']=stream_source_key(x)
+            (stage/'metadata.json').write_text(json.dumps(meta,ensure_ascii=False))
             if b:add_cover(b,stage)
             if j.get('user'):profiles.set_owners(stage,[j['user']])
             with gate:
@@ -1535,6 +1575,12 @@ def free_version(title,take=False):
             server._store(path,used)
         return f'{title} (Version {number})'
 
+def stream_source_key(release):
+    """Stable identity of a chosen release, so the same pick reopens and a new pick can stream."""
+    raw='|'.join(str(release.get(key) or '') for key in ('source','title','size','_torrentHash'))
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
 def owned_item(kind,b):
     """This profile's copy of the title, in whatever folder it lies."""
     def names(text):return ' '.join(matching.tokens(text or ''))
@@ -1554,12 +1600,12 @@ def save_title(x,b):
     return title
 
 def start_job(x,b,j,alternatives,stream):
-    """Usenet releases and torrent audiobooks can be streamed; the rest is fetched by the server first."""
+    """Usenet releases and torrent titles can be streamed; packed archives are fetched first."""
     j.update(source=x['source'], engine='Usenet' if x['source'].startswith('Usenet') else 'Torrent' if x.get('_torrentUrl') else 'Server')
     if stream and x['source'].startswith('Usenet'):
         j['stream']=True
         stream_worker.submit(stream_run,x,b,j,alternatives)
-    elif stream and x.get('_torrentUrl') and x['kind']=='audio':
+    elif stream and x.get('_torrentUrl') and x['kind'] in ('audio','ebook','comic'):
         j.update(stream=True,torrent=True)
         torrent_worker(j['user']).submit(run_torrent_stream,x,b,j)
     else:(torrent_worker(j['user']) if x.get('_torrentUrl') else worker).submit(run,x,b,j,alternatives)
@@ -1590,7 +1636,8 @@ def play_catalog(data, usenet_only=False):
     catalog_id=string_field(data,'catalogId')
     kind=string_field(data,'kind')
     lang=string_field(data,'lang') or ''
-    if lang not in ('',*languages.SUPPORTED):abort(400)
+    fallback=string_field(data,'fallbackLang') or ''
+    if lang not in ('',*languages.SUPPORTED) or fallback not in ('',*languages.SUPPORTED):abort(400)
     target=u.get('catalog',{}).get(catalog_id) if catalog_id else None
     if not target or source_kind(target)!=kind:return jsonify(error='Reopen the title'),400
     b=catalog.detail(target)
@@ -1601,9 +1648,9 @@ def play_catalog(data, usenet_only=False):
     # A manga is a whole series: which volume is wanted is the reader's choice.
     if b['kind']=='manga':return choose('Choose a volume or chapter from the list.')
     owned=owned_item(kind,b)
-    if owned:return jsonify(ok=True,itemId=owned['id'])
+    if owned and data.get('repick') is not True:return jsonify(ok=True,itemId=owned['id'])
     if running():return jsonify(ok=True,jobId=running())
-    rows=run_search(dict(catalogId=catalog_id,kind=kind,lang=lang),private=True)
+    rows=run_search(dict(catalogId=catalog_id,kind=kind,lang=lang,fallbackLang=fallback),private=True)
     if not isinstance(rows,list):return rows
     def safe(x):
         title=x.get('title') or ''
@@ -1670,6 +1717,17 @@ def download():
     if x['requested'] and (x['requested']!=stated or request.json.get('lang',x['requested'])!=x['requested']):return jsonify(error='Language selection changed. Search again.'),409
     title=save_title(x,b)
     another=request.json.get('another') is True
+    source_key=stream_source_key(x)
+    if not another and title:
+        dest_now=download_root()/title
+        if dest_now.exists() and profiles.visible(dest_now):
+            stored=str(library._metadata(dest_now).get('sourceKey') or '')
+            if stored and stored!=source_key:another=True
+        elif b:
+            owned=owned_item(b.get('kind') or x['kind'], b)
+            if owned and owned.get('id'):
+                stored=str(library._metadata(library._locate(owned['id'])[0]).get('sourceKey') or '')
+                if stored and stored!=source_key:another=True
     # The number of a further version is chosen at the end: another download may take it in between.
     binding=(x['id'],catalog_id,lang,title,another)
     if another and title:title=free_version(title)
@@ -1692,15 +1750,15 @@ def download():
     streamed=stream and x['source'].startswith('Usenet')
     dest=download_root()/title if title else None
     if not title:return jsonify(error='This release has no title.'),409
-    # Mobile apps pick a source every time. An existing copy is opened instead of downloaded again.
+    # The same chosen source reopens. A different source already became another version above.
     if stream and not another:
         if dest.exists() and profiles.visible(dest):
             return jsonify(ok=True,itemId=library._item_id(dest))
         owned=owned_item(b.get('kind') or x['kind'], b) if b else None
-        if owned:return jsonify(ok=True,itemId=owned['id'])
+        if owned and owned.get('id'):return jsonify(ok=True,itemId=owned['id'])
     if not another and b and owns(x['kind'],b):
         return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
-    if dest.exists():return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
+    if dest.exists() and not another:return jsonify(error='Already in your library. Add it as another version to keep both.',exists=True),409
     if not streamed and shutil.disk_usage(library.ROOT).free<max(0,x['size'])*3+8*1024**3:return jsonify(error='There is not enough free space.'),409
     with gate:
         if another:title=free_version(title,True)

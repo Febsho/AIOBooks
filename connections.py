@@ -11,6 +11,20 @@ cfg=Path('/settings/connections.json')
 lock=threading.Lock()
 presets={'SceneNZBs':'treasure-maps.com','NZBgeek':'api.nzbgeek.info','altHUB':'api.althub.co.za','NinjaCentral':'ninjacentral.co.za','DrunkenSlug':'drunkenslug.com','NZBFinder':'nzbfinder.ws','NzbPlanet':'api.nzbplanet.net','DOGnzb':'api.dognzb.cr','abNZB':'abnzb.com','Tabula Rasa':'www.tabula-rasa.pw/api/v1'}
 presets={k:'https://'+v+'/api' for k,v in presets.items()}
+DEFAULT_UA='AIOBooks/1.1'
+def user_agent():
+    """Indexer User-Agent. Host setting wins for shared connections."""
+    try:
+        mine=own().get('userAgent') if profiles.is_host() else None
+        value=mine or host_config().get('userAgent') or DEFAULT_UA
+    except Exception:
+        value=DEFAULT_UA
+    value=' '.join(str(value).split())[:200]
+    return value or DEFAULT_UA
+def request_headers(headers=None):
+    merged={'User-Agent':user_agent()}
+    merged.update(headers or {})
+    return merged
 servers={'Easynews':'news.easynews.com','Newshosting':'news.newshosting.com','Eweka':'news.eweka.nl','UsenetServer':'news.usenetserver.com','Frugal Usenet':'news.frugalusenet.com','NewsDemon':'news.newsdemon.com'}
 def _load(path):
     try:return json.loads(path.read_text())
@@ -60,7 +74,7 @@ def stream(url,headers=None,depth=0,*,shared=False,public_only=False,method='GET
     """A response read in pieces, under the same address rules as fetch. Sign-in headers stay on the first host."""
     u=urlsplit(url)
     if depth>4 or not u.hostname or u.username or u.password or '\\' in url:raise ValueError('This address cannot be used.')
-    agent={'User-Agent':'AIOBooks/1.1',**(headers or {})}
+    agent=request_headers(headers)
     path=(u.path or '/')+('?'+u.query if u.query else '')
     if not public_only and trusted(url) and (profiles.is_host() or shared):
         kind=urllib3.HTTPSConnectionPool if u.scheme=='https' else urllib3.HTTPConnectionPool
@@ -90,7 +104,7 @@ def stream(url,headers=None,depth=0,*,shared=False,public_only=False,method='GET
 
 def fetch(url,limit,depth=0,headers=None,*,shared=False):
     if trusted(url) and not depth and (profiles.is_host() or shared):
-        with requests.get(url,headers=headers,stream=True,allow_redirects=False,timeout=(5,45)) as r:
+        with requests.get(url,headers=request_headers(headers),stream=True,allow_redirects=False,timeout=(5,45)) as r:
             if r.is_redirect and not headers:
                 return fetch(urljoin(url,r.headers['Location']),limit,depth+1)
             if r.status_code!=200:raise RuntimeError(f'Indexer returned HTTP {r.status_code}')
@@ -102,7 +116,7 @@ def fetch(url,limit,depth=0,headers=None,*,shared=False):
     host=u.hostname;port=u.port or 443
     ip=public(host,port)
     with urllib3.HTTPSConnectionPool(ip,port,server_hostname=host,assert_hostname=host,cert_reqs='CERT_REQUIRED',timeout=urllib3.Timeout(connect=5,read=20)) as pool:
-        r=pool.urlopen('GET',(u.path or '/')+('?'+u.query if u.query else ''),headers={**(headers or {}),'Host':u.netloc,'User-Agent':'AIOBooks/1.1'},redirect=False,retries=False,preload_content=False)
+        r=pool.urlopen('GET',(u.path or '/')+('?'+u.query if u.query else ''),headers={**request_headers(headers),'Host':u.netloc},redirect=False,retries=False,preload_content=False)
         if r.status in (301,302,303,307,308):return fetch(urljoin(url,r.headers['Location']),limit,depth+1)
         if r.status!=200:raise RuntimeError('Indexer returned HTTP '+str(r.status)+{401:' · Check API key',403:' · Access denied',429:' · Rate limit reached',404:' · File not found'}.get(r.status,''))
         raw=r.read(limit+1)
@@ -278,7 +292,7 @@ def install(app):
                 if not profiles.is_host():
                     builtins=[dict(id=b['id'],name=b['name'],shared=True) for b in builtins]
                 # Shared connections expose display labels only.
-                return jsonify(warnings=warnings,presets=presets,servers=servers,active=names,sources=existing,custom=bool(c.get('torbox')),builtins=builtins,host=profiles.is_host(),shared=profiles.uses_host())
+                return jsonify(warnings=warnings,presets=presets,servers=servers,active=names,sources=existing,custom=bool(c.get('torbox')),builtins=builtins,host=profiles.is_host(),shared=profiles.uses_host(),userAgent=user_agent())
             if action in ('remove','reset','remove-server'):
                 with lock:
                     c=own()

@@ -65,7 +65,7 @@ def prepare(raw, digest, rows, extensions):
         safe = f'{index:05d} {Path(name).name}'
         if '\\' in safe or '\x00' in safe: raise ValueError('Unsafe torrent path')
         files.append(dict(name=safe, size=size, index=row.get('index', index), offset=offset, source=name))
-    if not files: raise RuntimeError('Torrent contains no supported audio files.')
+    if not files: raise RuntimeError('Torrent contains no supported files.')
     return dict(type='torrent', hash=digest, piece_length=piece, files=files, volumes=[])
 
 
@@ -85,6 +85,42 @@ def _path(info, record):
         resolved = path.resolve()
         if resolved.is_relative_to(root) and path.is_file() and not path.is_symlink(): return resolved
     raise FileNotFoundError('Torrent file not yet available')
+
+
+def chunks(value, record, start, stop):
+    """Yield the requested bytes once qBittorrent has verified those pieces."""
+    if not profiles.uses_host():
+        raise FileNotFoundError('Torrent streaming is not shared')
+    deadline = time.monotonic() + 60
+    position = start
+    piece = value['piece_length']
+    offset = record['offset']
+    while position < stop:
+        try:
+            info = qbt.request('info', hash=value['hash'])
+            states = qbt.request('pieces', hash=value['hash'])
+            index = (offset + position) // piece
+            ready = index
+            while ready < len(states) and ready * piece < offset + stop and states[ready] == 2:
+                ready += 1
+            available = min(stop, ready * piece - offset)
+            if info and available > position:
+                path = _path(info, record)
+                with path.open('rb') as handle:
+                    handle.seek(position)
+                    while position < available:
+                        data = handle.read(min(256 * 1024, available - position))
+                        if not data:
+                            raise OSError('Incomplete torrent file')
+                        yield data
+                        position += len(data)
+                deadline = time.monotonic() + 60
+                continue
+        except (OSError, ValueError, KeyError, TypeError, FileNotFoundError):
+            pass
+        if time.monotonic() >= deadline:
+            raise TimeoutError('Torrent playback stalled')
+        time.sleep(POLL)
 
 
 def respond(value, record, mime=None):

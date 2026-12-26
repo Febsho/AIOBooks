@@ -183,7 +183,8 @@ struct CatalogReviewRequest: Identifiable {
     do {
       let response = try await model.client.search(
         query: book.title, kind: kind, language: language, catalogID: book.id,
-        chapters: book.kind == .manga ? chapter : "")
+        chapters: book.kind == .manga ? chapter : "",
+        fallback: UserDefaults.standard.string(forKey: "sourceLanguageFallback"))
       guard validSource(revision) else { return }
       response.warnings.forEach(addWarning)
       let matching = response.results.filter { result in

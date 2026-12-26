@@ -62,7 +62,7 @@ async function load(path){
 }
 function tabs(){
  const nav=text('nav','','adminTabs');nav.setAttribute('aria-label','Admin sections');
- for(const [key,name] of [['overview','Overview'],['users','Users'],['analytics','Analytics'],['sources','Sources'],['errors','Errors'],['server','Server']]){
+ for(const [key,name] of [['overview','Overview'],['streams','Streams'],['engine','Engine'],['users','Users'],['analytics','Analytics'],['sources','Sources'],['errors','Errors'],['server','Settings']]){
    const b=button(name,()=>{tab=key;draw()},'');
    b.setAttribute('aria-pressed',String(tab===key));nav.append(b)
  }
@@ -83,9 +83,17 @@ function overviewView(data){
  );
  const e=data.engine||{},total=e.hits+e.misses,engine=text('section','','adminEngine'),metrics=text('div','','adminGrid');
  engine.append(text('h2','Usenet engine'),text('small','Provider traffic over the last minute · Cache statistics since startup'));
- metrics.append(card('Received',bytes(e.bytes)),card('Articles',String(e.articles||0)),card('In flight',String(e.pending||0)),
+ metrics.append(card('Received · 1 min',bytes(e.bytes),bytes(e.speed||e.bytes)+'/min'),card('Streamed',bytes(e.streamedBytes),'Since start'),
+   card('Downloaded',bytes(e.downloadedBytes),'Full Usenet jobs'),card('Received · total',bytes(e.totalBytes),String(e.totalArticles||0)+' articles'),
+   card('Articles · 1 min',String(e.articles||0)),card('In flight',String(e.pending||0)),
    card('Cache hits',total?Math.round(e.hits/total*100)+'%':'—'),card('RAM cache',bytes(e.cache),bytes(e.limit)+' limit'),card('Failed articles',String(e.failed||0)));
- engine.append(metrics);root.append(grid,engine);
+ engine.append(metrics);
+ if(e.servers?.length){
+   const providers=text('div','','adminList');
+   for(const server of e.servers)providers.append(row(server.name,bytes(server.bytes)+' · '+server.articles+' articles'));
+   engine.append(text('h3','Usenet providers'),providers)
+ }
+ root.append(grid,engine);
  if(disk){
    const meter=text('div','','adminCard'),used=disk.total?Math.round(disk.used/disk.total*100):0;
    meter.append(text('h3',disk.name+' storage'),text('strong',bytes(disk.free)+' free'),text('small',bytes(disk.used)+' used of '+bytes(disk.total)));
@@ -94,15 +102,18 @@ function overviewView(data){
  const live=text('section','','adminSection');live.append(text('h2','Stream activity · 15 min'));
  const streams=text('div','','adminList');
  if(data.streams?.length)for(const item of data.streams){
+   const wrap=text('div','','adminJob');
    const line=row(item.title||item.title_id,[item.name,item.source,item.page!=null?'Page '+(item.page+1):null,item.sent?bytes(item.sent)+' · '+item.chunks+' chunks':null].filter(Boolean).join(' · '),item.active?'● Live':when(item.at));
-   line.classList.toggle('transferring',!!item.active);streams.append(line)
+   line.classList.toggle('transferring',!!item.active);wrap.append(line);
+   if(item.size){const bar=text('progress');bar.max=item.size;bar.value=Math.min(item.size,item.sent||0);bar.setAttribute('aria-label',(item.title||'Stream')+' progress');wrap.append(bar)}
+   streams.append(wrap)
  }
  else streams.append(empty('No title is being read or played right now.'));
  live.append(streams);root.append(live);
  const jobs=text('section','','adminSection');jobs.append(text('h2','Jobs'));
  const list=text('div','','adminList');
  if(data.jobs?.length)for(const job of data.jobs){
-   const t=job.transfer,rate=t?'↓ '+bytes(t.dlspeed)+'/s  ↑ '+bytes(t.upspeed)+'/s · '+t.num_seeds+' seeds':'';
+   const t=job.transfer,rate=t?(t.dlspeed!=null?'↓ '+bytes(t.dlspeed)+'/s  ↑ '+bytes(t.upspeed)+'/s · '+t.num_seeds+' seeds':bytes(t.downloaded)+' fetched'):'';
    const wrap=text('div','','adminJob');
    wrap.append(row(job.title,[job.name,job.source||job.engine,job.status,job.detail,rate].filter(Boolean).join(' · '),job.progress!=null?Math.round(job.progress)+'%':''));
    const bar=text('progress');bar.max=100;bar.setAttribute('aria-label',job.title);
@@ -210,10 +221,12 @@ function serverView(data){
    input.min=min;input.max=max;input.value=value;label.append(input);form.append(label);return input
  }
  const mb=field('RAM cache (MiB)',data.engine.limit/1048576,16,512),ahead=field('Read ahead (articles)',data.engine.ahead,0,8);
+ const agentLabel=text('label','Indexer User-Agent'),agent=text('input');agent.type='text';agent.maxLength=200;agent.value=data.userAgent||'AIOBooks/1.1';agent.placeholder='AIOBooks/1.1';
+ agentLabel.append(agent);form.append(agentLabel);
  const save=text('button','Apply','btn primary'),status=text('span','','small');status.setAttribute('role','status');
  form.append(save,status);form.onsubmit=async ev=>{
    ev.preventDefault();save.disabled=true;
-   try{await api('/admin/engine',{cacheMB:mb.valueAsNumber,ahead:ahead.valueAsNumber});status.textContent='Saved'}
+   try{await api('/admin/engine',{cacheMB:mb.valueAsNumber,ahead:ahead.valueAsNumber,userAgent:agent.value.trim()});status.textContent='Saved'}
    catch(error){status.textContent=error.message}finally{save.disabled=false}
  };
  engine.append(form);root.append(engine,text('h2','Container paths'));
@@ -257,6 +270,32 @@ async function draw(){
        if(body.isConnected&&!panel.hidden&&window.isHost)refreshTimer=setTimeout(refresh,30000)
      }
      await refresh()
+   }
+   else if(tab==='streams'||tab==='engine'){
+     const data=await load('/admin/overview');
+     if(tab==='engine'){
+       const wrap=text('div');
+       wrap.append(overviewView(data).querySelector('.adminEngine')||empty('Engine statistics are unavailable.'));
+       body.append(wrap)
+     } else {
+       const live=text('section','','adminSection');live.append(text('h2','Live streams'));
+       const list=text('div','','adminList');
+       if(data.streams?.length)for(const item of data.streams){
+         const wrap=text('div','','adminJob');
+         wrap.append(row(item.title||item.title_id,[item.name,item.source,item.sent?bytes(item.sent)+' sent':null,item.page!=null?'Page '+(item.page+1):null].filter(Boolean).join(' · '),item.active?'● Live':when(item.at)));
+         if(item.size){const bar=text('progress');bar.max=item.size;bar.value=Math.min(item.size,item.sent||0);wrap.append(bar)}
+         list.append(wrap)
+       } else list.append(empty('No title is being read or played right now.'));
+       live.append(list);body.append(live);
+       const jobs=text('section','','adminSection');jobs.append(text('h2','Engine jobs'));
+       const jobList=text('div','','adminList');
+       if(data.jobs?.length)for(const job of data.jobs){
+         const wrap=text('div','','adminJob');
+         wrap.append(row(job.title,[job.engine,job.status,job.detail].filter(Boolean).join(' · '),job.progress!=null?Math.round(job.progress)+'%':''));
+         const bar=text('progress');bar.max=100;if(job.progress!=null)bar.value=job.progress;wrap.append(bar);jobList.append(wrap)
+       } else jobList.append(empty('No engine job is running.'));
+       jobs.append(jobList);body.append(jobs)
+     }
    }
    else if(tab==='users')body.append(usersView(await load('/admin/users')));
    else if(tab==='analytics')body.append(analyticsView(await load('/admin/analytics')));

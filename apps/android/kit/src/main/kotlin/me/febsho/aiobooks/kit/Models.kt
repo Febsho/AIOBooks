@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 data class UserSession(
     val username: String = "",
     val profileKey: String? = null,
+    val host: Boolean = false,
 ) {
     val accountKey get() = profileKey ?: username
 }
@@ -270,6 +271,8 @@ data class LibraryItem(
     val version: String? = null,
     val chapter: MangaChapter? = null,
     val progress: Position? = null,
+    val catalogId: String? = null,
+    val stream: Boolean = false,
 )
 
 @Serializable

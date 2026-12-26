@@ -50,7 +50,7 @@ struct LibraryMenu: View {
 
   var body: some View {
     Button(item.kind == .audio ? "Listen" : "Read", systemImage: item.kind == .audio ? "play" : "book") {
-      model.open(item)
+      model.requestPlay(item)
     }
     if details { Button("Details", systemImage: "info.circle") { model.router.push(.owned(item.id)) } }
     let versions = model.versions(of: item)
@@ -195,7 +195,7 @@ struct LibraryTile: View {
     let folder = model.mangaSeries.first { $0.id == item.id }
     let tile = Button {
       if let folder { model.router.push(.mangaSeries(folder.id)) }
-      else { model.open(item, source: source) }
+      else { model.requestPlay(item, source: source) }
     } label: {
       layout {
         LibraryCover(item: item, source: source, pixelLimit: list ? 240 : 560, badges: !list)

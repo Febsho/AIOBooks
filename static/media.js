@@ -292,7 +292,7 @@ window.libraryMatch=book=>{
  const found=libraryIndex.get(savedBooks.libraryKey(book))?.find(item=>!book.kind||drawn(item.kind)===drawn(book.kind));
  return found&&titleVersions.current(found)
 };
-window.playLibraryItem=openItem;
+window.playLibraryItem=(item,cover)=>window.openLibrarySources?window.openLibrarySources(item,cover):openItem(item,cover);
 window.refreshLibraryFromJobs=async()=>{
  if(!by('user').textContent||offlineTitles.locked()||!navigator.onLine)return;
  const owner=by('user').textContent;
@@ -2275,7 +2275,7 @@ function meter(label,value,max,note,cover){
 // Opening a title: the cover travels from where it was clicked to exactly where the
 // player or reader shows it, then hands over. The sheet opens first so that audio
 // still starts within the click.
-function openFromCover(item,cover){return openItem(item,cover)}
+function openFromCover(item,cover){return window.playLibraryItem(item,cover)}
 function shelf(root,title,items,caption,all=()=>items){
  if(!items.length)return;
  root.append(shelfHeading(title,()=>showCollection(title,all,{local:true})));

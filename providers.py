@@ -113,7 +113,7 @@ def indexers():
 
 @lru_cache(maxsize=4)
 def _indexers(bucket):
-    r=requests.get(os.environ['NEWZNAB_URL']+'/api/v1/indexer',headers={'X-Api-Key':os.environ['NEWZNAB_API_KEY']},timeout=8)
+    r=requests.get(os.environ['NEWZNAB_URL']+'/api/v1/indexer',headers=conn.request_headers({'X-Api-Key':os.environ['NEWZNAB_API_KEY']}),timeout=8)
     r.raise_for_status()
     labels=conn.host_config().get('labels',{})
     result=[]
@@ -146,7 +146,7 @@ def _newznab(q,kind='audio',broad=False,indexer=None):
     names=prowlarr_ids()
     ids=[i for i in names if indexer in (None,i)]
     if not ids:return
-    r=requests.get(api+'/api/v1/search',params=dict(query=q,categories=CATEGORIES[broad][kind],type='search',indexerIds=ids,limit=100),headers={'X-Api-Key':os.environ['NEWZNAB_API_KEY']},timeout=55)
+    r=requests.get(api+'/api/v1/search',params=dict(query=q,categories=CATEGORIES[broad][kind],type='search',indexerIds=ids,limit=100),headers=conn.request_headers({'X-Api-Key':os.environ['NEWZNAB_API_KEY']}),timeout=55)
     r.raise_for_status()
     for x in r.json():
         url=x.get('downloadUrl') or ''

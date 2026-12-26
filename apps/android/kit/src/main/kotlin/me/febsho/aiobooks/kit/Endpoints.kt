@@ -180,8 +180,8 @@ suspend fun AIOBooksClient.artwork(url: String): ResourceResponse =
     resource(endpoint("artwork", query = listOf("url" to url)))
 
 suspend fun AIOBooksClient.search(query: String, kind: BookKind? = null, language: String? = null, catalogID: String? = null,
-    chapters: String? = null): SearchResponse =
-    post("/search", fields("q" to query, "kind" to kind, "lang" to language, "catalogId" to catalogID, "chapters" to chapters))
+    chapters: String? = null, fallback: String? = null): SearchResponse =
+    post("/search", fields("q" to query, "kind" to kind, "lang" to language, "catalogId" to catalogID, "chapters" to chapters, "fallbackLang" to fallback))
 
 suspend fun AIOBooksClient.chapterList(id: String): ChapterNumbers =
     post("/chapterlist", fields("id" to id))
@@ -208,8 +208,14 @@ suspend fun AIOBooksClient.reviewDownload(selection: ReleaseSelection): Download
 suspend fun AIOBooksClient.startDownload(selection: ReleaseSelection, reviewID: String, allowFallback: Boolean = false, stream: Boolean = false): DownloadJob =
     post("/download", selection.body + fields("reviewId" to reviewID, "allowFallback" to allowFallback, "stream" to stream))
 
-suspend fun AIOBooksClient.play(catalogId: String, kind: BookKind, language: String): PlayResponse =
-    post("/play", fields("catalogId" to catalogId, "kind" to kind, "lang" to language))
+suspend fun AIOBooksClient.play(catalogId: String, kind: BookKind, language: String, fallback: String = "", repick: Boolean = false): PlayResponse =
+    post("/play", fields("catalogId" to catalogId, "kind" to kind, "lang" to language, "fallbackLang" to fallback, "repick" to true.takeIf { repick }))
+
+suspend fun AIOBooksClient.libraryCatalog(itemId: String, language: String? = null, fallback: String? = null): BookDetail =
+    post("/library/catalog", fields("id" to itemId, "lang" to language, "fallbackLang" to fallback))
+
+suspend fun AIOBooksClient.admin(path: String, body: JSONObject = JsonObject(emptyMap())): JsonObject =
+    post("/admin/$path", body)
 
 suspend fun AIOBooksClient.jobs(): JobsResponse =
     post("/jobs")

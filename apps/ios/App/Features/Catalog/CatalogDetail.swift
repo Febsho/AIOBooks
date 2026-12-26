@@ -377,6 +377,18 @@ struct CatalogSourcePanel: View {
                      state.busy ? "Searching …" : ""] + state.warnings
       Text(summary.filter { !$0.isEmpty }.joined(separator: " · "))
         .font(.footnote).foregroundStyle(.secondary)
+      if !model.catalog.opening.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(model.catalog.opening).font(.subheadline.weight(.semibold))
+          if let job = model.catalog.jobs.first(where: { $0.active && $0.stream == true }) {
+            ProgressView(value: (job.progress ?? 0) / 100)
+            Text(job.detail).font(.caption).foregroundStyle(.secondary)
+          } else {
+            ProgressView()
+          }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+          .background(.white.opacity(0.06), in: .rect(cornerRadius: 14))
+      }
       releaseList
       if state.hasMore || state.loadingMore {
         Button("Load more chapters") { moreRequest = UUID() }
@@ -517,7 +529,7 @@ struct CatalogSourcePanel: View {
       }
       if let release = row.release {
         if model.catalog.transferBusy(release) {
-          Text("Opening stream…").font(.caption).foregroundStyle(.secondary)
+          Text("Preparing stream…").font(.caption).foregroundStyle(.secondary)
         }
         Button(model.catalog.transferBusy(release) ? "Opening…" : (book.kind == .audio ? "Listen" : "Read")) { openReview(row, origin: row.id) }
           .buttonStyle(.glassProminent).foregroundStyle(.black)

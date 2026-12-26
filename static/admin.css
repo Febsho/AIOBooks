@@ -1,4 +1,4 @@
-#adminPanel{padding:28px 0 48px}
+#adminPanel{padding:28px 16px 48px}
 #adminPanel[hidden]{display:none!important}
 .adminHead{display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
 .adminHead h1{font-size:clamp(28px,4vw,44px);letter-spacing:-.05em}
@@ -7,7 +7,7 @@
 .adminTabs button{border:1px solid var(--line);background:#161616;color:var(--muted);border-radius:22px;padding:8px 14px;font-weight:650;white-space:nowrap}
 .adminTabs button[aria-pressed=true]{background:#f4f4f4;color:#101010;border-color:#f4f4f4}
 .adminGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:18px}
-.adminCard{background:linear-gradient(145deg,#ffffff0a,#ffffff03);border:1px solid #ffffff14;border-radius:18px;padding:16px}
+.adminCard{background:var(--glass-fill,linear-gradient(145deg,#ffffff0a,#ffffff03));border:1px solid var(--glass-rim,#ffffff14);border-radius:18px;padding:16px;backdrop-filter:blur(18px)}
 .adminCard h3{font-size:13px;color:var(--muted);font-weight:650;margin-bottom:6px}
 .adminCard strong{display:block;font-size:26px;letter-spacing:-.04em}
 .adminCard small{color:var(--muted)}
@@ -31,6 +31,10 @@
  .adminGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .adminRow{align-items:start;flex-wrap:wrap}
  .adminCard strong{font-size:22px}
+ .adminEngine form,.adminActions{flex-direction:column;align-items:stretch}
+ .adminEngine input[type=text],.adminEngine input[type=number]{width:100%}
+ .adminTabs{flex-wrap:wrap;overflow:visible}
+ .adminTabs button{flex:1 1 auto}
 }
 .adminActions input[type=search]{flex:1;min-width:0;max-width:28rem;border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:#ffffff0a;color:inherit;font:inherit}
 .adminActions label{display:flex;align-items:center;gap:6px;cursor:pointer}
@@ -47,7 +51,9 @@
 .adminEngine .adminGrid,.adminEngine .adminActions{margin:18px 0 0}
 .adminEngine .adminCard{background:#090f1166;min-width:0}
 .adminEngine strong{color:var(--live);font-variant-numeric:tabular-nums;font-size:clamp(18px,2vw,24px)}
-.adminEngine input[type=number]{color:inherit;background:#0004;border:1px solid #ffffff36;border-radius:10px;width:5rem;padding:9px}
+.adminEngine input[type=number],.adminEngine input[type=text]{color:inherit;background:#0004;border:1px solid #ffffff36;border-radius:10px;min-width:5rem;padding:9px}
+.adminEngine label{display:grid;gap:6px;min-width:min(100%,16rem)}
+.adminJob progress{display:block;width:96%;height:5px;margin:-4px auto 0;accent-color:var(--live)}
 .adminRow.transferring{border-color:#65dfbd66;box-shadow:inset 3px 0 var(--live)}
 .adminRow .info .small{white-space:normal;overflow-wrap:anywhere}
 .adminSection>.adminRow{margin-top:8px}

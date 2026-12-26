@@ -46,6 +46,7 @@ class CatalogController {
     internal val recentDiscoveryPicks = mutableStateMapOf<BookKind, List<String>>()
     var jobs by mutableStateOf<List<me.febsho.aiobooks.kit.Job>>(emptyList())
         private set
+    var opening by mutableStateOf("")
     var jobsLoaded by mutableStateOf(false)
         private set
     var jobError by mutableStateOf<String?>(null)
@@ -76,28 +77,36 @@ class CatalogController {
                 if (response.itemId.isNotEmpty()) {
                     transfers = transfers - release.id
                     model.refreshLibrary()
-                    val item = model.library.find { it.id == response.itemId }
-                    if (item != null) model.open(item) else model.toast = model.libraryError ?: "Title not found in My Library."
+                    var item = model.library.find { it.id == response.itemId }
+                    if (item == null) {
+                        model.refreshLibrary()
+                        item = model.library.find { it.id == response.itemId }
+                    }
+                    if (item != null) model.openStarted(item) else model.toast = model.libraryError ?: "Title not found in My Library."
                     finished(null)
                     return@launch
                 }
                 check(response.jobId.isNotEmpty()) { "Invalid server response" }
                 transfers = transfers + (release.id to response.jobId)
-                openWhenCommitted.add(response.jobId)
-                model.toast = "Opening stream…"
+                follow(response.jobId, model)
                 finished(null)
-                model.scope.launch {
-                    while (response.jobId in openWhenCommitted) {
-                        try { refreshJobs(model) }
-                        catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { model.expired(e) }
-                        if (response.jobId in openWhenCommitted) delay(2000)
-                    }
-                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 transfers = transfers - release.id
                 finished(e)
+            }
+        }
+    }
+
+    fun follow(jobId: String, model: AppModel) {
+        openWhenCommitted.add(jobId)
+        opening = "Preparing stream…"
+        model.scope.launch {
+            while (jobId in openWhenCommitted) {
+                try { refreshJobs(model) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { model.expired(e) }
+                if (jobId in openWhenCommitted) delay(2000)
             }
         }
     }
@@ -133,10 +142,15 @@ class CatalogController {
             model.refreshLibrary()
         for (job in jobs.filter { it.id in openWhenCommitted }) {
             if (job.committed == true && job.itemId.isNotBlank() && openWhenCommitted.remove(job.id)) {
+                opening = ""
                 model.refreshLibrary()
-                val item = model.library.find { it.id == job.itemId }
-                if (item != null) model.open(item)
-                else model.toast = model.libraryError ?: "The title is ready. Open it from My Library."
+                var item = model.library.find { it.id == job.itemId }
+                if (item == null) {
+                    model.refreshLibrary()
+                    item = model.library.find { it.id == job.itemId }
+                }
+                if (item != null) model.openStarted(item)
+                else if (model.streamPick == null) model.toast = model.libraryError ?: "The title is ready. Open it from My Library."
             } else if (!job.active && job.committed != true) {
                 openWhenCommitted.remove(job.id)
                 model.toast = job.detail.ifBlank { "Could not prepare this title." }
@@ -542,14 +556,18 @@ fun DetailView(model: AppModel, start: Book, source: String?, insets: PaddingVal
     }
     if (club) ClubSheet(model, ClubTitle(book.title, book.author, book.kind), null) { club = false }
     if (sourcesOpen) BookSheet({ sourcesOpen = false }) {
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 16.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Heading("Sources")
+            GlassButton({ sourcesOpen = false }) { Text("Close") }
+        }
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item("sheet-title") { Heading("Sources") }
             sourcePanel(model, book, state, origin, { origin = it }, format, { format = it }, quality, { quality = it }, uncertain,
                 { uncertain = it }, chapter, { chapter = if (chapter == it) "" else it },
                 rescan = { reload++ },
                 more = { scope.launch { state.more(start, model.theme.language, chapter, model) } },
-                review = { review = it; sourcesOpen = false })
+                review = { review = it }, heading = false)
         }
     }
     LaunchedEffect(model.router.media) { if (model.router.media != null) sourcesOpen = false }

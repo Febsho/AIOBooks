@@ -165,6 +165,8 @@ def playing(title_id, title='', source='library', pages=None, size=None):
             previous = _live.get(key)
             row = _live.setdefault(key, dict(profile=profile, title_id=key[1][:32], active=0, chunks=0, sent=0))
             row.update(title=_text(title, 300), source=_text(source, 40), at=now, page=pages)
+            if size:
+                row['size'] = int(size)
             stale = [item for item, row in _live.items() if not row['active'] and now - row['at'] > LIVE_FOR]
             for item in stale:
                 _live.pop(item, None)
@@ -243,10 +245,24 @@ def export():
     return rows('SELECT ts, profile, event, title_id, title, source, outcome, duration_ms, pages, bytes, results, detail FROM events ORDER BY ts DESC, id DESC')
 
 
-def transfer(response, title_id, title, source):
+def transfer_bytes(title_id, amount):
+    """Count reader bytes against the live stream of this title."""
+    try:
+        with lock:
+            row = _live.get((_profile(), str(title_id or '')))
+            if row is None:
+                return
+            row['chunks'] += 1
+            row['sent'] += max(0, int(amount or 0))
+            row['at'] = time.time()
+    except Exception as error:
+        print('telemetry', type(error).__name__, flush=True)
+
+
+def transfer(response, title_id, title, source, size=None):
     if response.status_code not in (200, 206):
         return response
-    playing(title_id, title, source)
+    playing(title_id, title, source, size=size)
     with lock:
         row = _live.get((_profile(), str(title_id)))
     if row is None:
