@@ -1872,6 +1872,8 @@ import together
 together.install(app)
 import preferences
 preferences.install(app)
+import opdsserver
+opdsserver.install(app,auth_limits)
 import admin
 admin.install(app, jobs)
 # Listed before any new work starts, so only old folders are removed.
