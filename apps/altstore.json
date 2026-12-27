@@ -8,12 +8,20 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      "version": "1.13.0",
+      "version": "1.14.0",
       "versionDate": "2026-12-27",
-      "versionDescription": "Update AIOBooks Server to 1.13.0 first.\n\nIn My Library, Listen and Read open the source list. Choose a source to stream from your server. Playback and reading start from the needed parts; skipping ahead can load again. Books stream the same way.\n\nSettings can start the first matching source automatically. The default is to choose every time. Source search uses the preferred language, then the fallback language.\n\nHost profiles can open Settings \u2192 Admin for streams, engine stats and the indexer User-Agent.\n\nOffline copies stay inside the app. Direct file downloads remain on the web.\n\nSome sources and compressed archives still need preparation or a full download on the server. Tested with simulated providers, not on physical devices.",
-      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.13.0/AIOBooks-iOS.ipa",
-      "size": 7107218,
+      "versionDescription": "Update AIOBooks Server to 1.14.0 first.\n\nTorrents stream from the server. Listen and Read start from the pieces being played or read.\n\nAdmin lists every configured download server, such as Easynews and Eweka, with host, connections and traffic.\n\nBooks, comics and audiobooks of the same series appear together. Open a folder to change the order, choose a cover, or move titles.\n\nOffline copies stay inside the app. Direct file downloads remain on the web.\n\nSome sources and compressed archives still need preparation or a full download on the server. Tested with simulated providers, not on physical devices.",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.14.0/AIOBooks-iOS.ipa",
+      "size": 7133885,
       "versions": [
+        {
+          "version": "1.14.0",
+          "date": "2026-12-27",
+          "localizedDescription": "Update AIOBooks Server to 1.14.0 first.\n\nTorrents stream from the server. Listen and Read start from the pieces being played or read.\n\nAdmin lists every configured download server, such as Easynews and Eweka, with host, connections and traffic.\n\nBooks, comics and audiobooks of the same series appear together. Open a folder to change the order, choose a cover, or move titles.\n\nOffline copies stay inside the app. Direct file downloads remain on the web.\n\nSome sources and compressed archives still need preparation or a full download on the server. Tested with simulated providers, not on physical devices.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.14.0/AIOBooks-iOS.ipa",
+          "size": 7133885,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.13.0",
           "date": "2026-12-27",
