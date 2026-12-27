@@ -10,6 +10,7 @@ import profiles
 import qbt
 
 TIMEOUT = 60
+STALL = 60
 POLL = .5
 SEED = Path('/seed')
 
@@ -242,12 +243,20 @@ def respond(value, record, mime=None):
                     with f:
                         f.seek(position)
                         while position < stop:
-                            until = time.monotonic() + 30
+                            until, nudge = time.monotonic() + STALL, time.monotonic() + STALL / 4
                             while position >= limit:
-                                if time.monotonic() >= until:
+                                now = time.monotonic()
+                                if now >= until:
                                     raise TimeoutError('Torrent playback stalled')
+                                if nudge and now >= nudge:
+                                    nudge = 0
+                                    reannounce(value['hash'])
                                 time.sleep(POLL)
-                                limit = available(qbt.request('pieces', hash=value['hash']), position)
+                                # A busy qBittorrent may miss one poll; that must not end playback.
+                                try:
+                                    limit = available(qbt.request('pieces', hash=value['hash']), position)
+                                except Exception:
+                                    pass
                             data = f.read(min(limit - position, 256*1024))
                             if not data:
                                 raise OSError('Incomplete torrent file')

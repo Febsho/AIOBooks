@@ -56,7 +56,7 @@ class Sessions(dict):
             if session is None:
                 return  # Signed out meanwhile.
             data = self._read()
-            data[digest(sid)] = {k: session[k] for k in ('username', 'until', 'account', 'generation', 'external', 'jellyfin', 'device') if k in session}
+            data[digest(sid)] = {k: session[k] for k in ('username', 'until', 'account', 'generation', 'external', 'jellyfin', 'device', 'app') if k in session}
             self._write(data)
 
     def get(self, sid, default=None):
@@ -82,13 +82,15 @@ class Sessions(dict):
                 self._write(data)
             return super().pop(sid, *default)
 
-    def forget_user(self, name, keep=''):
+    def forget_user(self, name, keep='', app_only=False):
         """After a new password or a removed profile, only the current browser stays signed in."""
         with self.lock:
             data, kept = self._read(), digest(keep) if keep else ''
-            left = {k: v for k, v in data.items() if v.get('account', v['username']) != name or k == kept}
+            left = {k: v for k, v in data.items() if v.get('account', v['username']) != name or k == kept
+                    or app_only and not v.get('app')}
             if len(left) != len(data):
                 self._write(left)
             for sid, session in list(self.items()):
-                if session.get('account', session['username']) == name and sid != keep:
+                if (session.get('account', session['username']) == name and sid != keep
+                        and (not app_only or session.get('app'))):
                     super().pop(sid, None)

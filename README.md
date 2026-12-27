@@ -53,7 +53,7 @@ The web app, the iOS app and the Android app share the same features and the sam
 - Offline titles with a downloads manager, home-screen widgets for reading and listening
 - Lock screen controls, several profiles, themes, and an accent colour taken from the cover
 
-Sources and connections are set up in the web app: paste one address or key and AIOBooks recognises what it is. Other reading apps can use your library through OPDS at `https://your-server/opds`.
+The start page of your server sets up sources and metadata preferences and shows each profile's server address, username and app password for Jellyfin clients and OPDS readers. To add a source, paste one address or key and AIOBooks recognises what it is. Other reading apps can use your library through OPDS at `https://your-server/opds`.
 
 ## Install the apps
 
@@ -111,7 +111,7 @@ docker compose -f compose.standalone.yaml up -d --build
 docker compose -f compose.standalone.yaml logs aiobooks
 ```
 
-**5. Add your sources.** Under **Connections**, paste the address or key of your indexer, Usenet server or TorBox into the one field. AIOBooks works out which it is and tests it.
+**5. Add your sources.** The server address opens the start page (the web app is at `/app`). Under **Connections**, paste the address or key of your indexer, Usenet server or TorBox into the one field. AIOBooks works out which it is and tests it.
 
 Plain HTTP is meant for your home network only. Use HTTPS if the app is reachable from the internet.
 

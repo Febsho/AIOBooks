@@ -155,15 +155,22 @@ def _german(text):
 
 
 def search_auto(query,author,kind,language):
-    """Audible first (matching region first); other catalogs only when it has nothing convincing."""
+    """Audible first (matching region first); other catalogs only when it has nothing convincing.
+    A profile may set its own order of catalogs."""
+    import metadata_prefs
+    custom=None if kind=='manga' else metadata_prefs.custom(kind,'lookup')
+    language=language or metadata_prefs.value(kind,'language') or ''
     if kind=='manga':order=['AniList']
+    elif custom is not None:order=list(custom)
     else:
         german=str(language).casefold()[:2] in ('de','ge') or _german(query)
         order=['Audible DE','Audible'] if german else ['Audible','Audible DE']
         order+=['Open Library']
     found=[]
     for provider in order:
-        if provider=='Open Library' and any(r[0]>=.6 for r in found):break
+        if custom is None and provider=='Open Library' and any(r[0]>=.6 for r in found):break
+        # A chosen order: the first catalog with a sure match settles it.
+        if custom is not None and any(r[0]>=.82 for r in found):break
         try:
             for position,row in enumerate(lookup(provider,query,author)):
                 score=relevance(row,query,author)
@@ -280,8 +287,8 @@ def install(app,sessions,lib):
         lib._authenticated(sessions)
         directory,files,_=lib._locate(item_id)
         def inspect(i):
+            if files[i][1] not in lib._AUDIO:return None
             path,ext=lib._file(directory,files,i)
-            if ext not in lib._AUDIO:return None
             try:
                 return probe_file(path)
             except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError):return None

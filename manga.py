@@ -101,12 +101,16 @@ def document(x, mal=False):
 
 
 def lookup(q=None, sort='SEARCH_MATCH', genre=None):
-    key = (q,sort,genre)
+    import metadata_prefs
+    # Shelves are shared by all profiles; only a search follows the profile's own order.
+    providers = (metadata_prefs.custom('manga','providers') if q else None)
+    providers = ('anilist','jikan') if providers is None else providers
+    key = (q,sort,genre,providers)
     with _lock:
         now = time.monotonic()
         if key in _cache and _cache[key][0]>now:
             return _cache[key][1]
-    for provider in ('anilist','jikan'):
+    for provider in providers:
         if _retry.get(provider,0)>time.monotonic() or (sort in FILTERS and provider=='jikan'):
             continue
         try:
@@ -130,7 +134,7 @@ def lookup(q=None, sort='SEARCH_MATCH', genre=None):
             for item in raw:
                 try:rows.append(document(item,provider=='jikan'))
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError):continue
-            if not rows and provider=='anilist':continue
+            if not rows and provider!=providers[-1]:continue
             if raw and not rows:raise ValueError('Malformed manga results')
             with _lock:
                 if len(_cache)>=200:_cache.pop(next(iter(_cache)))

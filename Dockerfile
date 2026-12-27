@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg par2 una
 COPY --from=speech /src/build/bin/whisper-cli /usr/local/bin/whisper-cli
 WORKDIR /app
 COPY static/ ./static/
-COPY *.py comic-shelves.json index.html ./
+COPY *.py comic-shelves.json index.html portal.html ./
 ENV HOME=/tmp
 USER 1001:1001
 # Sessions and state locks are process-local.

@@ -419,8 +419,8 @@ def mangadex(book, isbn):
                 yield f"https://uploads.mangadex.org/covers/{UUID(row['id'])}/{name}", same, rel['attributes'].get('locale')
 
 
-def search_book(book):
-    """Only matches with both title and author evidence are compared."""
+def search_book(book, order=None):
+    """Only matches with both title and author evidence are compared. `order` ranks the sources."""
     from itertools import islice
     from urllib.parse import urlsplit
     import urllib3
@@ -431,6 +431,9 @@ def search_book(book):
     isbn = isbn_for(book)
     sources = {'manga': [('AniList', anilist), ('MangaDex', mangadex)], 'audio': [('Audible', audible)]}.get(book.get('kind'), [])
     sources += [('Open Library', openlibrary), ('Google Books', google_books), ('Apple Books', apple_books)]
+    if order is not None:
+        known = dict(sources)
+        sources = [(name, known[name]) for name in order if name in known]
     found, seen, points = [], set(), {}
     for provider, lookup in sources:
         try:
@@ -452,6 +455,8 @@ def search_book(book):
                 width, height = dimensions(data)
                 found.append((dict(provider=provider,width=width,height=height,url=url),data))
                 points[url] = score(book, same, language, width, height)
+                if order is not None:
+                    points[url] += 1000*(len(order)-order.index(provider))
                 found.sort(key=lambda row: points[row[0]['url']], reverse=True)
                 del found[3:]
             except (ValueError, RuntimeError, OSError, urllib3.exceptions.HTTPError):
@@ -467,13 +472,19 @@ _search_results = {}
 def ranked(book, timeout=30):
     """Deduplicate provider work and bound retained image bytes."""
     from concurrent.futures import TimeoutError
+    import metadata_prefs
 
     if not isinstance(book,dict) or not isinstance(book.get('title'),str) or not isinstance(book.get('author'),str):
         return []
     aliases = [a for a in book.get('aliases',[]) or [] if isinstance(a,str)][:12]
     book = dict(book, aliases=aliases)
+    # Read here: the search threads do not know which profile asked.
+    order = metadata_prefs.custom(book.get('kind'), 'covers')
+    preferred = metadata_prefs.value(book.get('kind'), 'language')
+    if preferred and not book.get('language'):
+        book['language'] = preferred
     key = (book.get('kind'), book['title'], book['author'], isbn_for(book), language_code(book.get('language')), tuple(aliases),
-           tuple(sorted(author_keys(book.get('authorNames')))))
+           tuple(sorted(author_keys(book.get('authorNames')))), order)
     with _lock:
         item = _search_results.get(key)
         now = time.monotonic()
@@ -486,7 +497,7 @@ def ranked(book, timeout=30):
 
             def search():
                 try:
-                    return search_book(book)[:3]
+                    return (search_book(book) if order is None else search_book(book, order))[:3]
                 finally:
                     _search_slots.release()
 

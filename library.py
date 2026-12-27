@@ -326,14 +326,12 @@ def _file(directory, files, file_index):
         found = streaming.entry(directory, name)
         if found:
             # Audio is read in ranges by the media route, comic pages by their place in the archive.
-            # Other readers fetch only the requested pages through a local range URL.
+            # MuPDF cannot open an address, so other books are copied here, before any reader lock.
             if suffix in _AUDIO:
                 return path, suffix
             if suffix == 'cbz':
                 return streaming.Remote(directory, *found), suffix
-            if suffix == 'txt':
-                return streaming.ProbePath(directory, *found).local(), suffix
-            return streaming.ProbePath(directory, *found), suffix
+            return streaming.local_copy(found[0], found[1]), suffix
     try:
         if path.is_symlink() or not path.is_file():
             abort(404)
@@ -380,14 +378,7 @@ def _open(path, stat, layout):
             # The stylesheet is global in MuPDF, so it is only set while this book is laid out.
             if styled:
                 fitz.mupdf.fz_set_user_css(_PAGE_CSS)
-            target = path.url if isinstance(path, streaming.ProbePath) else path
-            try:
-                document = fitz.open(target)
-            except Exception:
-                if isinstance(path, streaming.ProbePath):
-                    document = fitz.open(path.local())
-                else:
-                    raise
+            document = fitz.open(path)
             if layout and document.is_reflowable:
                 document.layout(width=layout[0], height=layout[1], fontsize=layout[2])
         except Exception:
@@ -423,8 +414,6 @@ def _page_data(path, suffix, page_number, render=True, width=0, layout=None):
 
 def _read_page(path, suffix, page_number, render, width, layout):
     if isinstance(path, streaming.Remote):
-        path = path.local()
-    if isinstance(path, streaming.ProbePath) and suffix == 'txt':
         path = path.local()
     if suffix == 'txt':
         raw = path.read_text(encoding='utf-8', errors='replace')

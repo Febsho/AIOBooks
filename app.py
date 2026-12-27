@@ -1,20 +1,22 @@
-from flask import Flask,request,send_file,send_from_directory,jsonify,abort
+from flask import Flask,request,send_file,send_from_directory,jsonify,abort,redirect
 from werkzeug.exceptions import HTTPException
 import covers
 import chapters
 import series
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit,urlencode
 import connections,languages,orbit,catalog,matching,ratings,library_tools,sync,searching,streaming,releases,folders,titles
 import server
 import torrentstream
 import telemetry
 import profiles
+import metadata_prefs
 import requests,providers as p,os,hashlib,base64,time,secrets,re,shutil,tempfile,json,html,socket,zipfile,qbt
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 app=Flask(__name__)
 app.config['MAX_CONTENT_LENGTH']=65536
 import signins
+import portal
 import jellyfin
 from functools import lru_cache
 sessions=signins.Sessions()
@@ -124,11 +126,20 @@ def torrent_worker(key):
     with gate:
         if key not in torrent_workers:torrent_workers[key]=profiles.Pool(4)
         return torrent_workers[key]
-@app.get('/')
-def home():
-    response=send_file('index.html',conditional=False)
+def page(name):
+    response=send_file(name,conditional=False)
     response.headers['Cache-Control']='no-store'
     return response
+
+@app.get('/')
+def home():
+    # Shortcuts of installed web apps from before the start page.
+    if 'action' in request.args:return redirect('/app?'+urlencode(list(request.args.items(multi=True))))
+    return page('portal.html')
+
+@app.get('/app')
+def web_app():
+    return page('index.html')
 _PWA_FILES = ('manifest.webmanifest', 'sw.js', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png')
 
 def pwa_asset():
@@ -161,12 +172,15 @@ def string_field(data, key, default=None):
     return value
 
 
-def signed_session(sid):
+def signed_session(sid, app_ok=False):
     signed = sessions.get(sid) if sid else None
     if not signed or signed['until'] <= time.time():
         return None
     accounts = server.users()
     user = signed.get('account', signed.get('username'))
+    # A sign-in with the app password is only good for the Jellyfin routes.
+    if signed.get('app') and not (app_ok and signed['app'] == portal.mark(user)):
+        return None
     name = server.identities(accounts).get(user)
     if name is not None:
         if server.generation(accounts[name]) != signed.get('generation', ''):
@@ -185,7 +199,7 @@ def signed_session(sid):
 def check():
     token = jellyfin.header_token()
     sid = token or request.cookies.get('sid', '')
-    signed = signed_session(sid)
+    signed = signed_session(sid, bool(token) and (request.endpoint or '').startswith('jellyfin.'))
     if token and (not signed or not signed[0].get('jellyfin')):
         signed = None
     request.jellyfin_token = bool(token and signed)
@@ -572,8 +586,8 @@ def catalog_api():
                 better=catalog.search(corrected,kind,lang) if corrected else []
                 if better and catalog.answers(better,corrected):found=better
                 else:corrected=None
-            groups=[('Search results',found)]
-        else:groups=catalog.shelves(kind,lang)
+            groups=[('Search results',metadata_prefs.books(kind,found,q=corrected or q))]
+        else:groups=metadata_prefs.shelves(kind,catalog.shelves(kind,lang))
     except Exception as e:
         print('catalog',type(e).__name__,flush=True)
         return jsonify(error='Metadata catalog temporarily unavailable'),502
@@ -582,7 +596,7 @@ def catalog_api():
             import related
             mine=related.personal(library._library_items(kind),sync.positions(request.profile))
             # Behind the charts, where the first picture of the page comes from.
-            groups=groups[:2]+mine+groups[2:]
+            groups=groups[:2]+[(t,metadata_prefs.books(kind,rows)) for t,rows in mine]+groups[2:]
         except Exception as error:print('personal shelves',type(error).__name__,flush=True)
     if kind=='comic':
         groups=[(t,[b for b in rows if not catalog.excluded_comic(b['title'],b.get('author'))]) for t,rows in groups]
@@ -619,7 +633,8 @@ def ratings_api():
     ids=request.json.get('ids',[])
     if not isinstance(ids,list) or len(ids)>8 or any(not isinstance(i,str) for i in ids):abort(400)
     entries=request.user.get('catalog',{})
-    books=[entries[i] for i in dict.fromkeys(ids) if i in entries and entries[i]['kind']!='manga']
+    books=[entries[i] for i in dict.fromkeys(ids) if i in entries and entries[i]['kind']!='manga'
+           and metadata_prefs.value(entries[i]['kind'],'ratings')]
     return jsonify(ratings=ratings.lookup_many(books))
 
 @app.post('/author')
@@ -631,6 +646,7 @@ def author_api():
     if not name:abort(400,description='Enter an author.')
     if kind not in ('audio','ebook','comic','manga'):abort(400)
     about=None
+    preferred=language or metadata_prefs.value(kind,'language')
     if kind=='manga':
         found=related.mangaka(name)
         books,about=found['books'],found['about']
@@ -638,9 +654,9 @@ def author_api():
         try:books=related.comic_author(name)
         except Exception:books=[]
     else:
-        books=author_books(name.casefold(),name,language[:2],int(time.time()//21600))
+        books=author_books(name.casefold(),name,preferred[:2],int(time.time()//21600))
         if kind=='ebook':books=[related.as_ebook(dict(b)) for b in books]
-    found=[dict(catalog.present(b),catalogLang='global') for b in books]
+    found=[dict(catalog.present(b),catalogLang='global') for b in metadata_prefs.books(kind,books,language=language[:2])]
     remember_catalog(request.user,[('Author',found)])
     return jsonify(name=name,books=found,about=about)
 
@@ -653,12 +669,14 @@ def related_api():
     if not title or kind not in ('audio','ebook','comic','manga'):abort(400)
     subjects=d.get('subjects') or []
     if not isinstance(subjects,list):abort(400)
-    found=related.lookup(string_field(d,'id') or '',title,author,kind,series,[s for s in subjects[:20] if isinstance(s,str)],language[:2])
-    def show(b):return dict(catalog.present(b),catalogLang='global')
+    found=related.lookup(string_field(d,'id') or '',title,author,kind,series,[s for s in subjects[:20] if isinstance(s,str)],language[:2] or metadata_prefs.value(kind,'language'))
+    def show(b):return dict(catalog.present(metadata_prefs.book(kind,b)),catalogLang='global')
     for group in found['order']:
         for work in group['works']:
-            if work['book']:work['book']=show(work['book'])
-    found['similar']=[show(b) for b in found['similar']]
+            if work['book']:
+                work['book']=show(work['book'])
+                if kind=='manga':work['title']=work['book']['title']
+    found['similar']=[show(b) for b in metadata_prefs.books(kind,found['similar'],language=language[:2])]
     remember_catalog(request.user,[('Related',found['similar']+[w['book'] for g in found['order'] for w in g['works'] if w['book']])])
     return jsonify(found)
 
@@ -692,7 +710,7 @@ def edition_api():
 def catalog_detail():
     b=request.user.get('catalog',{}).get(string_field(request.json,'id'))
     if not b:return jsonify(error='Please reopen the catalog'),404
-    return jsonify(book=catalog.present(catalog.detail(b)))
+    return jsonify(book=catalog.present(metadata_prefs.book(b['kind'],catalog.detail(b))))
 
 @app.post('/library/catalog')
 def library_catalog():
@@ -714,6 +732,7 @@ def library_catalog():
             found=catalog.search(item['title'], search_kind, lang or 'global') or []
             if not found and fallback and fallback!=lang:
                 found=catalog.search(item['title'], search_kind, fallback) or []
+            if not lang:found=metadata_prefs.books(search_kind,found,q=item['title'],hide=False)
         except Exception:
             found=[]
         author=(item.get('author') or '').casefold()
@@ -723,7 +742,7 @@ def library_catalog():
                   kind=item['kind'], year=item.get('facets',{}).get('year'), cover=item.get('cover') or '',
                   description='', metadata={}, aliases=[], localizedTitles={})
     request.user.setdefault('catalog',{})[book['id']]=book
-    return jsonify(book=catalog.present(catalog.detail(book) if not str(book.get('id','')).startswith('library:') else book))
+    return jsonify(book=catalog.present(metadata_prefs.book(book['kind'],catalog.detail(book)) if not str(book.get('id','')).startswith('library:') else book))
 
 def source_kind(book):
     return 'comic' if book['kind']=='manga' else book['kind']
@@ -899,7 +918,7 @@ def run_search(asked_for,private=False):
     if (fallback and fallback!=lang and not asked_for.get('_fallbackTried')
             and not any((x.get('match') or {}).get('status') in ('confirmed','plausible','title','edition') for x in data)):
         return run_search(dict(asked_for, lang=fallback, _fallbackTried=True), private)
-    data=releases.present(data,target)
+    data=releases.present(data,target,metadata_prefs.release_language(target['kind'] if target else kind,lang))
     if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
     try:stored=local.result()
     except Exception:
@@ -1860,6 +1879,7 @@ def forget_profile(name):
     telemetry.forget(name)
 server.removal_hooks.append(forget_profile)
 server.install(app,sessions,external_password)
+portal.install(app,sessions,browser_sessions)
 connections.install(app)
 folders.install(app)
 import library
@@ -1881,6 +1901,7 @@ import together
 together.install(app)
 import preferences
 preferences.install(app)
+metadata_prefs.install(app)
 import opdsserver
 opdsserver.install(app,auth_limits)
 import admin

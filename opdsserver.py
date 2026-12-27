@@ -1,6 +1,6 @@
 """The own library as an OPDS catalog, so KOReader, Thorium and other readers can open it.
 
-Readers sign in with the username and password of the account (HTTP Basic)."""
+Readers sign in with the username and the app password or account password (HTTP Basic)."""
 import hashlib
 import time
 import xml.etree.ElementTree as ET
@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 from flask import Response, abort, request
 
 import library
+import portal
 import profiles
 import server
 
@@ -43,6 +44,9 @@ def _account(limits):
     accounts = server.users()
     name = server.find_name(given.username, accounts)
     row = accounts.get(name) if name is not None else None
+    # Random and checked directly, never cached, so a new one takes effect at once.
+    if row and portal.matches(server.identity(name, row), given.password):
+        return name, server.identity(name, row)
     proof = hashlib.sha256('\0'.join((given.username, given.password, server.generation(row) if row else '')).encode()).hexdigest()
     with _known_lock:
         if row and _known.get(proof, 0) > time.monotonic():
@@ -161,5 +165,7 @@ def install(app, limits):
         enter()
         response = app.make_response(app.view_functions['aio_library_media'](item_id=item_id, file_index=file_index))
         _, files, _ = library._locate(item_id)
-        response.headers.set('Content-Disposition', 'attachment', filename=files[file_index][0])
+        # A title that is still loading must not be saved as the book.
+        if response.status_code < 300:
+            response.headers.set('Content-Disposition', 'attachment', filename=files[file_index][0])
         return response

@@ -1,0 +1,65 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AIOBooks · Setup</title>
+<meta name="theme-color" content="#101116">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/portal.css">
+</head><body>
+
+<p id="boot" class="boot" role="status">Loading …</p>
+
+<main id="welcome" class="welcome" hidden>
+ <section class="hero">
+  <p class="brand big"><b>AIO</b>Books</p>
+  <h1>Audiobooks, books, comics and manga.<br><span>One server of your own.</span></h1>
+  <p class="lead">Connect your Usenet server, indexers and comic sources once. Then read and listen in the web app, the AIOBooks apps, Jellyfin clients and OPDS readers.</p>
+  <ol class="heroSteps">
+   <li><b>1</b><span><strong>Connect</strong>Paste an address or key. AIOBooks works out what it is and tests it.</span></li>
+   <li><b>2</b><span><strong>Tune</strong>Pick languages and formats for every kind of title.</span></li>
+   <li><b>3</b><span><strong>Enjoy</strong>Copy the sign-in details of each profile into your apps.</span></li>
+  </ol>
+ </section>
+ <section class="card auth">
+  <div id="authModes" class="segments" role="group" aria-label="Account"><button type="button" data-mode="login">Sign in</button><button type="button" data-mode="register">Register</button></div>
+  <h2 id="authTitle">Sign in</h2>
+  <p id="authHint" class="muted"></p>
+  <form id="authForm">
+   <label id="codeRow" hidden>Setup code<input id="authCode" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+   <label>Username<input id="authName" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="64" required></label>
+   <label>Password<input id="authPass" type="password" maxlength="200" required></label>
+   <button class="btn primary wide" id="authButton">Sign in</button>
+   <p id="authMsg" class="msg" role="status"></p>
+  </form>
+  <p class="muted small"><a href="/app">Go straight to the web app</a></p>
+ </section>
+</main>
+
+<div id="portal" hidden>
+ <header class="bar">
+  <p class="brand"><b>AIO</b>Books <span>Setup</span></p>
+  <div class="barTools"><span class="who"><span id="whoBadge" class="badge" aria-hidden="true"></span><span id="whoName"></span></span>
+  <button type="button" class="btn ghost" id="signOut">Sign out</button></div>
+ </header>
+ <div class="layout">
+  <nav id="steps" class="steps" aria-label="Setup steps">
+   <a href="#overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-6h6v6"/></svg><span>Overview</span></a>
+   <a href="#connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg><span>Connections</span></a>
+   <a href="#metadata"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10m4 0h2M4 12h3m4 0h9M4 18h12m4 0h0"/><circle cx="16" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Metadata</span></a>
+   <a href="#profiles"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6M15.5 4.8a3.5 3.5 0 0 1 0 6.4M17 14.4c2.4.7 4 2.8 4 5.6"/></svg><span>Profiles &amp; apps</span></a>
+   <a href="/app" class="openApp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg><span>Open web app</span></a>
+  </nav>
+  <main id="view" tabindex="-1"></main>
+ </div>
+</div>
+
+<dialog id="confirmBox"><form method="dialog"><h2 id="confirmTitle"></h2><p id="confirmText" class="muted"></p><div class="actions end"><button class="btn ghost" value="no">Cancel</button><button class="btn danger" value="yes" id="confirmYes"></button></div></form></dialog>
+<dialog id="passwordBox" aria-labelledby="passwordTitle"><form id="passwordForm"><h2 id="passwordTitle"></h2><p id="passwordHint" class="muted"></p>
+ <label>Account password<input id="passwordInput" type="password" autocomplete="current-password" maxlength="200" required></label>
+ <p id="passwordMsg" class="msg bad" role="status"></p>
+ <div class="actions end"><button type="button" class="btn ghost" id="passwordCancel">Cancel</button><button class="btn primary">Sign in and open</button></div></form></dialog>
+
+<noscript><p class="boot">AIOBooks needs JavaScript. <a href="/app">Web app</a></p></noscript>
+<script src="/static/portal.js"></script>
+</body></html>

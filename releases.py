@@ -176,9 +176,14 @@ def describe(row, book, best):
     return dict(name=str(name or '')[:300], description='\n'.join(x for x in lines if x), source=source_name(row))
 
 
-def present(rows, book=None):
+def present(rows, book=None, prefer=''):
     """Search results without junk and doubles, best first, each with a readable name."""
-    rows = unique(sorted((row for row in rows if usable(row)), key=rank))
+    def order(row):
+        key = rank(row)
+        # `prefer`: the profile's language, when the search itself names none.
+        return (key[0], bool(prefer) and row.get('lang') != prefer, *key[1:])
+
+    rows = unique(sorted((row for row in rows if usable(row)), key=order))
     if book and book.get('kind') == 'manga':
         rows.sort(key=lambda row: float(row.get('chapterNumber') or 1e9))
     best = next((i for i, row in enumerate(rows)

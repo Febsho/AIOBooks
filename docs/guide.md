@@ -22,7 +22,7 @@ The built-in downloader uses the Usenet servers under **Connections**. It fetche
 
 Enter the AIOBooks server address and your AIOBooks credentials. Web, Android and iOS use the Jellyfin sign-in endpoint with the AIOBooks session extension. No add-on is required. Update the server before updating the apps. An existing Jellyfin server cannot replace the AIOBooks backend.
 
-Native Jellyfin clients can use a subset of the API for library browsing, artwork, audio, book files and playback progress. Use MediaBrowser authorization headers. Clients that require URL tokens or the Jellyfin web interface are unsupported. Catalog search can return unowned audiobooks. Playing one requests a matching Usenet release and may return HTTP 503 with Retry-After while it is prepared. Browsing alone does not start a download.
+Native Jellyfin clients can use a subset of the API for library browsing, artwork, audio, book files and playback progress. Sign in with the username and app password from the start page. Use MediaBrowser authorization headers; only audio streams also accept the token as `ApiKey` in the address, which Finamp needs (it can show up in reverse proxy logs). Clients that require the Jellyfin web interface are unsupported. Streamed titles play without downloading them first. Catalog search can return unowned audiobooks. Playing one requests a matching Usenet release and may return HTTP 503 with Retry-After while it is prepared. Browsing alone does not start a download.
 
 Server administrators can open **Settings → Admin** on the web and in the apps to inspect accounts, live streams, the Usenet engine, reading activity, source queries and pulls, errors and server settings. Telemetry is stored in `/settings/telemetry.sqlite3` for up to 180 days or 200,000 events. Live transfers count open Usenet and torrent responses and show progress against the file size. The recent activity list also includes library and page requests from the last 15 minutes. Chunk counts describe HTTP data delivered by the server, not verified listening time. Engine totals split streamed bytes from full Usenet downloads and list every configured download server, such as Eweka or Easynews, with host, connections and traffic. Under **Admin → Engine** and **Admin → Settings**, adjust the Usenet cache (16–512 MiB), read-ahead (0–8 articles) and the indexer User-Agent. Persist /settings to retain these values. The container path checks show write access, not whether a volume is backed up. Edit volume mappings in Docker Compose. Connections remain in **Settings → Downloads**.
 
@@ -138,7 +138,15 @@ Under **Connections**, paste one thing: a Usenet server name or `nntp://` addres
 
 ## OPDS
 
-Reading apps that understand OPDS can open `https://your-server/opds` with your AIOBooks username and password.
+Reading apps that understand OPDS can open `https://your-server/opds` with your AIOBooks username and the app password or account password.
+
+## Start page, app passwords and metadata
+
+Opening the server address shows the start page; the web app itself is at `/app`. The start page has four steps: overview, connections with setup tips, metadata preferences and **Profiles & apps**, where you copy the server address, username and app password of each profile and open the web app as that profile.
+
+An app password signs in only Jellyfin clients and OPDS readers, never the web app or the AIOBooks apps. It is stored readable in `/settings/portal.json`, so the start page can show it again. The host sees all of them; everyone else only their own. **New** replaces it and signs those clients out. Changing the account password also signs them out, but keeps the app password.
+
+Metadata preferences are per profile: language, which discovery shelves appear, manga title style and search providers, cover and lookup order, and public ratings.
 
 ## Profiles
 

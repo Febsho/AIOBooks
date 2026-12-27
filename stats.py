@@ -219,6 +219,8 @@ def install(app):
 
     @app.get('/stats/cover/<item_id>')
     def stats_cover(item_id):
+        if not request.user:
+            abort(401)
         if not _ID.fullmatch(item_id):
             abort(404)
         path = cover_folder(profiles.request_key()) / item_id

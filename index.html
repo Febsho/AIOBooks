@@ -284,7 +284,7 @@ header{background:#0e0e11e8}
 #profileList button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;margin-bottom:8px}
 #profileList .check{margin-left:auto}
 #profileForm label{display:block;margin-bottom:10px}
-#profileLogout,#profileAccount,#profileSettings{width:100%;margin-top:8px}
+#profileLogout,#profileAccount,#profileSettings,#profileSetup{width:100%;margin-top:8px}#profileSetup{display:block;text-align:center}
 label.toggle{display:flex;align-items:center;gap:8px;margin:0}label.toggle input{width:auto;margin:0;flex:none}
 @media(max-width:520px){#logout{display:none}}
 </style><link rel="stylesheet" href="/static/media.css"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/glass.css"><link rel="stylesheet" href="/static/ui.css"><link rel="stylesheet" href="/static/extras.css"><link rel="stylesheet" href="/static/admin.css"><link rel="stylesheet" href="/static/customize.css"></head><body>
@@ -1838,7 +1838,7 @@ $('logout').onclick=async()=>{
 </script>
 <dialog id="profileDialog" aria-label="Profiles"><div class="top"><h2>Profiles</h2><button class="ghost btn" id="profileClose" type="button" aria-label="Close">×</button></div>
 <div id="profileList"></div>
-<form id="profileForm" hidden><label><span id="profileTitle">Password</span><input type="password" id="profilePassword" required autocomplete="current-password"></label><button class="btn primary">Switch</button><p class="error" id="profileError" role="status"></p></form><button class="btn" id="profileAccount" type="button">Account settings</button><button class="btn" id="profileSettings" type="button">Settings</button><button class="btn ghost" id="profileLogout" type="button">Sign out</button></dialog>
+<form id="profileForm" hidden><label><span id="profileTitle">Password</span><input type="password" id="profilePassword" required autocomplete="current-password"></label><button class="btn primary">Switch</button><p class="error" id="profileError" role="status"></p></form><a class="btn" id="profileSetup" href="/">Setup &amp; connections</a><button class="btn" id="profileAccount" type="button">Account settings</button><button class="btn" id="profileSettings" type="button">Settings</button><button class="btn ghost" id="profileLogout" type="button">Sign out</button></dialog>
 <script>
 document.getElementById('profileClose').onclick=()=>document.getElementById('profileDialog').close();
 document.getElementById('profileLogout').onclick=()=>{document.getElementById('profileDialog').close();document.getElementById('logout').click()};
@@ -1846,6 +1846,7 @@ document.getElementById('profileForm').onsubmit=async e=>{e.preventDefault();try
 </script>
 <dialog id="drawer" aria-label="Connections"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small" id="connectionsHint">Your connections.</p>
+<a class="btn" href="/">Setup &amp; connections · guided page</a>
 <form id="quickAdd" class="quickAdd" autocomplete="off"><h3>Add a source</h3>
 <div id="quickChips" class="quickChips" role="group" aria-label="Common providers"></div>
 <label>Link, server or key<input id="quickAddress" autocapitalize="off" spellcheck="false" placeholder="Paste an indexer link, Prowlarr, news.example.org …" required></label>

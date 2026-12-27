@@ -40,6 +40,12 @@ READ_AHEAD = 8
 CONNECTIONS = 30
 # How long a server that could not be reached is asked last instead of first.
 COOLDOWN = 30
+# Routers drop quiet connections without saying so, and reading from one hangs until the timeout.
+IDLE_LIMIT = 60
+# Waits before asking again when the provider has no connection to spare.
+BUSY_WAITS = (.5, 1.5, 3)
+# Waits before a running stream gives up on an unreachable server.
+STREAM_WAITS = (1, 4)
 
 
 class StreamError(RuntimeError):
@@ -47,6 +53,10 @@ class StreamError(RuntimeError):
 
 
 class Missing(StreamError):
+    pass
+
+
+class Busy(StreamError):
     pass
 
 
@@ -71,12 +81,15 @@ class Connection:
         self.sock = open_socket(server)
         self.buffer = bytearray()
         try:
-            if self.line()[:3] not in (b'200', b'201'):
-                raise StreamError('Usenet server refused the connection')
-            code = self.command('AUTHINFO USER ' + server['username'])[:3]
-            if code == b'381':
-                code = self.command('AUTHINFO PASS ' + server['password'])[:3]
-            if code != b'281':
+            reply = self.line()
+            if reply[:3] not in (b'200', b'201'):
+                raise (Busy if reply[:3] in (b'400', b'502') else StreamError)('Usenet server refused the connection')
+            reply = self.command('AUTHINFO USER ' + server['username'])
+            if reply[:3] == b'381':
+                reply = self.command('AUTHINFO PASS ' + server['password'])
+            if reply[:3] != b'281':
+                if re.search(rb'too many|connection|limit', reply, re.I):
+                    raise Busy('All connections of the Usenet account are in use')
                 raise StreamError('Usenet authentication failed')
         except Exception:
             self.close()
@@ -128,6 +141,34 @@ class Connection:
             pass
 
 
+# Set on threads that only read ahead: whoever is waiting to play goes first.
+_background = threading.local()
+
+
+class Slots:
+    """The connections of one server. Read-ahead yields to a player that is waiting."""
+    def __init__(self, count):
+        self.free, self.waiting = count, 0
+        self.changed = threading.Condition()
+
+    def __enter__(self):
+        behind = getattr(_background, 'active', False)
+        # Not forever: a player may be waiting for exactly this article.
+        patience = time.monotonic() + 2
+        with self.changed:
+            self.waiting += not behind
+            while not self.free or behind and self.waiting and time.monotonic() < patience:
+                self.changed.wait(.5 if behind else None)
+            self.waiting -= not behind
+            self.free -= 1
+            self.changed.notify_all()
+
+    def __exit__(self, *error):
+        with self.changed:
+            self.free += 1
+            self.changed.notify_all()
+
+
 class Pool:
     def __init__(self, server):
         self.server = server
@@ -135,14 +176,25 @@ class Pool:
         self.retired = False
         self.down_until = 0
         self.lock = threading.Lock()
-        self.slots = threading.BoundedSemaphore(max(1, min(int(server.get('connections', 4)), CONNECTIONS)))
+        self.slots = Slots(max(1, min(int(server.get('connections', 4)), CONNECTIONS)))
 
     def recycle(self, conn):
+        conn.used = time.monotonic()
         with self.lock:
             if not self.retired:
                 self.idle.append(conn)
                 return
         conn.close()
+
+    def take(self):
+        while True:
+            with self.lock:
+                if not self.idle:
+                    return None
+                conn = self.idle.pop()
+            if time.monotonic() - getattr(conn, 'used', float('inf')) < IDLE_LIMIT:
+                return conn
+            conn.close()
 
     def retire(self):
         with self.lock:
@@ -153,9 +205,9 @@ class Pool:
 
     def run(self, action):
         with self.slots:
-            for attempt in (1, 2):
-                with self.lock:
-                    conn = self.idle.pop() if self.idle and attempt == 1 else None
+            failures = busy = 0
+            while True:
+                conn = None if failures else self.take()
                 try:
                     conn = conn or Connection(self.server)
                     result = action(conn)
@@ -163,6 +215,12 @@ class Pool:
                     if conn:
                         self.recycle(conn)
                     raise
+                except Busy:
+                    if busy == len(BUSY_WAITS):
+                        self.down_until = time.monotonic() + COOLDOWN
+                        raise
+                    time.sleep(BUSY_WAITS[busy])
+                    busy += 1
                 except (OSError, ValueError):
                     # Idle connections are often closed by the server.
                     if conn:
@@ -172,17 +230,18 @@ class Pool:
                         stale, self.idle = self.idle, []
                     for other in stale:
                         other.close()
-                    if attempt == 2:
+                    failures += 1
+                    if failures == 2:
                         self.down_until = time.monotonic() + COOLDOWN
                         raise StreamError('Usenet server not reachable') from None
-                    continue
                 except BaseException:
                     if conn:
                         conn.close()
                     raise
-                self.down_until = 0
-                self.recycle(conn)
-                return result
+                else:
+                    self.down_until = 0
+                    self.recycle(conn)
+                    return result
 
 
 _pools = {}
@@ -257,6 +316,7 @@ def ydecode(article):
 _cache = OrderedDict()
 _cached = 0
 _inflight = {}
+_queued = set()
 _cache_lock = threading.Lock()
 _ahead = profiles.Pool(READ_AHEAD)
 _hits = _misses = _failed = 0
@@ -411,10 +471,28 @@ def article(message_id):
 
 
 def _prefetch(message_id):
+    _background.active = True
     try:
-        article(message_id)
+        # Never wait for someone else's request: that would idle a read-ahead worker.
+        with _cache_lock:
+            wanted = message_id not in _cache and message_id not in _inflight
+        if wanted:
+            article(message_id)
     except Exception:
         pass
+    finally:
+        _background.active = False
+        with _cache_lock:
+            _queued.discard(message_id)
+
+
+def _read_ahead(ids):
+    for message_id in ids:
+        with _cache_lock:
+            if message_id in _cache or message_id in _inflight or message_id in _queued:
+                continue
+            _queued.add(message_id)
+        _ahead.submit(_prefetch, message_id)
 
 
 def blocks(volume, offset, length, ahead=True):
@@ -426,11 +504,7 @@ def blocks(volume, offset, length, ahead=True):
     while offset < end:
         data, begin = article(ids[index])[:2]
         if ahead:
-            for upcoming in ids[index + 1:index + 1 + READ_AHEAD]:
-                with _cache_lock:
-                    wanted = upcoming not in _cache and upcoming not in _inflight
-                if wanted:
-                    _ahead.submit(_prefetch, upcoming)
+            _read_ahead(ids[index + 1:index + 1 + READ_AHEAD])
         if not begin <= offset < begin + len(data):
             # Part sizes are normally equal. Walk when a post is uneven.
             index += 1 if offset >= begin + len(data) else -1
@@ -858,8 +932,11 @@ def _candidate(path):
             suffixes = {Path(x['name']).suffix.lower() for x in json.loads(
                 (path.parent / MANIFEST).read_text(encoding='utf-8'))['files']}
             _candidates[stamp] = prepare(path.read_bytes(), suffixes, lambda *a: None)
-        except (StreamError, OSError, ValueError, KeyError):
+        except (Missing, OSError, ValueError, KeyError):
             _candidates[stamp] = None
+        except StreamError:
+            # Perhaps only the server was out of reach: look again next time.
+            return None
     return _candidates[stamp]
 
 
@@ -910,14 +987,23 @@ def chunks(value, record, start, stop):
         import torrentstream
         yield from torrentstream.chunks(value, record, start, stop)
         return
-    position, tried = start, []
+    position, tried, waits = start, [], 0
     while position < stop:
         try:
             for piece in _bytes(value, record, position, stop):
                 yield piece
                 position += len(piece)
+                waits = 0
             return
-        except Missing:
+        except StreamError as e:
+            if not isinstance(e, Missing):
+                # Nothing was sent yet: the player gets an error. Later, a short outage must not cut the file off.
+                if position == start or waits == len(STREAM_WAITS):
+                    raise
+                time.sleep(STREAM_WAITS[waits])
+                waits += 1
+                continue
+
             found = replacement(value, record, position)
             source = _posted(*found) if found else None
             if not found or source in tried:
@@ -1016,7 +1102,7 @@ def local_copy(value, record):
                         if out.tell() != record['size']:
                             raise StreamError('Incomplete streamed book')
                     partial.rename(path)
-                except StreamError as e:
+                except (StreamError, OSError) as e:
                     shutil.rmtree(folder, ignore_errors=True)
                     abort(502, description=str(e))
                 finally:
@@ -1081,29 +1167,6 @@ class Remote:
         return io.BufferedReader(RangeFile(self.value, self.record), 1 << 16)
 
     def local(self):
-        return local_copy(self.value, self.record)
-
-
-class ProbePath:
-    """A streamed book that MuPDF opens by HTTP range, so only requested pages are fetched."""
-    def __init__(self, directory, value, record):
-        self.directory = Path(directory)
-        self.value, self.record = value, record
-        self.name = record['name']
-        self.url = probe_url(value, record)
-
-    def __str__(self):
-        return self.url
-
-    def __fspath__(self):
-        return self.url
-
-    def stat(self):
-        return SimpleNamespace(st_size=self.record['size'],
-                               st_mtime_ns=(self.directory / MANIFEST).stat().st_mtime_ns)
-
-    def local(self):
-        # An unfinished torrent file can still be sparse on disk, so wait for the verified bytes.
         return local_copy(self.value, self.record)
 
 

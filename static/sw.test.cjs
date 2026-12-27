@@ -43,7 +43,8 @@ function worker(){
 test('the offline shell preserves its navigation shortcuts and local scripts',async()=>{
  const app=worker();
  await app.install();app.offline();
- assert.equal(await (await app.request('/?action=continue',{mode:'navigate'})).text(),'/');
+ assert.equal(await (await app.request('/app?action=continue',{mode:'navigate'})).text(),'/app');
+ assert.equal(await (await app.request('/',{mode:'navigate'})).text(),'/app');
  for(const path of ['/static/media.js','/static/glass.css','/static/preferences.js','/static/library-features.js','/static/downloads.js','/static/reading-features.js','/static/audio-editions.js','/static/admin.js','/static/admin.css'])
    assert.equal(await (await app.request(path)).text(),path)
 });
@@ -71,4 +72,18 @@ test('explicit offline audio reads only its own profile cache and serves byte ra
  assert.equal(invalid.status,416);
  assert.equal(invalid.headers.get('Content-Range'),'bytes */6');
  await assert.rejects(app.request(path+'?aioOffline='+'b'.repeat(32)),/offline/)
+});
+
+test('a home screen app installed at / opens the web app, a visit from it keeps the start page',()=>{
+ const launch=(standalone,referrer,hash)=>{
+   let target;
+   try{runInNewContext(readFileSync(join(__dirname,'portal.js'),'utf8'),{
+     navigator:{standalone},matchMedia:()=>({matches:false}),document:{referrer},location:{hash,replace:path=>{target=path}}
+   })}catch{}
+   return target
+ };
+ assert.equal(launch(true,'',''),'/app');
+ assert.equal(launch(true,'https://books.test/app',''),undefined);
+ assert.equal(launch(true,'','#profiles'),undefined);
+ assert.equal(launch(false,'',''),undefined)
 });
