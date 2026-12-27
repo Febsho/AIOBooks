@@ -8,12 +8,20 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      "version": "1.14.0",
+      "version": "1.15.0",
       "versionDate": "2026-12-27",
-      "versionDescription": "Update AIOBooks Server to 1.14.0 first.\n\nTorrents stream from the server. Listen and Read start from the pieces being played or read.\n\nAdmin lists every configured download server, such as Easynews and Eweka, with host, connections and traffic.\n\nBooks, comics and audiobooks of the same series appear together. Open a folder to change the order, choose a cover, or move titles.\n\nOffline copies stay inside the app. Direct file downloads remain on the web.\n\nSome sources and compressed archives still need preparation or a full download on the server. Tested with simulated providers, not on physical devices.",
-      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.14.0/AIOBooks-iOS.ipa",
-      "size": 7133885,
+      "versionDescription": "Update AIOBooks Server to 1.15.0 first.\n\nNew: an Apple TV app (AIOBooks-tvOS.ipa). Sign it with Sideloadly or build it in Xcode; SideStore does not install on Apple TV.\n\nThe whole source card is now one button on iOS.\nPlayer designs: Spotify, spinning vinyl or CD, cassette, minimal.\nMoving backgrounds that follow the tilt of your phone.\nDiscovery with Continue, For you, a numbered Top 10 and a Play button.\n\nTested with builds and, for Apple TV, in the simulator with test data. The new iOS and Android screens were not tried on a simulator or device.",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.15.0/AIOBooks-iOS.ipa",
+      "size": 7224199,
       "versions": [
+        {
+          "version": "1.15.0",
+          "date": "2026-12-27",
+          "localizedDescription": "Update AIOBooks Server to 1.15.0 first.\n\nNew: an Apple TV app (AIOBooks-tvOS.ipa). Sign it with Sideloadly or build it in Xcode; SideStore does not install on Apple TV.\n\nThe whole source card is now one button on iOS.\nPlayer designs: Spotify, spinning vinyl or CD, cassette, minimal.\nMoving backgrounds that follow the tilt of your phone.\nDiscovery with Continue, For you, a numbered Top 10 and a Play button.\n\nTested with builds and, for Apple TV, in the simulator with test data. The new iOS and Android screens were not tried on a simulator or device.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.15.0/AIOBooks-iOS.ipa",
+          "size": 7224199,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.14.0",
           "date": "2026-12-27",
