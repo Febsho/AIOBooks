@@ -87,8 +87,17 @@ def _wanted(value, name):
     return False
 
 
+_preferred = {}
+PREFER_FOR = 60
+
+
 def prefer(value, record):
-    """Ask qBittorrent for the file being read, and skip files the library will not open."""
+    """Ask qBittorrent for the file being read, and skip files the library will not open.
+
+    Players ask for many ranges of one file: the priorities are only sent again after a while."""
+    key = value.get('hash'), record.get('source')
+    if time.monotonic() - _preferred.get(key, -PREFER_FOR) < PREFER_FOR:
+        return
     try:
         rows = qbt.request('files', hash=value['hash'])
         chosen, skipped = [], []
@@ -104,6 +113,12 @@ def prefer(value, record):
             qbt.request('fileprio', hash=value['hash'], id='|'.join(skipped), priority=0)
         if chosen:
             qbt.request('fileprio', hash=value['hash'], id='|'.join(chosen), priority=7)
+        # One file of a torrent is read at a time, so an earlier choice no longer holds.
+        for old in [k for k in _preferred if k[0] == key[0]]:
+            del _preferred[old]
+        if len(_preferred) >= 256:
+            _preferred.clear()
+        _preferred[key] = time.monotonic()
     except Exception:
         pass
 
@@ -128,6 +143,14 @@ def engine_stats():
     return dict(available=True, torrents=len(rows), download=download, upload=upload, downloaded=downloaded, size=size, items=items)
 
 
+def reannounce(digest):
+    """Ask the trackers for more peers. Playback waits either way, so a failure is ignored."""
+    try:
+        qbt.request('reannounce', hash=digest)
+    except Exception:
+        pass
+
+
 def _path(info, record):
     root = SEED.resolve()
     content = Path(info.get('content_path') or '')
@@ -147,6 +170,7 @@ def chunks(value, record, start, stop):
         raise FileNotFoundError('Torrent streaming is not shared')
     prefer(value, record)
     deadline = time.monotonic() + 60
+    nudged = False
     position = start
     piece = value['piece_length']
     offset = record['offset']
@@ -169,12 +193,15 @@ def chunks(value, record, start, stop):
                             raise OSError('Incomplete torrent file')
                         yield data
                         position += len(data)
-                deadline = time.monotonic() + 60
+                deadline, nudged = time.monotonic() + 60, False
                 continue
         except (OSError, ValueError, KeyError, TypeError, FileNotFoundError):
             pass
         if time.monotonic() >= deadline:
             raise TimeoutError('Torrent playback stalled')
+        if not nudged and deadline - time.monotonic() < 40:
+            nudged = True
+            reannounce(value['hash'])
         time.sleep(POLL)
 
 
@@ -202,6 +229,7 @@ def respond(value, record, mime=None):
         return min(stop, index * piece - offset)
 
     deadline = time.monotonic() + TIMEOUT
+    nudged = False
     while True:
         try:
             info = qbt.request('info', hash=value['hash'])
@@ -228,7 +256,9 @@ def respond(value, record, mime=None):
                 response = Response(body(), status=status, headers=headers, mimetype=mime)
                 response.call_on_close(f.close)
                 return response
-        except (OSError, ValueError, KeyError, TypeError): pass
         except Exception: pass
+        if not nudged and deadline - time.monotonic() < TIMEOUT - 15:
+            nudged = True
+            reannounce(value['hash'])
         if time.monotonic() >= deadline: return Response(status=503, headers={'Retry-After':'2', 'Cache-Control':'private, no-store'})
         time.sleep(min(POLL, max(0, deadline-time.monotonic())))

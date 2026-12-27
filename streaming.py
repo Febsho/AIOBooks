@@ -37,7 +37,9 @@ CACHE_DIR = Path('/tmp/aiobooks-stream')
 CACHE_LIMIT = 96 << 20
 BOOK_LIMIT = 512 << 20
 READ_AHEAD = 8
-CONNECTIONS = 10
+CONNECTIONS = 30
+# How long a server that could not be reached is asked last instead of first.
+COOLDOWN = 30
 
 
 class StreamError(RuntimeError):
@@ -67,6 +69,7 @@ def open_socket(server):
 class Connection:
     def __init__(self, server):
         self.sock = open_socket(server)
+        self.buffer = bytearray()
         try:
             if self.line()[:3] not in (b'200', b'201'):
                 raise StreamError('Usenet server refused the connection')
@@ -80,13 +83,15 @@ class Connection:
             raise
 
     def line(self):
-        data = bytearray()
-        while not data.endswith(b'\r\n'):
-            block = self.sock.recv(1)
-            if not block or len(data) > 4096:
+        buffer = self.buffer = getattr(self, 'buffer', bytearray())
+        while (end := buffer.find(b'\r\n')) < 0:
+            block = self.sock.recv(4096)
+            if not block or len(buffer) > 4096:
                 raise OSError('Usenet connection closed')
-            data += block
-        return bytes(data)
+            buffer += block
+        data = bytes(buffer[:end + 2])
+        del buffer[:end + 2]
+        return data
 
     def command(self, text):
         if '\r' in text or '\n' in text:
@@ -100,7 +105,9 @@ class Connection:
             raise Missing('Article missing on Usenet server')
         if status[:3] != b'222':
             raise OSError('Unexpected Usenet reply')
-        data = bytearray(b'\r\n')
+        # The article may have arrived together with the status line.
+        data = bytearray(b'\r\n') + self.buffer
+        self.buffer.clear()
         while not data.endswith(b'\r\n.\r\n'):
             block = self.sock.recv(1 << 16)
             if not block or len(data) > 32 << 20:
@@ -126,6 +133,7 @@ class Pool:
         self.server = server
         self.idle = []
         self.retired = False
+        self.down_until = 0
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(max(1, min(int(server.get('connections', 4)), CONNECTIONS)))
 
@@ -165,12 +173,14 @@ class Pool:
                     for other in stale:
                         other.close()
                     if attempt == 2:
+                        self.down_until = time.monotonic() + COOLDOWN
                         raise StreamError('Usenet server not reachable') from None
                     continue
                 except BaseException:
                     if conn:
                         conn.close()
                     raise
+                self.down_until = 0
                 self.recycle(conn)
                 return result
 
@@ -332,7 +342,9 @@ def tune(cache_mb, ahead):
 def _download(message_id, streamed=False):
     global _downloaded_bytes, _streamed_bytes, _total_bytes, _total_articles
     missing, failed = None, None
-    for pool in pools():
+    now = time.monotonic()
+    # Priorities stay; only servers that just failed move to the end.
+    for pool in sorted(pools(), key=lambda p: getattr(p, 'down_until', 0) > now):
         try:
             value = ydecode(pool.run(lambda c: c.body(message_id)))
             size = len(value[0]) if value and value[0] is not None else 0

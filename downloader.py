@@ -12,7 +12,7 @@ import profiles
 import server
 import streaming
 
-WORKERS = 10
+WORKERS = 20
 _RECOVERY = re.compile(r'\.vol\d+[+-]\d+\.par2', re.I)
 _PAR2 = re.compile(r'\.par2(?:\.|$)', re.I)
 _ARCHIVE = re.compile(r'\.(?:rar|zip|7z|7z\.001|zip\.001)$', re.I)

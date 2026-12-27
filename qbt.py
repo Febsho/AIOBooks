@@ -22,35 +22,55 @@ def _session():
         _cached_session=(key,s)
         return s,base
 
+class _Expired(Exception):pass
+
+def forget_session():
+    global _cached_session
+    with _session_lock:_cached_session=None
+
+def _checked(response):
+    # qBittorrent answers 403 once the sign-in cookie is no longer valid.
+    if getattr(response,'status_code',None)==403:raise _Expired()
+    return response
+
 def request(action,**data):
+    try:return _request(action,**data)
+    except _Expired:
+        forget_session()
+        try:return _request(action,**data)
+        except _Expired:raise RuntimeError('qBittorrent refused the request.') from None
+
+def _request(action,**data):
     s,base=_session()
     if action=='list':
-        r=s.get(base+'/api/v2/torrents/info',timeout=15);r.raise_for_status()
+        r=_checked(s.get(base+'/api/v2/torrents/info',timeout=15));r.raise_for_status()
         return [dict(hash=x['hash'],name=x['name'],state=x['state'],progress=x['progress'],size=x['size'],dlspeed=x['dlspeed'],upspeed=x['upspeed'],uploaded=x.get('uploaded',0),category=x.get('category',''),completion_on=max(0,x.get('completion_on') or 0),seeding_time=x.get('seeding_time',0)) for x in r.json()]
     if action=='info':
-        r=s.get(base+'/api/v2/torrents/info',params={'hashes':data['hash']},timeout=15);r.raise_for_status()
+        r=_checked(s.get(base+'/api/v2/torrents/info',params={'hashes':data['hash']},timeout=15));r.raise_for_status()
         return r.json()[0] if r.json() else None
     if action=='files':
-        r=s.get(base+'/api/v2/torrents/files',params={'hash':data['hash']},timeout=15);r.raise_for_status()
+        r=_checked(s.get(base+'/api/v2/torrents/files',params={'hash':data['hash']},timeout=15));r.raise_for_status()
         return r.json()
     if action=='pieces':
-        r=s.get(base+'/api/v2/torrents/pieceStates',params={'hash':data['hash']},timeout=5);r.raise_for_status()
+        r=_checked(s.get(base+'/api/v2/torrents/pieceStates',params={'hash':data['hash']},timeout=5));r.raise_for_status()
         return r.json()
     if action=='export':
-        r=s.get(base+'/api/v2/torrents/export',params={'hash':data['hash']},timeout=15);r.raise_for_status()
+        r=_checked(s.get(base+'/api/v2/torrents/export',params={'hash':data['hash']},timeout=15));r.raise_for_status()
         return r.content
     if action in ('sequential','firstlast'):
         endpoint={'sequential':'toggleSequentialDownload','firstlast':'toggleFirstLastPiecePrio'}[action]
-        r=s.post(base+'/api/v2/torrents/'+endpoint,data={'hashes':data['hash']},timeout=15)
+        r=_checked(s.post(base+'/api/v2/torrents/'+endpoint,data={'hashes':data['hash']},timeout=15))
+    elif action=='reannounce':
+        r=_checked(s.post(base+'/api/v2/torrents/reannounce',data={'hashes':data['hash']},timeout=15))
     elif action=='fileprio':
-        r=s.post(base+'/api/v2/torrents/filePrio',data={'hash':data['hash'],'id':data['id'],'priority':str(data['priority'])},timeout=15)
+        r=_checked(s.post(base+'/api/v2/torrents/filePrio',data={'hash':data['hash'],'id':data['id'],'priority':str(data['priority'])},timeout=15))
     elif action=='add-url':
-        r=s.post(base+'/api/v2/torrents/add',data={'urls':data['url'],'category':'aiobooks','savepath':'/seed'},timeout=20)
+        r=_checked(s.post(base+'/api/v2/torrents/add',data={'urls':data['url'],'category':'aiobooks','savepath':'/seed'},timeout=20))
     elif action in ('pause','resume','delete'):
         endpoint={'pause':'stop','resume':'start','delete':'delete'}[action]
         payload={'hashes':data['hash']}
         if action=='delete':payload['deleteFiles']='false'
-        r=s.post(base+'/api/v2/torrents/'+endpoint,data=payload,timeout=20)
+        r=_checked(s.post(base+'/api/v2/torrents/'+endpoint,data=payload,timeout=20))
     else:raise ValueError('Unsupported qBittorrent action.')
     if not r.ok:raise RuntimeError('qBittorrent returned HTTP '+str(r.status_code))
     if r.text.strip() not in ('','Ok.'):
@@ -93,9 +113,13 @@ def info_hash(raw):
 def add_file(raw,name='release.torrent',stream=False):
     digest=info_hash(raw)
     s,base=_session()
+    def post():
+        return s.post(base+'/api/v2/torrents/add',data={'category':'aiobooks','savepath':'/seed',**({'sequentialDownload':'true','firstLastPiecePrio':'true'} if stream else {})},
+                      files={'torrents':(name,raw,'application/x-bittorrent')},timeout=30)
     with _add_lock:
-        r=s.post(base+'/api/v2/torrents/add',data={'category':'aiobooks','savepath':'/seed',**({'sequentialDownload':'true','firstLastPiecePrio':'true'} if stream else {})},
-                 files={'torrents':(name,raw,'application/x-bittorrent')},timeout=30)
+        r=post()
+        if getattr(r,'status_code',None)==403:
+            forget_session();s,base=_session();r=post()
     if not r.ok:raise RuntimeError('qBittorrent returned HTTP '+str(r.status_code))
     if r.text.strip()=='Fails.':
         if request('info',hash=digest):return digest

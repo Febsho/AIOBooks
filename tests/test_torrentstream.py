@@ -60,9 +60,19 @@ class TorrentStreamTests(unittest.TestCase):
     def test_the_file_being_read_is_prioritized(self):
         rows=[{'name':'book/a.mp3','index':0},{'name':'book/.pad/5','index':1},{'name':'book/b.mp3','index':2}]
         with patch.object(torrentstream.qbt,'request',side_effect=[rows, {'ok':True}, {'ok':True}]) as call:
+            torrentstream._preferred.clear()
             torrentstream.prefer(self.value,self.value['files'][1])
+            torrentstream.prefer(self.value,self.value['files'][1])
+            self.assertEqual(call.call_count,3)
             self.assertEqual(call.call_args_list[1].kwargs, dict(hash='a'*40,id='1',priority=0))
             self.assertEqual(call.call_args_list[2].kwargs, dict(hash='a'*40,id='2',priority=7))
+
+    def test_expired_session_signs_in_again(self):
+        answers=[torrentstream.qbt._Expired(),{'ok':True}]
+        with patch.object(torrentstream.qbt,'_request',side_effect=answers) as call, \
+             patch.object(torrentstream.qbt,'forget_session') as forget:
+            self.assertEqual(torrentstream.qbt.request('list'),{'ok':True})
+        self.assertEqual((call.call_count,forget.call_count),(2,1))
 
     def test_engine_stats_survive_a_missing_client(self):
         with patch.object(torrentstream.qbt,'request',side_effect=RuntimeError('qBittorrent is not configured.')):
