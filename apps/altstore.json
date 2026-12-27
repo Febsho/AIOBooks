@@ -8,12 +8,20 @@
       "developerName": "Febsho",
       "localizedDescription": "Audiobooks, books, comics and manga from your AIOBooks server.",
       "iconURL": "https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      "version": "1.15.0",
-      "versionDate": "2026-12-27",
-      "versionDescription": "Update AIOBooks Server to 1.15.0 first.\n\nNew: an Apple TV app (AIOBooks-tvOS.ipa). Sign it with Sideloadly or build it in Xcode; SideStore does not install on Apple TV.\n\nThe whole source card is now one button on iOS.\nPlayer designs: Spotify, spinning vinyl or CD, cassette, minimal.\nMoving backgrounds that follow the tilt of your phone.\nDiscovery with Continue, For you, a numbered Top 10 and a Play button.\n\nTested with builds and, for Apple TV, in the simulator with test data. The new iOS and Android screens were not tried on a simulator or device.",
-      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.15.0/AIOBooks-iOS.ipa",
-      "size": 7224199,
+      "version": "1.16.0",
+      "versionDate": "2026-12-28",
+      "versionDescription": "Matches AIOBooks Server 1.16.0.\n\nNo changes in the apps themselves compared with 1.15.0. The new start page, profiles with app passwords and metadata preferences are on the server: update it to 1.16.0 and open its address in a browser.\n\nBuilt by the release script; not tried on a device or simulator.",
+      "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.16.0/AIOBooks-iOS.ipa",
+      "size": 7224196,
       "versions": [
+        {
+          "version": "1.16.0",
+          "date": "2026-12-28",
+          "localizedDescription": "Matches AIOBooks Server 1.16.0.\n\nNo changes in the apps themselves compared with 1.15.0. The new start page, profiles with app passwords and metadata preferences are on the server: update it to 1.16.0 and open its address in a browser.\n\nBuilt by the release script; not tried on a device or simulator.",
+          "downloadURL": "https://github.com/Febsho/AIOBooks/releases/download/apps-v1.16.0/AIOBooks-iOS.ipa",
+          "size": 7224196,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "1.15.0",
           "date": "2026-12-27",
