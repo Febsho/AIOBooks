@@ -264,6 +264,59 @@ def server_action(d,editing,action,key):
                 sabpost(mode='set_config',section='servers',keyword=x['name'],priority=order.index(x['name']))
         if [x['name'] for x in _host_servers()]!=order:raise RuntimeError('Could not save priorities')
         remember_server(name,host,port,user,key,count,order)
+
+def apply(p,d,action):
+    """Test a connection and, for "save", keep it."""
+    c=own();kind=d.get('type')
+    key=d.get('key','')
+    if kind!='server':key=key.strip()
+    editing=d.get('id','')
+    if action not in ('test','save') or len(key)>1024:raise ValueError()
+    if kind=='torbox':
+        if not key and action=='test':key=token()
+        if not key:raise RuntimeError('Enter a new TorBox key.')
+        r=requests.get('https://api.torbox.app/v1/api/user/me',headers={'Authorization':'Bearer '+key},timeout=10,allow_redirects=False)
+        if r.status_code!=200 or not r.json().get('success'):raise RuntimeError('TorBox key rejected')
+    elif kind in ('indexer','prowlarr','hydra'):
+        url=d['url'].strip().rstrip('/')
+        u=urlsplit(url)
+        if u.query or u.fragment or u.username is not None or not u.hostname or '\\' in url:raise ValueError()
+        if kind=='prowlarr':url=url.removesuffix('/api/v1')
+        elif not u.path or (kind=='hydra' and not u.path.endswith('/api')):url+='/api'
+        old=next((x for x in c['sources'] if x['id']==editing),None)
+        if not key and old and old['url']==url and old.get('type','indexer')==kind:key=old['key']
+        if not key and editing.startswith('prowlarr-'):
+            if not profiles.is_host():raise RuntimeError('The host manages this connection.')
+            idx=int(editing.split('-')[1])
+            if idx not in [x['id'] for x in p.indexers()]:raise ValueError()
+            base=os.environ['NEWZNAB_URL']+'/api/v1/indexer'
+            h={'X-Api-Key':os.environ['NEWZNAB_API_KEY']}
+            record=requests.get(base+'/'+str(idx),headers=h,timeout=10).json()
+            fields={x['name']:x.get('value') for x in record['fields']}
+            if fields['baseUrl'].rstrip('/')+(fields.get('apiPath') or '/api')!=url:
+                raise RuntimeError('Enter a new API key for the new address.')
+            r=requests.post(base+'/test',headers=h,json=record,timeout=30)
+            if not r.ok:raise RuntimeError('Prowlarr connection test failed')
+            if action=='save':
+                with lock:
+                    c=own();c.setdefault('labels',{})[str(idx)]=d['name'][:60];save(c)
+            return
+        if not key:raise RuntimeError('Enter an API key.')
+        src=dict(type=kind,name=d['name'].strip()[:60] or u.hostname,url=url,key=key,id=old['id'] if old else secrets.token_hex(8))
+        if kind=='prowlarr':
+            if not (enabled(src,'usenet') or enabled(src,'torrent')):raise RuntimeError('No active Usenet or torrent indexers in Prowlarr')
+        else:query(src,'Odyssey',3030)
+    elif kind=='server':
+        server_action(d,editing,action,key)
+        return
+    else:raise ValueError()
+    if action=='save':
+        with lock:
+            c=own()
+            if kind=='torbox':c['torbox']=key
+            else:c['sources']=[x for x in c['sources'] if x['url']!=url and x['id']!=editing]+[src]
+            save(c)
+
 def install(app):
     import providers as p
     @app.post('/connections')
@@ -309,54 +362,11 @@ def install(app):
                     else:c['sources']=[x for x in c['sources'] if x['id']!=d['id']]
                     save(c)
                 return jsonify(ok=True)
-            key=d.get('key','')
-            if kind!='server':key=key.strip()
-            editing=d.get('id','')
-            if action not in ('test','save') or len(key)>1024:raise ValueError()
-            if kind=='torbox':
-                if not key and action=='test':key=token()
-                if not key:raise RuntimeError('Enter a new TorBox key.')
-                r=requests.get('https://api.torbox.app/v1/api/user/me',headers={'Authorization':'Bearer '+key},timeout=10,allow_redirects=False)
-                if r.status_code!=200 or not r.json().get('success'):raise RuntimeError('TorBox key rejected')
-            elif kind in ('indexer','prowlarr','hydra'):
-                url=d['url'].strip().rstrip('/')
-                u=urlsplit(url)
-                if u.query or u.fragment or u.username is not None or not u.hostname or '\\' in url:raise ValueError()
-                if kind=='prowlarr':url=url.removesuffix('/api/v1')
-                elif not u.path or (kind=='hydra' and not u.path.endswith('/api')):url+='/api'
-                old=next((x for x in c['sources'] if x['id']==editing),None)
-                if not key and old and old['url']==url and old.get('type','indexer')==kind:key=old['key']
-                if not key and editing.startswith('prowlarr-'):
-                    if not profiles.is_host():raise RuntimeError('The host manages this connection.')
-                    idx=int(editing.split('-')[1])
-                    if idx not in [x['id'] for x in p.indexers()]:raise ValueError()
-                    base=os.environ['NEWZNAB_URL']+'/api/v1/indexer'
-                    h={'X-Api-Key':os.environ['NEWZNAB_API_KEY']}
-                    record=requests.get(base+'/'+str(idx),headers=h,timeout=10).json()
-                    fields={x['name']:x.get('value') for x in record['fields']}
-                    if fields['baseUrl'].rstrip('/')+(fields.get('apiPath') or '/api')!=url:
-                        raise RuntimeError('Enter a new API key for the new address.')
-                    r=requests.post(base+'/test',headers=h,json=record,timeout=30)
-                    if not r.ok:raise RuntimeError('Prowlarr connection test failed')
-                    if action=='save':
-                        with lock:
-                            c=own();c.setdefault('labels',{})[str(idx)]=d['name'][:60];save(c)
-                    return jsonify(ok=True)
-                if not key:raise RuntimeError('Enter an API key.')
-                src=dict(type=kind,name=d['name'].strip()[:60] or u.hostname,url=url,key=key,id=old['id'] if old else secrets.token_hex(8))
-                if kind=='prowlarr':
-                    if not (enabled(src,'usenet') or enabled(src,'torrent')):raise RuntimeError('No active Usenet or torrent indexers in Prowlarr')
-                else:query(src,'Odyssey',3030)
-            elif kind=='server':
-                server_action(d,editing,action,key)
-                return jsonify(ok=True)
-            else:raise ValueError()
-            if action=='save':
-                with lock:
-                    c=own()
-                    if kind=='torbox':c['torbox']=key
-                    else:c['sources']=[x for x in c['sources'] if x['url']!=url and x['id']!=editing]+[src]
-                    save(c)
+            if action=='quick':
+                import quickadd
+                found=quickadd.add(d,lambda entry:apply(p,entry,'save'))
+                return jsonify(ok=True,**found)
+            apply(p,d,action)
             return jsonify(ok=True)
         except RuntimeError as e:return jsonify(error=str(e)),400
         except Exception:return jsonify(error='Connection failed. Check address, TLS and credentials.'),400
