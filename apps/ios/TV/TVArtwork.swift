@@ -2,6 +2,7 @@ import AIOBooksKit
 import SwiftUI
 
 @MainActor enum TVImages {
+  private static let external = URLSession(configuration: .ephemeral)
   private static let cache: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
     cache.totalCostLimit = 120_000_000
@@ -12,18 +13,28 @@ import SwiftUI
   static func image(_ path: String, client: AIOBooksClient) async -> UIImage? {
     guard !path.isEmpty else { return nil }
     if let cached = cache.object(forKey: path as NSString) { return cached }
-    do {
-      let data: Data
-      if let key = Int(path) { data = try await client.coverPreview(key: key).data }
-      else if path.hasPrefix("http"), let url = URL(string: path) { data = try await client.artwork(url: url).data }
-      else { data = try await client.resource(path).data }
-      guard let image = UIImage(data: data), image.size.width >= 16 else { return nil }
+    var candidates = [path]
+    // A preview number may not be ready on the server. Open Library has the same picture.
+    if Int(path) != nil { candidates.append("https://covers.openlibrary.org/b/id/\(path)-L.jpg") }
+    for candidate in candidates {
+      guard let data = await data(candidate, client: client),
+            let image = UIImage(data: data), image.size.width >= 16 else { continue }
       let prepared = await image.byPreparingThumbnail(ofSize: fit(image.size, 800)) ?? image
       cache.setObject(prepared, forKey: path as NSString, cost: Int(prepared.size.width * prepared.size.height * 4))
       return prepared
-    } catch {
-      return nil
     }
+    return nil
+  }
+
+  private static func data(_ path: String, client: AIOBooksClient) async -> Data? {
+    if let key = Int(path) { return try? await client.coverPreview(key: key, attempts: 6).data }
+    if path.hasPrefix("https://"), let url = URL(string: path), url.host != client.server.url.host {
+      // Catalog pictures come from their own hosts, without your session cookie.
+      guard let (bytes, response) = try? await external.data(from: url),
+            (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+      return bytes
+    }
+    return try? await client.resource(path).data
   }
 
   private static func fit(_ size: CGSize, _ limit: CGFloat) -> CGSize {

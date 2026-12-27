@@ -36,6 +36,7 @@ struct TVRootView: View {
   @Environment(TVStore.self) private var store
   @Environment(TVPlayback.self) private var playback
   @Environment(\.accessibilityReduceMotion) private var reduce
+  @State private var tab = ProcessInfo.processInfo.environment["AIO_TAB"] ?? "home"
 
   var body: some View {
     @Bindable var store = store
@@ -43,12 +44,12 @@ struct TVRootView: View {
       if store.client == nil {
         if store.restoring { ProgressView("AIOBooks") } else { TVSignInView() }
       } else {
-        TabView {
-          Tab("Home", systemImage: "house") { NavigationStack { TVHomeView() } }
-          Tab("Discover", systemImage: "sparkles.tv") { NavigationStack { TVDiscoveryView() } }
-          Tab("Library", systemImage: "books.vertical") { NavigationStack { TVLibraryView() } }
-          Tab("Search", systemImage: "magnifyingglass", role: .search) { NavigationStack { TVSearchView() } }
-          Tab("Settings", systemImage: "gearshape") { NavigationStack { TVSettingsView() } }
+        TabView(selection: $tab) {
+          Tab("Home", systemImage: "house", value: "home") { NavigationStack { TVHomeView() } }
+          Tab("Discover", systemImage: "sparkles.tv", value: "discover") { NavigationStack { TVDiscoveryView() } }
+          Tab("Library", systemImage: "books.vertical", value: "library") { NavigationStack { TVLibraryView() } }
+          Tab("Search", systemImage: "magnifyingglass", value: "search", role: .search) { NavigationStack { TVSearchView() } }
+          Tab("Settings", systemImage: "gearshape", value: "settings") { NavigationStack { TVSettingsView() } }
         }
         .fullScreenCover(item: $store.screen) { screen in
           switch screen {
@@ -59,7 +60,15 @@ struct TVRootView: View {
       }
     }
     .environment(\.reducedMotion, reduce)
-    .task { await store.restore() }
+    .task {
+      await store.restore()
+      #if DEBUG
+      if let title = ProcessInfo.processInfo.environment["AIO_OPEN"],
+         let item = store.library.first(where: { $0.title.localizedCaseInsensitiveContains(title) }) {
+        store.open(item)
+      }
+      #endif
+    }
     .onPlayPauseCommand { playback.toggle() }
     .alert("AIOBooks", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) {
       Button("OK", role: .cancel) {}

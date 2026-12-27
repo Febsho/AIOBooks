@@ -18,6 +18,16 @@ import SwiftUI
   func restore() async {
     guard restoring else { return }
     defer { restoring = false }
+    #if DEBUG
+    // Lets a simulator sign in without typing. Release builds do not have this.
+    let environment = ProcessInfo.processInfo.environment
+    if let address = environment["AIO_SERVER"], let name = environment["AIO_USER"],
+       let secret = environment["AIO_PASSWORD"] {
+      server = address
+      await signIn(username: name, password: secret)
+      return
+    }
+    #endif
     guard !server.isEmpty, let profile = UserDefaults.standard.string(forKey: "tv.profile") else { return }
     do {
       let client = try AIOBooksClient(server: ServerAddress(server), store: KeychainSessionStore(), profile: profile)

@@ -67,7 +67,8 @@ struct TVPlayerView: View {
           if design == .spotify {
             LinearGradient(colors: [Color(uiColor: backdrop.average), .black], startPoint: .top, endPoint: .bottom)
           } else {
-            Image(uiImage: backdrop).resizable().scaledToFill().blur(radius: 90).overlay(.black.opacity(0.55))
+            Color.clear.overlay { Image(uiImage: backdrop).resizable().scaledToFill().blur(radius: 90) }
+              .overlay(.black.opacity(0.55)).clipped()
           }
         }
       }

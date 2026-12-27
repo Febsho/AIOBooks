@@ -65,7 +65,7 @@ struct TVBookCard: View {
   var rank: Int? = nil
 
   var body: some View {
-    HStack(alignment: .bottom, spacing: -24) {
+    HStack(alignment: .bottom, spacing: -10) {
       if let rank {
         Text("\(rank)").font(.system(size: 190, weight: .black, design: .rounded))
           .foregroundStyle(.white.opacity(0.28)).shadow(color: .black, radius: 4, x: 3)

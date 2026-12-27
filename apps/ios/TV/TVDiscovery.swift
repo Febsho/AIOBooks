@@ -83,13 +83,17 @@ private struct TVBillboard: View {
     }
     .padding(50)
     .background {
-      ZStack {
-        if let backdrop {
-          Image(uiImage: backdrop).resizable().scaledToFill().blur(radius: 60)
+      // The picture lies over a clear shape, so filling it cannot make the card larger.
+      Color.clear
+        .overlay {
+          if let backdrop {
+            Image(uiImage: backdrop).resizable().scaledToFill().blur(radius: 60)
+          }
         }
-        LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.35)], startPoint: .leading, endPoint: .trailing)
-      }
-      .clipShape(.rect(cornerRadius: 36))
+        .overlay {
+          LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.35)], startPoint: .leading, endPoint: .trailing)
+        }
+        .clipShape(.rect(cornerRadius: 36))
     }
     .focusSection()
     .task {
