@@ -128,6 +128,18 @@ The audio player probes file durations and embedded chapters with FFprobe. It st
 
 Right-click a library card or use **•••**. Compare individual editions from Audible, Open Library, Apple Books or AniList. **Match** sends the search text to the selected provider. Use individual fields, merge lists, keep your data or choose a cover from your device. Changes apply to your library, including for titles several profiles previously owned together. Audio files and embedded tags are unchanged. Page count is descriptive and does not change reader pagination. Series grouping uses metadata and infers numbered chapters or volumes when possible.
 
+## Player designs and backgrounds
+
+**Settings → Appearance** offers six player designs and three moving backgrounds. The web app and the phone apps keep the choice with your profile's settings; the Apple TV keeps its own.
+
+## Adding a source with one field
+
+Under **Connections**, paste one thing: a Usenet server name or `nntp://` address, a TorBox key, an indexer address with its key in it, or the name of a well-known indexer. AIOBooks tries the matching kinds and saves the first that answers. The detailed form stays under **Advanced**.
+
+## OPDS
+
+Reading apps that understand OPDS can open `https://your-server/opds` with your AIOBooks username and password.
+
 ## Profiles
 
 Choose **Register** on the sign-in screen and enter a username and password. The first account is the **host**. The host reviews pending requests and controls connection sharing under **Settings → Account and server**. As soon as a request is approved the new account can sign in. Use the same settings page to change your own username or password. A rename keeps your library and progress. Changing the password signs out your other devices.

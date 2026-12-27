@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds both apps, publishes them as release apps-v<version> and updates the SideStore source.
+# Builds the iOS, Android and Apple TV apps, publishes them as release apps-v<version> and updates the SideStore source.
 # Needs Xcode, xcodegen, gh, JDK 21, the Android SDK and ~/.aiobooks/keystore.properties.
 set -euo pipefail
 version=${1:?usage: release.sh 1.2.3 "notes"}
@@ -29,7 +29,16 @@ for pair in "$app/PlugIns/ContinueWidget.appex:Widget" "$app:App"; do
 done
 (cd "$work" && zip -qry AIOBooks-iOS.ipa Payload)
 
-gh release create "apps-v$version" "$work/AIOBooks-iOS.ipa" "$work/AIOBooks-Android.apk" \
+# Apple TV. There is nothing to carry over, so it only needs an ad-hoc signature.
+(cd "$apps/ios" && xcodebuild -scheme AIOBooksTV -configuration Release \
+  -destination 'generic/platform=tvOS' -derivedDataPath "$work/ddtv" CODE_SIGNING_ALLOWED=NO \
+  MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" build -quiet)
+mkdir -p "$work/tv/Payload"
+cp -R "$work/ddtv/Build/Products/Release-appletvos/AIOBooksTV.app" "$work/tv/Payload/"
+codesign -f -s - "$work/tv/Payload/AIOBooksTV.app"
+(cd "$work/tv" && zip -qry ../AIOBooks-tvOS.ipa Payload)
+
+gh release create "apps-v$version" "$work/AIOBooks-iOS.ipa" "$work/AIOBooks-Android.apk" "$work/AIOBooks-tvOS.ipa" \
   --repo Febsho/AIOBooks --target main --title "AIOBooks Apps $version" --notes "$notes"
 python3 -I "$apps/altstore.py" "$version" "$notes" "$(stat -f %z "$work/AIOBooks-iOS.ipa")"
 git -C "$apps" add altstore.json

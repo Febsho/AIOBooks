@@ -1,7 +1,7 @@
 <h1 align="center">AIOBooks</h1>
 
 <p align="center">Your own library for books, audiobooks, comics and manga.<br>
-A server you host, a web app, and native apps for iOS and Android.</p>
+A server you host, a web app, and native apps for iOS, Android and Apple TV.</p>
 
 <p align="center">
 <a href="https://github.com/Febsho/AIOBooks/releases">Download the apps</a> ·
@@ -19,7 +19,7 @@ A server you host, a web app, and native apps for iOS and Android.</p>
 
 ## Features
 
-The web app, the iOS app and the Android app share the same features and the same account.
+The web app, the iOS app and the Android app share the same features and the same account. The Apple TV app covers browsing, listening and page reading.
 
 **Read**
 - Page curl, single or double pages, right-to-left for manga, zoom, panel by panel
@@ -39,15 +39,21 @@ The web app, the iOS app and the Android app share the same features and the sam
 - Sync with Audiobookshelf and BookOrbit, trackers for AniList and Hardcover
 
 **Discover**
+- A streaming-style page: large billboard, Continue, For you and a numbered Top 10
 - Charts, curated lists, genres, daily picks and a random pick
+- Search corrects typos; in the web app also by voice, with `/` as a shortcut
 - Author pages with their main books and release dates, wishlist, new books from authors you follow
 - Release search, review before downloading, and streaming that starts right away
+
+**Make it yours**
+- Player designs: classic, Spotify, spinning vinyl or CD, cassette and minimal
+- Moving backgrounds: a starry sky, aurora or bubbles that follow the tilt of your phone
 
 **In the apps**
 - Offline titles with a downloads manager, home-screen widgets for reading and listening
 - Lock screen controls, several profiles, themes, and an accent colour taken from the cover
 
-Sources and connections are set up in the web app.
+Sources and connections are set up in the web app: paste one address or key and AIOBooks recognises what it is. Other reading apps can use your library through OPDS at `https://your-server/opds`.
 
 ## Install the apps
 
@@ -60,6 +66,8 @@ Get the files from [Releases](https://github.com/Febsho/AIOBooks/releases). On f
 ```
 https://raw.githubusercontent.com/Febsho/AIOBooks/main/apps/altstore.json
 ```
+
+**Apple TV** (tvOS 26 or newer): `AIOBooks-tvOS.ipa` is unsigned. SideStore and AltStore do not install on Apple TV, so sign it with [Sideloadly](https://sideloadly.io), or build the `AIOBooksTV` scheme in Xcode. The server address has to start with `https`.
 
 With a free Apple ID the app has to be re-signed every 7 days. Build instructions are in [apps/](apps/README.md).
 
@@ -103,7 +111,7 @@ docker compose -f compose.standalone.yaml up -d --build
 docker compose -f compose.standalone.yaml logs aiobooks
 ```
 
-**5. Add your sources.** Under **Connections**, add your indexer and your Usenet server.
+**5. Add your sources.** Under **Connections**, paste the address or key of your indexer, Usenet server or TorBox into the one field. AIOBooks works out which it is and tests it.
 
 Plain HTTP is meant for your home network only. Use HTTPS if the app is reachable from the internet.
 
