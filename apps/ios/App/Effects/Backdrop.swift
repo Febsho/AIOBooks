@@ -1,4 +1,6 @@
+#if os(iOS)
 import CoreMotion
+#endif
 import SwiftUI
 
 /// The moving decoration behind a page. The names match the web app, so the setting carries over.
@@ -15,6 +17,7 @@ enum BackdropStyle: String, CaseIterable {
   }
 }
 
+#if os(iOS)
 /// The tilt of the device. It is read once per frame, so it needs no callback.
 @MainActor private final class Tilt {
   static let shared = Tilt()
@@ -40,6 +43,15 @@ enum BackdropStyle: String, CaseIterable {
                   height: max(-1, min(1, (attitude.pitch - 0.7) * 1.4)))
   }
 }
+#else
+/// A television cannot be tilted.
+@MainActor private final class Tilt {
+  static let shared = Tilt()
+  let offset = CGSize.zero
+  func start() {}
+  func stop() {}
+}
+#endif
 
 struct Backdrop: View {
   let style: BackdropStyle

@@ -2,6 +2,7 @@ name: AIOBooks
 options:
   deploymentTarget:
     iOS: "26.0"
+    tvOS: "26.0"
 settings:
   base:
     MARKETING_VERSION: "1.4.0"
@@ -97,3 +98,32 @@ targets:
         AIOBooksKeychainGroup: $(AppIdentifierPrefix)me.febsho.aiobooks.shared
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  AIOBooksTV:
+    type: application
+    platform: tvOS
+    sources:
+      - TV
+      - App/Effects/Backdrop.swift
+      - App/Features/Library/PlayerDesigns.swift
+    dependencies:
+      - package: AIOBooksKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.febsho.aiobooks.tv
+        PRODUCT_NAME: AIOBooksTV
+        TARGETED_DEVICE_FAMILY: "3"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        ASSETCATALOG_COMPILER_APPICON_NAME: App Icon & Top Shelf Image
+    info:
+      path: TV/Info.plist
+      properties:
+        CFBundleDisplayName: AIOBooks
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            localhost:
+              NSExceptionAllowsInsecureHTTPLoads: true
