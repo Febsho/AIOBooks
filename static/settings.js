@@ -1,13 +1,14 @@
 // Preferences of this device, and the reading trackers of the signed-in account.
 (()=>{
 const by=id=>document.getElementById(id);
-const DEFAULTS={accent:'',theme:'ambient',themeChosen:false,motion:'full',start:'Overview',covers:'medium',shortTitles:true,
- homeStats:true,homeGoal:true,homeRecent:true,homeWishlist:true,discoveryKind:'audio',hideOwned:false,
+const DEFAULTS={accent:'',theme:'ambient',themeChosen:false,motion:'full',start:'Overview',covers:'medium',shortTitles:true,player:'classic',backdrop:'off',backdropWhere:'overview',
+ homeStats:true,homeGoal:true,homeRecent:true,homeWishlist:true,discoveryKind:'all',hideOwned:false,
  skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium',readerSurround:'dark',
  autoPickSource:false};
 const VALUES={theme:['ambient','graphite','black','midnight','forest','plum'],motion:['full','reduced'],
  start:['Overview','My Library','Discovery','Statistics'],covers:['small','medium','large'],
- discoveryKind:['audio','ebook','comic','manga'],skip:['10','15','30','45'],
+ discoveryKind:['all','audio','ebook','comic','manga'],
+ player:['classic','spotify','vinyl','cd','cassette','minimal'],backdrop:['off','stars','aurora','bubbles'],backdropWhere:['overview','everywhere'],skip:['10','15','30','45'],
  speed:['0.8','1','1.15','1.25','1.5','1.75','2'],rewind:['0','5','10','30'],
  turn:['flip','fade','none'],sleep:['0','15','30','45','60'],textSize:['small','medium','large'],readerSurround:['dark','paper']};
 let stored={};try{stored=JSON.parse(localStorage.getItem('aio.prefs'))||{}}catch{}
@@ -30,7 +31,8 @@ function apply(){
  if(/^#[0-9a-f]{6}$/i.test(prefs.accent))document.body.style.setProperty('--accent',prefs.accent);
  else{document.body.style.removeProperty('--accent');window.restoreAutomaticAccent?.()}
  root.classList.toggle('calm',prefs.motion==='reduced');
- window.applyPlayerPrefs?.();window.refreshAmbient?.()
+ root.dataset.player=prefs.player;
+ window.applyPlayerPrefs?.();window.refreshAmbient?.();window.applyBackdrop?.()
 }
 function set(key,value){
  prefs[key]=value;
@@ -39,10 +41,10 @@ function set(key,value){
  apply();
  if(['homeStats','homeGoal','homeRecent','homeWishlist'].includes(key))window.refreshDashboard?.();
  if(['shortTitles','hideOwned'].includes(key)&&!by('discovery').hidden)loadShelves();
- if(key==='discoveryKind'){kind=value;if(!by('discovery').hidden)loadShelves()}
+ if(key==='discoveryKind'){showCategory(value);if(!by('discovery').hidden)loadShelves()}
 }
 window.setAppPref=set;
-kind=prefs.discoveryKind;
+showCategory(prefs.discoveryKind);
 apply();
 
 const dialog=text('dialog','','prefs');dialog.id='prefsDialog';dialog.setAttribute('aria-label','Settings');document.body.append(dialog);
@@ -103,6 +105,7 @@ function appearance(){
  }
  picker.oninput=()=>{set('accent',picker.value);paintAccent()};paintAccent();
  return [group('Background',themes),group('Accent colour',accents,text('p','Automatic follows the cover in front on Overview, and the title you opened last.','prefLabel')),
+   ...(window.lookSettings?.({pref,group,row,set,prefs})||[]),
    group('Display',pref('Cover size','covers',sizes),flag('Short titles','shortTitles'),
      pref('Animations','motion',[['full','Full'],['reduced','Reduced']]))]
 }
@@ -112,7 +115,7 @@ function overview(){
 }
 function discoveryPreferences(){
  const language=by('discoveryLanguage');
- return group('Discovery',pref('Start category','discoveryKind',Object.entries(singular)),
+ return group('Discovery',pref('Start category','discoveryKind',[['all','For you'],...Object.entries(singular)]),
    row('Language',choose([...language.options].map(o=>[o.value,o.textContent]),language.value,value=>{
      language.value=value;language.onchange()
    })),flag('Hide titles in my library','hideOwned'))

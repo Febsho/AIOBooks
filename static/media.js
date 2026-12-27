@@ -277,6 +277,9 @@ let libraryIndex=new Map();
 const titles=()=>groupChapters(titleVersions.single(collection));
 window.libraryItems=()=>collection;
 window.titleProgress=saved;
+window.continueItems=()=>itemsInProgress();
+window.continueItem=(item,cover)=>openItem(item,cover);
+window.coverArt=item=>art(item);
 window.libraryArt=art;
 let seriesFolders=[];
 function rememberSeries(rows){seriesFolders=Array.isArray(rows)?rows:[]}
@@ -821,7 +824,7 @@ function resetCoverage(){
 }
 function syncAudio(){
  const playing=active&&!audio.paused;
- player.classList.toggle('playing',!!playing);
+ player.classList.toggle('playing',!!playing);mini.classList.toggle('playing',!!playing);
  by('miniPrevious').disabled=by('previousTrack').disabled;by('miniNext').disabled=by('nextTrack').disabled;
  for(const id of ['toggleAudio','miniToggle']){
    icon(by(id),playing?'pause':'play');by(id).setAttribute('aria-label',playing?'Pause':'Play')

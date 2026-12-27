@@ -1,0 +1,101 @@
+/* Backgrounds */
+#backdrop{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+html[data-backdrop] #artworkCanvas{opacity:.35}
+html[data-backdrop=stars] #artworkCanvas{opacity:.12}
+
+/* Settings tiles */
+.lookGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;padding:12px}
+.lookChoice{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 4px;border:1px solid #ffffff17;border-radius:14px;background:#ffffff0a;color:var(--fg);font-size:12px;font-weight:600}
+.lookChoice[aria-pressed=true]{border-color:var(--accent,#f7bd83);background:#ffffff1a}
+.lookPreview{position:relative;width:56px;height:56px;border-radius:10px;overflow:hidden;background:#181820}
+.lookPreview i{position:absolute;display:block}
+.player-classic i:first-child{inset:9px 12px 19px;border-radius:4px;background:linear-gradient(135deg,#d08a5c,#6a4a8c)}
+.player-classic i:last-child{inset:44px 10px 8px;border-radius:4px;background:#fff8}
+.lookPreview.player-spotify{background:linear-gradient(#5a3b7a,#121212 70%)}
+.player-spotify i:first-child{inset:6px 8px 18px;background:linear-gradient(135deg,#e08f62,#5b7bd0)}
+.player-spotify i:last-child{width:13px;height:13px;right:7px;bottom:3px;border-radius:50%;background:#1ed760}
+.player-vinyl i:first-child{inset:3px;border-radius:50%;background:repeating-radial-gradient(circle,#050506 0 1px,#232329 2px 3px)}
+.player-vinyl i:last-child{inset:19px;border-radius:50%;background:radial-gradient(circle,#000 0 12%,#d08a5c 14%)}
+.player-cd i:first-child{inset:3px;border-radius:50%;background:conic-gradient(#cfd6e6,#b7e3d8,#f0d9b5,#d9c2ee,#cfd6e6)}
+.player-cd i:last-child{inset:21px;border-radius:50%;background:#181820;box-shadow:0 0 0 2px #fff8}
+.player-cassette i:first-child{inset:12px 4px;border-radius:5px;background:linear-gradient(#d08a5c 0 34%,#2d2d35 34%)}
+.player-cassette i:last-child{top:30px;left:14px;width:9px;height:9px;border-radius:50%;background:#eee;box-shadow:19px 0 #eee}
+.lookPreview.player-minimal{background:#000}
+.player-minimal i:first-child{inset:12px 18px 24px;background:#d08a5c}
+.player-minimal i:last-child{inset:42px 16px 11px;background:#fff6;border-radius:2px}
+.lookPreview.backdrop-off{background:#101014}
+.lookPreview.backdrop-stars{background:radial-gradient(1.5px 1.5px at 12px 14px,#fff,transparent),radial-gradient(1px 1px at 40px 9px,#fff,transparent),radial-gradient(2px 2px at 31px 34px,#fff,transparent),radial-gradient(1px 1px at 9px 43px,#fff,transparent),radial-gradient(1px 1px at 47px 45px,#fff,transparent),#090b18}
+.lookPreview.backdrop-aurora{background:radial-gradient(circle at 20% 30%,#2fd99a99,transparent 60%),radial-gradient(circle at 80% 70%,#8b5cf699,transparent 60%),#0a1018}
+.lookPreview.backdrop-bubbles{background:radial-gradient(circle at 28% 36%,#7fd0ff66 0 11px,transparent 12px),radial-gradient(circle at 70% 68%,#ff9bc766 0 14px,transparent 15px),#12131c}
+
+/* Player: a record or disc that turns while it plays */
+@keyframes spin{to{rotate:360deg}}
+:is(:root[data-player=vinyl],:root[data-player=cd]) #listenSheet #albumArt{position:relative;border-radius:50%;animation:spin 8s linear infinite paused;transform:none;transition:none}
+:is(:root[data-player=vinyl],:root[data-player=cd]) #listenSheet.playing #albumArt{animation-play-state:running}
+:is(:root[data-player=vinyl],:root[data-player=cd]) #listenSheet #albumArt .libArt{width:100%;height:100%;aspect-ratio:1;border-radius:50%;overflow:hidden;box-shadow:none}
+:is(:root[data-player=vinyl],:root[data-player=cd]) #albumArt .libArt img{width:100%;height:100%;object-fit:cover}
+:root[data-player=vinyl] #listenSheet #albumArt{box-sizing:border-box;padding:calc(min(88vw,360px) * .185);background:repeating-radial-gradient(circle,#08080a 0 2px,#1c1c21 3px 4px);box-shadow:0 24px 46px #000a,0 0 0 2px #ffffff14}
+:root[data-player=vinyl] #listenSheet #albumArt::before{content:'';position:absolute;inset:0;border-radius:50%;pointer-events:none;background:conic-gradient(from 40deg,transparent 0 9%,#ffffff1f 13%,transparent 18% 55%,#ffffff17 62%,transparent 68%)}
+:root[data-player=vinyl] #listenSheet #albumArt::after{content:'';position:absolute;left:50%;top:50%;width:4.5%;aspect-ratio:1;translate:-50% -50%;border-radius:50%;background:#0b0b0d;box-shadow:0 0 0 3px #c9c9cf}
+:root[data-player=cd] #listenSheet #albumArt{-webkit-mask:radial-gradient(circle closest-side,transparent 0 11%,#000 11.6%);mask:radial-gradient(circle closest-side,transparent 0 11%,#000 11.6%);box-shadow:0 24px 46px #000a}
+:root[data-player=cd] #listenSheet #albumArt::before{content:'';position:absolute;inset:0;z-index:1;border-radius:50%;pointer-events:none;mix-blend-mode:screen;background:conic-gradient(#0000,#7de3ff38,#ffd68a30,#e59bff38,#0000 40%,#0000 50%,#8dffc930,#ffa7a730,#0000 90%)}
+:root[data-player=cd] #listenSheet #albumArt::after{content:'';position:absolute;inset:37%;z-index:2;border-radius:50%;pointer-events:none;background:radial-gradient(circle closest-side,transparent 0 42%,#dfe3ee99 44% 58%,#ffffff33 60% 96%,#fff9 98%)}
+:is(:root[data-player=vinyl],:root[data-player=cd]) #miniArt{border-radius:50%;overflow:hidden;animation:spin 8s linear infinite paused}
+:is(:root[data-player=vinyl],:root[data-player=cd]) #miniAudio.playing #miniArt{animation-play-state:running}
+:is(:root[data-player=vinyl],:root[data-player=cd]) #miniArt .libArt{aspect-ratio:1;border-radius:50%}
+
+/* Player: a cassette with turning reels */
+:root[data-player=cassette] #listenSheet #albumArt{position:relative;width:min(100%,150cqh);aspect-ratio:1.58;padding:4% 4% 15%;box-sizing:border-box;border-radius:18px;background:linear-gradient(#35353d,#1d1d23);box-shadow:0 22px 40px #0009,inset 0 0 0 2px #ffffff1c;transform:none}
+:root[data-player=cassette] #listenSheet #albumArt .libArt{width:100%;height:100%;aspect-ratio:auto;border-radius:8px;overflow:hidden;box-shadow:none}
+:root[data-player=cassette] #albumArt .libArt img{width:100%;height:100%;object-fit:cover}
+:root[data-player=cassette] #listenSheet #albumArt::before,:root[data-player=cassette] #listenSheet #albumArt::after{content:'';position:absolute;top:50%;width:17%;aspect-ratio:1;margin-top:-11%;border-radius:50%;background:radial-gradient(circle,#141418 0 24%,transparent 25%),repeating-conic-gradient(#f4f4f6 0 30deg,#5b5b66 30deg 60deg);box-shadow:0 0 0 7px #0d0d11cc;animation:spin 2.4s linear infinite paused}
+:root[data-player=cassette] #listenSheet #albumArt::before{left:21%}
+:root[data-player=cassette] #listenSheet #albumArt::after{right:21%}
+:root[data-player=cassette] #listenSheet.playing #albumArt::before,:root[data-player=cassette] #listenSheet.playing #albumArt::after{animation-play-state:running}
+
+/* Player: streaming service */
+:root[data-player=spotify] #listenSheet{background:linear-gradient(180deg,var(--c1,hsl(var(--tone) 45% 36%)) 0,#121212 72%)}
+:root[data-player=spotify] #listenSheet::before{display:none}
+:root[data-player=spotify] #listenSheet #albumArt{width:min(100%,100cqh);transform:none}
+:root[data-player=spotify] #listenSheet #albumArt .libArt{border-radius:8px;box-shadow:0 16px 48px #000a}
+:root[data-player=spotify] #listenSheet #playerInfo{text-align:left}
+:root[data-player=spotify] #listenSheet #playerTitle{font-weight:800;letter-spacing:-.4px}
+:root[data-player=spotify] #listenSheet input#trackPosition{accent-color:#fff}
+:root[data-player=spotify] #listenSheet .transport #toggleAudio{width:68px;height:68px;border-radius:50%;background:#1ed760;color:#000}
+:root[data-player=spotify] #listenSheet .transport #toggleAudio:hover{scale:1.05}
+:root[data-player=spotify] #listenSheet .transport #toggleAudio svg{width:28px;height:28px}
+
+/* Player: minimal */
+:root[data-player=minimal] #listenSheet{background:#000}
+:root[data-player=minimal] #listenSheet::before{display:none}
+:root[data-player=minimal] #listenSheet #albumArt{width:min(52%,70cqh);transform:none}
+:root[data-player=minimal] #listenSheet #playerInfo{text-align:center}
+
+:root.calm #listenSheet #albumArt,:root.calm #listenSheet #albumArt::before,:root.calm #listenSheet #albumArt::after,:root.calm #miniArt{animation:none!important}
+@media(prefers-reduced-motion:reduce){#listenSheet #albumArt,#listenSheet #albumArt::before,#listenSheet #albumArt::after,#miniArt{animation:none!important}}
+
+/* Discovery */
+.continueRow .rail .tile{position:relative}
+.continueTile .poster{position:relative;overflow:hidden}
+.continueTile .poster>.libArt,.continueTile .poster>.libArt img{width:100%;height:100%;object-fit:cover}
+.playBadge{position:absolute;left:50%;top:50%;translate:-50% -50%;display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:#000a;border:1.5px solid #fffc;backdrop-filter:blur(6px);z-index:2}
+.playBadge svg{width:20px;height:20px;fill:currentColor;stroke:currentColor}
+.progressBar{position:absolute;left:8px;right:8px;bottom:8px;height:4px;border-radius:4px;background:#fff4;z-index:2}
+.progressBar::after{content:'';position:absolute;inset:0 auto 0 0;width:var(--done);border-radius:4px;background:var(--accent,#f7bd83)}
+.top10 .rail{gap:16px}
+.top10 .rail .tile{position:relative;padding-left:44px;box-sizing:content-box}
+.top10 .rail .tile .poster{overflow:visible}
+.top10 .rail .tile .rank{position:absolute;left:-46px;bottom:-12px;top:auto;right:auto;z-index:2;padding:0;background:none;border:0;box-shadow:none;backdrop-filter:none;font:900 112px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:-8px;color:#0d0d11;-webkit-text-stroke:2.5px #e9e9ee;pointer-events:none}
+.heroPlay{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.heroPlay svg{width:18px;height:18px;fill:currentColor}
+#discovery.forYou .intro{display:none}
+.previewCard{position:fixed;z-index:30;width:272px;max-height:calc(100vh - 24px);overflow:hidden;display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:18px;background:#191920f5;border:1px solid #ffffff1f;box-shadow:0 24px 60px #000c;cursor:pointer;opacity:0;scale:.94}
+.previewCard.open{opacity:1;scale:1;transition:opacity .16s,scale .22s cubic-bezier(.2,.8,.2,1.1)}
+.previewCard .poster{width:100%;height:200px;aspect-ratio:auto;border-radius:10px;overflow:hidden;flex:none}
+.previewCard .poster img{width:100%;height:100%;object-fit:contain}
+.previewCard strong{font-size:16px;line-height:1.25}
+.previewCard .previewText{margin:0;font-size:12.5px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.previewActions{display:flex;gap:6px;align-items:center}
+.previewActions .btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;min-height:36px}
+.previewActions svg{width:16px;height:16px}
+@media(max-width:700px){.top10 .rail .tile{padding-left:30px}.top10 .rail .tile .rank{left:-32px;font-size:80px;-webkit-text-stroke-width:2px}}
