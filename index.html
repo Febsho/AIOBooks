@@ -1079,9 +1079,13 @@ function searchLanguageMatch(book){
 function renderSearch(){
  const box=$('searchResults');box.replaceChildren();
  if(!lastQuery){if(!$('searchDialog').hidden)idleSearch(box);return}
+ const corrected=searchKinds.map(k=>searchState[k]?.corrected).find(Boolean);
+ if(corrected){const note=text('p','Showing results for ','corrected');note.append(text('strong',corrected));box.append(note)}
+ const owned=window.librarySection?.(lastQuery,searchKind);if(owned)box.append(owned);
+ const best=!searchKind&&window.topResult?.(lastQuery,searchState);if(best)box.append(best);
  for(const k of (searchKind?[searchKind]:searchKinds)){
   const state=searchState[k],sec=text('section','','shelf'),head=text('div','','shelfhead');
-  const found=(state?.items||[]).filter(searchLanguageMatch);
+  const listed=(state?.items||[]).filter(searchLanguageMatch),found=window.sortResults?.(listed)||listed;
   head.append(found.length?shelfHeading(searchLabels[k],()=>showCollection(searchLabels[k]+' · '+lastQuery,found)):text('h2',searchLabels[k]));sec.append(head);
   const content=text('div');sec.append(content);
   if(!state||state.loading)skeleton(content,'Loading '+searchLabels[k].toLowerCase());
@@ -1113,13 +1117,13 @@ async function runCatalogSearch(save=false,retry=false){
     if(searchCache.size>120)searchCache.delete(searchCache.keys().next().value);
    }
    let d=await entry.promise;if(n!==searchRevision)return;
-   searchState[k]={items:d.groups.flatMap(group=>group.items)};
+   searchState[k]={items:d.groups.flatMap(group=>group.items),corrected:d.corrected};
   }catch(e){if(searchCache.get(cacheKey)===entry)searchCache.delete(cacheKey);if(n!==searchRevision)return;searchState[k]={error:e.message}}
   renderSearch()
  }));
 }
 $('searchForm').onsubmit=e=>{e.preventDefault();runCatalogSearch(true)};
-$('query').oninput=()=>{clearTimeout(typingTimer);++searchRevision;lastQuery='';searchState={};if($('query').value.trim().length<2)renderSearch();if($('query').value.trim().length>=3)typingTimer=setTimeout(runCatalogSearch,750)};
+$('query').oninput=()=>{clearTimeout(typingTimer);++searchRevision;lastQuery='';searchState={};if($('query').value.trim().length<2)renderSearch();if($('query').value.trim().length>=3)typingTimer=setTimeout(runCatalogSearch,450)};
 searchTabs();
 addEventListener('mediaLogout',()=>{
  clearTimeout(typingTimer);++searchRevision;++suggestionRevision;++revision;
@@ -1842,6 +1846,12 @@ document.getElementById('profileForm').onsubmit=async e=>{e.preventDefault();try
 </script>
 <dialog id="drawer" aria-label="Connections"><div class="top"><h2>Connections</h2><button class="ghost btn" id="close" aria-label="Close">×</button></div>
 <p class="small" id="connectionsHint">Your connections.</p>
+<form id="quickAdd" class="quickAdd" autocomplete="off"><h3>Add a source</h3>
+<div id="quickChips" class="quickChips" role="group" aria-label="Common providers"></div>
+<label>Link, server or key<input id="quickAddress" autocapitalize="off" spellcheck="false" placeholder="Paste an indexer link, Prowlarr, news.example.org …" required></label>
+<label id="quickKeyRow">API key<input id="quickKey" type="password" autocomplete="new-password" placeholder="Not needed if the link already has it"></label>
+<div id="quickLogin" hidden><label>Username<input id="quickUser" autocomplete="off" autocapitalize="off"></label><label>Password<input id="quickPass" type="password" autocomplete="new-password"></label></div>
+<button class="btn primary">Add</button><p id="quickMsg" role="status"></p></form>
 <details id="mangaPanel"><summary>Manga and comic sources</summary>
 <p class="small">Paste a link: a source list or .aix package (Aidoku format), a MangaDex title, a Cubari series or an OPDS catalog (Komga, Kavita). Only sources you connect are searched. Extensions can make network requests and may require sign-in.</p>
 <div id="mangaActive"></div>
@@ -1854,6 +1864,7 @@ document.getElementById('profileForm').onsubmit=async e=>{e.preventDefault();try
 <button class="btn primary" id="mangaSave" disabled>Connect</button></div>
 <p id="mangaMsg" role="status"></p></details>
 <div id="active"></div>
+<details id="advancedPanel"><summary>All settings for a connection</summary>
 <form id="connection"><h3 id="editTitle">New connection</h3><label>Connection<select id="type"><option value="indexer">Indexer · Newznab</option><option value="prowlarr">Prowlarr</option><option value="hydra">NZBHydra2</option><option value="server">Usenet · Download server</option><option value="torbox">TorBox</option></select></label>
 <label id="presetRow">Provider<select id="preset"></select></label>
 <label id="nameRow">Name<input id="providerName" maxlength="60" placeholder="My indexer"></label>
@@ -1863,7 +1874,10 @@ document.getElementById('profileForm').onsubmit=async e=>{e.preventDefault();try
 <label><span id="secretLabel">API key</span><input type="password" id="secret" required autocomplete="new-password"></label>
 <p class="small" id="help"></p>
 <div class="top"><button class="btn ghost" value="test">Test</button><button class="btn" value="save">Test & save</button></div>
-</form><p id="feedback" role="status"></p></dialog>
+</form><p id="feedback" role="status"></p></details>
+<details id="readersPanel"><summary>Open your library in other apps</summary>
+<p class="small">KOReader, Thorium, Moon+ and other OPDS readers can browse and download your library. Sign in there with your AIOBooks username and password.</p>
+<div class="copyRow"><code id="opdsAddress"></code><button type="button" class="btn" id="opdsCopy">Copy</button></div></details></dialog>
 <script>
 let config;
 let mangaOptions={},mangaList='';
@@ -1959,6 +1973,7 @@ function values(){
 }
 function edit(item){
  $('type').value=item.type;presets();$('preset').value='custom';showFields();editing=item.id;saved=item;
+ $('advancedPanel').open=true;
  $('editTitle').textContent='Edit '+item.label;$('secret').required=false;$('secret').placeholder='Leave blank to keep the current value';
  $('providerName').value=item.name||'';$('address').value=item.url||item.host||'';$('port').value=item.port||563;$('account').value=item.username||'';$('priority').value=item.priority??0;$('connectionsCount').value=item.connections||4;
  if(item.type==='indexer')$('help').textContent='Changing the URL requires a new API key. Changes apply only to AIOBooks.';
@@ -1987,10 +2002,47 @@ async function loadConfig(){
  $('connectionsHint').textContent=config.host?'Your connections. Profiles that may use them are set under Settings → Account and server.':config.shared?'You can use the host’s connections and add your own.':'Add your own Usenet server and indexers.';
  $('priority').replaceChildren();for(let i=0;i<=ownServers();i++)$('priority').add(new Option(i?'Backup '+i:'Primary',i));presets()
 }
-$('settings').onclick=async()=>{let drawer=$('drawer');drawer.showModal();manageSources('list');$('active').replaceChildren(text('div','Loading connections …','small'));$('connection').hidden=true;
+$('settings').onclick=async()=>{let drawer=$('drawer');drawer.showModal();manageSources('list');$('active').replaceChildren(text('div','Loading connections …','small'));$('connection').hidden=true;$('quickMsg').textContent='';
  try{await loadConfig();$('connection').hidden=false}catch(e){$('active').replaceChildren(text('div',e.message,'error'))}};
 $('close').onclick=()=>$('drawer').close();$('drawer').onclose=()=>{$('secret').value='';$('account').value=''};
 $('type').onchange=presets;$('preset').onchange=showFields;
+{
+ const usenet=/^(nntps?:\/\/|news\.)|:(563|119)$|^(easynews|newshosting|eweka|usenetserver|frugal ?usenet|newsdemon)$/i;
+ const address=$('quickAddress');
+ const fields=()=>{
+   const server=usenet.test(address.value.trim());
+   $('quickLogin').hidden=!server;$('quickKeyRow').hidden=server
+ };
+ address.oninput=()=>{$('quickMsg').textContent='';fields()};
+ const chips=[['SceneNZBs'],['NZBgeek'],['NZBFinder'],['DrunkenSlug'],['Eweka'],['Newshosting'],['Frugal Usenet'],['TorBox','torbox.app'],['Prowlarr','','https://prowlarr.example.org'],['NZBHydra2','','https://hydra.example.org']];
+ for(const [name,value,placeholder] of chips){
+   const chip=text('button',name,'chip');chip.type='button';
+   chip.onclick=()=>{
+     address.value=value??name;address.placeholder=placeholder||'';fields();
+     (address.value?$('quickLogin').hidden?$('quickKey'):$('quickUser'):address).focus()
+   };
+   $('quickChips').append(chip)
+ }
+ $('quickAdd').onsubmit=async e=>{
+   e.preventDefault();
+   const button=e.target.querySelector('.btn.primary'),message=$('quickMsg');
+   button.disabled=true;message.className='';message.textContent='Recognizing and testing …';
+   try{
+     const login=!$('quickLogin').hidden;
+     const found=await api('/connections',{action:'quick',address:address.value,key:login?'':$('quickKey').value,
+       username:login?$('quickUser').value:'',password:login?$('quickPass').value:''});
+     e.target.reset();fields();await loadConfig();
+     message.className='success';message.textContent='✓ '+found.label+' “'+found.name+'” is connected.'
+   }catch(error){message.className='error';message.textContent=error.message}
+   finally{button.disabled=false}
+ };
+ $('opdsAddress').textContent=location.origin+'/opds';
+ $('opdsCopy').onclick=async()=>{
+   try{await navigator.clipboard.writeText($('opdsAddress').textContent);$('opdsCopy').textContent='Copied'}
+   catch{getSelection().selectAllChildren($('opdsAddress'))}
+   setTimeout(()=>$('opdsCopy').textContent='Copy',2000)
+ }
+}
 $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.value||'test';let form=e.target;let buttons=form.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);$('feedback').textContent='Testing connection …';
  try{await api('/connections',{...values(),action});if(action==='save'){await loadConfig();$('drawer').scrollTop=0;}$('feedback').textContent=action==='save'?'Verified and saved.':'Connection successful.'}catch(err){$('feedback').textContent=err.message}finally{$('feedback').scrollIntoView({block:'nearest'});buttons.forEach(b=>b.disabled=false)}};
 </script>
@@ -2122,7 +2174,7 @@ $('connection').onsubmit=async e=>{e.preventDefault();let action=e.submitter?.va
 <script src="/static/saved.js"></script>
 <script src="/static/bookmarks.js"></script>
 <script src="/static/preferences.js"></script><script src="/static/library-features.js"></script><script src="/static/lists.js"></script><script src="/static/downloads.js"></script><script src="/static/reading-features.js"></script>
-<script src="/static/audio-editions.js"></script><script src="/static/media.js"></script><script src="/static/readertools.js"></script><script src="/static/settings.js"></script><script src="/static/extras.js"></script><script src="/static/admin.js"></script><script src="/static/customize.js"></script><script src="/static/discovery.js"></script>
+<script src="/static/audio-editions.js"></script><script src="/static/media.js"></script><script src="/static/readertools.js"></script><script src="/static/settings.js"></script><script src="/static/extras.js"></script><script src="/static/admin.js"></script><script src="/static/customize.js"></script><script src="/static/discovery.js"></script><script src="/static/search.js"></script>
 <script>
 async function boot(){
  if(localStorage.getItem('aio.pendingSignOut')&&navigator.onLine){

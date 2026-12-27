@@ -99,3 +99,35 @@ html[data-backdrop=stars] #artworkCanvas{opacity:.12}
 .previewActions .btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;min-height:36px}
 .previewActions svg{width:16px;height:16px}
 @media(max-width:700px){.top10 .rail .tile{padding-left:30px}.top10 .rail .tile .rank{left:-32px;font-size:80px;-webkit-text-stroke-width:2px}}
+
+/* Search */
+.topResult{display:flex;gap:22px;align-items:flex-start;margin:6px 0 22px;padding:18px;border-radius:22px;background:#ffffff0f;border:1px solid #ffffff17;cursor:pointer;transition:background-color .16s}
+.topResult:hover{background:#ffffff17}
+.topResult>.poster{width:140px;flex:none;border-radius:12px;overflow:hidden}
+.topCopy{min-width:0;display:grid;gap:6px;justify-items:start}
+.topCopy h2{margin:0;font-size:clamp(20px,3vw,30px);line-height:1.15;overflow-wrap:anywhere}
+.topCopy p{margin:0}
+.topText{font-size:13.5px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.searchSort{margin-left:auto}
+#searchForm{position:relative}
+.micButton{position:absolute;right:8px;top:50%;translate:0 -50%;display:grid;place-items:center;width:38px;height:38px;border:0;border-radius:50%;background:none;color:var(--muted)}
+.micButton svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.micButton.listening{background:#e5484d;color:#fff;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{scale:1.12}}
+.corrected{color:var(--muted);margin:4px 0 12px}
+.corrected strong{color:var(--fg)}
+@media(max-width:600px){.topResult{gap:14px;padding:14px}.topResult>.poster{width:92px}.topText{display:none}}
+
+/* Sources in one field */
+.quickAdd{display:grid;gap:10px;margin:8px 0 16px;padding:14px;border-radius:18px;background:#ffffff0d;border:1px solid #ffffff17}
+.quickAdd h3{margin:0}
+.quickAdd label{display:grid;gap:4px;margin:0}
+.quickAdd [hidden]{display:none}
+#quickLogin{display:grid;gap:10px}
+.quickChips{display:flex;flex-wrap:wrap;gap:6px}
+.quickChips .chip{border:1px solid #ffffff1f;padding:6px 12px;font-size:13px}
+#quickMsg{margin:0}
+#quickMsg.success{color:#7ee2a8}
+#quickMsg.error{color:#ff9b9b}
+.copyRow{display:flex;align-items:center;gap:8px}
+.copyRow code{flex:1;min-width:0;overflow-wrap:anywhere;padding:9px 12px;border-radius:10px;background:#0006}

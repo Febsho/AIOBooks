@@ -259,7 +259,7 @@ def olsearch(q,kind,sort=None,year=None):
 def known_titles(kind):
     """Titles and authors this server has already seen, for correcting typos."""
     with _lock:
-        groups=_daily.get(kind,(-1,[]))[1]
+        groups=[g for _,cached in _daily.values() for g in cached]
     books=[b for _,rows in groups for b in rows]
     if kind in storecharts.FEEDS:
         books+=[b for rows in storecharts.cached(_directory/f'apple-charts-{kind}.json') for b in rows]
@@ -269,20 +269,31 @@ def known_titles(kind):
 
 def suggest(q,kind):
     """The known title or author that a mistyped query most likely means, or nothing."""
-    wanted=' '.join(matching.words(q))
+    typed=matching.words(q)
+    wanted=' '.join(typed)
     if len(wanted)<4:return None
     best,name=0,None
     matcher=difflib.SequenceMatcher(None,b=wanted,autojunk=False)
     for candidate in known_titles(kind):
         words=matching.words(candidate)
-        # A title that only contains the query is found by the catalogs themselves.
-        text=' '.join(words)
-        if not text or wanted in text:continue
-        matcher.set_seq1(text)
-        if matcher.real_quick_ratio()<=best or matcher.quick_ratio()<=best:continue
-        score=matcher.ratio()
-        if score>best:best,name=score,candidate
+        # A long title also counts by its first words: "Hary Poter" means "Harry Potter and …".
+        for size in dict.fromkeys((len(words),len(typed))):
+            text=' '.join(words[:size])
+            # A name that only contains the query is found by the catalogs themselves.
+            if not text or wanted in text:continue
+            matcher.set_seq1(text)
+            if matcher.real_quick_ratio()<=best or matcher.quick_ratio()<=best:continue
+            score=matcher.ratio()
+            if score>best:
+                # The shown words, as written rather than as compared.
+                best,name=score,candidate if size==len(words) else ' '.join(candidate.split()[:size])
     return name if best>=.78 else None
+
+def answers(rows,q):
+    """Whether the results contain what was typed, as the start of a title or in an author's name."""
+    typed=matching.words(q)
+    return any(matching.words(b.get('title'))[:len(typed)]==typed
+               or set(typed)<=set(matching.words(b.get('author'))) for b in rows)
 
 def search(q,kind,lang):
     try:

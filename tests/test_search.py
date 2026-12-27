@@ -158,6 +158,16 @@ class TypoTests(unittest.TestCase):
             self.assertIsNone(catalog.suggest('something else', 'ebook'))
             self.assertIsNone(catalog.suggest('dun', 'ebook'))
 
+    def test_the_first_words_of_a_long_title_count(self):
+        with patch.object(catalog, 'known_titles', return_value=['Harry Potter and the Chamber of Secrets']):
+            self.assertEqual(catalog.suggest('Hary Poter', 'ebook'), 'Harry Potter')
+
+    def test_results_that_answer_the_query_stay(self):
+        rows = [dict(title='Dune Messiah', author='Frank Herbert')]
+        self.assertTrue(catalog.answers(rows, 'dune'))
+        self.assertTrue(catalog.answers(rows, 'herbert'))
+        self.assertFalse(catalog.answers(rows, 'Hary Poter'))
+
 
 if __name__ == '__main__':
     unittest.main()

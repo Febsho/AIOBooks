@@ -567,10 +567,11 @@ def catalog_api():
     try:
         if q:
             found=catalog.search(q,kind,lang)
-            if not found:
+            if not catalog.answers(found,q):
                 corrected=catalog.suggest(q,kind)
-                if corrected:found=catalog.search(corrected,kind,lang)
-                if not found:corrected=None
+                better=catalog.search(corrected,kind,lang) if corrected else []
+                if better and catalog.answers(better,corrected):found=better
+                else:corrected=None
             groups=[('Search results',found)]
         else:groups=catalog.shelves(kind,lang)
     except Exception as e:
