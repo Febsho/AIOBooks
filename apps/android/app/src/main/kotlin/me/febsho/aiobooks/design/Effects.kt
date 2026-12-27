@@ -77,7 +77,7 @@ internal fun Modifier.visibility(visible: MutableState<Boolean>) = onGloballyPos
 
 @Composable
 fun LivingCanvas(colors: List<Color> = emptyList(), modifier: Modifier = Modifier,
-    paused: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+    paused: Boolean = false, overview: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val lights = remember { Lights() }
     val visible = remember { mutableStateOf(true) }
     val palette = colors.ifEmpty {
@@ -86,7 +86,12 @@ fun LivingCanvas(colors: List<Color> = emptyList(), modifier: Modifier = Modifie
     PauseEffects(paused || !visible.value) {
         GlassHost(modifier.fillMaxSize().visibility(visible), content = {
             Box(Modifier.fillMaxSize().clipToBounds().background(LocalCanvasColor.current), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                if (!LocalReducedTransparency.current) Mesh(palette)
+                if (!LocalReducedTransparency.current) {
+                    Mesh(palette)
+                    val backdrop = LocalBackdrop.current
+                    if (backdrop.style != "off" && (overview || backdrop.everywhere))
+                        Backdrop(backdrop.style, !still, LocalAccent.current)
+                }
             }
         }) {
             CompositionLocalProvider(LocalLights provides lights) { content() }

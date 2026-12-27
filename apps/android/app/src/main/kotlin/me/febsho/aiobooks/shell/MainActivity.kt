@@ -140,7 +140,8 @@ private fun Root(session: Session) {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { value = null }
     }
-    CompositionLocalProvider(LocalHaptics provides prefs.haptics) {
+    CompositionLocalProvider(LocalHaptics provides prefs.haptics,
+        LocalBackdrop provides BackdropSetting(prefs.backdrop, prefs.backdropWhere == "everywhere")) {
         AIOBooksTheme(theme = prefs.theme, accent = prefs.accent,
             kind = model?.category?.rawValue ?: "audio", motion = prefs.motion,
             reducedTransparency = prefs.reduceTransparency, automatic = automatic) {

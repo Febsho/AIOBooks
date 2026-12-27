@@ -283,11 +283,15 @@ private fun HeroSlide(model: AppModel, book: Book, rank: Int, wide: Boolean, pla
                 Text(info.description, color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyMedium,
                     minLines = lines, maxLines = lines, overflow = TextOverflow.Ellipsis)
                 // On a phone, Details sits exactly in the middle and the bookmark beside it.
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp,
+                    if (wide) Alignment.Start else Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
-                    if (!wide) Spacer(Modifier.weight(1f))
-                    GlassButton({ model.router.detail(book, source) }, prominent = true) { Text("Details") }
-                    Box(if (wide) Modifier else Modifier.weight(1f)) { WishlistButton(model, book, iconOnly = true) }
+                    // Play opens your own copy at once, and otherwise the page with its sources.
+                    GlassButton({
+                        model.owned(book)?.let { model.open(it, source) } ?: model.router.detail(book, source)
+                    }, prominent = true) { Text(if (book.kind == BookKind.audio) "▶  Play" else "Read") }
+                    GlassButton({ model.router.detail(book, source) }) { Text("Details") }
+                    WishlistButton(model, book, iconOnly = true)
                 }
             }
         }

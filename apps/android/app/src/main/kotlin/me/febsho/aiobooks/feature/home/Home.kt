@@ -118,7 +118,7 @@ fun OverviewView(model: AppModel, insets: PaddingValues) {
     }
     val report = model.activityReport(ActivityHistory.Range.week)
     val today = report.days.lastOrNull()?.totals?.seconds ?: 0.0
-    Page(insets, horizontal = 0, maxWidth = GalleryWidth) {
+    Page(insets, horizontal = 0, maxWidth = GalleryWidth, overview = true) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("$greeting, ${model.username}", Modifier.weight(1f), fontSize = 22.sp,

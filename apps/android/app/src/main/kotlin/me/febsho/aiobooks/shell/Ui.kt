@@ -35,8 +35,8 @@ fun merge(insets: PaddingValues, horizontal: Int = 0) = PaddingValues(
 @Composable
 fun Page(insets: PaddingValues, horizontal: Int = 16, maxWidth: Dp = FormWidth,
     state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
-    content: LazyListScope.() -> Unit) {
-    LivingCanvas {
+    overview: Boolean = false, content: LazyListScope.() -> Unit) {
+    LivingCanvas(overview = overview) {
         LazyColumn(Modifier.align(Alignment.TopCenter).adaptiveWidth(maxWidth).fillMaxSize(), state = state, contentPadding = merge(insets, horizontal),
             verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }

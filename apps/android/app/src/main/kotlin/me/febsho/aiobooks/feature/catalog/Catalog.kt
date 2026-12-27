@@ -229,6 +229,7 @@ fun DiscoveryView(model: AppModel, insets: PaddingValues) {
         }
         val news = model.saved.news.filter(model.saved::visible)
         if (news.isNotEmpty()) item("author-news") { model.BookShelf("New from your authors", news, "discovery") }
+        if (!groups.isNullOrEmpty()) item("picks/${kind.rawValue}") { DiscoveryPicks(model, kind, groups) }
         if (groups == null) item { error?.let { ErrorView(it) { attempt++ } } ?: ShelfLoading() }
         else {
             if (groups.isNotEmpty()) item("curated") { CuratedDecks(model, kind, groups) }

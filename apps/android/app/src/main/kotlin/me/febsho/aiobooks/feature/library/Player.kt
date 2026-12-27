@@ -180,12 +180,20 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
     val timeline = p.revision.let { p.state.timeline }
     val length = (timeline?.duration ?: p.duration)
     val elapsed = minOf(length, drag?.let { it * length } ?: timeline?.elapsed(p.location) ?: p.location.seconds)
+    val design = model.theme.prefs.player
+    var picking by remember { mutableStateOf(false) }
+    val tone by produceState(Color(0xff4a4a4a), item.cover) {
+        try { model.covers.image(item.cover, 160)?.let { bitmap -> artworkColors(bitmap).firstOrNull()?.let { value = it } } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { }
+    }
     val art = if (LocalReducedMotion.current) 1f else animated(if (p.playing) 1f else .92f, Motion.smooth(.28f))
     val menu = listOf(model.finishAction(item), BookAction("Book club", Icons.Default.Group) { club = true },
         BookAction("Book details", Icons.Default.Info) { details = true },
         BookAction("Bookmarks", Icons.Default.Bookmark) { bookmarks = true },
         BookAction("Add bookmark", Icons.Default.BookmarkAdd) { addingBookmark = true; bookmarks = true },
         BookAction("Volume", Icons.Default.VolumeUp) { volume = true },
+        BookAction("Player design", Icons.Default.Brush) { picking = true },
         BookAction("Sync statistics", Icons.Default.Sync, enabled = !model.offline) {
             model.scope.launch { model.account.sync() }
         },
@@ -197,10 +205,17 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
         ) else emptyList()) +
         BookAction("Stop and close", Icons.Default.Stop, destructive = true) { p.stop(); model.router.media = null }
 
-    GlassHost(Modifier.fillMaxSize().background(Color(0xff242424)), content = {
-        model.Cover(item.cover, item.title, item.author, item.kind,
-            Modifier.fillMaxSize().scale(2.6f).blur(65.dp), pixelLimit = 200)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .52f)))
+    GlassHost(Modifier.fillMaxSize().background(Color(if (design == "minimal") 0xff0a0a0a else 0xff242424)), content = {
+        when (design) {
+            "spotify" -> Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(tone.copy(alpha = .75f), tone.copy(alpha = .25f), Color.Black))))
+            "minimal" -> Unit
+            else -> {
+                model.Cover(item.cover, item.title, item.author, item.kind,
+                    Modifier.fillMaxSize().scale(2.6f).blur(65.dp), pixelLimit = 200)
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .52f)))
+            }
+        }
     }) {
         val window = LocalBookWindow.current
         val safe = if (window.wide) Modifier.safeDrawingPadding() else Modifier.statusBarsPadding().navigationBarsPadding()
@@ -211,8 +226,14 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
             val width = if (split) minOf(460.dp, (available - 56.dp) * .43f, (maxHeight - 80.dp).coerceAtLeast(1.dp))
                 else minOf(460.dp, available - 56.dp, maxOf(132.dp, maxHeight - 448.dp))
             val artwork: @Composable () -> Unit = {
-                model.Cover(item.cover, item.title, item.author, item.kind,
-                    Modifier.width(width).scale(art).then(if (coverVisible) Modifier else Modifier.graphicsLayer { alpha = 0f }), illuminate = true, pixelLimit = 1200)
+                val shown = if (coverVisible) Modifier else Modifier.graphicsLayer { alpha = 0f }
+                when (design) {
+                    "vinyl", "cd" -> Box(shown) { SpinningArtwork(model, item, design, p.playing, width) }
+                    "cassette" -> Box(shown) { CassetteArtwork(model, item, p.playing, width) }
+                    else -> model.Cover(item.cover, item.title, item.author, item.kind,
+                        Modifier.width(if (design == "minimal") width * .55f else width).scale(art).then(shown),
+                        illuminate = true, pixelLimit = 1200)
+                }
             }
             val controls: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -222,7 +243,7 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                     }
                     GlassMenuButton(Icons.Default.MoreHoriz, "Player options", menu)
                 }
-                SoundWave(p.playing)
+                if (design != "spotify" && design != "minimal") SoundWave(p.playing)
                 TogetherLine(model, item.id)
                 Column {
                     PlayerRail((elapsed / maxOf(.001, length)).toFloat(), if (timeline == null) "Track position" else "Book position",
@@ -249,7 +270,12 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     Symbol(Icons.Default.Replay, "Back ${p.skip} seconds", 40) { p.seekBy(-p.skip.toDouble()) }
                     SleepRing(p.timer.toDouble(), sleep != PlayerState.SleepTimer.off) {
-                        Symbol(if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (p.playing) "Pause" else "Play", 64) { p.toggle() }
+                        val symbol = if (p.playing) Icons.Default.Pause else Icons.Default.PlayArrow
+                        val label = if (p.playing) "Pause" else "Play"
+                        if (design == "spotify") Box(Modifier.size(72.dp).clip(CircleShape).background(Color.White)
+                            .clickable { p.toggle() }, contentAlignment = Alignment.Center) {
+                            Icon(symbol, label, Modifier.size(42.dp), tint = Color.Black)
+                        } else Symbol(symbol, label, 64) { p.toggle() }
                     }
                     Symbol(ForwardArrow, "Forward ${p.skip} seconds", 40) { p.seekBy(p.skip.toDouble()) }
                 }
@@ -310,6 +336,16 @@ fun AudioPlayerView(model: AppModel, item: LibraryItem, coverVisible: Boolean = 
     }
     if (club) ClubSheet(model, item.club,
         p.state.progress(p.location, p.duration).done to "${p.title(p.index)} · ${clock(p.location.seconds)}") { club = false }
+    if (picking) BookSheet({ picking = false }, medium = true) {
+        Column {
+            playerDesigns.forEach { (value, title) ->
+                FormRow(title, chevron = false, icon = if (value == design) Icons.Default.Check else null, onClick = {
+                    model.theme.prefs = model.theme.prefs.copy(player = value)
+                    picking = false
+                })
+            }
+        }
+    }
     if (details) BookDetails(model, item) { details = false }
     if (chapters) ChapterList(model, item) { chapters = false }
     if (bookmarks) {

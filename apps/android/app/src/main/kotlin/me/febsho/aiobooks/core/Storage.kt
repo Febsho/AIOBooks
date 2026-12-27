@@ -34,7 +34,8 @@ data class Preferences(
     val skipSilence: Boolean? = null, val onlineChapters: Boolean? = null, val reduceTransparency: Boolean = false,
     val autoPickSource: Boolean = false,
     /** What lies around a page: "dark" or the "paper" colour. */
-    val readerSurround: String = "dark"
+    val readerSurround: String = "dark",
+    val player: String = "classic", val backdrop: String = "off", val backdropWhere: String = "overview",
 )
 
 class ThemePreferences(private val storage: SharedPreferences) {

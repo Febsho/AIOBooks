@@ -206,6 +206,22 @@ fun SettingsTopicView(model: AppModel, topic: SettingsTopic, insets: PaddingValu
                 }
             }
             item {
+                FormSection(header = "Moving background") {
+                    PickerRow("Style", p.backdrop, backdropStyles, "Stars and bubbles follow the tilt of your device") {
+                        theme.prefs = p.copy(backdrop = it)
+                    }
+                    PickerRow("Where", p.backdropWhere, listOf("overview" to "Overview", "everywhere" to "Every page"),
+                        divider = false) { theme.prefs = p.copy(backdropWhere = it) }
+                }
+            }
+            item {
+                FormSection(header = "Player") {
+                    PickerRow("Player design", p.player, me.febsho.aiobooks.feature.library.playerDesigns, divider = false) {
+                        theme.prefs = p.copy(player = it)
+                    }
+                }
+            }
+            item {
                 FormSection(header = "Display") {
                     PickerRow("Animations", p.motion, listOf("full" to "Full", "reduced" to "Reduced")) {
                         theme.prefs = p.copy(motion = it)
