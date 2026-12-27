@@ -19,7 +19,10 @@ struct AudioPlayerView: View {
   @Environment(Theme.self) private var theme
   @AppStorage("aio.volume") private var volume = 1.0
 
+  @State private var tone = Color(white: 0.3)
+
   private var p: PlaybackController { model.playback }
+  private var design: PlayerDesign { PlayerDesign(rawValue: theme.prefs.player) ?? .classic }
   var body: some View {
     GeometryReader { geo in
       let viewport = AdaptiveLayout(size: geo.size)
@@ -46,11 +49,11 @@ struct AudioPlayerView: View {
             .background(.white.opacity(0.09), in: .rect(cornerRadius: 18))
           }
           layout {
-            item.artwork().frame(width: width)
+            PlayerArtwork(item: item, design: design, playing: p.playing, width: width)
               .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
               .padding(.bottom, wide ? 0 : 8)
             VStack(spacing: 14) {
-              SoundWave(playing: p.playing)
+              if design != .spotify && design != .minimal { SoundWave(playing: p.playing) }
               metadata
               ChapterPosition(p: p, chapters: $chapters)
               TogetherLine(item: item.id)
@@ -59,7 +62,9 @@ struct AudioPlayerView: View {
                 Button("Back \(Int(p.skip)) seconds", systemImage: "gobackward.\(Int(p.skip))") { p.seek(-p.skip) }
                   .frame(minWidth: 44, minHeight: 44)
                 Spacer()
-                PlayPause(p: p).font(.system(size: 48)).frame(width: 68, height: 66)
+                PlayPause(p: p).font(.system(size: design == .spotify ? 30 : 48)).frame(width: 68, height: 66)
+                  .foregroundStyle(design == .spotify ? Color.black : .white)
+                  .background { if design == .spotify { Circle().fill(.white) } }
                   .contentTransition(.symbolEffect(.replace))
                   .overlay { SleepRing(remaining: p.sleepRemaining, running: p.timer != 0).frame(width: 78, height: 78) }
                   .sensoryFeedback(.impact, trigger: p.playing)
@@ -101,8 +106,11 @@ struct AudioPlayerView: View {
     }
     .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
     .background {
-      Color(white: 0.14).overlay {
-        if let image = p.artwork, !opaque {
+      Color(white: design == .minimal ? 0.04 : 0.14).overlay {
+        if design == .spotify {
+          LinearGradient(colors: [tone.opacity(0.75), tone.opacity(0.25), .black],
+                         startPoint: .top, endPoint: .bottom)
+        } else if design != .minimal, let image = p.artwork, !opaque {
           GeometryReader { geo in
             Image(uiImage: image).resizable().scaledToFill()
               .frame(width: geo.size.width, height: geo.size.height)
@@ -110,6 +118,10 @@ struct AudioPlayerView: View {
           }.clipped()
         }
       }.ignoresSafeArea()
+    }
+    .task(id: p.artwork) {
+      guard let image = p.artwork else { return }
+      if let first = await model.covers.palette(image: image).first { tone = first.color }
     }
     .background { SleepShake(enabled: p.timer != 0 || p.recovery != nil, action: p.extendSleep) }
     .onAppear { if let initialBookmark { note = initialBookmark.text; noteID = UUID() } }
@@ -168,6 +180,9 @@ struct AudioPlayerView: View {
       Spacer()
       Menu {
         Toggle("Skip silence (offline only)", isOn: Bindable(theme).prefs.skipSilence)
+        Picker("Player design", systemImage: "paintbrush", selection: Bindable(theme).prefs.player) {
+          ForEach(PlayerDesign.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+        }.pickerStyle(.menu)
         Button("Book club", systemImage: "person.2") {
           club = ClubSheet(position: .audio(p))
         }

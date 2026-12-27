@@ -197,6 +197,7 @@ private struct CatalogDiscoveryContent: View {
     let books = catalogUnique(groups.flatMap(\.items))
     let publishers = kind == .comic ? groups.filter { Self.publishers.contains($0.title) } : []
     LazyVStack(alignment: .leading, spacing: 27) {
+      CatalogPicksRows(kind: kind, groups: groups)
       ShelfHeading("All " + CatalogKinds.plural(kind).lowercased(), note: catalogCount(books.count)) {
         open(CatalogKinds.plural(kind), books)
       }
@@ -379,15 +380,21 @@ private struct CatalogHero: View {
         GlassEffectContainer {
           // On a phone, Details sits exactly in the middle and the bookmark beside it.
           HStack(spacing: 10) {
-            if !wide { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+            // Play opens your own copy at once, and otherwise the page with its sources.
+            Button {
+              if let owned = model.ownedBook(book) { model.open(owned, source: "discovery/hero/" + book.id) }
+              else { model.router.detail(book, source: "discovery/hero/" + book.id) }
+            } label: {
+              Label(book.kind == .audio ? "Play" : "Read", systemImage: book.kind == .audio ? "play.fill" : "book.fill")
+                .frame(minWidth: 72).foregroundStyle(.black)
+            }.buttonStyle(.glassProminent).tint(.white)
             Button {
               model.router.detail(book, source: "discovery/hero/" + book.id)
             } label: {
-              Text("Details").frame(minWidth: 136)
-                .foregroundStyle(.black)
-            }.buttonStyle(.glassProminent)
-            WishlistButton(book: book).frame(maxWidth: wide ? nil : .infinity, alignment: .leading)
-          }
+              Text("Details")
+            }.buttonStyle(.glass)
+            WishlistButton(book: book)
+          }.frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
         }.padding(.horizontal, wide ? 44 : 20)
         if picks.count > 1 {
           HStack(spacing: 0) {

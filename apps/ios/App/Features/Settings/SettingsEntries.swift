@@ -203,6 +203,14 @@ struct SettingsTopicView: View {
           .font(.footnote).foregroundStyle(.secondary)
       }
     }
+    Section("Moving background") {
+      picker("Style", $theme.prefs.backdrop, BackdropStyle.allCases.map { ($0.rawValue, $0.title) },
+             hint: "Stars and bubbles follow the tilt of your device")
+      picker("Where", $theme.prefs.backdropWhere, [("overview", "Overview"), ("everywhere", "Every page")])
+    }
+    Section("Player") {
+      picker("Player design", $theme.prefs.player, PlayerDesign.allCases.map { ($0.rawValue, $0.title) })
+    }
     Section("Display") {
       Picker("Animations", selection: $theme.prefs.motion) {
         Text("Full").tag("full")

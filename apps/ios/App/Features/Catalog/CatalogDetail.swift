@@ -506,7 +506,34 @@ struct CatalogSourcePanel: View {
     }
   }
 
-  private func releaseCard(_ row: CatalogReleaseRow) -> some View {
+  // The whole card is the control, so there is no separate button to aim for.
+  @ViewBuilder private func releaseCard(_ row: CatalogReleaseRow) -> some View {
+    if let release = row.release {
+      let busy = model.catalog.transferBusy(release)
+      Button { openReview(row, origin: row.id) } label: {
+        HStack(spacing: 12) {
+          releaseText(row)
+          Spacer(minLength: 0)
+          if busy {
+            ProgressView()
+          } else {
+            Image(systemName: book.kind == .audio ? "play.circle.fill" : "book.circle.fill")
+              .font(.system(size: 34)).foregroundStyle(.tint).accessibilityHidden(true)
+          }
+        }
+        .releaseCardShape()
+      }
+      .buttonStyle(.pressCard)
+      .disabled(busy)
+      .accessibilityHint(book.kind == .audio ? "Listen" : "Read")
+      .accessibilityFocused($accessibleRelease, equals: row.id)
+      .focused($keyboardRelease, equals: row.id)
+    } else {
+      releaseText(row).releaseCardShape()
+    }
+  }
+
+  private func releaseText(_ row: CatalogReleaseRow) -> some View {
     VStack(alignment: .leading, spacing: 9) {
       HStack {
         Text(row.displayTitle).font(.headline)
@@ -527,20 +554,11 @@ struct CatalogSourcePanel: View {
       if row.release?.display?.description == nil, let years = row.match?.sourceYears, !years.isEmpty {
         Text("Source year " + years.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
       }
-      if let release = row.release {
-        if model.catalog.transferBusy(release) {
-          Text("Preparing stream…").font(.caption).foregroundStyle(.secondary)
-        }
-        Button(model.catalog.transferBusy(release) ? "Opening…" : (book.kind == .audio ? "Listen" : "Read")) { openReview(row, origin: row.id) }
-          .buttonStyle(.glassProminent).foregroundStyle(.black)
-          .disabled(model.catalog.transferBusy(release))
-          .accessibilityHint(row.displayTitle)
-          .accessibilityFocused($accessibleRelease, equals: row.id)
-          .focused($keyboardRelease, equals: row.id)
+      if let release = row.release, model.catalog.transferBusy(release) {
+        Text("Preparing stream…").font(.caption).foregroundStyle(.secondary)
       }
     }
-    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-    .background(.primary.opacity(0.06), in: .rect(cornerRadius: 15))
+    .multilineTextAlignment(.leading)
   }
 
   private func openReview(_ row: CatalogReleaseRow, origin: String) {
@@ -564,6 +582,27 @@ struct CatalogSourcePanel: View {
     if !qualities.contains(quality) { quality = "" }
     if !origins.contains(origin) { origin = "" }
   }
+}
+
+private extension View {
+  func releaseCardShape() -> some View {
+    padding(14).frame(maxWidth: .infinity, alignment: .leading)
+      .background(.primary.opacity(0.06), in: .rect(cornerRadius: 15))
+      .contentShape(.rect(cornerRadius: 15))
+  }
+}
+
+private struct PressCardStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .scaleEffect(configuration.isPressed ? 0.98 : 1)
+      .opacity(configuration.isPressed ? 0.8 : 1)
+      .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+  }
+}
+
+private extension ButtonStyle where Self == PressCardStyle {
+  static var pressCard: PressCardStyle { .init() }
 }
 
 private struct CatalogChaptersView: View {

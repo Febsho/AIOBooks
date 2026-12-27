@@ -16,9 +16,9 @@ extension View {
     transformEnvironment(\.effectsPaused) { $0 = $0 || paused }
   }
 
-  func livingCanvas(paused: Bool = false) -> some View {
+  func livingCanvas(paused: Bool = false, overview: Bool = false) -> some View {
     backgroundPreferenceValue(ArtworkLight.self) { colors in
-      ArtworkMesh(colors: colors)
+      ArtworkMesh(colors: colors, overview: overview)
     }.pauseEffects(paused)
   }
 }
@@ -30,6 +30,9 @@ private struct Glide: Equatable {
 
 private struct ArtworkMesh: View {
   let colors: [Color]
+  let overview: Bool
+  @Environment(Theme.self) private var theme
+  @Environment(\.accent) private var accent
   @Environment(\.canvasColor) private var canvas
   @Environment(\.accessibilityReduceTransparency) private var opaque
   @Environment(\.reducedMotion) private var reduce
@@ -68,6 +71,10 @@ private struct ArtworkMesh: View {
             withAnimation(.easeInOut(duration: 6)) { drift = drift > 0 ? -1 : 1 }
           }
         }
+      }
+      let style = BackdropStyle(rawValue: theme.prefs.backdrop) ?? .off
+      if style != .off, !opaque, overview || theme.prefs.backdropWhere == "everywhere" {
+        Backdrop(style: style, moving: move, accent: accent)
       }
     }
     // Clip the drifting gradient first, then let the clipped canvas reach under the bars.

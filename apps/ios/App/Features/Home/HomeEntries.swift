@@ -33,7 +33,7 @@ struct OverviewView: View {
         .onChange(of: model.router.editOverviewRequested, initial: true) {
             if model.router.editOverviewRequested { model.router.editOverviewRequested = false; editing = true }
         }
-        .livingCanvas()
+        .livingCanvas(overview: true)
         .refreshable { await model.refreshLibrary() }
     }
 

@@ -12,6 +12,7 @@ struct Preferences: Encodable {
   var skipSilence = false, onlineChapters = true, autoPickSource = false
   /// What lies around a page: "dark" or the "paper" colour.
   var readerSurround = "dark"
+  var player = "classic", backdrop = "off", backdropWhere = "overview"
 
   var coverScale: Double { covers == "small" ? 0.78 : covers == "large" ? 1.28 : 1 }
   var readerFont: Int { textSize == "small" ? 14 : textSize == "large" ? 20 : 17 }
@@ -59,6 +60,9 @@ struct Preferences: Encodable {
     result.rewind = option("rewind", ["0", "5", "10", "30"], result.rewind)
     result.turn = option("turn", ["flip", "fade", "none"], result.turn)
     result.readerSurround = option("readerSurround", ["dark", "paper"], result.readerSurround)
+    result.player = option("player", PlayerDesign.allCases.map(\.rawValue), result.player)
+    result.backdrop = option("backdrop", BackdropStyle.allCases.map(\.rawValue), result.backdrop)
+    result.backdropWhere = option("backdropWhere", ["overview", "everywhere"], result.backdropWhere)
     result.covers = option("covers", ["small", "medium", "large"], result.covers)
     result.textSize = option("textSize", ["small", "medium", "large"], result.textSize)
     result.sleep = option("sleep", ["0", "15", "30", "45", "60"], result.sleep)
