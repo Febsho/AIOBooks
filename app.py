@@ -563,8 +563,16 @@ def remember_catalog(u,groups,shelf_kind=None,*,replace=True):
 def catalog_api():
     d=request.json;kind=d.get('kind','audio');lang='global';q=(string_field(d,'q') or '').strip()[:130]
     if kind not in ('audio','ebook','comic','manga'):abort(400)
+    corrected=None
     try:
-        groups=[('Search results',catalog.search(q,kind,lang))] if q else catalog.shelves(kind,lang)
+        if q:
+            found=catalog.search(q,kind,lang)
+            if not found:
+                corrected=catalog.suggest(q,kind)
+                if corrected:found=catalog.search(corrected,kind,lang)
+                if not found:corrected=None
+            groups=[('Search results',found)]
+        else:groups=catalog.shelves(kind,lang)
     except Exception as e:
         print('catalog',type(e).__name__,flush=True)
         return jsonify(error='Metadata catalog temporarily unavailable'),502
@@ -588,7 +596,7 @@ def catalog_api():
         # Start fetching the first row before the browser requests individual images.
         for b in next((rows[:8] for _,rows in groups if rows),[]):
             if covers.cover_id(b):covers.preview(b)
-    return jsonify(groups=[dict(title=t,items=r) for t,r in groups if r or q])
+    return jsonify(groups=[dict(title=t,items=r) for t,r in groups if r or q],**({'corrected':corrected} if corrected else {}))
 
 
 @app.after_request

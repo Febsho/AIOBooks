@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+import catalog
 import languages
 import matching
 import searching
@@ -145,6 +146,17 @@ class ComicSourceTests(unittest.TestCase):
         self.assertEqual([r['title'] for r in data['rows']], ['Chapter 1'])
         self.assertEqual(german['rows'], [])
         self.assertIn('choose All', german['warnings'][0])
+
+
+
+
+class TypoTests(unittest.TestCase):
+    def test_a_mistyped_title_is_corrected(self):
+        with patch.object(catalog, 'known_titles', return_value=['Harry Potter', 'Dune', 'Frank Herbert']):
+            self.assertEqual(catalog.suggest('Hary Poter', 'ebook'), 'Harry Potter')
+            self.assertEqual(catalog.suggest('frank herbet', 'ebook'), 'Frank Herbert')
+            self.assertIsNone(catalog.suggest('something else', 'ebook'))
+            self.assertIsNone(catalog.suggest('dun', 'ebook'))
 
 
 if __name__ == '__main__':

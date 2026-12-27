@@ -4,6 +4,7 @@ import json, copy
 from typing import Any
 from pathlib import Path
 import languages
+import difflib
 import matching
 import manga
 import random
@@ -254,6 +255,34 @@ def olsearch(q,kind,sort=None,year=None):
     if year:params['first_publish_year']=str(year)
     docs=get('https://openlibrary.org/search.json',params).get('docs',[])
     return unique([ol_doc(x,kind) for x in docs if kind!='ebook' or not comic_subject(x)])
+
+def known_titles(kind):
+    """Titles and authors this server has already seen, for correcting typos."""
+    with _lock:
+        groups=_daily.get(kind,(-1,[]))[1]
+    books=[b for _,rows in groups for b in rows]
+    if kind in storecharts.FEEDS:
+        books+=[b for rows in storecharts.cached(_directory/f'apple-charts-{kind}.json') for b in rows]
+    names=[name for name,_ in _CLASSICS]+[writer for _,writer in _CLASSICS]
+    names+=[matching.work_title(b.get('title') or '') for b in books]+[b.get('author') or '' for b in books]
+    return [n for n in dict.fromkeys(names) if n]
+
+def suggest(q,kind):
+    """The known title or author that a mistyped query most likely means, or nothing."""
+    wanted=' '.join(matching.words(q))
+    if len(wanted)<4:return None
+    best,name=0,None
+    matcher=difflib.SequenceMatcher(None,b=wanted,autojunk=False)
+    for candidate in known_titles(kind):
+        words=matching.words(candidate)
+        # A title that only contains the query is found by the catalogs themselves.
+        text=' '.join(words)
+        if not text or wanted in text:continue
+        matcher.set_seq1(text)
+        if matcher.real_quick_ratio()<=best or matcher.quick_ratio()<=best:continue
+        score=matcher.ratio()
+        if score>best:best,name=score,candidate
+    return name if best>=.78 else None
 
 def search(q,kind,lang):
     try:
