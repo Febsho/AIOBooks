@@ -388,6 +388,7 @@ function more(){
    row('Panel by panel',panels.on?'On':'One panel at a time',()=>{panels.on?panels.stop():panels.start();quick()});
 
  }
+ if(comic&&v.images().length)row('Scroll view','One long strip, for webtoons',()=>{quick();webtoon.open()});
  row('Save or share panel','Full page or detected panel',()=>sharePage());
  row('Search in book','Find text on a page',()=>{openTool('search','Search in book');readerExtras.search(body,(file,page)=>{quick();v.go(file,page)})});
  row(readerExtras.translated?'Show original':'Translate page','In place',()=>{quick();readerExtras.translated?readerExtras.stop():readerExtras.start()});
