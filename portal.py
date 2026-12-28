@@ -58,10 +58,21 @@ def install(app, sessions, browser_sessions):
             abort(400)
         owner = profiles.is_owner()
         signed = {key for _, _, key, _ in browser_sessions()}
+        warnings = []
         try:
             with server.lock:
                 accounts = server.users()
-                data = server._load(store)
+                try:
+                    data = server._load(store)
+                    if not isinstance(data, dict):
+                        raise ValueError('App passwords must contain an object')
+                    readable = True
+                except (OSError, ValueError):
+                    if action == 'rotate':
+                        raise
+                    # Never overwrite a file that cannot be read.
+                    data, readable = {}, False
+                    warnings.append('App passwords cannot be read. Check the settings volume.')
                 changed = False
                 if action == 'rotate':
                     name = server.find_name(request.json.get('name'), accounts)
@@ -72,17 +83,25 @@ def install(app, sessions, browser_sessions):
                         return jsonify(error='Unknown profile.'), 400
                     data[account] = _new()
                     rotated, changed = account, True
-                rows = []
+                rows, unsaved = [], set()
                 for name, row in accounts.items():
                     account = server.identity(name, row)
                     if not owner and account != request.profile:
                         continue
-                    if account not in data:
+                    if account not in data and readable:
                         data[account] = _new()
+                        unsaved.add(account)
                         changed = True
-                    rows.append((name, account, data[account]))
+                    rows.append((name, account, data.get(account, '')))
                 if changed:
-                    server._store(store, data)
+                    try:
+                        server._store(store, data)
+                    except OSError:
+                        if action == 'rotate':
+                            raise
+                        # A password that was not saved would not work: show none.
+                        rows = [(n, a, '' if a in unsaved else p) for n, a, p in rows]
+                        warnings.append('App passwords cannot be saved. Check the settings volume permissions.')
                 if action == 'rotate':
                     sessions.forget_user(rotated, app_only=True)
         except (OSError, ValueError) as error:
@@ -97,4 +116,5 @@ def install(app, sessions, browser_sessions):
                        profiles=[dict(name=name, me=account == request.profile, host=profiles.is_owner(account),
                                       admin=profiles.is_host(account), shared=profiles.uses_host(account),
                                       signedIn=account in signed, appPassword=password)
-                                 for name, account, password in rows])
+                                 for name, account, password in rows],
+                       **({'warnings': warnings} if warnings else {}))

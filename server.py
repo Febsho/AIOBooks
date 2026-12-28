@@ -204,6 +204,8 @@ def machine():
     return status
 
 
+STATUS_WAIT = 3
+
 # Called with the name of an account that is about to be removed.
 removal_hooks = []
 
@@ -285,20 +287,37 @@ def install(app, sessions, verify_external):
     import profiles
 
     def snapshot(user, host):
-        name = identities().get(user, request.user['username'])
+        warnings = []
+
+        def part(work, fallback, warning='Some account files could not be read. Check the settings volume.'):
+            try:
+                return work()
+            except Exception as error:
+                print('server', type(error).__name__, flush=True)
+                if warning not in warnings:
+                    warnings.append(warning)
+                return fallback
+
+        name = part(lambda: identities().get(user), None) or request.user.get('username') or request.username
         if not host:
             return dict(settings={}, users=[], profiles=[], pending=[], pendingCount=0, me=name, host=False)
-        accounts = users()
-        queue = pending(accounts)
+        accounts = part(users, {})
+        queue = part(lambda: pending(accounts), {})
         known = {n: identity(n, row) for n, row in accounts.items()}
-        state = profiles.state()
+        state = part(profiles.state, {})
         known.update({n:n for n in state.get('admins', []) if n not in known.values()
                       and n not in state.get('retired', []) and find_name(n, accounts) is None})
-        return dict(settings=public(), users=sorted(known), me=name, host=True, pendingCount=len(queue),
-                    pending=[dict(name=n, requestedAt=row['at']) for n, row in queue.items()],
+        # A network folder that hangs must not hold the page.
+        status = part(lambda: profiles.background(('machine',), machine).result(STATUS_WAIT),
+                      dict(disks=[], cpus=os.cpu_count() or 1, load=None, memory=None, uptime=None),
+                      'The server status is not available right now.')
+        return dict(settings=part(public, {}, 'The server settings could not be read. Check the settings volume.'),
+                    users=sorted(known), me=name, host=True, pendingCount=len(queue),
+                    pending=[dict(name=n, requestedAt=row.get('at') if isinstance(row, dict) else None)
+                             for n, row in queue.items()],
                     profiles=[dict(name=n, host=profiles.is_owner(known[n]), admin=profiles.is_host(known[n]),
                                    shared=profiles.uses_host(known[n])) for n in sorted(known)],
-                    status=machine())
+                    status=status, **({'warnings': warnings} if warnings else {}))
 
     @app.post('/server')
     def server_settings():

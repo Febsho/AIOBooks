@@ -3,6 +3,8 @@ from pathlib import Path
 from contextlib import contextmanager
 from urllib.parse import urlsplit,urljoin,urlencode
 import xml.etree.ElementTree as ET
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from flask import request,jsonify
 import server
 import profiles
@@ -27,8 +29,14 @@ def request_headers(headers=None):
     return merged
 servers={'Easynews':'news.easynews.com','Newshosting':'news.newshosting.com','Eweka':'news.eweka.nl','UsenetServer':'news.usenetserver.com','Frugal Usenet':'news.frugalusenet.com','NewsDemon':'news.newsdemon.com'}
 def _load(path):
-    try:return json.loads(path.read_text())
+    try:data=json.loads(path.read_text())
     except FileNotFoundError:return {'sources':[]}
+    if not isinstance(data,dict):raise ValueError('Connections must contain an object')
+    # Older files lack keys, and a broken entry must not hide the rest.
+    data.setdefault('sources',[])
+    for name in ('sources','aidoku','nntp'):
+        if name in data:data[name]=[x for x in data[name] if isinstance(x,dict)] if isinstance(data[name],list) else []
+    return data
 def path():return cfg if profiles.is_host() else profiles.connections_file(profiles.current.get())
 def host_config():return _load(cfg)
 def own():
@@ -154,6 +162,22 @@ def query(src,q,cat):
     if root.tag.endswith('error'):raise RuntimeError('Newznab error '+str(root.get('code',''))+' · Check API key and account limits')
     if not root.tag.endswith('rss'):raise ValueError()
     return root.findall('.//item')
+def posted(value):
+    """A post date as a timestamp, or None."""
+    if not value:return None
+    try:
+        text=str(value).strip()
+        when=datetime.fromisoformat(text.replace('Z','+00:00')) if re.match(r'\d{4}-',text) else parsedate_to_datetime(text)
+        return int(when.timestamp())
+    except (ValueError,TypeError,OverflowError,IndexError):return None
+
+def release_facts(published,seeders=None):
+    facts={}
+    when=posted(published)
+    if when:facts['published']=when
+    if str(seeders).isdigit():facts['seeders']=int(seeders)
+    return facts
+
 def direct(src,q,kind,broad=False,protocol='usenet'):
     import providers as p
     cats=p.CATEGORIES[broad][kind]
@@ -167,10 +191,12 @@ def direct(src,q,kind,broad=False,protocol='usenet'):
             url=download_link(src,x['downloadUrl'])
             if protocol=='torrent':
                 yield dict(p._result(x['title'],x.get('size') or 0,'Torrent · '+src['name']+' / '+x.get('indexer',''),('torrent',url),kind),
+                            **release_facts(x.get('publishDate'),x.get('seeders')),
                             _torrentUrl=url,_torrentShared=bool(src.get('shared')),
                             _torrentHash=(x.get('infoHash') or '').lower())
             else:
-                yield p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('shared-nzb' if src.get('shared') else 'direct',url),kind)
+                yield dict(p._result(x['title'],x.get('size') or 0,'Usenet · '+src['name']+' / '+x.get('indexer',''),('shared-nzb' if src.get('shared') else 'direct',url),kind),
+                           **release_facts(x.get('publishDate')))
         return
     for i in query(src,q,cat):
         enc=i.find('enclosure')
@@ -180,7 +206,7 @@ def direct(src,q,kind,broad=False,protocol='usenet'):
         declared=' '.join(a.get('value','') for a in i.findall('{*}attr') if a.get('name','').lower() in ('language','languages'))
         attrs={a.get('name','').lower():a.get('value','') for a in i.findall('{*}attr')}
         edition={k:attrs[k.lower()][:180] for k in ('ISBN','Publisher','Pages','Format') if attrs.get(k.lower())}
-        yield dict(edition=edition,declared=declared,sourceAuthor=attrs.get('author',''),sourceYear=attrs.get('year',''),**p._result(i.findtext('title') or 'Untitled',int(size or 0),'Usenet · '+src['name'],('shared-nzb' if src.get('shared') else 'direct',download_link(src,link)),kind))
+        yield dict(release_facts(attrs.get('usenetdate') or i.findtext('pubDate'),attrs.get('seeders')),edition=edition,declared=declared,sourceAuthor=attrs.get('author',''),sourceYear=attrs.get('year',''),**p._result(i.findtext('title') or 'Untitled',int(size or 0),'Usenet · '+src['name'],('shared-nzb' if src.get('shared') else 'direct',download_link(src,link)),kind))
 def nntp(host,port,user,password):
     with socket.create_connection((public(host,port),port),timeout=10) as raw,ssl.create_default_context().wrap_socket(raw,server_hostname=host) as sock:
         f=sock.makefile('rb')
@@ -317,35 +343,58 @@ def apply(p,d,action):
             else:c['sources']=[x for x in c['sources'] if x['url']!=url and x['id']!=editing]+[src]
             save(c)
 
+# How long the overview waits for SABnzbd and Prowlarr. A slow answer is used by the next request.
+LIST_WAIT=3
+
+def listing(p):
+    """Everything the connections page shows. A part that fails or is slow leaves a warning, not an error."""
+    warnings=[]
+    def part(work,fallback,warning):
+        try:return work()
+        except Exception as error:
+            print('connections',type(error).__name__,flush=True)
+            if warning not in warnings:warnings.append(warning)
+            return fallback
+    unreadable='The stored connections could not be read. Check the settings volume.'
+    host,shared=profiles.is_host(),part(profiles.uses_host,False,unreadable)
+    c=part(own,{'sources':[]},unreadable)
+    key=profiles.current.get()
+    deadline=time.monotonic()+LIST_WAIT
+    pending=[profiles.background(('servers',key),sabservers),profiles.background(('indexers',key),p.indexers)]
+    def answer(future,fallback,warning):
+        return part(lambda:future.result(max(0,deadline-time.monotonic())),fallback,warning)
+    def own_servers():
+        if host and server.get()['downloader']!='builtin':return []
+        return [dict(x,enable=1) for x in _ordered(c.get('nntp',[]))]
+    found=answer(pending[0],None,'SABnzbd unavailable')
+    if found is None:found=part(own_servers,[],unreadable)
+    builtins=answer(pending[1],[],'Default Prowlarr unavailable')
+    existing=[]
+    for x in c.get('sources',[]):
+        if x.get('id') and x.get('url'):
+            existing.append(dict(id=x['id'],name=x.get('name') or x['url'],url=x['url'],type=x.get('type','indexer')))
+        elif 'A stored indexer is incomplete and was left out.' not in warnings:
+            warnings.append('A stored indexer is incomplete and was left out.')
+    # The host's connections are listed by name only; their addresses and logins stay private.
+    existing+=[dict(id=x.get('id',''),name=x.get('name') or 'Host indexer',type=x.get('type','indexer'),shared=True)
+               for x in part(lambda:read()['sources'],[],unreadable) if x.get('shared')]
+    active=[dict(name='Host Usenet server '+str(i+1),shared=True) if x.get('shared') else
+            dict(host=x.get('host',''),port=x.get('port',563),name=x.get('name') or x.get('host',''),priority=x.get('priority',i),
+                 username=x.get('username',''),connections=x.get('connections',4))
+            for i,x in enumerate(x for x in found if x.get('enable'))]
+    if not host:builtins=[dict(id=b['id'],name=b['name'],shared=True) for b in builtins]
+    # Shared connections expose display labels only.
+    return dict(warnings=warnings,presets=presets,servers=servers,active=active,sources=existing,custom=bool(c.get('torbox')),
+                builtins=builtins,host=host,shared=shared,userAgent=user_agent())
+
 def install(app):
     import providers as p
     @app.post('/connections')
     def connections():
         d=request.json;action=d.get('action','list');kind=d.get('type')
         try:
+            if action=='list':return jsonify(listing(p))
             c=own()
-            if action=='list':
-                warnings=[]
-                existing=[dict(id=x['id'],name=x['name'],url=x['url'],type=x.get('type','indexer')) for x in c['sources']]
-                # The host's connections are listed by name only; their addresses and logins stay private.
-                for x in read()['sources']:
-                    if x.get('shared'):
-                        existing.append(dict(id=x['id'],name=x['name'],type=x.get('type','indexer'),shared=True))
-                try:
-                    names=[dict(name='Host Usenet server '+str(i+1), shared=True) if x.get('shared') else
-                           {k:x[k] for k in ('host','port','name','priority','username','connections')}
-                           for i,x in enumerate(sabservers()) if x['enable']]
-                except Exception:
-                    names=[]
-                    warnings.append('SABnzbd unavailable')
-                try:builtins=p.indexers()
-                except Exception:
-                    builtins=[]
-                    warnings.append('Default Prowlarr unavailable')
-                if not profiles.is_host():
-                    builtins=[dict(id=b['id'],name=b['name'],shared=True) for b in builtins]
-                # Shared connections expose display labels only.
-                return jsonify(warnings=warnings,presets=presets,servers=servers,active=names,sources=existing,custom=bool(c.get('torbox')),builtins=builtins,host=profiles.is_host(),shared=profiles.uses_host(),userAgent=user_agent())
             if action in ('remove','reset','remove-server'):
                 with lock:
                     c=own()

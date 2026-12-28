@@ -1,4 +1,4 @@
-from flask import Flask,request,send_file,send_from_directory,jsonify,abort,redirect
+from flask import Flask,g,request,send_file,send_from_directory,jsonify,abort,redirect
 from werkzeug.exceptions import HTTPException
 import covers
 import chapters
@@ -10,9 +10,12 @@ import torrentstream
 import telemetry
 import profiles
 import metadata_prefs
+import release_prefs
+import userconfig
 import requests,providers as p,os,hashlib,base64,time,secrets,re,shutil,tempfile,json,html,socket,zipfile,qbt
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
 app=Flask(__name__)
 app.config['MAX_CONTENT_LENGTH']=65536
 import signins
@@ -460,9 +463,15 @@ def session():
     host = profiles.is_host()
     names = {name for _, _, _, name in browser_sessions()} if host else set()
     accounts = server.users() if host else {}
+    waiting = 0
+    if host:
+        try:
+            waiting = len(server.pending(accounts))
+        except (OSError, ValueError, AttributeError) as error:
+            print('session', type(error).__name__, flush=True)
     return jsonify(username=request.username, profileKey=request.profile, host=host,
                    profiles=[dict(name=n, signedIn=n in names) for n in sorted(names | accounts.keys())],
-                   pendingCount=len(server.pending(accounts)) if host else 0)
+                   pendingCount=waiting)
 
 
 @app.post('/switch')
@@ -596,7 +605,8 @@ def catalog_api():
             import related
             mine=related.personal(library._library_items(kind),sync.positions(request.profile))
             # Behind the charts, where the first picture of the page comes from.
-            groups=groups[:2]+[(t,metadata_prefs.books(kind,rows)) for t,rows in mine]+groups[2:]
+            if metadata_prefs.value(kind,'personal'):
+                groups=groups[:2]+[(t,metadata_prefs.books(kind,rows)) for t,rows in mine]+groups[2:]
         except Exception as error:print('personal shelves',type(error).__name__,flush=True)
     if kind=='comic':
         groups=[(t,[b for b in rows if not catalog.excluded_comic(b['title'],b.get('author'))]) for t,rows in groups]
@@ -710,7 +720,8 @@ def edition_api():
 def catalog_detail():
     b=request.user.get('catalog',{}).get(string_field(request.json,'id'))
     if not b:return jsonify(error='Please reopen the catalog'),404
-    return jsonify(book=catalog.present(metadata_prefs.book(b['kind'],catalog.detail(b))))
+    b=metadata_prefs.described(b['kind'],catalog.detail(b))
+    return jsonify(book=catalog.present(metadata_prefs.book(b['kind'],b)))
 
 @app.post('/library/catalog')
 def library_catalog():
@@ -742,7 +753,9 @@ def library_catalog():
                   kind=item['kind'], year=item.get('facets',{}).get('year'), cover=item.get('cover') or '',
                   description='', metadata={}, aliases=[], localizedTitles={})
     request.user.setdefault('catalog',{})[book['id']]=book
-    return jsonify(book=catalog.present(metadata_prefs.book(book['kind'],catalog.detail(book)) if not str(book.get('id','')).startswith('library:') else book))
+    if not str(book.get('id','')).startswith('library:'):
+        book=metadata_prefs.book(book['kind'],metadata_prefs.described(book['kind'],catalog.detail(book)))
+    return jsonify(book=catalog.present(book))
 
 def source_kind(book):
     return 'comic' if book['kind']=='manga' else book['kind']
@@ -883,10 +896,16 @@ def run_search(asked_for,private=False):
             kept.append(x)
         return kept
     volumes=chapters.volume_lookup(target) if selected else None
+    chosen=release_prefs.Preferences(manga=bool(target) and target['kind']=='manga')
+    hidden=Counter()
+    def passing(rows):
+        kept,reasons=chosen.filter(rows)
+        hidden.clear();hidden.update(reasons)
+        return kept
     def judge():
         rows=prepare(data)
-        if not target:return rank(rows,books,q)
-        found=chapters.matching_rows(rows,target,selected,volumes)
+        if not target:return passing(rank(rows,books,q))
+        found=passing(chapters.matching_rows(rows,target,selected,volumes))
         for x in found:
             if x['assumed'] and lang!='en':
                 x['match']['issues'].append('Language not stated')
@@ -918,7 +937,10 @@ def run_search(asked_for,private=False):
     if (fallback and fallback!=lang and not asked_for.get('_fallbackTried')
             and not any((x.get('match') or {}).get('status') in ('confirmed','plausible','title','edition') for x in data)):
         return run_search(dict(asked_for, lang=fallback, _fallbackTried=True), private)
-    data=releases.present(data,target,metadata_prefs.release_language(target['kind'] if target else kind,lang))
+    data=releases.present(data,target,metadata_prefs.release_languages(target['kind'] if target else kind,lang),chosen)
+    data,cut=chosen.limit(data)
+    g.hidden_releases=sum(hidden.values())
+    warnings.extend(release_prefs.summary(hidden,cut))
     if lang:warnings.append('Releases without a stated language are included. '+('Audio samples are checked before import.' if kind=='audio' else ''))
     try:stored=local.result()
     except Exception:
@@ -1467,14 +1489,22 @@ def manga_sources():
                 cfg['aidoku']=[e for e in cfg.get('aidoku',[]) if e['id']!=d['id']]
                 connections.save(cfg)
         elif d['action']!='list':abort(400)
-        cfg=connections.read()
-        entries=cfg.get('aidoku',[])
-        index=connections.own().get('aidoku_index') or next((e['index'] for e in reversed(entries) if not e.get('shared') and e.get('index') and not urlsplit(e['index']).path.lower().endswith('.aix')),'')
+        warnings=[]
+        try:cfg=connections.read()
+        except (OSError,ValueError,TypeError,AttributeError,KeyError) as error:
+            if d['action']!='list':raise
+            print('source list',type(error).__name__,flush=True)
+            cfg={};warnings.append('The stored sources could not be read. Check the settings volume.')
+        entries=[e for e in cfg.get('aidoku',[]) if isinstance(e,dict)]
+        try:own_index=connections.own().get('aidoku_index')
+        except (OSError,ValueError,TypeError,AttributeError):own_index=''
+        index=own_index or next((e['index'] for e in reversed(entries) if not e.get('shared') and e.get('index') and not urlsplit(str(e['index'])).path.lower().endswith('.aix')),'')
         # Catalog addresses and sign-ins stay on the server.
         entries=[{k:v for k,v in e.items() if k in ('id','adapter','name','languages','shared')}
                  if e.get('shared') else {k:v for k,v in e.items() if k not in ('feed','auth','titles')}
                  for e in entries]
-        return jsonify(entries=entries,index=index,host=profiles.is_host(),**({'added':added} if added else {}))
+        return jsonify(entries=entries,index=index,host=profiles.is_host(),**({'added':added} if added else {}),
+                       **({'warnings':warnings} if warnings else {}))
     except HTTPException:
         raise
     except Exception as error:
@@ -1683,9 +1713,16 @@ def play_catalog(data, usenet_only=False):
         return ((x.get('match') or {}).get('status') in ('confirmed','plausible','title') and x['kind']==kind
                 and not matching.JUNK.search(title)
                 and (not matching.SET.search(title) or bool(matching.SET.search(b.get('title') or ''))))
-    # Prefer Usenet, keeping the ranked order within each group.
-    sure=sorted((x for x in rows if safe(x) and (not usenet_only or (x.get('source','').startswith('Usenet') and not x.get('_torrentUrl')))),key=lambda x:not x['source'].startswith('Usenet'))
-    if not sure:return choose('No release is a clear match. Choose one from the list.' if rows else 'No release found.')
+    # Usenet first, unless the profile ordered its source types itself. The ranked order stays within each.
+    protocols=release_prefs.page.current()[kind]['protocols']
+    def preferred(x):
+        if protocols==release_prefs.DEFAULTS[kind]['protocols']:return not x['source'].startswith('Usenet')
+        found=release_prefs.protocol(x)
+        return protocols.index(found) if found in protocols else len(protocols)
+    sure=sorted((x for x in rows if safe(x) and (not usenet_only or (x.get('source','').startswith('Usenet') and not x.get('_torrentUrl')))),key=preferred)
+    if not sure:
+        if rows:return choose('No release is a clear match. Choose one from the list.')
+        return choose('No release passes your filters.' if g.get('hidden_releases') else 'No release found.')
     x=sure[0]
     title=save_title(x,b)
     if not title:return jsonify(error='This release has no title.'),409
@@ -1902,6 +1939,8 @@ together.install(app)
 import preferences
 preferences.install(app)
 metadata_prefs.install(app)
+release_prefs.install(app)
+userconfig.install(app)
 import opdsserver
 opdsserver.install(app,auth_limits)
 import admin

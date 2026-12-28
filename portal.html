@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AIOBooks · Setup</title>
-<meta name="theme-color" content="#101116">
+<meta name="theme-color" content="#070707">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -22,7 +22,7 @@
   </ol>
  </section>
  <section class="card auth">
-  <div id="authModes" class="segments" role="group" aria-label="Account"><button type="button" data-mode="login">Sign in</button><button type="button" data-mode="register">Register</button></div>
+  <div id="authModes" class="tabs" role="group" aria-label="Account"><button type="button" data-mode="login">Sign in</button><button type="button" data-mode="register">Register</button></div>
   <h2 id="authTitle">Sign in</h2>
   <p id="authHint" class="muted"></p>
   <form id="authForm">
@@ -37,21 +37,26 @@
 </main>
 
 <div id="portal" hidden>
- <header class="bar">
+ <a class="skip" href="#view" id="skip">Skip to content</a>
+ <header class="topbar" id="topbar">
+  <button type="button" class="iconBtn" id="menuButton" aria-label="Open menu" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <p class="brand"><b>AIO</b>Books <span>Setup</span></p>
-  <div class="barTools"><span class="who"><span id="whoBadge" class="badge" aria-hidden="true"></span><span id="whoName"></span></span>
-  <button type="button" class="btn ghost" id="signOut">Sign out</button></div>
  </header>
- <div class="layout">
-  <nav id="steps" class="steps" aria-label="Setup steps">
-   <a href="#overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-6h6v6"/></svg><span>Overview</span></a>
-   <a href="#connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg><span>Connections</span></a>
-   <a href="#metadata"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10m4 0h2M4 12h3m4 0h9M4 18h12m4 0h0"/><circle cx="16" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Metadata</span></a>
-   <a href="#profiles"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6M15.5 4.8a3.5 3.5 0 0 1 0 6.4M17 14.4c2.4.7 4 2.8 4 5.6"/></svg><span>Profiles &amp; apps</span></a>
-   <a href="/app" class="openApp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg><span>Open web app</span></a>
-  </nav>
-  <main id="view" tabindex="-1"></main>
- </div>
+ <div id="scrim" class="scrim" hidden></div>
+ <aside id="side" class="side" aria-label="Sidebar">
+  <div class="sideTop">
+   <span class="logo" aria-hidden="true"><img src="/static/icon-192.png" alt=""></span>
+   <span class="brandText"><strong>AIOBooks</strong><small>Setup</small></span>
+   <button type="button" class="iconBtn" id="collapse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+  </div>
+  <nav id="nav" aria-label="Setup pages"></nav>
+  <div class="sideFoot">
+   <a class="navItem" href="/app" title="Open web app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>Open web app</span></a>
+   <div class="who"><span id="whoBadge" class="badge" aria-hidden="true"></span><span class="whoText"><strong id="whoName"></strong><small id="whoRole"></small></span></div>
+   <button type="button" class="navItem" id="signOut" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H5v16h4M15 8l4 4-4 4M19 12H9"/></svg><span>Sign out</span></button>
+  </div>
+ </aside>
+ <main id="view" tabindex="-1"></main>
 </div>
 
 <dialog id="confirmBox"><form method="dialog"><h2 id="confirmTitle"></h2><p id="confirmText" class="muted"></p><div class="actions end"><button class="btn ghost" value="no">Cancel</button><button class="btn danger" value="yes" id="confirmYes"></button></div></form></dialog>

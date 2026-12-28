@@ -142,11 +142,15 @@ Reading apps that understand OPDS can open `https://your-server/opds` with your 
 
 ## Start page, app passwords and metadata
 
-Opening the server address shows the start page; the web app itself is at `/app`. The start page has four steps: overview, connections with setup tips, metadata preferences and **Profiles & apps**, where you copy the server address, username and app password of each profile and open the web app as that profile.
+Opening the server address shows the start page; the web app itself is at `/app`. A sidebar leads to **Overview, Services, Sources, Filters, Sorting, Metadata, Playback & reading, Server** (host only) and **Profiles & apps**, where you copy the server address, username and app password of each profile and open the web app as that profile.
 
 An app password signs in only Jellyfin clients and OPDS readers, never the web app or the AIOBooks apps. It is stored readable in `/settings/portal.json`, so the start page can show it again. The host sees all of them; everyone else only their own. **New** replaces it and signs those clients out. Changing the account password also signs them out, but keeps the app password.
 
-Metadata preferences are per profile: language, which discovery shelves appear, manga title style and search providers, cover and lookup order, and public ratings.
+**Filters** and **Sorting** decide which releases are offered and in which order, per kind: formats, size, keywords, language, protocol, age, seeders, duplicates and result limit. The search says how many releases your filters hid, and automatic play follows them too.
+
+**Metadata** is per profile: a main and a second language, descriptions, discovery shelves, content filters, title style, search providers, cover and lookup order, and ratings.
+
+Under **Profiles & apps** you can export, import and reset these preferences. The export holds no keys or passwords.
 
 ## Profiles
 

@@ -137,8 +137,8 @@ def usable(title,kind):
 def prowlarr_ids():
     """Indexers of the built-in Prowlarr that no own connection already covers."""
     api=os.getenv('NEWZNAB_URL','').rstrip('/')
-    if not api or any(s['url']==api for s in conn.read()['sources']):return {}
-    custom={urlsplit(x['url']).hostname for x in conn.read()['sources']}
+    if not api or any(s.get('url')==api for s in conn.read()['sources']):return {}
+    custom={urlsplit(x.get('url') or '').hostname for x in conn.read()['sources']}
     return {x['id']:x['name'] for x in indexers() if x['host'] not in custom}
 
 def _newznab(q,kind='audio',broad=False,indexer=None):
@@ -151,7 +151,8 @@ def _newznab(q,kind='audio',broad=False,indexer=None):
     for x in r.json():
         url=x.get('downloadUrl') or ''
         if url.startswith(api+'/') and usable(x['title'],kind):
-            yield _result(x['title'],x['size'],'Usenet · '+names.get(x['indexerId'],x['indexer']),('nzb',url),kind)
+            yield dict(_result(x['title'],x['size'],'Usenet · '+names.get(x['indexerId'],x['indexer']),('nzb',url),kind),
+                       **conn.release_facts(x.get('publishDate')))
 
 def sab(mode,files=None,**params):
     s=server.get()

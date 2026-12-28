@@ -46,7 +46,7 @@ class MetadataSettings(unittest.TestCase):
 
     def test_load_gives_schema_presets_and_complete_defaults(self):
         data = self.post(self.alice, '/metadata-settings', {}).json
-        self.assertEqual([row['kind'] for row in data['schema']], ['ebook', 'audio', 'comic', 'manga'])
+        self.assertEqual([row['kind'] for row in data['schema']], ['general', 'ebook', 'audio', 'comic', 'manga'])
         for row in data['schema']:
             self.assertEqual(set(data['values'][row['kind']]), {f['id'] for f in row['fields']})
         for preset in data['presets']:
@@ -61,7 +61,7 @@ class MetadataSettings(unittest.TestCase):
         for bad in ({'ebook': {'language': 'xx'}}, {'ebook': {'covers': ['AniList']}}, {'ebook': {'ratings': 'no'}},
                     {'manga': {'providers': ['anilist', 'anilist']}}, {'film': {}}, {'ebook': {'nope': 1}}):
             self.assertEqual(self.save(self.alice, bad).status_code, 400, bad)
-        self.save(self.alice, {'ebook': {'language': ''}})
+        self.save(self.alice, {'ebook': {'language': 'same'}})
         self.assertEqual(metadata_prefs.read(), {})
 
     def test_catalog_and_detail_follow_only_their_profile(self):
@@ -147,8 +147,8 @@ class MetadataSettings(unittest.TestCase):
             self.assertEqual([r['id'] for r in releases.present(rows, prefer='de')], ['de', 'en'])
         self.save(self.alice, {'ebook': dict(language='de')})
         self.acting('alice')
-        self.assertEqual(metadata_prefs.release_language('ebook', ''), 'de')
-        self.assertEqual(metadata_prefs.release_language('ebook', 'en'), '')
+        self.assertEqual(metadata_prefs.release_languages('ebook', ''), ('de',))
+        self.assertEqual(metadata_prefs.release_languages('ebook', 'en'), ())
 
 
 if __name__ == '__main__':

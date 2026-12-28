@@ -104,7 +104,7 @@ def lookup(q=None, sort='SEARCH_MATCH', genre=None):
     import metadata_prefs
     # Shelves are shared by all profiles; only a search follows the profile's own order.
     providers = (metadata_prefs.custom('manga','providers') if q else None)
-    providers = ('anilist','jikan') if providers is None else providers
+    providers = providers or ('anilist','jikan')
     key = (q,sort,genre,providers)
     with _lock:
         now = time.monotonic()

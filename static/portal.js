@@ -1,4 +1,4 @@
-// The start page: sign in, connect, tune metadata, hand out the sign-in details of each profile.
+// The start page: sign in, connect, choose filters and metadata, hand out the sign-in details of each profile.
 // Server strings only ever reach the page as text.
 (()=>{
 // Home screen apps installed before this page existed still start at "/" (iOS never rereads the manifest).
@@ -12,8 +12,12 @@ function el(tag,props,...children){
   if(key==='class')node.className=value;else if(key==='text')node.textContent=value;
   else if(key in node&&key!=='list')node[key]=value;else node.setAttribute(key,value)
  }
- node.append(...children.flat().filter(x=>x!=null&&x!==false));
+ node.append(...children.flat().filter(x=>x!=null&&x!==false&&x!==''));
  return node
+}
+function icon(path){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS('http://www.w3.org/2000/svg','path');
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');p.setAttribute('d',path);svg.append(p);return svg
 }
 const btn=(label,onclick,kind='')=>el('button',{type:'button',class:'btn '+kind,text:label,onclick});
 const input=(label,props={},wrap={})=>{const field=el('input',{autocomplete:'off',autocapitalize:'off',spellcheck:false,...props});return {field,row:el('label',wrap,label,field)}};
@@ -27,15 +31,23 @@ const message=()=>el('p',{class:'msg',role:'status'});
 const tips=(title,items,ordered)=>el('details',{class:'tips'},el('summary',{text:title}),el(ordered?'ol':'ul',{},items.map(x=>el('li',{},...[x].flat()))));
 const code=text=>el('code',{text}),strong=text=>el('strong',{text});
 const link=(href,text)=>el('a',{href,text,target:'_blank',rel:'noopener'});
+const count=(n,word)=>n+' '+word+(n===1?'':'s');
+const stored=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
+const keep=(key,value)=>{try{localStorage.setItem(key,typeof value==='string'?value:JSON.stringify(value))}catch{}};
 
-async function api(path,data={}){
- let response;
- try{response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})}
- catch{throw Object.assign(new Error('The server cannot be reached.'),{status:0})}
- let body={};
- try{body=await response.json()}catch{}
+// Reading gets a short wait, anything that tests a connection a long one.
+const SHORT=20000,LONG=120000;
+async function api(path,data={},{timeout=LONG}={}){
+ let response,body={};
+ try{
+  response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(timeout)});
+  try{body=await response.json()}catch(error){if(error.name==='TimeoutError')throw error;if(response.ok)throw Object.assign(new Error('The server sent an unreadable answer.'),{status:response.status})}
+ }catch(error){
+  if(error.status!=null)throw error;
+  throw Object.assign(new Error(error.name==='TimeoutError'?'The server did not answer in time.':'The server cannot be reached.'),{status:0})
+ }
  if(!response.ok){
-  const error=Object.assign(new Error(body.error||'Request failed (HTTP '+response.status+').'),{status:response.status,setup:body.setup});
+  const error=Object.assign(new Error(body.error||body.description||'Request failed (HTTP '+response.status+').'),{status:response.status,setup:body.setup});
   // A session that ended while the page was open.
   if(response.status===401&&me&&!/^\/(Users|login)/.test(path))showWelcome(!!body.setup,'Your session ended. Sign in again.');
   throw error
@@ -59,10 +71,113 @@ function ask(title,text,yes){
  return new Promise(done=>box.addEventListener('close',()=>done(box.returnValue==='yes'),{once:true}))
 }
 
-try{
- const accent=JSON.parse(localStorage.getItem('aio.prefs'))?.accent;
- if(/^#[0-9a-f]{6}$/i.test(accent))document.documentElement.style.setProperty('--accent',accent)
-}catch{}
+// ---- Building blocks ----
+// A settings card: title and description above a bordered panel.
+function card(title,text,...children){
+ const panel=el('div',{class:'panel'},...children);
+ const box=el('section',{class:'card'},title||text?el('div',{class:'cardHead'},el('div',{},title?el('h2',{text:title}):null,text?el('p',{text}):null)):null,panel);
+ box.panel=panel;return box
+}
+const skeleton=(lines=3)=>el('div',{class:'skeleton',role:'status','aria-label':'Loading'},Array.from({length:lines},()=>el('i')));
+const problem=(error,retry)=>el('div',{class:'problem',role:'alert'},el('p',{text:error.message}),btn('Retry',retry,'tiny'));
+// One request that several panels show. Each panel waits, fails and retries without blocking the page.
+function resource(fetcher){
+ const views=new Set();let state={},turn=0;
+ const paint=view=>{
+  if(state.error)view.node.replaceChildren(problem(state.error,()=>self.reload()));
+  else if('data' in state)view.render(state.data,view.node);
+  else view.node.replaceChildren(skeleton(view.lines))
+ };
+ const self={
+  get data(){return state.data},
+  show(node,render,lines){const view={node,render,lines};views.add(view);paint(view);if(!turn)self.reload();return self},
+  async reload(){
+   const mine=++turn;
+   if(state.error){state={};views.forEach(paint)}
+   try{const data=await fetcher();if(mine!==turn||!me)return;state={data}}
+   catch(error){if(mine!==turn||!me)return;state={error}}
+   views.forEach(paint)
+  }
+ };
+ return self
+}
+function pageHead(name){
+ const page=PAGES[name];
+ return el('header',{class:'pageHead'},el('span',{class:'tile','aria-hidden':'true'},icon(page.icon)),
+  el('div',{},el('h1',{text:page.title||page.label}),el('p',{text:page.about})))
+}
+function pager(name){
+ const list=visiblePages(),i=list.indexOf(name),back=list[i-1],next=list[i+1];
+ return el('nav',{class:'next','aria-label':'Previous and next page'},
+  back?el('a',{class:'btn',href:'#'+back,text:'← '+PAGES[back].label}):el('span'),
+  next?el('a',{class:'btn',href:'#'+next,text:PAGES[next].label+' →'}):el('a',{class:'btn primary',href:'/app',text:'Open web app →'}))
+}
+// A row: label and hint on the left, the control on the right.
+let uid=0;
+function row(label,hint,control,{stack=false}={}){
+ const id='f'+(++uid),native=control.matches('input,select,textarea')?control:control.querySelector('input:not([type=checkbox]),select');
+ const name=el(native&&!stack?'label':'div',{class:'rowName',text:label,id:id+'l'});
+ if(native&&!stack){native.id=id;name.htmlFor=id}
+ else if(!control.matches('input,select,button'))Object.entries({role:'group','aria-labelledby':id+'l'}).forEach(([k,v])=>control.setAttribute(k,v));
+ else control.setAttribute('aria-label',label);
+ const words=el('div',{class:'rowWords'},name,hint?el('p',{id:id+'h',text:hint}):null);
+ if(hint&&native)native.setAttribute('aria-describedby',id+'h');
+ return el('div',{class:'row'+(stack?' stacked':'')},words,el('div',{class:'rowControl'},control))
+}
+function toggle(checked,change,label){
+ return el('input',{type:'checkbox',role:'switch',class:'toggle',checked,onchange:e=>change(e.target.checked),'aria-label':label})
+}
+function select(options,value,change){
+ const field=el('select',{},options.map(([,text],i)=>el('option',{value:i,text})));
+ field.selectedIndex=options.findIndex(([v])=>v===value);
+ field.onchange=()=>change(options[field.value][0]);
+ return field
+}
+// Values in priority order; what is left unticked is not used.
+function orderList(options,chosen,change){
+ const list=el('ul',{class:'order'}),labels=new Map(options);
+ let current=chosen.filter(v=>labels.has(v));
+ function draw(focus){
+  const rest=options.map(o=>o[0]).filter(v=>!current.includes(v));
+  const set=(next,focus)=>{current=next;draw(focus);change([...next])};
+  list.replaceChildren(...[...current,...rest].map(value=>{
+   const i=current.indexOf(value),on=i>=0,label=labels.get(value);
+   const box=el('input',{type:'checkbox',checked:on,onchange:()=>set(on?current.filter(v=>v!==value):[...current,value],[value,'box'])});
+   const move=by=>{const next=[...current];[next[i],next[i+by]]=[next[i+by],next[i]];set(next,[value,by<0?'up':'down'])};
+   const arrow=(dir,by)=>el('button',{type:'button',class:'iconBtn small',disabled:!on||i+by<0||i+by>=current.length,'aria-label':'Move '+label+' '+dir,title:'Move '+dir,onclick:()=>move(by)},icon(by<0?'M12 19V5m-6 6 6-6 6 6':'M12 5v14m-6-6 6 6 6-6'));
+   const up=arrow('up',-1),down=arrow('down',1);
+   const item=el('li',{class:on?'':'off'},el('span',{class:'rank','aria-hidden':'true',text:on?i+1:''}),el('label',{},box,el('span',{text:label})),up,down);
+   if(focus?.[0]===value)queueMicrotask(()=>{const target={box,up,down}[focus[1]];(target.disabled?(focus[1]==='up'?down:up):target).focus()});
+   return item
+  }))
+ }
+ draw();return list
+}
+function tagList(chosen,change,label){
+ let current=[...chosen];
+ const chips=el('div',{class:'tagChips'}),field=el('input',{type:'text',maxLength:60,autocomplete:'off',spellcheck:false,placeholder:'Type and press Enter','aria-label':'Add to '+label});
+ const set=next=>{current=next;draw();change([...next])};
+ const add=()=>{
+  const words=field.value.split(',').map(x=>x.trim().slice(0,60)).filter(Boolean);field.value='';
+  const next=[...current];
+  for(const word of words)if(next.length<30&&!next.some(x=>x.toLowerCase()===word.toLowerCase()))next.push(word);
+  if(next.length!==current.length)set(next)
+ };
+ field.onkeydown=e=>{if(e.key==='Enter'||e.key===','){e.preventDefault();add()}};
+ field.onblur=add;
+ function draw(){
+  chips.replaceChildren(...current.map(word=>el('span',{class:'tagChip'},el('span',{text:word}),
+   el('button',{type:'button',text:'×','aria-label':'Remove '+word,onclick:()=>{set(current.filter(x=>x!==word));field.focus()}}))));
+  chips.hidden=!current.length;field.disabled=current.length>=30
+ }
+ draw();return el('div',{class:'tags'},chips,field)
+}
+// Buttons that switch what a part of the page shows.
+function tabs(items,current,change,label){
+ const box=el('div',{class:'tabs',role:'group','aria-label':label},items.map(([key,name])=>el('button',{type:'button',text:name,'aria-pressed':String(key===current),onclick:e=>{
+  for(const b of box.children)b.setAttribute('aria-pressed',String(b===e.currentTarget));change(key)}})));
+ return box
+}
 
 // ---- Signed out ----
 let me=null,mode='login',firstRun=false;
@@ -81,6 +196,7 @@ function paintAuth(){
 function showWelcome(setup,note=''){
  me=null;firstRun=setup;if(setup)mode='login';
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
+ forgetDrafts();menu(false);
  $('boot').hidden=true;$('portal').hidden=true;$('welcome').hidden=false;$('view').replaceChildren();
  paintAuth();say($('authMsg'),note)
 }
@@ -98,7 +214,7 @@ $('authForm').onsubmit=e=>{
   else await api('/Users/AuthenticateByName?aio=1',{Username:username,Pw:password});
   localStorage.removeItem('aio.pendingSignOut');
   $('authForm').reset();say($('authMsg'));
-  if(firstRun)history.replaceState(null,'','#connections');
+  if(firstRun)history.replaceState(null,'','#services');
   await boot()
  })
 };
@@ -117,11 +233,13 @@ async function boot(){
    try{await api('/logout')}catch(error){if(error.status!==401)throw error}
    localStorage.removeItem('aio.pendingSignOut')
   }
-  const session=await api('/session');
+  const session=await api('/session',{},{timeout:SHORT});
+  if(me&&me.profileKey!==session.profileKey)forgetDrafts();
   me=session;
   $('boot').hidden=true;$('welcome').hidden=true;$('portal').hidden=false;
   $('whoName').textContent=session.username;$('whoBadge').textContent=(session.username||'?').slice(0,1);
-  route()
+  $('whoRole').textContent=session.host?'Host':'Profile';
+  drawNav();route()
  }catch(error){
   if(error.status===401)return showWelcome(!!error.setup);
   $('portal').hidden=true;$('welcome').hidden=true;$('boot').hidden=false;
@@ -129,74 +247,140 @@ async function boot(){
  }
 }
 
+
+// ---- Frame ----
+const PAGES={
+ overview:{label:'Overview',group:'Setup',about:'What is set up, and what is still missing.',icon:'m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 21v-7h6v7'},
+ services:{label:'Services',group:'Setup',about:'Usenet servers, indexers and TorBox.',icon:'M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01'},
+ sources:{label:'Sources',group:'Setup',about:'Where comic and manga chapters come from.',icon:'M12 6v15M3 4c4 0 6 0 9 2 3-2 5-2 9-2v14c-4 0-6 0-9 3-3-3-5-3-9-3z'},
+ filters:{label:'Filters',group:'Preferences',about:'Which releases are allowed when you search.',icon:'M4 5h16l-6 7v6l-4 2v-8z'},
+ sorting:{label:'Sorting',group:'Preferences',about:'Which release comes first, and is picked automatically.',icon:'M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3'},
+ metadata:{label:'Metadata',group:'Preferences',about:'Languages, covers, descriptions and discovery shelves.',icon:'M3 5h8M7 3v2m2 0c-1 4-3 7-6 8m2-5c1 2 3 4 5 5M12 21l4.5-10L21 21m-7.5-3h6'},
+ playback:{label:'Playback & reading',group:'Preferences',about:'How the web app looks, reads and plays.',icon:'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'},
+ server:{label:'Server',group:'Server',host:true,about:'Downloader, folders, Audiobookshelf and the streaming engine.',icon:'M12 8.5a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M12 2v3m0 14v3M2 12h3m14 0h3M4.900 4.900 7 7m10 10 2.100 2.100M19.100 4.900 17 7M7 17l-2.100 2.100'},
+ profiles:{label:'Profiles & apps',group:'Server',about:'Sign-in details for your apps, and your configuration.',icon:'M9 4.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M3 20c0-3.600 2.700-6 6-6s6 2.400 6 6M15.500 4.800a3.500 3.500 0 0 1 0 6.400M17 14.400c2.400.700 4 2.800 4 5.600'}
+};
+const ALIASES={connections:'services'};
+const visiblePages=()=>Object.keys(PAGES).filter(name=>!PAGES[name].host||me?.host);
+function currentPage(){
+ const hash=location.hash.slice(1),name=ALIASES[hash]||hash;
+ return visiblePages().includes(name)?name:'overview'
+}
+function drawNav(){
+ const nav=$('nav'),groups={};
+ for(const name of visiblePages()){
+  const page=PAGES[name];
+  (groups[page.group]||=[]).push(el('li',{},el('a',{class:'navItem',href:'#'+name,title:page.label,onclick:()=>menu(false)},icon(page.icon),el('span',{text:page.label}))))
+ }
+ nav.replaceChildren(...Object.entries(groups).map(([name,items])=>el('div',{class:'navGroup'},el('h2',{text:name}),el('ul',{},items))))
+}
+const narrow=matchMedia('(max-width:860px)');
+// On narrow screens the sidebar is a drawer.
+function menu(open){
+ open=open&&narrow.matches;
+ $('portal').classList.toggle('menuOpen',open);$('scrim').hidden=!open;
+ $('menuButton').setAttribute('aria-expanded',String(open));
+ $('view').inert=$('topbar').inert=open;
+ $('side').inert=narrow.matches&&!open;
+ if(open)($('nav').querySelector('[aria-current=page]')||$('nav').querySelector('a'))?.focus()
+}
+function collapse(on){
+ $('portal').classList.toggle('rail',on);
+ $('collapse').setAttribute('aria-label',on?'Expand sidebar':'Collapse sidebar');$('collapse').title=on?'Expand sidebar':'Collapse sidebar';
+ $('collapse').setAttribute('aria-expanded',String(!on))
+}
+collapse(stored('aio.setup.rail',false)===true);
+$('collapse').onclick=()=>{
+ if(narrow.matches){menu(false);$('menuButton').focus();return}
+ const on=!$('portal').classList.contains('rail');collapse(on);keep('aio.setup.rail',on)
+};
+$('menuButton').onclick=()=>menu(true);
+$('scrim').onclick=()=>{menu(false);$('menuButton').focus()};
+$('skip').onclick=e=>{e.preventDefault();$('view').focus()};
+narrow.addEventListener('change',()=>menu(false));
+addEventListener('keydown',e=>{if(e.key==='Escape'&&$('portal').classList.contains('menuOpen')){menu(false);$('menuButton').focus()}});
+
 // ---- Pages ----
 let revision=0;
-const PAGES={overview,connections,metadata,profiles};
-const currentPage=()=>Object.hasOwn(PAGES,location.hash.slice(1))?location.hash.slice(1):'overview';
 function route(){
  if(!me)return;
  const name=currentPage(),mine=++revision;
- for(const a of $('steps').querySelectorAll('a[href^="#"]'))a.getAttribute('href')==='#'+name?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');
- const view=$('view');view.replaceChildren(el('p',{class:'muted',role:'status',text:'Loading …'}));
+ menu(false);
+ for(const a of $('nav').querySelectorAll('a'))a.getAttribute('href')==='#'+name?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');
+ document.title='AIOBooks · '+PAGES[name].label;
+ const page=el('div',{class:'page'},pageHead(name));
+ $('view').replaceChildren(page);
  const stale=()=>mine!==revision||!me;
- PAGES[name](view,stale).catch(error=>{
-  if(stale())return;
-  view.replaceChildren(el('div',{class:'alert',role:'alert'},error.message+' ',btn('Try again',route,'tiny')))
- })
+ try{VIEWS[name](page,stale)}
+ catch(error){console.error(error);page.append(card('Something went wrong','',problem(error,route)))}
 }
 addEventListener('hashchange',()=>{if(!me)return;route();scrollTo(0,0);$('view').focus({preventScroll:true})});
-const head=(title,text)=>el('div',{class:'pageHead'},el('h1',{text:title}),el('p',{text}));
-const pager=(back,next)=>el('div',{class:'next'},back?el('a',{class:'btn ghost',href:'#'+back[0],text:'← '+back[1]}):null,
- next?el('a',{class:'btn primary',href:next[0].startsWith('/')?next[0]:'#'+next[0],text:next[1]+' →'}):null);
+
+const connectionList=()=>resource(()=>api('/connections',{},{timeout:SHORT}));
+const serverState=()=>resource(()=>api('/server',{},{timeout:SHORT}));
 
 // ---- Overview ----
-async function overview(view,stale){
- const [conn,comics,server]=await Promise.all([api('/connections'),api('/sources',{action:'list'}),me.host?api('/server'):null]);
- if(stale())return;
- const usenet=conn.active.length,indexers=conn.builtins.length+conn.sources.length,sources=comics.entries.length;
- const check=(state,title,text,href,action)=>el('li',{class:'check '+state},
-  el('span',{class:'mark','aria-hidden':'true',text:state==='done'?'✓':state==='info'?'i':'!'}),
-  el('div',{},el('strong',{text:title}),el('small',{text})),
-  el('a',{class:'btn tiny',href,text:action,'aria-label':action+': '+title}));
- const count=(n,word)=>n+' '+word+(n===1?'':'s');
- const download=usenet?count(usenet,'Usenet server')+(conn.custom?' and TorBox':''):conn.custom?'TorBox is connected':'Add a Usenet server or TorBox';
- const ready=(usenet||conn.custom)&&indexers;
- view.replaceChildren(
-  head('Hello, '+me.username,ready?'Your server is ready to search, stream and download.':'A few things are still missing before you can search and download.'),
-  ...conn.warnings.map(text=>el('p',{class:'alert',text})),
-  el('ul',{class:'checks'},
-   check(usenet||conn.custom?'done':'todo','Download source',download,'#connections',usenet||conn.custom?'Manage':'Add'),
-   check(indexers?'done':'todo','Indexers',indexers?count(indexers,'indexer connection'):'Add an indexer, Prowlarr or NZBHydra2 to find releases','#connections',indexers?'Manage':'Add'),
-   check(sources?'done':'todo','Comic and manga sources',sources?count(sources,'source'):'Optional: needed for manga chapters, for example MangaDex','#connections',sources?'Manage':'Add'),
-   check('info','Metadata preferences','Languages and formats for books, audiobooks, comics and manga','#metadata','Review'),
-   check('info','Profiles and apps',server?count(server.profiles.length,'profile')+(server.pendingCount?' · '+count(server.pendingCount,'request')+' waiting':''):'Sign-in details for Jellyfin clients and OPDS readers','#profiles','Open')),
-  !conn.host&&conn.shared?el('p',{class:'muted small',text:'The host shares their connections with you. You can add your own as well.'}):'',
-  el('div',{class:'actions'},el('a',{class:'btn primary',href:'/app',text:'Open web app'}),ready?null:el('a',{class:'btn',href:'#connections',text:'Set up connections'})));
+function overview(page){
+ const connections=connectionList(),comics=resource(()=>api('/sources',{action:'list'},{timeout:SHORT}));
+ const warnings=el('div',{class:'stack'}),list=el('ul',{class:'checks'});
+ const check=(href,action,title,source,describe)=>{
+  const item=el('li',{class:'check'});
+  list.append(item);
+  const paint=(state,text)=>item.replaceChildren(
+   el('span',{class:'mark '+state,'aria-hidden':'true',text:state==='done'?'✓':state==='info'?'→':state==='wait'?'':'!'}),
+   el('div',{},el('strong',{text:title}),typeof text==='string'?el('small',{text}):text),
+   el('a',{class:'btn tiny',href,text:action,'aria-label':action+': '+title}));
+  if(!source)return paint('info',describe);
+  const holder=el('div',{class:'inline'});
+  paint('wait',holder);
+  source.show(holder,data=>paint(...describe(data)),1)
+ };
+ check('#services','Manage','Download source',connections,c=>{
+  const usenet=c.active.length;
+  return [usenet||c.custom?'done':'todo',usenet?count(usenet,'Usenet server')+(c.custom?' and TorBox':''):c.custom?'TorBox is connected':'Add a Usenet server or TorBox']
+ });
+ check('#services','Manage','Indexers',connections,c=>{
+  const n=c.builtins.length+c.sources.length;
+  return [n?'done':'todo',n?count(n,'indexer connection'):'Add an indexer, Prowlarr or NZBHydra2 to find releases']
+ });
+ check('#sources','Manage','Comic and manga sources',comics,d=>[d.entries.length?'done':'todo',d.entries.length?count(d.entries.length,'source'):'Optional: needed for manga chapters, for example MangaDex']);
+ check('#filters','Review','Filters and sorting',null,'Formats, sizes and keywords, and which release comes first');
+ check('#metadata','Review','Metadata',null,'Main and second language, covers and discovery shelves');
+ check('#profiles','Open','Profiles and apps',me.host?serverState():null,me.host?
+  (s=>['info',count(s.profiles.length,'profile')+(s.pendingCount?' · '+count(s.pendingCount,'request')+' waiting':'')]):'Sign-in details for Jellyfin clients and OPDS readers');
+ const shared=el('div',{class:'stack'});
+ connections.show(shared,c=>{
+  warnings.replaceChildren(...c.warnings.map(text=>el('p',{class:'alert',text})));
+  shared.replaceChildren(!c.host&&c.shared?el('p',{class:'muted small',text:'The host shares their connections with you. You can add your own as well.'}):'')
+ },0);
+ // The error of this request already shows in the checklist.
+ shared.classList.add('quiet');
+ page.append(warnings,card('Hello, '+me.username,'Your server searches, streams and downloads with what is listed here.',list),shared,
+  el('div',{class:'actions'},el('a',{class:'btn primary',href:'/app',text:'Open web app'})),pager('overview'))
 }
 
-// ---- Connections ----
+// ---- Services ----
 const KINDS={indexer:'Newznab',prowlarr:'Prowlarr',hydra:'NZBHydra2'};
-async function connections(view,stale){
- let config=await api('/connections');
- if(stale())return;
- const card=(title,text,...children)=>el('section',{class:'card stack'},el('div',{},el('h2',{text:title}),text?el('p',{class:'muted small',text}):null),...children);
- const notes=el('div',{class:'stack'}),usenet=el('ul',{class:'items'}),indexers=el('ul',{class:'items'}),torbox=el('ul',{class:'items'});
- const reload=async()=>{config=await api('/connections');if(!stale())paint()};
+const hostOf=url=>{try{return new URL(url).host}catch{return url||''}};
+function services(page,stale){
+ const resourceList=connectionList();
+ let config;
+ const notes=el('div',{class:'stack'});
+ const reload=()=>resourceList.reload();
 
  function item(entry,label,sub,{test,edit,remove}={}){
   const note=message();
-  const row=el('li',{class:'item'},el('span',{class:'badge','aria-hidden':'true',text:label.slice(0,1)}),
+  const line=el('li',{class:'item'},el('span',{class:'badge','aria-hidden':'true',text:String(label).slice(0,1)}),
    el('div',{class:'info'},el('strong',{text:label}),el('small',{text:sub})));
-  if(test){const b=btn('Test',()=>run(b,note,'Testing …',async()=>{await api('/connections',{...entry,action:'test'});say(note,'✓ Connected','good')}),'tiny');row.append(b)}
-  if(edit)row.append(btn('Edit',edit,'tiny'));
+  if(test){const b=btn('Test',()=>run(b,note,'Testing …',async()=>{await api('/connections',{...entry,action:'test'});say(note,'✓ Connected','good')}),'tiny');line.append(b)}
+  if(edit)line.append(btn('Edit',edit,'tiny'));
   if(remove){const b=btn(remove.label||'Remove',async()=>{
     if(!await ask(remove.title,'“'+label+'” '+remove.text,remove.label||'Remove'))return;
-    run(b,note,'Removing …',async()=>{await api('/connections',remove.body);await reload()})},'tiny danger');row.append(b)}
-  row.append(note);
-  return row
+    run(b,note,'Removing …',async()=>{await api('/connections',remove.body);await reload()})},'tiny danger');line.append(b)}
+  line.append(note);
+  return line
  }
  const empty=(list,text)=>{if(!list.children.length)list.append(el('li',{class:'empty',text}))};
-
  // The full form behind each card, also used for editing.
  function serverForm(){
   const note=message(),title=el('summary',{text:'Add a Usenet server'});
@@ -268,31 +452,6 @@ async function connections(view,stale){
    reset();editing=x.id;title.textContent='Edit '+x.name;type.field.value=x.type;name.field.value=x.name;url.field.value=x.url;paint();
    key.field.placeholder='Leave blank to keep it (same address)';box.open=true;box.scrollIntoView({block:'nearest',behavior:'smooth'});name.field.focus({preventScroll:true})}}
  }
- const servers=serverForm(),indexer=indexerForm();
-
- function paint(){
-  notes.replaceChildren(...config.warnings.map(text=>el('p',{class:'alert',text})));
-  let own=0;
-  usenet.replaceChildren(...config.active.map(s=>{
-   if(s.shared)return item(s,s.name,'Shared by the host');
-   const i=own++;
-   return item({type:'server',id:s.name,host:s.host,port:s.port,username:s.username,priority:i,connections:s.connections},s.host||s.name,
-    (i?'Backup '+i:'Primary')+' · TLS '+s.port+' · '+s.connections+' connections',
-    {test:true,edit:()=>servers.edit(s,i),remove:{title:'Remove server?',text:'will be removed.',body:{action:'remove-server',id:s.name}}})
-  }));
-  empty(usenet,'No Usenet server yet.');
-  const covered=new Set(config.sources.filter(s=>s.url).map(s=>new URL(s.url).hostname));
-  indexers.replaceChildren(
-   ...config.builtins.filter(b=>!covered.has(b.host)).map(b=>b.shared||!config.host?item(b,b.name,'Shared by the host'):
-    item({type:'indexer',id:'prowlarr-'+b.id,name:b.name,url:b.url},b.name,'Built-in Prowlarr',{test:true})),
-   ...config.sources.map(x=>x.shared?item(x,x.name,KINDS[x.type]+' · shared by the host'):
-    item({type:x.type,id:x.id,name:x.name,url:x.url},x.name,KINDS[x.type]+' · '+new URL(x.url).host,
-     {test:true,edit:()=>indexer.edit(x),remove:{title:'Remove indexer?',text:'will be removed.',body:{action:'remove',id:x.id}}})));
-  empty(indexers,'No indexer yet.');
-  torbox.replaceChildren(item({type:'torbox',id:'torbox'},'TorBox',config.custom?'Your key is saved':config.host?'No key of your own. A key set on the server is used if there is one.':config.shared?'No key of your own. TorBox needs your own key.':'Not set up',
-   {test:config.custom||config.host,remove:config.custom?{title:'Remove your key?',text:'key will be removed.',body:{action:'reset'}}:null}));
-  servers.slots()
- }
 
  // One field for any of them.
  function quickAdd(){
@@ -329,34 +488,66 @@ async function connections(view,stale){
   return form
  }
 
- const comics=comicSources(stale);
- view.replaceChildren(
-  head('Connections',config.host?'Where AIOBooks searches and downloads. Profiles you share with can use these too.':config.shared?'You can use the host’s connections and add your own. Your own come first.':'Add your own Usenet server and indexers.'),
-  notes,quickAdd(),
-  card('Usenet servers','Downloads and streams come from here.',usenet,
-   tips('Setup tips',[
+
+ const usenetCard=card('Usenet servers','Downloads and streams come from here.'),indexerCard=card('Indexers','They find the releases. One Prowlarr or NZBHydra2 can cover many at once.'),
+  torboxCard=card('TorBox','Optional cloud download service.');
+ let parts;
+ // The forms stay when the lists reload, so that nothing typed is lost.
+ function build(){
+  if(parts)return parts;
+  const usenet=el('ul',{class:'items'}),indexers=el('ul',{class:'items'}),torbox=el('ul',{class:'items'}),servers=serverForm(),indexer=indexerForm();
+  return parts={servers,indexer,usenet,indexers,torbox,
+   usenetBody:[usenet,tips('Setup tips',[
     ['Use the ',strong('TLS port, usually 563'),' (some providers also offer 443). Unencrypted port 119 does not work.'],
     'Username and password are those of your Usenet provider, not of your indexer.',
     ['Start with ',strong('8 to 20 connections'),' and never more than your plan allows. More does not help once your line is full.'],
     'Add a second provider as a backup: it is asked for articles the primary one is missing.',
-    'The server must be reachable under a public address.']),
-   servers.box),
-  card('Indexers','They find the releases. One Prowlarr or NZBHydra2 can cover many at once.',indexers,
-   tips('Setup tips',[
+    'The server must be reachable under a public address.']),servers.box],
+   indexerBody:[indexers,tips('Setup tips',[
     ['A single ',strong('Newznab'),' indexer needs its API URL and your API key, found on the profile or API page of the indexer’s website. Pasting a link that contains ',code('apikey=…'),' is enough.'],
     [strong('Prowlarr'),': base URL plus the key from Settings → General. It also brings torrent indexers.'],
     [strong('NZBHydra2'),': base URL plus the key from Config → Main.'],
-    ['Addresses start with ',code('https://'),'. For ',code('http://'),' or home network addresses, the server owner adds them to ',code('INDEXER_ORIGINS'),' and restarts.']]),
-   indexer.box),
-  card('TorBox','Optional cloud download service.',torbox,
-   el('details',{},el('summary',{text:'Set a TorBox key'}),torboxForm()),
-   el('p',{class:'muted small'},'Your key is under Settings on ',link('https://torbox.app/settings','torbox.app'),'.')),
-  comics);
- paint()
+    ['Addresses start with ',code('https://'),'. For ',code('http://'),' or home network addresses, the server owner adds them to ',code('INDEXER_ORIGINS'),' and restarts.']]),indexer.box],
+   torboxBody:[torbox,el('details',{},el('summary',{text:'Set a TorBox key'}),torboxForm()),
+    el('p',{class:'muted small'},'Your key is under Settings on ',link('https://torbox.app/settings','torbox.app'),'.')]}
+ }
+ // A panel that failed lost its content: put the kept parts back.
+ const fill=(node,body)=>{if(node.firstChild!==body[0])node.replaceChildren(...body)};
+ resourceList.show(usenetCard.panel,(data,node)=>{
+  config=data;const p=build();fill(node,p.usenetBody);
+  notes.replaceChildren(...config.warnings.map(text=>el('p',{class:'alert',text})));
+  let own=0;
+  p.usenet.replaceChildren(...config.active.map(s=>{
+   if(s.shared)return item(s,s.name,'Shared by the host');
+   const i=own++;
+   return item({type:'server',id:s.name,host:s.host,port:s.port,username:s.username,priority:i,connections:s.connections},s.host||s.name,
+    (i?'Backup '+i:'Primary')+' · TLS '+s.port+' · '+s.connections+' connections',
+    {test:true,edit:()=>p.servers.edit(s,i),remove:{title:'Remove server?',text:'will be removed.',body:{action:'remove-server',id:s.name}}})
+  }));
+  empty(p.usenet,'No Usenet server yet.');
+  p.servers.slots()
+ });
+ resourceList.show(indexerCard.panel,(data,node)=>{
+  config=data;const p=build();fill(node,p.indexerBody);
+  const covered=new Set(config.sources.filter(s=>s.url).map(s=>hostOf(s.url).split(':')[0]));
+  p.indexers.replaceChildren(
+   ...config.builtins.filter(b=>!covered.has(b.host)).map(b=>b.shared||!config.host?item(b,b.name,'Shared by the host'):
+    item({type:'indexer',id:'prowlarr-'+b.id,name:b.name,url:b.url},b.name,'Built-in Prowlarr',{test:true})),
+   ...config.sources.map(x=>x.shared?item(x,x.name,KINDS[x.type]+' · shared by the host'):
+    item({type:x.type,id:x.id,name:x.name,url:x.url},x.name,KINDS[x.type]+' · '+hostOf(x.url),
+     {test:true,edit:()=>p.indexer.edit(x),remove:{title:'Remove indexer?',text:'will be removed.',body:{action:'remove',id:x.id}}})));
+  empty(p.indexers,'No indexer yet.')
+ });
+ resourceList.show(torboxCard.panel,(data,node)=>{
+  config=data;const p=build();fill(node,p.torboxBody);
+  p.torbox.replaceChildren(item({type:'torbox',id:'torbox'},'TorBox',config.custom?'Your key is saved':config.host?'No key of your own. A key set on the server is used if there is one.':config.shared?'No key of your own. TorBox needs your own key.':'Not set up',
+   {test:config.custom||config.host,remove:config.custom?{title:'Remove your key?',text:'key will be removed.',body:{action:'reset'}}:null}))
+ });
+ page.append(notes,quickAdd(),usenetCard,indexerCard,torboxCard,pager('services'))
 }
 
 // Comic and manga sources: MangaDex, Cubari, Aidoku source lists and OPDS catalogs.
-function comicSources(stale){
+function sources(page,stale){
  const list=el('ul',{class:'items'}),note=message();
  const address=input('Link',{placeholder:'Source list, mangadex.org, cubari.moe or OPDS link',type:'text'});
  const user=input('Catalog username',{}),pass=input('Catalog password',{type:'password',autocomplete:'new-password'});
@@ -377,7 +568,7 @@ function comicSources(stale){
 
  async function manage(action,params={},control){
   await run(control,note,'Please wait …',async()=>{
-   const d=await api('/sources',{action,...params});
+   const d=await api('/sources',{action,...params},{timeout:action==='list'?SHORT:LONG});
    if(stale())return;
    if(d.login){login.hidden=false;say(note,d.message,'bad');user.field.focus();return}
    if(d.confirm){
@@ -394,6 +585,7 @@ function comicSources(stale){
   })
  }
  function show(d){
+  holder.replaceChildren(list);
   list.replaceChildren(...d.entries.map(entry=>{
    const row=el('li',{class:'item'},el('span',{class:'badge','aria-hidden':'true',text:entry.name.slice(0,1)}),
     el('div',{class:'info'},el('strong',{text:entry.name}),el('small',{text:entry.shared?'Shared by the host':entry.adapter==='opds'?'OPDS catalog':entry.adapter.startsWith('multi.')?'Built in':'Extension'})));
@@ -417,89 +609,338 @@ function comicSources(stale){
  form.onsubmit=e=>{e.preventDefault();if(!address.field.value.trim())return say(note,'Paste a link first.','bad');manage('link',{url:address.field.value.trim(),username:user.field.value.trim(),password:pass.field.value},form)};
  address.field.oninput=()=>{options={};picker.hidden=true;login.hidden=true;user.field.value=pass.field.value='';say(note)};
  connect.onclick=()=>manage('connect',{adapter:pick.field.value,index,series:series.field.value.trim()},connect);
- const card=el('section',{class:'card stack'},el('div',{},el('h2',{text:'Comics and manga'}),el('p',{class:'muted small',text:'Where chapters and pages come from.'})),list,form,
-  tips('Setup tips',[
+ const holder=el('div');
+ async function load(){
+  holder.replaceChildren(skeleton(3));
+  try{const d=await api('/sources',{action:'list'},{timeout:SHORT});if(!stale())show(d)}
+  catch(error){if(!stale())holder.replaceChildren(problem(error,load))}
+ }
+ page.append(card('Your sources','MangaDex, Cubari, Aidoku source lists and OPDS catalogs.',holder),
+  card('Add a source','Paste a link, or add MangaDex with one button.',form,
+   tips('Setup tips',[
    [strong('MangaDex'),': one button, no account. A link to a single ',code('mangadex.org/title/…'),' adds just that series.'],
    [strong('Cubari'),': paste a ',code('cubari.moe/read/…'),' link or the address of a series JSON file.'],
    [strong('Aidoku'),': paste a source list link (',code('https://…/index.min.json'),' or ',code('aidoku://…'),') and pick a source. Extensions other than MangaDex and Cubari are installed by the host only.'],
-   [strong('OPDS'),' (Komga ',code('/opds/v1.2/catalog'),', Kavita’s OPDS link, Calibre-Web ',code('/opds'),'): paste the link; you are asked for a sign-in if needed. A server at home must be listed in ',code('SOURCE_ORIGINS'),'.']]));
- manage('list');
- return card
+   [strong('OPDS'),' (Komga ',code('/opds/v1.2/catalog'),', Kavita’s OPDS link, Calibre-Web ',code('/opds'),'): paste the link; you are asked for a sign-in if needed. A server at home must be listed in ',code('SOURCE_ORIGINS'),'.']])),
+  pager('sources'));
+ load()
 }
 
-// ---- Metadata ----
-async function metadata(view,stale){
- let data=await api('/metadata-settings',{action:'load'});
- if(stale())return;
- let values=structuredClone(data.values),saved=JSON.stringify(values);
- const note=message();note.setAttribute('aria-live','polite');
- const save=btn('Save preferences',()=>run(save,note,'Saving …',async()=>{
-  data=await api('/metadata-settings',{action:'save',values});
-  if(stale())return;
-  values=structuredClone(data.values);saved=JSON.stringify(values);paint();say(note,'✓ Saved','good');bar.classList.add('floating')}),'primary');
- const discard=btn('Discard',()=>{values=JSON.parse(saved);paint();say(note)},'ghost');
- const groups=el('div',{class:'stack'}),presets=el('div',{class:'presets'});
- const bar=el('div',{class:'saveBar'},note,el('div',{class:'actions'},discard,save));
- const changed=()=>{
-  const dirty=JSON.stringify(values)!==saved;
-  save.disabled=discard.disabled=!dirty;bar.classList.toggle('floating',dirty);say(note,dirty?'Unsaved changes':'All changes saved');
-  data.presets.forEach((p,i)=>presets.children[i].setAttribute('aria-pressed',Object.entries(p.values).length>0&&Object.entries(p.values).every(([kind,fields])=>Object.entries(fields).every(([id,v])=>JSON.stringify(values[kind]?.[id])===JSON.stringify(v)))))
+// ---- Schema pages: Filters, Sorting, Metadata ----
+// One draft per endpoint, so that Filters and Sorting share what is not saved yet.
+let drafts={};
+const forgetDrafts=()=>{drafts={}};
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const isDirty=d=>!!d&&!same(d.values,d.saved);
+addEventListener('beforeunload',e=>{if(me&&Object.values(drafts).some(isDirty))e.preventDefault()});
+const activeTab={};
+function adopt(path,data){
+ return drafts[path]={data,values:structuredClone(data.values),saved:structuredClone(data.values)}
+}
+// Only what changed is sent.
+function changes(d){
+ const result={};
+ for(const [kind,fields] of Object.entries(d.values))for(const [id,value] of Object.entries(fields))
+  if(!same(value,d.saved[kind]?.[id]))(result[kind]||={})[id]=value;
+ return result
+}
+function schemaPage(name,path,belongs){
+ return (page,stale)=>{
+  const body=el('div',{class:'stack'}),note=message(),bar=el('div',{class:'saveBar',hidden:true});
+  const save=btn('Save changes',async()=>{
+   save.disabled=discard.disabled=true;say(note,'Saving …');
+   const d=drafts[path];
+   try{
+    const data=await api(path,{action:'save',values:changes(d)},{timeout:SHORT});
+    adopt(path,data);if(stale())return;
+    draw();bar.hidden=false;save.disabled=discard.disabled=true;say(note,'✓ Saved','good');setTimeout(()=>{if(!stale()&&!isDirty(drafts[path]))bar.hidden=true},2500)
+   }catch(error){if(!stale()){say(note,error.message,'bad');save.disabled=discard.disabled=false}}
+  },'primary');
+  const discard=btn('Discard',()=>{const d=drafts[path];d.values=structuredClone(d.saved);draw();say(note)});
+  bar.append(note,el('div',{class:'actions'},discard,save));
+  let presetButtons=[];
+  function changed(){
+   const d=drafts[path],dirty=isDirty(d);
+   bar.hidden=!dirty;save.disabled=discard.disabled=!dirty;say(note,dirty?'Unsaved changes':'');
+   for(const [preset,button] of presetButtons){
+    const entries=Object.entries(preset.values).flatMap(([kind,fields])=>Object.entries(fields).map(([id,v])=>[kind,id,v]));
+    button.setAttribute('aria-pressed',String(entries.length>0&&entries.every(([kind,id,v])=>same(d.values[kind]?.[id],v))))
+   }
+  }
+  function fieldRow(kind,field){
+   const d=drafts[path];d.values[kind]||={};
+   const value=d.values[kind][field.id],set=next=>{d.values[kind][field.id]=next;changed()};
+   const options=(field.options||[]).map(o=>[o.value,o.label]);
+   let control,stack=false;
+   if(field.type==='toggle')control=toggle(!!value,set);
+   else if(field.type==='select')control=select(options,value,set);
+   else if(field.type==='order'){control=orderList(options,Array.isArray(value)?value:[],set);stack=true}
+   else if(field.type==='tags'){control=tagList(Array.isArray(value)?value:[],set,field.label);stack=true}
+   else if(field.type==='number'){
+    const min=field.min??0,max=field.max??Number.MAX_SAFE_INTEGER;
+    const number=el('input',{type:'number',step:1,min,max,value:value??0,inputMode:'numeric'});
+    number.oninput=()=>{const n=Number(number.value);if(number.value!==''&&Number.isInteger(n)&&n>=min&&n<=max)set(n)};
+    number.onchange=()=>{const n=Math.min(max,Math.max(min,Math.round(Number(number.value)||0)));number.value=n;set(n)};
+    control=el('div',{class:'numberBox'},number,field.unit?el('span',{text:field.unit}):null)
+   }else return null;
+   const hint=[field.hint,field.type==='number'&&!field.min&&!/\b0\b/.test(field.hint||'')?'0 means no limit.':'',field.type==='order'?'Unticked entries are not used.':''].filter(Boolean).join(' ');
+   return row(field.label,hint,control,{stack})
+  }
+  function groupCards(kind,fields){
+   const groups=new Map();
+   for(const field of fields){const key=field.group||'General';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(field)}
+   return [...groups].map(([title,list])=>{const box=card(title,'',...list.map(f=>fieldRow(kind,f)));box.panel.classList.add('rows');return box})
+  }
+  function draw(){
+   const d=drafts[path],parts=(d.data.warnings||[]).map(text=>el('p',{class:'alert',text}));
+   presetButtons=[];
+   const schema=d.data.schema.map(k=>({...k,fields:k.fields.filter(belongs)})).filter(k=>k.fields.length);
+   if(d.data.presets?.length&&name!=='sorting'){
+    const grid=el('div',{class:'presets'},d.data.presets.map(preset=>{
+     const button=el('button',{type:'button',class:'preset',onclick:()=>{
+      for(const [kind,fields] of Object.entries(preset.values))d.values[kind]={...d.values[kind],...structuredClone(fields)};
+      draw();if(isDirty(d))say(note,'“'+preset.label+'” applied. Save to keep it.')
+     }},el('strong',{text:preset.label}),el('small',{text:preset.hint||''}));
+     presetButtons.push([preset,button]);return button
+    }));
+    parts.push(el('section',{class:'card'},el('div',{class:'cardHead'},el('div',{},el('h2',{text:'Presets'}),el('p',{text:'A starting point. Change anything afterwards.'}))),grid))
+   }
+   // The languages apply everywhere, so they stand above the tabs.
+   const general=schema.find(k=>k.kind==='general'),isLanguage=f=>name==='metadata'&&f.type==='select'&&/language/i.test(f.group||'')&&/language/i.test(f.id+f.label);
+   const languages=general?general.fields.filter(isLanguage):[];
+   if(languages.length){
+    const box=card('Languages','Results, releases, covers and descriptions come in your main language first, then the second one, then the rest.',...languages.map(f=>fieldRow('general',f)));
+    box.classList.add('hero-card');box.panel.classList.add('duo');parts.push(box);
+    general.fields=general.fields.filter(f=>!isLanguage(f))
+   }
+   const kinds=schema.filter(k=>k.fields.length);
+   if(kinds.length){
+    let chosen=kinds.some(k=>k.kind===activeTab[name])?activeTab[name]:kinds[0].kind;
+    const content=el('div',{class:'stack'});
+    const fill=()=>{const k=kinds.find(k=>k.kind===chosen);content.replaceChildren(...groupCards(k.kind,k.fields));changed()};
+    if(kinds.length>1)parts.push(tabs(kinds.map(k=>[k.kind,k.label]),chosen,key=>{chosen=activeTab[name]=key;fill()},'Kind of title'));
+    parts.push(content);
+    body.replaceChildren(...parts,reset);fill()
+   }else{body.replaceChildren(...parts,card('','',el('p',{class:'empty',text:'This server offers no settings here yet.'})));changed()}
+  }
+  const reset=el('div',{class:'actions'},btn(name==='metadata'?'Reset metadata to defaults':'Reset filters and sorting',async()=>{
+   if(!await ask('Reset to defaults?',name==='metadata'?'All metadata preferences of this profile return to their defaults.':'All filters and sorting rules of this profile return to their defaults.','Reset'))return;
+   try{adopt(path,await api(path,{action:'reset'},{timeout:SHORT}));if(!stale()){draw();bar.hidden=false;say(note,'✓ Reset to defaults','good')}}
+   catch(error){if(!stale()){bar.hidden=false;say(note,error.message,'bad')}}
+  },'danger'));
+  async function load(){
+   body.replaceChildren(card('','',skeleton(4)),card('','',skeleton(3)));
+   try{
+    const data=await api(path,{action:'load'},{timeout:SHORT});
+    if(stale())return;
+    if(!Array.isArray(data.schema)||!data.values)throw new Error('The server sent settings this page cannot read.');
+    adopt(path,data);draw()
+   }catch(error){if(!stale())body.replaceChildren(card('Settings could not be loaded','',problem(error,load)))}
+  }
+  page.append(body,pager(name),bar);
+  if(isDirty(drafts[path]))draw();else load()
+ }
+}
+
+// ---- Playback and reading ----
+// The same keys and values the web app uses: static/preferences.js (per profile) and static/settings.js (per browser).
+const HOME={continue:'Continue',stats:'Statistics',goal:'Yearly goal',recent:'Recently added',next:'Next up',downloads:'Downloads',collections:'Collections',wishlist:'Wishlist',finished:'Finished this year',library:'Your library'};
+const DEVICE={accent:'',theme:'ambient',themeChosen:false,motion:'full',start:'Overview',covers:'medium',shortTitles:true,player:'classic',backdrop:'off',backdropWhere:'overview',
+ discoveryKind:'all',hideOwned:false,skip:'15',speed:'1',rewind:'0',turn:'flip',skipSilence:false,onlineChapters:true,sleep:'0',awake:true,textSize:'medium',readerSurround:'dark',autoPickSource:false};
+const SOURCE_LANGUAGES={de:'German',en:'English',fr:'French',es:'Spanish',it:'Italian',pt:'Portuguese',nl:'Dutch',pl:'Polish',ru:'Russian',uk:'Ukrainian',ja:'Japanese',ko:'Korean',zh:'Chinese',ar:'Arabic',hi:'Hindi',sv:'Swedish',da:'Danish',no:'Norwegian',fi:'Finnish',tr:'Turkish'};
+const TRANSLATE=['de','en','fr','es','it','pt','nl','pl','tr','ru','uk','ar','ja','ko','zh'].map(code=>[code,SOURCE_LANGUAGES[code]]);
+const pairs=(...list)=>list.map(x=>Array.isArray(x)?x:[x,x]);
+
+function playback(page,stale){
+ const note=message();note.classList.add('toast');
+ let timer;
+ const flash=(text,kind='good')=>{say(note,text,kind);note.classList.add('toast');clearTimeout(timer);if(kind==='good')timer=setTimeout(()=>say(note),2000)};
+
+ // Per profile, synced to every device.
+ const prefs=resource(()=>api('/preferences',{since:0,changes:{}},{timeout:SHORT}));
+ let queue=Promise.resolve();
+ const value=(key,fallback)=>prefs.data.values[key]?.value??fallback;
+ function store(key,next){
+  const at=Math.max(Date.now(),(prefs.data.values[key]?.at||0)+1),entry={value:next,at};
+  prefs.data.values[key]=entry;
+  queue=queue.then(async()=>{
+   try{await api('/preferences',{since:0,changes:{[key]:entry}},{timeout:SHORT});if(!stale())flash('✓ Saved')}
+   catch(error){if(!stale()){flash('Not saved: '+error.message,'bad');prefs.reload()}}
+  })
+ }
+ // Per browser.
+ const device=stored('aio.prefs',{});
+ // As in static/settings.js, a Graphite saved along with the old default is not a choice.
+ const local=key=>key==='theme'&&!device.themeChosen&&device.theme==='graphite'?'ambient':typeof device[key]===typeof DEVICE[key]?device[key]:DEVICE[key];
+ function setLocal(key,next){
+  const all=stored('aio.prefs',{});all[key]=next;device[key]=next;
+  if(key==='theme')all.themeChosen=true;
+  keep('aio.prefs',all);flash('✓ Saved in this browser')
+ }
+ const pick=(label,key,options,hint)=>row(label,hint,select(options,local(key),v=>setLocal(key,v)));
+ const flag=(label,key,hint)=>row(label,hint,toggle(local(key),v=>setLocal(key,v)));
+ const rows=(title,text,...children)=>{const box=card(title,text,...children);box.panel.classList.add('rows');return box};
+
+ let kind='ebook';
+ const reader=card('Reader','Per kind of title. Synced to all devices of this profile.');
+ function drawReader(node){
+  const content=el('div',{class:'rows'});
+  const fill=()=>{
+   const key='reader.'+kind;
+   const current={layout:'Single',size:'Fit page',tone:'Original',turn:local('turn'),rtl:kind==='manga',edges:true,preload:true,translateTo:localStorage.getItem('aio.translateTo')||'de',...value(key,{})};
+   const set=(field,next)=>{current[field]=next;store(key,{...current})};
+   const choose=(label,field,options,hint)=>row(label,hint,select(options,current[field],v=>set(field,v)));
+   const check=(label,field,hint)=>row(label,hint,toggle(!!current[field],v=>set(field,v)));
+   content.replaceChildren(
+    choose('Page layout','layout',pairs('Single','Double','Cover + pairs')),
+    choose('Page size','size',pairs('Fit page','Fit width','Enlarge')),
+    choose('Paper tone','tone',pairs('Original','Warm','Night')),
+    choose('Page turn','turn',[['flip','Curl'],['fade','Fade'],['none','Instant']]),
+    choose('Reading direction','rtl',[[false,'Left to right'],[true,'Right to left']]),
+    check('Tap the edges to turn','edges'),check('Load the next pages ahead','preload'),
+    choose('Translate to','translateTo',TRANSLATE,'Used when translation is turned on in the reader.'))
+  };
+  fill();
+  node.replaceChildren(el('div',{class:'panelTabs'},tabs([['ebook','Books'],['comic','Comics'],['manga','Manga']],kind,k=>{kind=k;fill()},'Kind of title')),content)
+ }
+ reader.panel.classList.add('flush');
+ prefs.show(reader.panel,(data,node)=>drawReader(node),5);
+
+ const goalRow=el('div'),yearRow=el('div');
+ const goals=rows('Goals','Synced to all devices of this profile.',goalRow,yearRow);
+ prefs.show(goalRow,(data,node)=>{
+  const current=value('goal',{minutes:30}).minutes;
+  node.replaceChildren(row('Daily goal','Reading and listening time.',select([...new Set([15,30,45,60,90,120,current])].sort((a,b)=>a-b).map(n=>[n,n+' min']),current,n=>store('goal',{minutes:n}))))
+ },1);
+ const saved=resource(()=>api('/saved',{action:'get'},{timeout:SHORT}));
+ saved.show(yearRow,(data,node)=>{
+  const number=el('input',{type:'number',min:0,max:1000,step:1,value:data.yearGoal||0});
+  number.onchange=async()=>{
+   const books=Math.min(1000,Math.max(0,Math.round(Number(number.value)||0)));number.value=books;
+   try{await api('/saved',{action:'goal',books},{timeout:SHORT});data.yearGoal=books;flash('✓ Saved')}
+   catch(error){flash('Not saved: '+error.message,'bad');number.value=data.yearGoal||0}
+  };
+  node.replaceChildren(row('Yearly goal','Finished titles per year. 0 means no goal.',el('div',{class:'numberBox'},number,el('span',{text:'titles'}))))
+ },1);
+
+ const home=card('Overview sections','Which sections the start of the web app shows, and in which order.');
+ prefs.show(home.panel,(data,node)=>{
+  const current=value('home',{}),all=Object.keys(HOME),hidden=Array.isArray(current.hidden)?current.hidden.filter(k=>k in HOME):[];
+  const order=[...new Set([...(Array.isArray(current.order)?current.order:[]),...all].filter(k=>k in HOME))];
+  let shown=order.filter(k=>!hidden.includes(k));
+  node.replaceChildren(orderList(order.map(k=>[k,HOME[k]]),shown,next=>{
+   store('home',{order:[...next,...order.filter(k=>!next.includes(k))],hidden:all.filter(k=>!next.includes(k))})
+  }))
+ },5);
+
+ const library=card('Library view','How My Library is arranged.');library.panel.classList.add('rows');
+ prefs.show(library.panel,(data,node)=>{
+  const current={view:'grid',sort:'recent',group:'',...value('library',{})};
+  const set=(field,next)=>{current[field]=next;store('library',{...current})};
+  const choose=(label,field,options)=>row(label,'',select(options,current[field],v=>set(field,v)));
+  node.replaceChildren(choose('Layout','view',[['grid','Grid'],['list','List'],['shelves','Shelves']]),
+   choose('Sort by','sort',[['recent','Recently opened'],['added','Recently added'],['title','Title'],['author','Author'],['progress','Progress']]),
+   choose('Group by','group',[['','No grouping'],['author','Author'],['series','Series'],['genres','Genres']]))
+ },3);
+
+ const appearance=rows('Appearance','Saved in this browser. The web app opened here uses it.',
+  pick('Theme','theme',[['ambient','Ambient'],['graphite','Graphite'],['black','Black'],['midnight','Midnight'],['forest','Forest'],['plum','Plum']]),
+  pick('Accent colour','accent',[['','Automatic'],['#f7bd83','Peach'],['#ffd365','Gold'],['#94dfce','Mint'],['#8ab8ff','Blue'],['#c6a4ff','Lilac'],['#ff9bb3','Rose'],['#ff8f70','Coral'],['#a8e06c','Lime'],
+    ...(local('accent')&&!['#f7bd83','#ffd365','#94dfce','#8ab8ff','#c6a4ff','#ff9bb3','#ff8f70','#a8e06c'].includes(local('accent'))?[[local('accent'),'Own colour']]:[])],'Automatic follows the cover in front.'),
+  pick('Player design','player',[['classic','Classic'],['spotify','Streaming'],['vinyl','Vinyl'],['cd','Compact disc'],['cassette','Cassette'],['minimal','Minimal']]),
+  pick('Moving background','backdrop',[['off','Off'],['stars','Stars'],['aurora','Aurora'],['bubbles','Bubbles']]),
+  pick('Show the background','backdropWhere',[['overview','On Overview'],['everywhere','Everywhere']]),
+  pick('Animations','motion',[['full','Full'],['reduced','Reduced']]),
+  pick('Cover size','covers',[['small','Small'],['medium','Medium'],['large','Large']]),
+  flag('Short titles','shortTitles'),
+  pick('Start page','start',pairs('Overview','My Library','Discovery','Statistics')),
+  pick('Discovery starts with','discoveryKind',[['all','For you'],['audio','Audiobooks'],['ebook','Books'],['comic','Comics'],['manga','Manga']]),
+  flag('Hide titles in my library','hideOwned','In Discovery.'));
+ const listening=rows('Listening','Saved in this browser.',
+  pick('Skip buttons','skip',['10','15','30','45'].map(n=>[n,n+' sec'])),
+  pick('Playback speed','speed',['0.8','1','1.15','1.25','1.5','1.75','2'].map(n=>[n,n+'×'])),
+  pick('Rewind after a pause','rewind',[['0','Off'],['5','5 sec'],['10','10 sec'],['30','30 sec']],'When you resume after 30 seconds or more.'),
+  flag('Skip silence','skipSilence'),flag('Look up chapters online','onlineChapters'),
+  pick('Default sleep timer','sleep',[['0','Off'],...['15','30','45','60'].map(n=>[n,n+' min'])],'Starts with playback between 22:00 and 05:00.'));
+ const languages=[['','All languages'],...Object.entries(SOURCE_LANGUAGES)];
+ const source=(label,key,hint)=>row(label,hint,select(key==='sourceLanguageFallback'?[['','None'],...languages.slice(1)]:languages,localStorage.getItem(key)||'',v=>{keep(key,v);flash('✓ Saved in this browser')}));
+ const screen=rows('Reading screen and sources','Saved in this browser.',
+  pick('Around the page','readerSurround',[['dark','Dark'],['paper','Page colour']]),
+  pick('Default text size','textSize',[['small','Small'],['medium','Medium'],['large','Large']]),
+  flag('Keep the screen on while reading','awake'),
+  row('Choose a source every time','Off starts the first matching source.',toggle(!local('autoPickSource'),on=>setLocal('autoPickSource',!on))),
+  source('Source language','sourceLanguage','Preselected when you choose a source.'),
+  source('Fallback source language','sourceLanguageFallback','Used when the first language finds nothing.'));
+ page.append(reader,goals,home,library,appearance,listening,screen,pager('playback'),note)
+}
+
+// ---- Server ----
+function serverPage(page,stale){
+ const state=serverState(),engine=resource(()=>api('/admin/engine',{},{timeout:SHORT}));
+ const status=card('Status','The machine this server runs on.'),downloads=card('Downloads','Where titles are downloaded, and by what.'),
+  abs=card('Audiobookshelf','Optional. The library there is updated after each download.'),
+  streamCard=card('Streaming engine','Read-ahead, cache and how indexers see this server.'),mounts=card('Container paths','Change volume mappings in your Compose file.');
+ downloads.panel.classList.add('rows');abs.panel.classList.add('rows');
+ const note=message(),save=el('button',{class:'btn primary',text:'Save downloads & Audiobookshelf',disabled:true});
+ const form=el('form',{class:'stack'},downloads,abs,el('div',{class:'formEnd'},note,save));
+ let values;
+ form.onsubmit=e=>{
+  e.preventDefault();if(!values)return;
+  run(save,note,'Checking …',async()=>{
+   await api('/server',{action:'save',...values()});await state.reload();say(note,'✓ Saved','good')
+  })
  };
- presets.replaceChildren(...data.presets.map(p=>el('button',{type:'button',class:'preset',onclick:()=>{
-  for(const [kind,fields] of Object.entries(p.values))values[kind]={...values[kind],...structuredClone(fields)};
-  paint();if(JSON.stringify(values)!==saved)say(note,'“'+p.label+'” applied. Save to keep it.')
- }},el('strong',{text:p.label}),el('small',{text:p.hint||''}))));
-
- function orderField(kind,field){
-  const list=el('ul',{class:'order'}),labels=new Map(field.options.map(o=>[o.value,o.label]));
-  function draw(focus){
-   const chosen=(values[kind][field.id]||[]).filter(v=>labels.has(v));
-   const rest=field.options.map(o=>o.value).filter(v=>!chosen.includes(v));
-   const set=(next,focus)=>{values[kind][field.id]=next;draw(focus);changed()};
-   const move=(i,by)=>{const next=[...chosen];[next[i],next[i+by]]=[next[i+by],next[i]];set(next,[next[i+by],by<0?'up':'down'])};
-   list.replaceChildren(...[...chosen,...rest].map(value=>{
-    const i=chosen.indexOf(value),on=i>=0,label=labels.get(value);
-    const box=el('input',{type:'checkbox',checked:on,onchange:()=>set(on?chosen.filter(v=>v!==value):[...chosen,value],[value,'box'])});
-    const arrow=(dir,by)=>el('button',{type:'button',class:'btn tiny',text:by<0?'↑':'↓',disabled:!on||i+by<0||i+by>=chosen.length,'aria-label':'Move '+label+' '+dir,title:'Move '+dir,onclick:()=>move(i,by)});
-    const up=arrow('up',-1),down=arrow('down',1);
-    const row=el('li',{class:on?'':'off'},el('span',{class:'rank','aria-hidden':'true',text:on?i+1:''}),el('label',{},box,el('span',{text:label})),up,down);
-    if(focus?.[0]===value)queueMicrotask(()=>{const target={box,up,down}[focus[1]];(target.disabled?(focus[1]==='up'?down:up):target).focus()});
-    return row
-   }))
-  }
-  draw();
-  return list
- }
- function fieldRow(kind,field){
-  const hint=field.hint?el('p',{text:field.hint}):null;
-  if(field.type==='toggle'){
-   const box=el('input',{type:'checkbox',checked:!!values[kind][field.id],onchange:()=>{values[kind][field.id]=box.checked;changed()}});
-   return el('div',{class:'field'},el('label',{class:'switch'},box,el('span',{text:field.label})),hint)
-  }
-  if(field.type==='order')return el('div',{class:'field'},el('div',{class:'label',text:field.label}),hint,orderField(kind,field),el('p',{text:'Unticked entries are not used.'}));
-  if(field.type!=='select')return null;
-  const select=el('select',{},field.options.map((o,i)=>el('option',{value:i,text:o.label})));
-  select.selectedIndex=field.options.findIndex(o=>o.value===values[kind][field.id]);
-  select.onchange=()=>{values[kind][field.id]=field.options[select.value].value;changed()};
-  return el('div',{class:'field'},el('label',{class:'label'},field.label,select),hint)
- }
- function paint(){
-  groups.replaceChildren(...data.schema.map(group=>{
-   values[group.kind]||={};
-   return el('section',{class:'card'},el('h2',{text:group.label}),...group.fields.map(f=>fieldRow(group.kind,f)))
-  }));
-  changed()
- }
- view.replaceChildren(
-  head('Metadata','How titles are searched and which releases come first, for the profile '+me.username+'.'),
-  data.presets.length?el('section',{class:'card stack'},el('h2',{text:'Presets'}),presets):'',
-  groups,bar,
-  pager(['connections','Connections'],['profiles','Profiles & apps']));
- paint();
- leaving=()=>JSON.stringify(values)!==saved&&!stale()
+ const size=n=>n>=1e12?(n/1e12).toFixed(2)+' TB':(n/1e9).toFixed(1)+' GB';
+ state.show(status.panel,(data,node)=>{
+  const s=data.status;
+  if(!s)return node.replaceChildren(el('p',{class:'empty',text:'No status available.'}));
+  const meter=(label,text,share)=>el('div',{class:'stat'},el('small',{text:label}),el('strong',{text}),share!=null?el('progress',{max:1,value:share,'aria-label':label}):null);
+  node.replaceChildren(el('div',{class:'stats'},
+   s.disks.map(d=>meter('Storage · '+d.name,size(d.free)+' free of '+size(d.total),d.total?d.used/d.total:0)),
+   s.memory?meter('Memory',size(s.memory.used)+' of '+size(s.memory.total),s.memory.used/s.memory.total):null,
+   s.load!=null?meter('Processor',s.load+' load on '+s.cpus+' cores',Math.min(1,s.load/s.cpus)):null,
+   s.uptime?meter('Running for',Math.floor(s.uptime/86400)+' d '+Math.floor(s.uptime%86400/3600)+' h'):null))
+ },3);
+ let fields;
+ const secretLabel=(set)=>set?'A key is saved. Leave empty to keep it.':'';
+ state.show(downloads.panel,(data,node)=>{
+  const s=data.settings;
+  const downloader=select([['builtin','Built in'],['sabnzbd','SABnzbd']],s.downloader,()=>show());
+  const folder=el('input',{type:'text',value:s.download_dir,required:true});
+  const sabUrl=el('input',{type:'url',value:s.sab_url||''}),sabKey=el('input',{type:'password',autocomplete:'new-password'});
+  const sabRows=el('div',{class:'rows'},row('SABnzbd address','',sabUrl),row('SABnzbd API key',secretLabel(s.sab_key_set),sabKey));
+  const show=()=>{sabRows.hidden=downloader.selectedIndex!==1};show();
+  node.replaceChildren(row('Downloader','Built in uses your Usenet server from Services.',downloader),row('Download folder','A folder inside the container.',folder),sabRows);
+  fields={...fields,download:()=>({downloader:['builtin','sabnzbd'][downloader.selectedIndex],download_dir:folder.value,sab_url:sabUrl.value,sab_key:sabKey.value})}
+ },3);
+ state.show(abs.panel,(data,node)=>{
+  const s=data.settings;
+  const url=el('input',{type:'url',value:s.abs_url||''}),key=el('input',{type:'password',autocomplete:'new-password'}),library=el('input',{type:'text',value:s.abs_library||''});
+  node.replaceChildren(row('Address','Empty means it is not used.',url),row('API key',secretLabel(s.abs_key_set),key),row('Library ID','Empty takes the first book library.',library));
+  values=()=>({...fields.download(),abs_url:url.value,abs_key:key.value,abs_library:library.value});save.disabled=false
+ },3);
+ const engineNote=message();
+ let engineBody;
+ engine.show(streamCard.panel,(data,node)=>{
+  const cache=el('input',{type:'number',min:16,max:512,required:true,value:Math.round(data.engine.limit/1048576)});
+  const ahead=el('input',{type:'number',min:0,max:8,required:true,value:data.engine.ahead});
+  const agent=el('input',{type:'text',maxLength:200,defaultValue:data.userAgent||'',placeholder:'AIOBooks/1.1'});
+  const apply=el('button',{class:'btn primary',text:'Apply'});
+  engineBody=el('form',{},el('div',{class:'rows'},
+   row('Memory cache','16 to 512 MiB of Usenet articles kept in memory.',el('div',{class:'numberBox'},cache,el('span',{text:'MiB'}))),
+   row('Read ahead','Articles fetched ahead of the player, 0 to 8.',el('div',{class:'numberBox'},ahead,el('span',{text:'articles'}))),
+   row('Indexer User-Agent','Sent to your indexers.',agent)),
+   el('div',{class:'formEnd'},engineNote,apply));
+  engineBody.onsubmit=e=>{e.preventDefault();run(apply,engineNote,'Applying …',async()=>{
+   // The field shows the effective User-Agent, also a default: only a change is stored.
+   const userAgent=agent.value===agent.defaultValue?undefined:agent.value.trim();
+   await api('/admin/engine',{cacheMB:cache.valueAsNumber,ahead:ahead.valueAsNumber,userAgent},{timeout:SHORT});agent.defaultValue=agent.value;say(engineNote,'✓ Applied','good')})};
+  node.replaceChildren(engineBody)
+ },3);
+ streamCard.panel.classList.add('flush');mounts.panel.classList.add('rows');
+ engine.show(mounts.panel,(data,node)=>node.replaceChildren(...data.mounts.map(m=>row(m.path,'',el('span',{class:'tag '+(m.writable?'good':'warn'),text:m.writable?'Writable':'Missing or read-only'})))),3);
+ page.append(status,form,streamCard,mounts,pager('server'))
 }
-let leaving=()=>false;
-addEventListener('beforeunload',e=>{if(leaving())e.preventDefault()});
 
 // ---- Profiles and apps ----
 async function copy(text){
@@ -528,15 +969,14 @@ function copyRow(label,value,{secret,extra=[]}={}){
  return el('div',{class:'copy'},el('span',{text:label}),el('div',{},shown,...controls,b,...extra))
 }
 
-async function profiles(view,stale){
- let portal,server,session;
- const load=async()=>[portal,server,session]=await Promise.all([api('/portal',{action:'load'}),me.host?api('/server'):null,api('/session')]);
- await load();
- if(stale())return;
- const reload=async()=>{await load();if(!stale())paint()};
+function profiles(page,stale){
+ let portal,server;
+ const cards=el('div',{class:'cards'}),pending=el('div'),apps=el('div'),adding=el('div'),serverProblem=el('div');
+ const portalState=resource(()=>api('/portal',{action:'load'},{timeout:SHORT}));
+ const serverRows=me.host?serverState():null;
+ const reload=()=>Promise.all([portalState.reload(),serverRows?.reload()]);
  const change=(control,note,body,done)=>run(control,note,'Saving …',async()=>{
-  server=await api('/server',body);await reload();done?.()});
-
+  await api('/server',body,{timeout:SHORT});await reload();done?.()});
  async function open(profile,control,note){
   if(profile.me)return location.assign('/app');
   await run(control,note,'Switching …',async()=>{
@@ -556,7 +996,7 @@ async function profiles(view,stale){
   box.showModal();$('passwordInput').focus()
  }
 
- function card(profile){
+ function profileCard(profile){
   const note=message(),links=portal.links,host=me.host&&server;
   const openButton=btn('Open web app',()=>open(profile,openButton,note),'primary');
   const rows=[copyRow('Jellyfin server URL',links.jellyfin),copyRow('OPDS URL',links.opds),copyRow('Web app URL',links.web),copyRow('Username',profile.name)];
@@ -592,24 +1032,23 @@ async function profiles(view,stale){
    el('div',{class:'actions'},el('button',{class:'btn primary',text:'Add profile'})),note);
   form.onsubmit=e=>{e.preventDefault();const username=name.field.value;
    run(form,note,'Adding …',async()=>{await api('/server',{action:'adduser',username,password:pass.field.value,share:share.checked});form.reset();await reload();say(note,'✓ Added '+username+'.','good')})};
-  return el('section',{class:'card stack'},el('div',{},el('h2',{text:'Add a profile'}),el('p',{class:'muted small',text:'Every profile has its own library, progress and sign-in.'})),form)
+  return card('Add a profile','Every profile has its own library, progress and sign-in.',form)
  }
 
- const cards=el('div',{class:'cards'}),pending=el('section',{class:'card stack'});
  function paint(){
+  if(!portal)return;
   // /portal carries the passwords, /server the sharing and role of every profile.
-  const byName=new Map((server?.profiles||[]).map(p=>[p.name,{...p,me:p.name===server.me,signedIn:!!session.profiles.find(x=>x.name===p.name)?.signedIn}]));
+  const byName=new Map((server?.profiles||[]).map(p=>[p.name,{...p,me:p.name===server.me,signedIn:!!me.profiles?.find(x=>x.name===p.name)?.signedIn}]));
   for(const p of portal.profiles)byName.set(p.name,{...byName.get(p.name),...p});
-  cards.replaceChildren(...[...byName.values()].sort((a,b)=>b.me-a.me||b.host-a.host||a.name.localeCompare(b.name)).map(card));
+  cards.replaceChildren(...[...byName.values()].sort((a,b)=>b.me-a.me||b.host-a.host||a.name.localeCompare(b.name)).map(profileCard));
   const waiting=server?.pending||[];
-  pending.hidden=!waiting.length;
-  pending.replaceChildren(el('h2',{text:'Waiting for approval'}),el('ul',{class:'items'},waiting.map(p=>{
+  pending.replaceChildren(waiting.length?card('Waiting for approval','',el('ul',{class:'items'},waiting.map(p=>{
    const note=message(),decide=(action,label,kind)=>{const b=btn(label,()=>change(b,note,{action,username:p.name}),'tiny '+kind);return b};
    return el('li',{class:'item'},el('div',{class:'info'},el('strong',{text:p.name}),el('small',{text:'Requested '+new Date(p.requestedAt*1000).toLocaleDateString('en',{dateStyle:'medium'})})),
     decide('approve','Approve','primary'),decide('reject','Reject','danger'),note)
-  })))
+  }))):'')
  }
- const howto=el('section',{class:'card'},el('h2',{text:'Connect your apps'}),
+ const howto=()=>card('Connect your apps','',
   el('details',{class:'tips',open:true},el('summary',{text:'Jellyfin clients'}),el('ol',{},[
    ['Add a server and enter the ',strong('Jellyfin server URL'),'.'],
    ['Sign in with the profile’s ',strong('username'),' and ',strong('app password'),'.'],
@@ -621,17 +1060,60 @@ async function profiles(view,stale){
   tips('AIOBooks apps for iOS, Android and TV',[
    ['Enter the address of this server, ',code(portal.links.jellyfin),'.'],
    ['Sign in with your normal ',strong('account password'),'. The app password is only for Jellyfin clients and OPDS readers.']],true));
- view.replaceChildren(
-  head('Profiles & apps','Copy these details into your apps, or open the web app.'),
-  pending,cards,me.host?addForm():'',howto,
-  pager(['metadata','Metadata'],['/app','Open web app']));
- paint()
+ const loading=el('div',{class:'stack'});
+ let built=false;
+ portalState.show(loading,data=>{
+  portal=data;paint();
+  if(!built){built=true;apps.replaceChildren(howto())}
+  loading.replaceChildren(cards)
+ },4);
+ serverRows?.show(serverProblem,data=>{
+  server=data;serverProblem.replaceChildren();
+  if(!adding.firstChild)adding.replaceChildren(addForm());
+  paint()
+ },2);
+ page.append(pending,serverProblem,loading,adding,apps,configuration(stale),pager('profiles'))
 }
+
+// Preferences only: the server never puts keys or passwords into the file.
+function configuration(stale){
+ const note=message();
+ const file=el('input',{type:'file',accept:'application/json,.json',hidden:true});
+ const exportButton=btn('Export',()=>run(exportButton,note,'Preparing …',async()=>{
+  const data=await api('/config',{action:'export'},{timeout:SHORT});
+  const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),download:'aiobooks-config.json'});
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  say(note,'✓ Configuration exported','good')
+ }));
+ const importButton=btn('Import',()=>file.click());
+ file.onchange=async()=>{
+  const chosen=file.files[0];file.value='';if(!chosen)return;
+  let config;
+  try{if(chosen.size>1e6)throw 0;config=JSON.parse(await chosen.text());if(!config||typeof config!=='object')throw 0}
+  catch{return say(note,'This is not an AIOBooks configuration file.','bad')}
+  if(!await ask('Import configuration?','Filters, sorting and metadata preferences of this profile are overwritten by the file.','Import'))return;
+  run(importButton,note,'Importing …',async()=>{await api('/config',{action:'import',config},{timeout:SHORT});forgetDrafts();say(note,'✓ Configuration imported','good')})
+ };
+ const resetButton=btn('Reset',async()=>{
+  if(!await ask('Reset configuration?','Filters, sorting and metadata preferences of this profile return to their defaults. Connections and accounts stay.','Reset'))return;
+  run(resetButton,note,'Resetting …',async()=>{await api('/config',{action:'reset'},{timeout:SHORT});forgetDrafts();say(note,'✓ Configuration reset','good')})
+ },'danger');
+ const box=card('Configuration','Filters, sorting and metadata of this profile. No keys or passwords are included.',
+  row('Export','Download your preferences as a file.',exportButton),row('Import','Restore them from such a file.',importButton),
+  row('Reset','Back to the defaults.',resetButton),note,file);
+ box.panel.classList.add('rows');return box
+}
+
+const VIEWS={overview,services,sources,
+ filters:schemaPage('filters','/release-settings',f=>f.group!=='Sorting'),
+ sorting:schemaPage('sorting','/release-settings',f=>f.group==='Sorting'),
+ metadata:schemaPage('metadata','/metadata-settings',()=>true),
+ playback,server:serverPage,profiles};
 
 addEventListener('focus',async()=>{
  if(!me)return;
  // Another tab may have switched the profile.
- try{const d=await api('/session');if(me&&d.profileKey!==me.profileKey)boot()}catch{}
+ try{const d=await api('/session',{},{timeout:SHORT});if(me&&d.profileKey!==me.profileKey)boot()}catch{}
 });
 boot()
 })();

@@ -95,14 +95,14 @@ def interleave(groups):
     from itertools import zip_longest
     return [x for row in zip_longest(*groups) for x in row if x is not None]
 
-def apple(q,lang=None,country=None):
+def apple(q,lang=None,country=None,stores=None):
     def region(region):
         try:
             d=get('https://itunes.apple.com/search',dict(term=q,media='audiobook',country=region,limit=60))
             return [dict(audio_doc(x), market=region) for x in d.get('results',[]) if x.get('collectionName') and x.get('collectionId')]
         except requests.RequestException:return []
     if country:return unique(region(country))
-    return unique(interleave(list(_regions_pool.map(region,REGIONS))))
+    return unique(interleave(list(_regions_pool.map(region,stores or REGIONS))))
 
 def unique(rows):
     seen=set();out=[]
@@ -333,7 +333,11 @@ def _search(q,kind,lang):
             rows=manga.starter(q)
             if rows:return rows
             raise
-    rows=apple(q,lang) if kind=='audio' else olsearch(q,kind)
+    if kind=='audio':
+        import metadata_prefs
+        stores=[x for x in metadata_prefs.custom('audio','stores') or () if x in REGIONS]
+        rows=apple(q,lang,stores=stores) if stores else apple(q,lang)
+    else:rows=olsearch(q,kind)
     # "A Game of Thrones" is what "game of thrones" asks for; among equal titles the much
     # published original stands before the companion books that borrow its name.
     def core(tokens):return tokens[1:] if len(tokens)>1 and tokens[0] in ('the','a','an','der','die','das') else tokens

@@ -33,6 +33,21 @@ class Pool(ThreadPoolExecutor):
         return super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
 
 
+_background = Pool(8)
+_running = {}
+
+
+def background(key, work):
+    """The running call of `work` for this key, or a new one, so that a hanging service holds one thread."""
+    with lock:
+        for old, future in list(_running.items()):
+            if future.done():
+                del _running[old]
+        if key not in _running:
+            _running[key] = _background.submit(work)
+        return _running[key]
+
+
 def request_key():
     return getattr(request, 'profile', request.user.get('username'))
 

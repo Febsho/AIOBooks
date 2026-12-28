@@ -108,14 +108,21 @@ def usable(row):
     return not size or low <= size <= high
 
 
-def unique(rows):
-    """The same post listed by two indexers is one choice."""
+def unique(rows, mode='smart'):
+    """The same post listed by two indexers is one choice. `mode`: by name and size, by name, or not at all."""
+    if mode == 'off':
+        return list(rows)
     seen, out = {}, []
     for row in rows:
         name = re.sub(r'[\W_]+', '', str(row.get('title', '')).casefold())
         size = int(row.get('size') or 0)
         # Within a factor of two, only a bounded number of distinct sizes survive.
         key = row.get('kind'), name
+        if mode == 'name':
+            if key not in seen:
+                seen[key] = ()
+                out.append(row)
+            continue
         bucket = size.bit_length()
         if any(abs(size - length) <= max(size, length) * .02
                for n in (bucket - 1, bucket, bucket + 1) for length in seen.get((key, n), ())):
@@ -176,14 +183,22 @@ def describe(row, book, best):
     return dict(name=str(name or '')[:300], description='\n'.join(x for x in lines if x), source=source_name(row))
 
 
-def present(rows, book=None, prefer=''):
+def present(rows, book=None, prefer=(), prefs=None):
     """Search results without junk and doubles, best first, each with a readable name."""
-    def order(row):
-        key = rank(row)
-        # `prefer`: the profile's language, when the search itself names none.
-        return (key[0], bool(prefer) and row.get('lang') != prefer, *key[1:])
+    # `prefer`: the profile's languages, when the search itself names none.
+    prefer = (prefer,) if isinstance(prefer, str) and prefer else tuple(prefer or ())
 
-    rows = unique(sorted((row for row in rows if usable(row)), key=order))
+    def order(row):
+        if prefs:
+            return prefs.key(row, prefer)
+        key = rank(row)
+        code = row.get('lang')
+        return (key[0], prefer.index(code) if code in prefer else len(prefer), *key[1:])
+
+    rows = sorted((row for row in rows if usable(row)), key=order)
+    modes = {prefs.of(row)['dedup'] for row in rows} if prefs else set()
+    mode = modes.pop() if len(modes) == 1 else 'smart'
+    rows = unique(rows) if mode == 'smart' else unique(rows, mode)
     if book and book.get('kind') == 'manga':
         rows.sort(key=lambda row: float(row.get('chapterNumber') or 1e9))
     best = next((i for i, row in enumerate(rows)
