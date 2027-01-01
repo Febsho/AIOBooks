@@ -53,7 +53,7 @@ struct SearchView: View {
           ForEach(kind == CatalogCategoryChips.allKinds ? CatalogKinds.all : [kind], id: \.self) { category in
             section(category)
           }
-        } else if trimmed.count >= 3 {
+        } else if trimmed.count >= 2 {
           CatalogShelfPlaceholder()
         } else {
           Text("Enter at least two characters to search.").foregroundStyle(.secondary)
@@ -203,9 +203,9 @@ struct SearchView: View {
     if activeQuery == text, !results.isEmpty,
        results.values.allSatisfy({ if case .value = $0 { true } else { false } }) { return }
     if activeQuery != text { activeQuery = nil; results.removeAll(); limits.removeAll() }
-    guard text.count >= (immediate ? 2 : 3) else { return }
+    guard text.count >= 2 else { return }
     if !immediate {
-      do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+      do { try await Task.sleep(for: .milliseconds(text.count == 2 ? 450 : 280)) } catch { return }
     }
     guard !Task.isCancelled, text == trimmed else { return }
     activeQuery = text

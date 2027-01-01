@@ -1103,7 +1103,7 @@ function renderSearch(){
  }
 }
 async function runCatalogSearch(save=false,retry=false){
- clearTimeout(typingTimer);let q=$('query').value.trim(),key=q.toLocaleLowerCase();
+ clearTimeout(typingTimer);let q=$('query').value.trim().replace(/\s+/g,' '),key=q.toLocaleLowerCase();
  if(q.length<2){++searchRevision;lastQuery='';searchState={};renderSearch();return}
  if(save)rememberSearch(q);
  if(!retry&&key===lastQuery)return;
@@ -1123,7 +1123,14 @@ async function runCatalogSearch(save=false,retry=false){
  }));
 }
 $('searchForm').onsubmit=e=>{e.preventDefault();runCatalogSearch(true)};
-$('query').oninput=()=>{clearTimeout(typingTimer);++searchRevision;lastQuery='';searchState={};if($('query').value.trim().length<2)renderSearch();if($('query').value.trim().length>=3)typingTimer=setTimeout(runCatalogSearch,450)};
+$('query').oninput=e=>{
+ clearTimeout(typingTimer);++searchRevision;lastQuery='';searchState={};
+ const length=$('query').value.trim().length;
+ if(length<2){renderSearch();return}
+ $('searchResults').replaceChildren();
+ if(!e?.isComposing)typingTimer=setTimeout(runCatalogSearch,length===2?450:280)
+};
+$('query').oncompositionend=()=>$('query').oninput();
 searchTabs();
 addEventListener('mediaLogout',()=>{
  clearTimeout(typingTimer);++searchRevision;++suggestionRevision;++revision;

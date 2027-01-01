@@ -73,14 +73,18 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
     val available = model.library.filter { item ->
         (kind == null || item.kind == kind) && (!(downloaded || model.offline) || model.local(item.id) != null)
     }
-    val term = searchText(query)
+    val terms = remember(query) { searchText(query).split(Regex("\\s+")).filter(String::isNotEmpty) }
+    fun matchesQuery(value: String): Boolean {
+        val normalized = searchText(value)
+        return terms.all { normalized.contains(it) }
+    }
     val availableById = available.associateBy { it.id }
     val chapterIDs = model.mangaFolders.flatMapTo(hashSetOf()) { it.chapters }
     val series = model.mangaFolders.mapNotNull { folder ->
         val chapters = folder.chapters.mapNotNull(availableById::get)
-        if (chapters.isEmpty() || term.isNotEmpty() &&
-            term !in searchText("${folder.title} ${folder.author}") && chapters.none {
-                term in searchText("${it.title} ${it.author} ${it.folder}")
+        if (chapters.isEmpty() || terms.isNotEmpty() &&
+            chapters.none {
+                matchesQuery("${folder.title} ${folder.author} ${it.title} ${it.author} ${it.folder}")
             }) null else folder.id to chapters
     }.toMap()
     val seriesTiles = model.mangaFolders.filter { it.id in series }.map { folder ->
@@ -90,11 +94,11 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
             facets = chapters.first().facets + ("series" to folder.title))
     }
     val standalone = available.filterNot { it.id in chapterIDs }
-    val matchingWorks = if (term.isEmpty()) emptySet() else standalone.filter {
-        term in searchText("${it.title} ${it.author} ${it.folder}")
+    val matchingWorks = if (terms.isEmpty()) emptySet() else standalone.filter {
+        matchesQuery("${it.title} ${it.author} ${it.folder}")
     }.mapTo(mutableSetOf(), model.works::key)
     val matches = model.works.collapse(standalone).filter {
-        term.isEmpty() || model.works.key(it) in matchingWorks
+        terms.isEmpty() || model.works.key(it) in matchingWorks
     } + seriesTiles
     val seriesPositions = series.mapNotNull { (id, chapters) ->
         chapters.mapNotNull(::position).maxByOrNull { it.at }?.let { id to it }
@@ -180,7 +184,7 @@ fun LibraryView(model: AppModel, insets: PaddingValues) {
         }
         else PullToRefreshBox(model.loadingLibrary, { model.scope.launch { model.refreshLibrary() } },
             Modifier.align(Alignment.TopCenter).adaptiveWidth(GalleryWidth).fillMaxSize()) {
-        LazyVerticalGrid(if (view == "list" && window.wide) GridCells.Adaptive(300.dp)
+        LazyVerticalGrid(if (view == "list") GridCells.Adaptive(300.dp)
             else if (view != "grid") GridCells.Fixed(1) else GridCells.Adaptive(when (model.theme.prefs.covers) {
             "small" -> 110.dp
             "large" -> 170.dp

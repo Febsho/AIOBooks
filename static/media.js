@@ -324,12 +324,19 @@ window.groupChapters=groupChapters;
 window.libraryTitles=()=>collection;
 function groupChapters(items){
  const groups=new Map(),output=[];
+ const chaptersById=new Map(),folders=new Map(seriesFolders.map(row=>[row.id,row]));
+ for(const entry of collection){
+   if(!entry.chapter)continue;
+   const id=entry.chapter.id;
+   if(!chaptersById.has(id))chaptersById.set(id,[]);
+   chaptersById.get(id).push(entry)
+ }
  for(const item of items){
    const info=item.chapter;
    if(!info){output.push(item);continue}
    if(groups.has(info.id))continue;
-   const rank=new Map((seriesFolders.find(row=>row.id===info.id)?.chapters||[]).map((id,index)=>[id,index]));
-   const chapters=collection.filter(entry=>entry.chapter?.id===info.id).sort((a,b)=>
+   const rank=new Map((folders.get(info.id)?.chapters||[]).map((id,index)=>[id,index]));
+   const chapters=(chaptersById.get(info.id)||[]).sort((a,b)=>
      (rank.has(a.id)?rank.get(a.id):1e9)-(rank.has(b.id)?rank.get(b.id):1e9)||
      (Number(a.chapter.number??Infinity)-Number(b.chapter.number??Infinity))||
      (Number(a.chapter.volume??Infinity)-Number(b.chapter.volume??Infinity))||
@@ -626,16 +633,21 @@ function editLibrary(){
  draw()
 }
 window.editLibraryParts=editLibrary;
+const libraryText=value=>value.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().trim();
 function drawLibrary(){
  arrangeLibrary();drawWishlist();
  const collections=by('libCollections');collections.replaceChildren();libraryFeatures.collectionRow(collections);
  if(window.drawTracker?.(filter)){by('libResume').replaceChildren();by('facet').hidden=true;return}
- const q=by('libSearch').value.toLowerCase().trim(),options=profilePrefs.library();
+ const q=libraryText(by('libSearch').value),terms=q.split(/\s+/),options=profilePrefs.library();
  const grid=by('libGrid'),resume=by('libResume'),facet=by('facet'),old=facet.value;
  for(const b of by('libViews').children)b.setAttribute('aria-pressed',String(b.dataset.view===options.view));
  const group=options.group||(options.view==='shelves'?'series':'');
  const groups=b=>String(group==='author'?b.author:b.facets?.[group]||'').split(',').map(x=>x.trim()).filter(Boolean);
- let items=collection.filter(b=>(!filter||filter==='downloaded'&&offlineTitles.has(b.id)||b.kind===filter)&&[b.title,b.author,b.folder].join(' ').toLowerCase().includes(q));
+ let items=collection.filter(b=>(!filter||filter==='downloaded'&&offlineTitles.has(b.id)||b.kind===filter)&&(!q||matches(b)));
+ function matches(b){
+   const value=libraryText([b.title,b.author,b.folder,b.chapter?.title,b.chapter?.author].join(' '));
+   return terms.every(term=>value.includes(term))
+ }
  const names=[...new Set(items.flatMap(groups))].sort((a,b)=>a.localeCompare(b));
  facet.hidden=!options.group||!names.length;facet.replaceChildren(new Option('All groups',''),...names.map(x=>new Option(x,x)));
  if(!facet.hidden&&names.includes(old)){facet.value=old;items=items.filter(i=>groups(i).includes(old))}
@@ -650,11 +662,16 @@ function drawLibrary(){
      by('libSearch').value=by('facet').value='';by('libFilters').firstElementChild.click()
    });return}
  const alpha=(a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true});
- const ordering={recent:(a,b)=>(saved(b).at||0)-(saved(a).at||0),added:(a,b)=>(b.added||0)-(a.added||0),
-   title:alpha,author:(a,b)=>(a.author||'').localeCompare(b.author||''),progress:(a,b)=>(saved(b).done||0)-(saved(a).done||0)};
+ const progress=new Map();
+ function mark(item){
+   if(!progress.has(item))progress.set(item,saved(item));
+   return progress.get(item)
+ }
+ const ordering={recent:(a,b)=>(mark(b).at||0)-(mark(a).at||0),added:(a,b)=>(b.added||0)-(a.added||0),
+   title:alpha,author:(a,b)=>(a.author||'').localeCompare(b.author||''),progress:(a,b)=>(mark(b).done||0)-(mark(a).done||0)};
  items.sort((a,b)=>(ordering[options.sort]||ordering.recent)(a,b)||alpha(a,b));
- const current=resumable.sort(ordering.recent).find(item=>saved(item).at&&
-   (item.chapter?!chapterRead(item):!savedBooks.setAside(item,saved(item))));
+ const current=!q&&options.sort==='recent'&&resumable.sort(ordering.recent).find(item=>mark(item).at&&
+   (item.chapter?!chapterRead(item):!savedBooks.setAside(item,mark(item))));
  if(current&&!q&&options.sort==='recent'){
    const button=text('button','','glass'),cover=art(current),copy=text('span','','resumeCopy'),arrow=text('span');
    paint(button,current);icon(arrow,current.kind==='audio'?'play':'right');
@@ -662,25 +679,33 @@ function drawLibrary(){
      text('strong',current.title),text('small',progressText(current)));
    button.append(cover,copy,arrow);button.onclick=()=>openItem(current,cover);resume.append(button)
  }
- if(options.view==='shelves'){
-   const shelves=new Map();
-   for(const item of items){
-     const key=groups(item)[0]||'Other titles';
-     if(!shelves.has(key))shelves.set(key,[]);
-     shelves.get(key).push(item)
-   }
-   for(const [name,rows] of shelves){
-     const section=text('section','','libShelf'),rail=text('div','','libGroupGrid');
-     const works=new Set(rows.map(titleVersions.key));
-     section.append(shelfHeading(name,()=>showCollection(name,()=>single(collection.filter(item=>eligible.has(item.id)&&works.has(titleVersions.key(item)))),{local:true})),rail);
-     if(group!=='series'){
-       const stacks=new Map();
-       for(const item of rows){const key=libraryFeatures.series(item)||item.id;if(!stacks.has(key))stacks.set(key,[]);stacks.get(key).push(item)}
-       for(const stack of stacks.values())rail.append(libraryCard(stack[0],stack))
-     }else rows.forEach(item=>rail.append(libraryCard(item)));
-     grid.append(section)
-   }
- }else items.forEach(item=>grid.append(libraryCard(item)))
+ const manga=items.filter(item=>item.kind==='manga');
+ if(manga.length && manga.length<items.length){
+   render(items.filter(item=>item.kind!=='manga'));
+   grid.append(text('h2','Manga · '+manga.length,'mangaHeading'));
+   render(manga)
+ }else render(items);
+ function render(items){
+   if(options.view==='shelves'){
+     const shelves=new Map();
+     for(const item of items){
+       const key=groups(item)[0]||'Other titles';
+       if(!shelves.has(key))shelves.set(key,[]);
+       shelves.get(key).push(item)
+     }
+     for(const [name,rows] of shelves){
+       const section=text('section','','libShelf'),rail=text('div','','libGroupGrid');
+       const works=new Set(rows.map(titleVersions.key));
+       section.append(shelfHeading(name,()=>showCollection(name,()=>single(collection.filter(item=>eligible.has(item.id)&&works.has(titleVersions.key(item)))),{local:true})),rail);
+       if(group!=='series'){
+         const stacks=new Map();
+         for(const item of rows){const key=libraryFeatures.series(item)||item.id;if(!stacks.has(key))stacks.set(key,[]);stacks.get(key).push(item)}
+         for(const stack of stacks.values())rail.append(libraryCard(stack[0],stack))
+       }else rows.forEach(item=>rail.append(libraryCard(item)));
+       grid.append(section)
+     }
+   }else items.forEach(item=>grid.append(libraryCard(item)))
+ }
 }
 const libraryPreference=patch=>profilePrefs.set('library',{...profilePrefs.library(),...patch});
 document.addEventListener('profilePreferences',e=>{

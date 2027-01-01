@@ -72,22 +72,26 @@ struct LibraryView: View {
   }
   var body: some View {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let terms = q.split(whereSeparator: { $0.isWhitespace }).map(String.init)
     let folderTiles = model.mangaSeries.compactMap { folder -> LibraryItem? in
       let chapters = model.seriesChapters(folder)
       guard filter == "All" || filter == "Downloaded"
         || chapters.contains(where: { CatalogKinds.plural($0.kind) == filter }) else { return nil }
-      let available = chapters.filter { model.local($0.id) != nil }
-      if (model.offline || filter == "Downloaded") && available.isEmpty { return nil }
-      let text = [folder.title, folder.author] + chapters.map(\.title)
-      guard q.isEmpty || text.contains(where: { $0.localizedCaseInsensitiveContains(q) }) else { return nil }
+      if (model.offline || filter == "Downloaded") && !chapters.contains(where: { model.local($0.id) != nil }) { return nil }
+      if !terms.isEmpty {
+        let series = folder.title + " " + folder.author
+        let remaining = terms.filter { !series.localizedStandardContains($0) }
+        guard remaining.isEmpty || chapters.contains(where: { chapter in
+          remaining.allSatisfy { chapter.title.localizedStandardContains($0) }
+        }) else { return nil }
+      }
       return folder.tile(added: chapters.map(\.added).max() ?? 0)
     }
     let matches = model.titles.filter { b in
       model.chapterFolders[b.id] == nil &&
       (!model.offline || model.local(b.id) != nil) && (filter == "All" || (filter == "Downloaded" && model.local(b.id) != nil) || CatalogKinds.plural(b.kind) == filter)
-        && (q.isEmpty
-          || [b.title, b.author, b.folder].joined(separator: " ").localizedCaseInsensitiveContains(
-            q))
+        && terms.allSatisfy { b.title.localizedStandardContains($0)
+          || b.author.localizedStandardContains($0) || b.folder.localizedStandardContains($0) }
     } + folderTiles
     let facets = Set(matches.flatMap(groups)).sorted()
     let books = matches.filter { !facets.contains(facet) || groups($0).contains(facet) }.sorted {
@@ -286,7 +290,7 @@ struct LibraryView: View {
       }
     } else if settings.view == "list" {
       if layout.isWide && !type.isAccessibilitySize {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .leading), count: 2), spacing: 16) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 20, alignment: .leading)], spacing: 16) {
           ForEach(books) { card($0, source: "library/list/" + $0.id, list: true) }
         }
       } else {

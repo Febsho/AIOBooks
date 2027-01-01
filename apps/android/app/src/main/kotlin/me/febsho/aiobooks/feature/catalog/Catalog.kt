@@ -310,8 +310,8 @@ fun SearchView(model: AppModel, insets: PaddingValues) {
             limits.value = ArrayList(List(catalogKinds.size) { 12 })
             limitsFor = trimmed
         }
-        if (model.offline || trimmed.length < if (immediate) 2 else 3) return@LaunchedEffect
-        if (!immediate) delay(750)
+        if (model.offline || trimmed.length < 2) return@LaunchedEffect
+        if (!immediate) delay(if (trimmed.length == 2) 450L else 280L)
         active = trimmed
         catalogKinds.forEach { kind ->
             if (results[kind]?.isSuccess == true) return@forEach
