@@ -20,6 +20,27 @@ def book(key, title, **fields):
 
 
 class MetadataSettings(unittest.TestCase):
+    def test_custom_catalogs_respect_order_filters_and_profile(self):
+        rules = [dict(name='Fantasy', query='fantasy'), dict(name='My author', query='writer')]
+        self.assertEqual(self.save(self.alice, dict(ebook=dict(catalogs=rules * 2))).status_code, 400)
+        self.assertEqual(self.save(self.alice, dict(ebook=dict(catalogs=rules, excludeWords=['Skip']))).status_code, 200)
+        self.acting('alice')
+        a = book('a', 'One', subjects=['Fantasy'])
+        groups = [('First', [a, book('b', 'Skip')]), ('Second', [a])]
+        result = metadata_prefs.shelves('ebook', groups)
+        self.assertEqual(result[:2], [('Fantasy', [a]), ('My author', [a])])
+        self.assertEqual(len(metadata_prefs.shelves('ebook', groups, personal=True)), 2)
+        self.assertEqual(self.post(self.bob, '/metadata-settings', {}).json['values']['ebook']['catalogs'], [])
+
+    def test_explicit_catalog_source(self):
+        self.save(self.alice, dict(ebook=dict(catalogSource='charts')))
+        self.acting('alice')
+        with patch.object(catalog.storecharts, 'cached', return_value=[[book('one', 'Island')]]), \
+                patch.object(catalog, '_search') as remote:
+            self.assertEqual(catalog.search('Island', 'ebook', 'global')[0]['id'], 'one')
+            remote.assert_not_called()
+
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -83,6 +104,22 @@ class MetadataSettings(unittest.TestCase):
         self.assertTrue(other[0]['items'][0]['rating'])
         self.assertTrue(rows[0]['rating'], 'shared rows stay untouched')
 
+    def test_personal_shelves_respect_hiding_and_size_without_changing_position(self):
+        rows = [book(str(i), f'Story {i}') for i in range(5)]
+        shelves = [('Chart one', rows), ('Chart two', rows), ('Trending', rows)]
+        with patch.object(catalog, 'shelves', return_value=shelves), patch.object(app.library, '_library_items', return_value=[]), \
+                patch.object(app.sync, 'positions', return_value={}), \
+                patch('related.personal', return_value=[('Because you read a book', rows)]):
+            self.assertEqual(self.save(self.alice, {'ebook': {'shelfSize': 2}}).status_code, 200)
+            groups = self.post(self.alice, '/catalog', dict(kind='ebook')).json['groups']
+            self.assertEqual([g['title'] for g in groups], ['Chart one', 'Chart two', 'Because you read a book', 'Trending'])
+            self.assertEqual([len(g['items']) for g in groups], [2, 2, 2, 2])
+            self.assertEqual(self.save(self.alice, {'ebook': {'hiddenShelves': ['Because you']}}).status_code, 200)
+            groups = self.post(self.alice, '/catalog', dict(kind='ebook')).json['groups']
+            self.assertEqual([g['title'] for g in groups], ['Chart one', 'Chart two', 'Trending'])
+            other = self.post(self.bob, '/catalog', dict(kind='ebook')).json['groups']
+            self.assertEqual(len(other[2]['items']), 5)
+
     def test_hiding_other_languages_and_the_romaji_title(self):
         self.save(self.alice, {'ebook': dict(language='de', otherLanguages='hide'), 'manga': dict(title='romaji')})
         self.acting('alice')
@@ -117,6 +154,36 @@ class MetadataSettings(unittest.TestCase):
             self.acting('alice')
             self.assertRaises(RuntimeError, manga.lookup, 'x')
         self.assertEqual(asked, ['jikan'])
+
+    def test_empty_audio_store_list_does_not_contact_default_stores(self):
+        self.assertEqual(self.save(self.alice, {'audio': {'stores': []}}).status_code, 200)
+        self.assertEqual(self.post(self.alice, '/metadata-settings', {}).json['values']['audio']['stores'], [])
+        with patch.object(catalog, 'get', return_value={'results': []}) as provider, \
+                patch.object(catalog, '_daily', {}), patch.object(catalog.storecharts, 'cached', return_value=[]):
+            response = self.post(self.alice, '/catalog', dict(kind='audio', q='ZZZ Example'))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json['groups'][0]['items'], [])
+            provider.assert_not_called()
+            self.assertEqual(self.post(self.bob, '/catalog', dict(kind='audio', q='ZZZ Example')).status_code, 200)
+            self.assertTrue(provider.called, 'an unchanged profile still uses the default stores')
+
+    def test_empty_manga_provider_list_does_not_contact_default_providers(self):
+        self.assertEqual(self.save(self.alice, {'manga': {'providers': []}}).status_code, 200)
+        self.assertEqual(self.post(self.alice, '/metadata-settings', {}).json['values']['manga']['providers'], [])
+        with patch.object(manga.requests, 'post') as anilist, patch.object(manga.requests, 'get') as jikan, \
+                patch.object(manga, '_cache', {}), patch.object(manga, '_retry', {}), patch.object(catalog, '_daily', {}):
+            anilist.return_value.json.return_value = {'data': {'Page': {'media': []}}}
+            jikan.return_value.json.return_value = {'data': []}
+            response = self.post(self.alice, '/catalog', dict(kind='manga', q='ZZZ Example'))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json['groups'][0]['items'], [])
+            offline = self.post(self.alice, '/catalog', dict(kind='manga', q='Naruto'))
+            self.assertEqual(offline.status_code, 200)
+            self.assertEqual([row['title'] for row in offline.json['groups'][0]['items']], ['Naruto'])
+            anilist.assert_not_called()
+            jikan.assert_not_called()
+            self.assertEqual(self.post(self.bob, '/catalog', dict(kind='manga', q='ZZZ Example')).status_code, 200)
+            self.assertTrue(anilist.called and jikan.called, 'an unchanged profile still uses default providers')
 
     def test_cover_and_detail_sources_follow_the_chosen_order(self):
         self.save(self.alice, {'ebook': dict(covers=['Google Books'], lookup=['Open Library'])})

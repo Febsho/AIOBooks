@@ -34,6 +34,12 @@ def valid(spec, value):
         return type(value) is bool
     if kind == 'number':
         return type(value) is int and spec['min'] <= value <= spec['max']
+    if kind == 'catalogs':
+        return (isinstance(value, list) and len(value) <= 10
+                and all(isinstance(item, dict) and set(item) == {'name', 'query'}
+                        and all(isinstance(x, str) and 0 < len(x.strip()) <= 60 for x in item.values())
+                        for item in value)
+                and len({item['name'].strip().casefold() for item in value}) == len(value))
     if kind == 'tags':
         return (isinstance(value, list) and len(value) <= MAX_TAGS
                 and all(isinstance(x, str) and 0 < len(x.strip()) <= MAX_TAG for x in value))

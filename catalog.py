@@ -296,15 +296,19 @@ def answers(rows,q):
                or set(typed)<=set(matching.words(b.get('author'))) for b in rows)
 
 def search(q,kind,lang):
+    import metadata_prefs
+    source=metadata_prefs.value(kind,'catalogSource')
     try:
-        rows=_search(q,kind,lang)
+        if source=='remote':return _search(q,kind,lang)
+        rows=[] if source=='charts' else _search(q,kind,lang)
     except (requests.RequestException,RuntimeError,ValueError):
+        if source=='remote':raise
         rows=None
     if rows and kind!='comic':return rows
     query=matching.words(q)
     words=set(query)
     with _lock:
-        groups=_daily.get(kind,(-1,[]))[1]
+        groups=[] if source=='charts' else _daily.get(kind,(-1,[]))[1]
     hits={}
     if kind in storecharts.FEEDS:
         path=_directory/f'apple-charts-{kind}.json'
@@ -319,10 +323,14 @@ def search(q,kind,lang):
     if kind=='comic' and (hits or rows):return comic_unique(copy.deepcopy(list(hits.values()))+(rows or []))[:100]
     if hits:return copy.deepcopy(sorted(hits.values(),key=lambda b:matching.words(matching.work_title(b['title']))!=query)[:100])
     if rows is None:raise RuntimeError('Catalog unavailable')
+    if kind=='manga':
+        # An empty provider list disables remote lookups, not the built-in starter catalog.
+        if metadata_prefs.custom('manga','providers')==():return manga.starter(q)
     return []
 
 
 def _search(q,kind,lang):
+    import metadata_prefs
     if kind=='manga':
         try:return manga.lookup(q)
         except RuntimeError:
@@ -334,9 +342,12 @@ def _search(q,kind,lang):
             if rows:return rows
             raise
     if kind=='audio':
-        import metadata_prefs
-        stores=[x for x in metadata_prefs.custom('audio','stores') or () if x in REGIONS]
-        rows=apple(q,lang,stores=stores) if stores else apple(q,lang)
+        order=metadata_prefs.custom('audio','stores')
+        if order is None:rows=apple(q,lang)
+        else:
+            stores=[x for x in order if x in REGIONS]
+            if not stores:return []
+            rows=apple(q,lang,stores=stores)
     else:rows=olsearch(q,kind)
     # "A Game of Thrones" is what "game of thrones" asks for; among equal titles the much
     # published original stands before the companion books that borrow its name.
@@ -349,6 +360,7 @@ def _search(q,kind,lang):
         return (title==words,exact(book['title']),len(combined.intersection(words)),title[:len(words)]==words,
                 len(set(title).intersection(words)),book.get('popularity',0))
     rows=sorted(rows,key=score,reverse=True)
+    if metadata_prefs.value(kind,'catalogSource')=='remote':return rows
     # A search for a famous title starts with that book, whatever the source calls it.
     for name,writer in _CLASSICS:
         if core(matching.words(name))!=words:continue

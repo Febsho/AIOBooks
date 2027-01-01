@@ -61,6 +61,11 @@ def _fields(kind):
              ('rating', 'Best rated'), ('title', 'Title A–Z')]
     fields.append(field('sort', 'Search result order', 'Your languages still come first.', 'select', 'Search',
                         'relevance', sorts))
+    if kind != 'manga':
+        remote = 'Apple Books stores' if kind == 'audio' else 'Open Library'
+        fields.append(field('catalogSource', 'Search catalog', 'Choose the source for title searches. Cached charts '
+                            'only include titles already downloaded by the server.', 'select', 'Search', 'auto',
+                            [('auto', 'Automatic'), ('remote', remote), ('charts', 'Apple Books charts (cached)')]))
     if kind == 'manga':
         fields.append(field('providers', 'Search catalogs', 'Asked in this order when you search for manga; the next one '
                             'only if the one before fails or finds nothing. Discovery shelves are shared by all profiles.',
@@ -72,6 +77,8 @@ def _fields(kind):
         sections = ('charts', 'catalog') if kind == 'comic' else ('classics', 'charts', 'catalog')
         fields.append(field('sections', 'Discovery shelves', 'Which groups of shelves appear, and in which order.',
                             'order', 'Shelves', list(sections), [(x, _SECTIONS[x]) for x in sections]))
+    fields.append(field('catalogs', 'Custom catalogs', 'Match a title, author, subject or shelf name in Discover. '
+                        'Empty catalogs stay hidden. Up to ten per media type.', 'catalogs', 'My catalogs', []))
     fields.append(tags('hiddenShelves', 'Hidden shelves', 'Shelves whose name contains one of these words.', 'Shelves'))
     fields.append(field('personal', 'Personal shelves', 'Suggestions based on your own library.', 'toggle', 'Shelves', True))
     fields.append(number('shelfSize', 'Titles per shelf', '0 shows everything.', 'Shelves', 100))
@@ -94,7 +101,7 @@ def _fields(kind):
     if kind != 'manga':
         fields.append(field('lookup', 'Library details from', 'Fills in missing details of new downloads and the "Auto" '
                             'lookup when editing a title. The default order starts with German Audible for German titles.',
-                            'order', 'Details', [value for value, _ in _LOOKUP], list(_LOOKUP)))
+                            'order', 'Details', [value for value, _ in _LOOKUP], list(_LOOKUP) + ([('Apple Books', 'Apple Books')] if kind == 'audio' else [])))
     fields.append(field('ratings', 'Show ratings', 'Public ratings on catalog titles.', 'toggle', 'Details', True))
     return fields
 
@@ -286,14 +293,14 @@ def books(kind, rows, q=None, language=None, hide=True):
     return [_present(b, chosen) for b in rows]
 
 
-def shelves(kind, groups):
-    """Discovery shelves in the chosen sections, the preferred markets and languages first."""
+def shelves(kind, groups, *, personal=False):
+    """Apply discovery rules; only shared shelves participate in section ordering."""
     chosen = settings(kind)
     hidden = [x.casefold() for x in chosen.get('hiddenShelves') or ()]
     groups = [g for g in groups if not any(x in g[0].casefold() for x in hidden)]
     preferred = languages_of(kind, chosen)
     wanted = chosen.get('sections')
-    if wanted is not None and (wanted != DEFAULTS[kind]['sections'] or preferred):
+    if not personal and wanted is not None and (wanted != DEFAULTS[kind]['sections'] or preferred):
         def section(title):
             return 'charts' if 'Apple Books' in title else 'classics' if title == _SECTIONS['classics'] else 'catalog'
         markets = ['Apple Books · ' + name for code in preferred for name in _MARKETS.get(code, ())]
@@ -306,7 +313,20 @@ def shelves(kind, groups):
         # Charts may still be loading: an empty page helps nobody.
         groups = picked if any(rows for _, rows in picked) else groups
     size = chosen.get('shelfSize')
-    return [(title, books(kind, rows)[:size or None]) for title, rows in groups]
+    visible = [(title, books(kind, rows)) for title, rows in groups]
+    custom = []
+    for rule in [] if personal else chosen.get('catalogs', []):
+        needle = rule['query'].strip().casefold()
+        matches = {}
+        for title, rows in visible:
+            for row in rows:
+                text = ' '.join(str(x or '') for x in (title, row.get('title'), row.get('author'),
+                                                        *(row.get('subjects') or [])))
+                if needle in text.casefold():
+                    matches.setdefault(row['id'], row)
+        if matches:
+            custom.append((rule['name'].strip(), list(matches.values())))
+    return [(title, rows[:size or None]) for title, rows in custom + visible]
 
 
 def release_languages(kind, asked):

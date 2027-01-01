@@ -18,7 +18,7 @@
   <ol class="heroSteps">
    <li><b>1</b><span><strong>Connect</strong>Paste an address or key. AIOBooks works out what it is and tests it.</span></li>
    <li><b>2</b><span><strong>Tune</strong>Pick languages and formats for every kind of title.</span></li>
-   <li><b>3</b><span><strong>Enjoy</strong>Copy the sign-in details of each profile into your apps.</span></li>
+   <li><b>3</b><span><strong>Launch</strong>Review your settings and open the web app.</span></li>
   </ol>
  </section>
  <section class="card auth">
@@ -32,7 +32,6 @@
    <button class="btn primary wide" id="authButton">Sign in</button>
    <p id="authMsg" class="msg" role="status"></p>
   </form>
-  <p class="muted small"><a href="/app">Go straight to the web app</a></p>
  </section>
 </main>
 
@@ -49,9 +48,9 @@
    <span class="brandText"><strong>AIOBooks</strong><small>Setup</small></span>
    <button type="button" class="iconBtn" id="collapse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
   </div>
+  <input id="findPage" type="search" placeholder="Search setup…" aria-label="Search setup pages">
   <nav id="nav" aria-label="Setup pages"></nav>
   <div class="sideFoot">
-   <a class="navItem" href="/app" title="Open web app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>Open web app</span></a>
    <div class="who"><span id="whoBadge" class="badge" aria-hidden="true"></span><span class="whoText"><strong id="whoName"></strong><small id="whoRole"></small></span></div>
    <button type="button" class="navItem" id="signOut" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H5v16h4M15 8l4 4-4 4M19 12H9"/></svg><span>Sign out</span></button>
   </div>
@@ -65,6 +64,5 @@
  <p id="passwordMsg" class="msg bad" role="status"></p>
  <div class="actions end"><button type="button" class="btn ghost" id="passwordCancel">Cancel</button><button class="btn primary">Sign in and open</button></div></form></dialog>
 
-<noscript><p class="boot">AIOBooks needs JavaScript. <a href="/app">Web app</a></p></noscript>
 <script src="/static/portal.js"></script>
 </body></html>

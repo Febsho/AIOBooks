@@ -169,6 +169,34 @@ class ReleaseSettings(Base):
 
 
 class Configuration(Base):
+    def test_preview_is_private_and_reuses_unfiltered_results(self):
+        path = '/release-preview'
+        payload = dict(kind='ebook', values=dict(formats=['PDF']), q='Island')
+        with patch.object(app, 'run_search', return_value=[row('secret', 'Island EPUB', _url='hidden')]) as search:
+            result = self.post(self.alice, path, payload).json
+            self.assertEqual((result['total'], result['count']), (1, 0))
+            payload = dict(kind='ebook', values={}, token=result['token'])
+            visible = self.post(self.alice, path, payload).json
+            self.assertEqual(visible['count'], 1)
+            self.assertEqual(set(visible['items'][0]), {'title', 'source', 'size'})
+            self.assertEqual(self.post(self.bob, path, payload).status_code, 409)
+            search.assert_called_once()
+        self.assertEqual(self.post(self.alice, path, dict(kind='ebook', values=dict(maxSize=-1))).status_code, 400)
+        for kind in release_prefs.KINDS:
+            data = self.post(self.alice, path, dict(kind=kind, values=dict(maxResults=1))).json
+            self.assertEqual((data['count'], data['total']), (1, 3))
+
+    def test_templates_preserve_other_choices(self):
+        self.save(self.alice, dict(general=dict(language='de')), '/metadata-settings')
+        for key in ('listen', 'reader', 'illustrated'):
+            data = self.post(self.alice, '/config', dict(action='template', id=key)).json
+            self.assertEqual(data['metadata']['general']['language'], 'de')
+        self.assertEqual(data['releases']['audio']['minBitrate'], 128)
+        self.assertEqual(data['metadata']['manga']['covers'][0], 'MangaDex')
+        self.assertEqual(data['metadata']['ebook']['descriptions'], 'language')
+        self.assertEqual(self.post(self.bob, '/config').json['releases'], release_prefs.DEFAULTS)
+
+
     def test_export_import_reset(self):
         self.save(self.alice, {'general': dict(language='de')}, '/metadata-settings')
         self.save(self.alice, {'ebook': dict(maxSize=50)})

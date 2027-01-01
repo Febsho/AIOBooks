@@ -602,11 +602,11 @@ def catalog_api():
         return jsonify(error='Metadata catalog temporarily unavailable'),502
     if not q:
         try:
-            import related
-            mine=related.personal(library._library_items(kind),sync.positions(request.profile))
-            # Behind the charts, where the first picture of the page comes from.
             if metadata_prefs.value(kind,'personal'):
-                groups=groups[:2]+[(t,metadata_prefs.books(kind,rows)) for t,rows in mine]+groups[2:]
+                import related
+                mine=related.personal(library._library_items(kind),sync.positions(request.profile))
+                # Behind the charts, where the first picture of the page comes from.
+                groups=groups[:2]+metadata_prefs.shelves(kind,mine,personal=True)+groups[2:]
         except Exception as error:print('personal shelves',type(error).__name__,flush=True)
     if kind=='comic':
         groups=[(t,[b for b in rows if not catalog.excluded_comic(b['title'],b.get('author'))]) for t,rows in groups]
@@ -777,7 +777,44 @@ def requested_chapters(data=None):
 def search():
     return run_search(request.json)
 
-def run_search(asked_for,private=False):
+@app.post('/release-preview')
+def release_preview():
+    d=request.json
+    kind=d.get('kind')
+    if not isinstance(kind,str) or kind not in release_prefs.KINDS:abort(400)
+    chosen=release_prefs.Preferences(manga=kind=='manga')
+    chosen.values[kind].update(release_prefs.page.checked({kind:d.get('values')}).get(kind,{}))
+    source_kind='comic' if kind=='manga' else kind
+    token=d.get('token')
+    if token:
+        cache=request.user.get('releasePreview')
+        if not cache or cache[:3]!=(token,request.profile,kind) or time.monotonic()>cache[3]:
+            return jsonify(error='Preview expired. Search again.'),409
+        rows=cache[4]
+    elif d.get('q'):
+        q=(string_field(d,'q') or '').strip()[:130]
+        if len(q)<2:abort(400)
+        rows=run_search(dict(q=q,kind=source_kind),private=True,preview=True)
+        if not isinstance(rows,list):return rows
+        token=secrets.token_urlsafe(16)
+        request.user['releasePreview']=(token,request.profile,kind,time.monotonic()+600,rows)
+    else:
+        formats=release_prefs.formats_of(kind)
+        rows=[dict(title='Treasure Island '+label+' '+fmt,kind=source_kind,source=source,
+                   size=mb*1000000,lang=lang,assumed=False,id=str(i))
+              for i,(label,fmt,source,mb,lang) in enumerate([
+                  ('192 kbps' if kind=='audio' else 'Illustrated',formats[0],'Usenet',420 if kind=='audio' else 42,'en'),
+                  ('96 kbps' if kind=='audio' else 'Classic',formats[2],'Torrent',95 if kind=='audio' else 8,'de'),
+                  ('Pocket',formats[1],'TorBox Cache',52,'')])]
+    kept,reasons=chosen.filter(rows)
+    ranked=releases.present(kept,None,metadata_prefs.release_languages(kind,''),chosen)
+    visible,cut=chosen.limit(ranked)
+    return jsonify(token=token,total=len(rows),count=len(visible),warnings=release_prefs.summary(reasons,cut),
+                   items=[dict(title=x['title'],source=x['source'],size=releases.readable_size(x['size']) if x.get('size') else '')
+                          for x in visible[:5]])
+
+
+def run_search(asked_for,private=False,preview=False):
     """Search all connected sources. A private search returns the ranked rows and leaves
     the list on screen, and a search running for it, alone."""
     q=(string_field(asked_for,'q') or '').strip()[:130];lang=asked_for.get('lang')
@@ -899,6 +936,7 @@ def run_search(asked_for,private=False):
     chosen=release_prefs.Preferences(manga=bool(target) and target['kind']=='manga')
     hidden=Counter()
     def passing(rows):
+        if preview:return rows
         kept,reasons=chosen.filter(rows)
         hidden.clear();hidden.update(reasons)
         return kept
@@ -934,6 +972,7 @@ def run_search(asked_for,private=False):
         except Exception as e:
             print(name,type(e).__name__,flush=True);warnings.append(name+' unavailable')
     data=judge()
+    if preview:return [x for x in data if x.get('kind')==kind][:500]
     if (fallback and fallback!=lang and not asked_for.get('_fallbackTried')
             and not any((x.get('match') or {}).get('status') in ('confirmed','plausible','title','edition') for x in data)):
         return run_search(dict(asked_for, lang=fallback, _fallbackTried=True), private)

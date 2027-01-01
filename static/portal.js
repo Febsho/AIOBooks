@@ -110,7 +110,7 @@ function pager(name){
  const list=visiblePages(),i=list.indexOf(name),back=list[i-1],next=list[i+1];
  return el('nav',{class:'next','aria-label':'Previous and next page'},
   back?el('a',{class:'btn',href:'#'+back,text:'← '+PAGES[back].label}):el('span'),
-  next?el('a',{class:'btn',href:'#'+next,text:PAGES[next].label+' →'}):el('a',{class:'btn primary',href:'/app',text:'Open web app →'}))
+  next?el('a',{class:'btn primary',href:'#'+next,text:PAGES[next].label+' →'}):null)
 }
 // A row: label and hint on the left, the control on the right.
 let uid=0;
@@ -214,7 +214,7 @@ $('authForm').onsubmit=e=>{
   else await api('/Users/AuthenticateByName?aio=1',{Username:username,Pw:password});
   localStorage.removeItem('aio.pendingSignOut');
   $('authForm').reset();say($('authMsg'));
-  if(firstRun)history.replaceState(null,'','#services');
+  if(firstRun)history.replaceState(null,'','#templates');
   await boot()
  })
 };
@@ -251,14 +251,18 @@ async function boot(){
 // ---- Frame ----
 const PAGES={
  overview:{label:'Overview',group:'Setup',about:'What is set up, and what is still missing.',icon:'m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 21v-7h6v7'},
+ templates:{label:'Templates',group:'Setup',about:'Choose a starting point or continue with your current settings.',icon:'M3 4h18v6H3zM3 14h7v6H3zM14 14h7v6h-7z'},
  services:{label:'Services',group:'Setup',about:'Usenet servers, indexers and TorBox.',icon:'M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01'},
  sources:{label:'Sources',group:'Setup',about:'Where comic and manga chapters come from.',icon:'M12 6v15M3 4c4 0 6 0 9 2 3-2 5-2 9-2v14c-4 0-6 0-9 3-3-3-5-3-9-3z'},
+ providers:{label:'Providers',group:'Setup',about:'Choose where each type of title gets its details and covers. Use the arrows to set priority.',icon:'M4 5h16v14H4zM4 10h16M9 10v9'},
+ catalogs:{label:'Catalogs',group:'Setup',about:'Create and order your own shelves above the standard Discover rows.',icon:'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z'},
  filters:{label:'Filters',group:'Preferences',about:'Which releases are allowed when you search.',icon:'M4 5h16l-6 7v6l-4 2v-8z'},
  sorting:{label:'Sorting',group:'Preferences',about:'Which release comes first, and is picked automatically.',icon:'M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3'},
  metadata:{label:'Metadata',group:'Preferences',about:'Languages, covers, descriptions and discovery shelves.',icon:'M3 5h8M7 3v2m2 0c-1 4-3 7-6 8m2-5c1 2 3 4 5 5M12 21l4.5-10L21 21m-7.5-3h6'},
  playback:{label:'Playback & reading',group:'Preferences',about:'How the web app looks, reads and plays.',icon:'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z'},
  server:{label:'Server',group:'Server',host:true,about:'Downloader, folders, Audiobookshelf and the streaming engine.',icon:'M12 8.5a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M12 2v3m0 14v3M2 12h3m14 0h3M4.900 4.900 7 7m10 10 2.100 2.100M19.100 4.900 17 7M7 17l-2.100 2.100'},
- profiles:{label:'Profiles & apps',group:'Server',about:'Sign-in details for your apps, and your configuration.',icon:'M9 4.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M3 20c0-3.600 2.700-6 6-6s6 2.400 6 6M15.500 4.800a3.500 3.500 0 0 1 0 6.400M17 14.400c2.400.700 4 2.800 4 5.600'}
+ profiles:{label:'Profiles & apps',group:'Finish',about:'Sign-in details for your apps, and your configuration.',icon:'M9 4.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M3 20c0-3.600 2.700-6 6-6s6 2.400 6 6M15.500 4.800a3.500 3.500 0 0 1 0 6.400M17 14.400c2.400.700 4 2.800 4 5.600'},
+ review:{label:'Review & launch',group:'Finish',about:'Check your profile before opening your library.',icon:'M5 12l4 4L19 6'}
 };
 const ALIASES={connections:'services'};
 const visiblePages=()=>Object.keys(PAGES).filter(name=>!PAGES[name].host||me?.host);
@@ -267,13 +271,17 @@ function currentPage(){
  return visiblePages().includes(name)?name:'overview'
 }
 function drawNav(){
- const nav=$('nav'),groups={};
+ const nav=$('nav'),groups={},query=($('findPage').value||'').trim().toLowerCase();
  for(const name of visiblePages()){
   const page=PAGES[name];
-  (groups[page.group]||=[]).push(el('li',{},el('a',{class:'navItem',href:'#'+name,title:page.label,onclick:()=>menu(false)},icon(page.icon),el('span',{text:page.label}))))
+  if(query&&![page.label,page.about,page.group].join(' ').toLowerCase().includes(query))continue;
+  (groups[page.group]||=[]).push(el('li',{},el('a',{class:'navItem',href:'#'+name,title:page.label,'aria-current':name===currentPage()?'page':null,onclick:()=>{menu(false);if(query){$('findPage').value='';drawNav()}}},icon(page.icon),el('span',{text:page.label}))))
  }
+ if(!Object.keys(groups).length)return nav.replaceChildren(el('p',{class:'small muted',text:'No matching pages'}));
  nav.replaceChildren(...Object.entries(groups).map(([name,items])=>el('div',{class:'navGroup'},el('h2',{text:name}),el('ul',{},items))))
 }
+$('findPage').oninput=drawNav;
+$('findPage').onkeydown=e=>{if(e.key==='Enter')$('nav').querySelector('a')?.click()};
 const narrow=matchMedia('(max-width:860px)');
 // On narrow screens the sidebar is a drawer.
 function menu(open){
@@ -285,6 +293,7 @@ function menu(open){
  if(open)($('nav').querySelector('[aria-current=page]')||$('nav').querySelector('a'))?.focus()
 }
 function collapse(on){
+ if(on&&$('findPage').value){$('findPage').value='';drawNav()}
  $('portal').classList.toggle('rail',on);
  $('collapse').setAttribute('aria-label',on?'Expand sidebar':'Collapse sidebar');$('collapse').title=on?'Expand sidebar':'Collapse sidebar';
  $('collapse').setAttribute('aria-expanded',String(!on))
@@ -308,7 +317,11 @@ function route(){
  menu(false);
  for(const a of $('nav').querySelectorAll('a'))a.getAttribute('href')==='#'+name?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');
  document.title='AIOBooks · '+PAGES[name].label;
- const page=el('div',{class:'page'},pageHead(name));
+ const steps=visiblePages(),index=steps.indexOf(name);
+ const progress=el('div',{class:'journey'},
+  el('span',{text:'Step '+(index+1)+' of '+steps.length+' · '+PAGES[name].group}),
+  el('div',{},steps.map((key,i)=>el('a',{href:'#'+key,title:PAGES[key].label,'aria-label':PAGES[key].label,class:i===index?'current':i<index?'prior':''}))));
+ const page=el('div',{class:'page'},progress,pageHead(name));
  $('view').replaceChildren(page);
  const stale=()=>mine!==revision||!me;
  try{VIEWS[name](page,stale)}
@@ -320,7 +333,7 @@ const connectionList=()=>resource(()=>api('/connections',{},{timeout:SHORT}));
 const serverState=()=>resource(()=>api('/server',{},{timeout:SHORT}));
 
 // ---- Overview ----
-function overview(page){
+function overview(page,stale,final=false){
  const connections=connectionList(),comics=resource(()=>api('/sources',{action:'list'},{timeout:SHORT}));
  const warnings=el('div',{class:'stack'}),list=el('ul',{class:'checks'});
  const check=(href,action,title,source,describe)=>{
@@ -343,9 +356,14 @@ function overview(page){
   const n=c.builtins.length+c.sources.length;
   return [n?'done':'todo',n?count(n,'indexer connection'):'Add an indexer, Prowlarr or NZBHydra2 to find releases']
  });
- check('#sources','Manage','Comic and manga sources',comics,d=>[d.entries.length?'done':'todo',d.entries.length?count(d.entries.length,'source'):'Optional: needed for manga chapters, for example MangaDex']);
- check('#filters','Review','Filters and sorting',null,'Formats, sizes and keywords, and which release comes first');
+ check('#sources','Manage','Comic and manga sources',comics,d=>[d.entries.length?'done':'info',d.entries.length?count(d.entries.length,'source'):'Optional: needed for manga chapters, for example MangaDex']);
+ check('#providers','Review','Metadata providers',null,'Cover sources, search catalogs and library details');
+ check('#catalogs','Review','Custom catalogs',null,'Personal shelves in Discover');
+ check('#filters','Review','Filters',null,'Formats, sizes and keywords');
+ check('#sorting','Review','Sorting',null,'Release priority and automatic selection');
  check('#metadata','Review','Metadata',null,'Main and second language, covers and discovery shelves');
+ check('#playback','Review','Playback & reading',null,'Player, reader and home screen');
+ if(me.host)check('#server','Manage','Server',null,PAGES.server.about);
  check('#profiles','Open','Profiles and apps',me.host?serverState():null,me.host?
   (s=>['info',count(s.profiles.length,'profile')+(s.pendingCount?' · '+count(s.pendingCount,'request')+' waiting':'')]):'Sign-in details for Jellyfin clients and OPDS readers');
  const shared=el('div',{class:'stack'});
@@ -355,8 +373,49 @@ function overview(page){
  },0);
  // The error of this request already shows in the checklist.
  shared.classList.add('quiet');
- page.append(warnings,card('Hello, '+me.username,'Your server searches, streams and downloads with what is listed here.',list),shared,
-  el('div',{class:'actions'},el('a',{class:'btn primary',href:'/app',text:'Open web app'})),pager('overview'))
+ page.append(warnings,card(final?'Connections · '+me.username:'Hello, '+me.username,
+  'External services are optional for titles already in your library.',list),shared);
+ if(!final){
+  page.append(el('div',{class:'actions'},el('a',{class:'btn',href:'#review',text:'Review existing setup'})),pager('overview'));
+  return
+ }
+ const summary=el('div',{class:'stack'}),launch=el('div');
+ page.append(summary,launch,pager('review'));
+ function refresh(){
+  if(stale())return;
+  const unfinished=Object.entries(drafts).filter(([,d])=>d.pending||isDirty(d));
+  if(unfinished.length){
+   summary.replaceChildren();
+   launch.replaceChildren(card('Changes still open','Save or discard your changes before launching.',
+    unfinished.map(([path,d])=>{
+     const metadata=path==='/metadata-settings';
+     const edits=changes(d);
+     const sorting=!metadata&&d.data.schema.some(k=>k.fields.some(f=>f.group==='Sorting'&&f.id in (edits[k.kind]||{})));
+     return el('a',{class:'btn',href:metadata?'#'+metadataPage(d.data.schema.flatMap(k=>k.fields.filter(f=>f.id in (edits[k.kind]||{})))[0]||{}):sorting?'#sorting':'#filters',
+      text:(metadata?'Metadata':'Filters & sorting')+(d.pending?' · Saving …':' · Unsaved changes')})
+    })));
+   return
+  }
+  for(const [path,label] of [['/release-settings','Filters & sorting'],['/metadata-settings','Metadata']]){
+   const panel=el('div');
+   summary.append(card(label,'Saved preferences by category',panel));
+   resource(()=>api(path,{action:'load'},{timeout:SHORT})).show(panel,data=>{
+    panel.replaceChildren(...data.schema.map(k=>el('details',{class:'reviewKind'},
+     el('summary',{text:k.label||k.kind}),k.fields.map(f=>{
+      const value=data.values[k.kind]?.[f.id];
+      const format=v=>f.type==='catalogs'?v.name+' ('+v.query+')':f.options?.find(o=>o.value===v)?.label??(typeof v==='boolean'?(v?'On':'Off'):String(v??''));
+      const text=Array.isArray(value)?value.map(format).join(' → '):format(value)+(f.unit?' '+f.unit:'');
+      const target=path==='/metadata-settings'?metadataPage(f):f.group==='Sorting'?'sorting':'filters';
+      return el('a',{href:'#'+target,onclick:()=>{activeTab[target]=k.kind}},
+       el('span',{text:f.label}),el('strong',{text:text||'—'}))
+     }))))
+   },2)
+  }
+  launch.replaceChildren(el('div',{class:'launch'},el('div',{},el('h2',{text:'AIOBooks Web'}),el('p',{text:'Signed in as '+me.username})),
+   el('a',{class:'btn primary',href:'/app',text:'Open web app →'})))
+ }
+ refresh();
+ for(const d of Object.values(drafts))if(d.pending)d.pending.finish=refresh
 }
 
 // ---- Services ----
@@ -632,36 +691,153 @@ let drafts={};
 const forgetDrafts=()=>{drafts={}};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const isDirty=d=>!!d&&!same(d.values,d.saved);
-addEventListener('beforeunload',e=>{if(me&&Object.values(drafts).some(isDirty))e.preventDefault()});
+addEventListener('beforeunload',e=>{if(me&&Object.values(drafts).some(d=>d.pending||isDirty(d)))e.preventDefault()});
 const activeTab={};
 function adopt(path,data){
  return drafts[path]={data,values:structuredClone(data.values),saved:structuredClone(data.values)}
 }
 // Only what changed is sent.
-function changes(d){
+function changes(d,baseline=d.saved){
  const result={};
  for(const [kind,fields] of Object.entries(d.values))for(const [id,value] of Object.entries(fields))
-  if(!same(value,d.saved[kind]?.[id]))(result[kind]||={})[id]=value;
+  if(!same(value,baseline[kind]?.[id]))(result[kind]||={})[id]=value;
  return result
 }
+function templates(page,stale){
+ const note=message(),items=[
+  ['listen','Audiobook listener','Unabridged releases from 128 kbps when known. Newest titles first, upcoming titles hidden.'],
+  ['reader','E-reader','EPUB first, then AZW3, MOBI and PDF. Prefer smaller files and descriptions in your languages. Hide upcoming books.'],
+  ['illustrated','Comics & manga','CBZ before CBR and PDF. Manga searches start with AniList, covers with MangaDex.']
+ ];
+ const grid=el('div',{class:'templateList'});
+ for(const [id,title,hint] of items){
+  const button=el('button',{class:'template',type:'button'},el('span',{class:'tile'},icon(PAGES[{listen:'playback',reader:'sources',illustrated:'catalogs'}[id]].icon)),
+   el('span',{},el('strong',{text:title}),el('small',{text:hint})),icon('m9 6 6 6-6 6'));
+  button.onclick=async()=>{
+   if(Object.values(drafts).some(d=>d.pending||isDirty(d)))return say(note,'Save or discard your edits first. Review & launch shows open changes.','bad');
+   if(!await ask('Apply '+title+'?',hint+' This saves the listed preferences for this profile. Languages, catalogs and connections stay unchanged.','Apply template'))return;
+   await run(button,note,'Applying …',async()=>{
+    await api('/config',{action:'template',id});
+    if(!stale()){forgetDrafts();say(note,'✓ '+title+' saved. You can fine-tune the settings in Preferences.','good')}
+   })
+  };
+  grid.append(button)
+ }
+ page.append(grid,note,pager('templates'))
+}
+
+function catalogEditor(values,change){
+ let items=[...values];
+ const list=el('div'),note=message(),name=input('Catalog name',{maxLength:60,required:true,placeholder:'My classics'}),
+ query=input('Match text',{maxLength:60,required:true,placeholder:'Jules Verne'});
+ const add=btn('Add catalog',null,'primary');add.type='submit';
+ function update(next){
+  items=next;change(next);draw()
+ }
+ function draw(){
+  list.replaceChildren(...items.map((item,i)=>{
+   const move=by=>{const next=[...items];next.splice(i,1);next.splice(i+by,0,item);update(next)};
+   const arrow=by=>el('button',{class:'iconBtn',type:'button',disabled:!items[i+by],onclick:()=>move(by),
+    'aria-label':'Move '+item.name+(by<0?' up':' down'),text:by<0?'↑':'↓'});
+   return el('div',{class:'catalogRow'},el('div',{},strong(item.name),el('small',{text:item.query})),arrow(-1),arrow(1),
+    btn('Remove',()=>update(items.filter(x=>x!==item)),'tiny'))
+  }));
+  add.disabled=items.length>=10
+ }
+ const form=el('form',{class:'catalogForm',onsubmit:e=>{
+  e.preventDefault();
+  const item={name:name.field.value.trim(),query:query.field.value.trim()};
+  if(!item.name||!item.query||items.some(x=>x.name.toLowerCase()===item.name.toLowerCase()))return say(note,'Choose a unique name and enter text to match.','bad');
+  if(items.length>=10)return;
+  update([...items,item]);form.reset();say(note);name.field.focus()
+ }},name.row,query.row,add);
+ draw();return el('div',{},list,form,note)
+}
+
+function previewPanel(kind,values,stale,session,jump){
+ jump.textContent="Preview";
+ const result=el('div',{class:'previewResults','aria-live':'polite'});
+ const query=el('input',{type:'search',placeholder:'Search your sources…',minLength:2,required:true,'aria-label':'Preview search'});
+ const search=el('button',{class:'btn',type:'submit',text:'Search'});
+ let {token,term}=session,timer,version=0,searching=false;
+ query.value=term;
+ async function render(q=''){
+  const mine=++version;
+  searching=search.disabled=!!q;
+  if(q)result.replaceChildren('Searching …');
+  const snapshot=structuredClone(values());
+  try{
+   const data=await api('/release-preview',{kind,values:snapshot,token:q?null:token,q});
+   if(stale()||mine!==version)return;
+   jump.textContent='Preview · '+data.count+' of '+data.total;
+   token=data.token;
+   if(q)term=q;
+   Object.assign(session,{token,term});
+   result.replaceChildren(strong((token?'“'+term+'”':'Sample releases')+' · '+data.count+' of '+data.total+' shown'+(data.count>5?' · Top 5':'')),
+    ...data.items.map(item=>el('div',{class:'previewHit'},el('span',{text:item.title}),el('small',{text:item.source+(item.size?' · '+item.size:'')}))),
+    ...data.warnings.map(text=>el('small',{text})));
+   if(!same(values(),snapshot))schedule()
+  }catch(error){if(!stale()&&mine===version){jump.textContent='Preview';result.replaceChildren(el('p',{class:'alert',text:error.message}))}}
+  finally{if(mine===version)searching=search.disabled=false}
+ }
+ function schedule(){
+  if(timer)clearTimeout(timer);
+  timer=setTimeout(()=>{if(!stale()&&!searching)render()},220)
+ }
+ const form=el('form',{class:'previewForm',onsubmit:e=>{e.preventDefault();if(!searching&&query.value.trim().length>=2)render(query.value.trim())}},
+  query,search,btn('Sample',()=>{session.token=token=null;session.term=term=query.value='';render()},'tiny'));
+ const box=card('Live preview','Test filters on sample releases or search up to 500 matches. Changes update this list before saving.',form,result);
+ box.classList.add('hero-card');
+ return {box,schedule}
+}
+
+const providerField=f=>['catalogSource','lookup','covers','stores','providers','descriptions'].includes(f.id);
+const metadataPage=f=>providerField(f)?'providers':f.type==='catalogs'?'catalogs':'metadata';
+
 function schemaPage(name,path,belongs){
  return (page,stale)=>{
   const body=el('div',{class:'stack'}),note=message(),bar=el('div',{class:'saveBar',hidden:true});
-  const save=btn('Save changes',async()=>{
-   save.disabled=discard.disabled=true;say(note,'Saving …');
+  async function submit(action){
    const d=drafts[path];
+   if(stale()||!d||d.pending)return;
+   const snapshot=structuredClone(d.values),pending=d.pending={action,finish};
+   changed();
    try{
-    const data=await api(path,{action:'save',values:changes(d)},{timeout:SHORT});
-    adopt(path,data);if(stale())return;
-    draw();bar.hidden=false;save.disabled=discard.disabled=true;say(note,'✓ Saved','good');setTimeout(()=>{if(!stale()&&!isDirty(drafts[path]))bar.hidden=true},2500)
-   }catch(error){if(!stale()){say(note,error.message,'bad');save.disabled=discard.disabled=false}}
-  },'primary');
+    const request=action==='save'?{action,values:changes(d)}:{action};
+    const data=await api(path,request,{timeout:SHORT});
+    if(drafts[path]!==d)return; // The session or configuration was replaced.
+    // Rebase only edits made during the request, including reversions to the old baseline.
+    const later=changes(d,snapshot),next=adopt(path,data);
+    for(const [kind,fields] of Object.entries(later))Object.assign(next.values[kind]||={},fields)
+   }catch(error){
+    if(drafts[path]!==d)return;
+    delete d.pending;pending.finish(action,error);return
+   }
+   pending.finish(action)
+  }
+  function finish(action,error){
+   if(stale())return;
+   if(error){changed();bar.hidden=false;say(note,error.message,'bad');return}
+   draw();
+   const d=drafts[path];
+   if(isDirty(d))return;
+   bar.hidden=false;say(note,action==='save'?'✓ Saved':'✓ Reset to defaults','good');
+   setTimeout(()=>{if(!stale()&&drafts[path]===d&&!d.pending&&!isDirty(d))bar.hidden=true},2500)
+  }
+  const save=btn('Save changes',()=>submit('save'),'primary');
   const discard=btn('Discard',()=>{const d=drafts[path];d.values=structuredClone(d.saved);draw();say(note)});
-  bar.append(note,el('div',{class:'actions'},discard,save));
-  let presetButtons=[];
+  const jump=btn('Preview',()=>preview.box.scrollIntoView({block:'center'}),'tiny');
+  bar.append(note);
+  if(path==='/release-settings')bar.append(jump);
+  bar.append(el('div',{class:'actions'},discard,save));
+  let presetButtons=[],preview;
+  const previews={};
   function changed(){
    const d=drafts[path],dirty=isDirty(d);
-   bar.hidden=!dirty;save.disabled=discard.disabled=!dirty;say(note,dirty?'Unsaved changes':'');
+   preview?.schedule();
+   resetButton.disabled=!!d.pending;
+   bar.hidden=!dirty&&!d.pending;save.disabled=discard.disabled=!dirty||!!d.pending;
+   say(note,d.pending?(d.pending.action==='save'?'Saving …':'Resetting …'):dirty?'Unsaved changes':'');
    for(const [preset,button] of presetButtons){
     const entries=Object.entries(preset.values).flatMap(([kind,fields])=>Object.entries(fields).map(([id,v])=>[kind,id,v]));
     button.setAttribute('aria-pressed',String(entries.length>0&&entries.every(([kind,id,v])=>same(d.values[kind]?.[id],v))))
@@ -672,7 +848,8 @@ function schemaPage(name,path,belongs){
    const value=d.values[kind][field.id],set=next=>{d.values[kind][field.id]=next;changed()};
    const options=(field.options||[]).map(o=>[o.value,o.label]);
    let control,stack=false;
-   if(field.type==='toggle')control=toggle(!!value,set);
+   if(field.type==='catalogs'){control=catalogEditor(value,set);stack=true}
+   else if(field.type==='toggle')control=toggle(!!value,set);
    else if(field.type==='select')control=select(options,value,set);
    else if(field.type==='order'){control=orderList(options,Array.isArray(value)?value:[],set);stack=true}
    else if(field.type==='tags'){control=tagList(Array.isArray(value)?value:[],set,field.label);stack=true}
@@ -689,17 +866,30 @@ function schemaPage(name,path,belongs){
   function groupCards(kind,fields){
    const groups=new Map();
    for(const field of fields){const key=field.group||'General';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(field)}
-   return [...groups].map(([title,list])=>{const box=card(title,'',...list.map(f=>fieldRow(kind,f)));box.panel.classList.add('rows');return box})
+   return [...groups].map(([title,list],index)=>{
+    const rows=list.map(f=>fieldRow(kind,f));
+    if(name==='filters')return el('details',{class:'filterGroup',open:index===0},
+     el('summary',{},strong(title),el('small',{text:list.map(f=>f.label).join(' · ')}),icon('m9 6 6 6-6 6')),
+     el('div',{class:'rows'},rows));
+    const box=card(title,'',...rows);box.panel.classList.add('rows');return box
+   })
   }
   function draw(){
    const d=drafts[path],parts=(d.data.warnings||[]).map(text=>el('p',{class:'alert',text}));
+   // Filters and Sorting can take over the same in-flight request.
+   if(d.pending)d.pending.finish=finish;
    presetButtons=[];
    const schema=d.data.schema.map(k=>({...k,fields:k.fields.filter(belongs)})).filter(k=>k.fields.length);
-   if(d.data.presets?.length&&name!=='sorting'){
+   if(d.data.presets?.length&&['filters','metadata'].includes(name)){
     const grid=el('div',{class:'presets'},d.data.presets.map(preset=>{
+     if(name==='metadata'&&preset.id==='default'){
+      const values=structuredClone(preset.values);
+      for(const row of Object.values(values))delete row.catalogs;
+      preset={...preset,values,hint:'Restore metadata and providers. Keep custom catalogs.'}
+     }
      const button=el('button',{type:'button',class:'preset',onclick:()=>{
       for(const [kind,fields] of Object.entries(preset.values))d.values[kind]={...d.values[kind],...structuredClone(fields)};
-      draw();if(isDirty(d))say(note,'“'+preset.label+'” applied. Save to keep it.')
+      draw();if(!d.pending&&isDirty(d))say(note,'“'+preset.label+'” applied. Save to keep it.')
      }},el('strong',{text:preset.label}),el('small',{text:preset.hint||''}));
      presetButtons.push([preset,button]);return button
     }));
@@ -717,17 +907,25 @@ function schemaPage(name,path,belongs){
    if(kinds.length){
     let chosen=kinds.some(k=>k.kind===activeTab[name])?activeTab[name]:kinds[0].kind;
     const content=el('div',{class:'stack'});
-    const fill=()=>{const k=kinds.find(k=>k.kind===chosen);content.replaceChildren(...groupCards(k.kind,k.fields));changed()};
+    const fill=()=>{
+     const k=kinds.find(k=>k.kind===chosen);
+     activeTab[name]=chosen;
+     let current;
+     if(path==='/release-settings')current=previewPanel(k.kind,()=>d.values[k.kind],()=>stale()||preview!==current,previews[k.kind]??={token:null,term:''},jump);
+     preview=current;
+     content.className=preview?'stack previewStack':'stack';
+     content.replaceChildren(...(preview?[preview.box]:[]),...groupCards(k.kind,k.fields));changed()
+    };
     if(kinds.length>1)parts.push(tabs(kinds.map(k=>[k.kind,k.label]),chosen,key=>{chosen=activeTab[name]=key;fill()},'Kind of title'));
     parts.push(content);
     body.replaceChildren(...parts,reset);fill()
    }else{body.replaceChildren(...parts,card('','',el('p',{class:'empty',text:'This server offers no settings here yet.'})));changed()}
   }
-  const reset=el('div',{class:'actions'},btn(name==='metadata'?'Reset metadata to defaults':'Reset filters and sorting',async()=>{
-   if(!await ask('Reset to defaults?',name==='metadata'?'All metadata preferences of this profile return to their defaults.':'All filters and sorting rules of this profile return to their defaults.','Reset'))return;
-   try{adopt(path,await api(path,{action:'reset'},{timeout:SHORT}));if(!stale()){draw();bar.hidden=false;say(note,'✓ Reset to defaults','good')}}
-   catch(error){if(!stale()){bar.hidden=false;say(note,error.message,'bad')}}
-  },'danger'));
+  const resetButton=btn(path==='/metadata-settings'?'Reset metadata to defaults':'Reset filters and sorting',async()=>{
+   if(!await ask('Reset to defaults?',path==='/metadata-settings'?'All metadata preferences of this profile return to their defaults.':'All filters and sorting rules of this profile return to their defaults.','Reset'))return;
+   return submit('reset')
+  },'danger');
+  const reset=el('div',{class:'actions'},resetButton);
   async function load(){
    body.replaceChildren(card('','',skeleton(4)),card('','',skeleton(3)));
    try{
@@ -738,7 +936,7 @@ function schemaPage(name,path,belongs){
    }catch(error){if(!stale())body.replaceChildren(card('Settings could not be loaded','',problem(error,load)))}
   }
   page.append(body,pager(name),bar);
-  if(isDirty(drafts[path]))draw();else load()
+  if(drafts[path]?.pending||isDirty(drafts[path]))draw();else load()
  }
 }
 
@@ -977,11 +1175,16 @@ function profiles(page,stale){
  const reload=()=>Promise.all([portalState.reload(),serverRows?.reload()]);
  const change=(control,note,body,done)=>run(control,note,'Saving …',async()=>{
   await api('/server',body,{timeout:SHORT});await reload();done?.()});
+ function reloadProfile(){
+  history.replaceState(null,'','/#overview');
+  location.reload()
+ }
  async function open(profile,control,note){
-  if(profile.me)return location.assign('/app');
+  if(profile.me){location.hash='#review';return}
+  if(Object.values(drafts).some(d=>d.pending||isDirty(d)))return say(note,'Save or discard changes before switching profiles.','bad');
   await run(control,note,'Switching …',async()=>{
    if(profile.signedIn&&me.host){
-    try{await api('/switch',{username:profile.name});return location.assign('/app')}catch(error){if(error.status!==409)throw error}
+    try{await api('/switch',{username:profile.name});return reloadProfile()}catch(error){if(error.status!==409)throw error}
    }
    say(note);askPassword(profile)
   })
@@ -992,13 +1195,13 @@ function profiles(page,stale){
   $('passwordHint').textContent='Enter the account password of this profile.'+(me.host&&!profile.admin?' This browser then signs out of your admin profile.':'');
   $('passwordInput').value='';say($('passwordMsg'),'','bad');
   $('passwordForm').onsubmit=e=>{e.preventDefault();run(e.target,$('passwordMsg'),'Signing in …',async()=>{
-   await api('/Users/AuthenticateByName?aio=1',{Username:profile.name,Pw:$('passwordInput').value});location.assign('/app')})};
+   await api('/Users/AuthenticateByName?aio=1',{Username:profile.name,Pw:$('passwordInput').value});reloadProfile()})};
   box.showModal();$('passwordInput').focus()
  }
 
  function profileCard(profile){
   const note=message(),links=portal.links,host=me.host&&server;
-  const openButton=btn('Open web app',()=>open(profile,openButton,note),'primary');
+  const openButton=btn(profile.me?'Review & launch':'Switch profile',()=>open(profile,openButton,note),'primary');
   const rows=[copyRow('Jellyfin server URL',links.jellyfin),copyRow('OPDS URL',links.opds),copyRow('Web app URL',links.web),copyRow('Username',profile.name)];
   if(profile.appPassword){
    const rotate=el('button',{type:'button',class:'btn tiny',text:'New','aria-label':'New app password for '+profile.name,title:'Create a new app password',onclick:async()=>{
@@ -1104,11 +1307,13 @@ function configuration(stale){
  box.panel.classList.add('rows');return box
 }
 
-const VIEWS={overview,services,sources,
+const VIEWS={overview,templates,services,sources,
+ providers:schemaPage('providers','/metadata-settings',providerField),
+ catalogs:schemaPage('catalogs','/metadata-settings',f=>f.type==='catalogs'),
  filters:schemaPage('filters','/release-settings',f=>f.group!=='Sorting'),
  sorting:schemaPage('sorting','/release-settings',f=>f.group==='Sorting'),
- metadata:schemaPage('metadata','/metadata-settings',()=>true),
- playback,server:serverPage,profiles};
+ metadata:schemaPage('metadata','/metadata-settings',f=>metadataPage(f)==='metadata'),
+ playback,server:serverPage,profiles,review:(page,stale)=>overview(page,stale,true)};
 
 addEventListener('focus',async()=>{
  if(!me)return;
